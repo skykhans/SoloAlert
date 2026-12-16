@@ -1,0 +1,192 @@
+class_name EntityBase
+extends Node2D
+## Base class for all tactical buildings and units in SoloAlert.
+
+signal died(entity: EntityBase, killer_team: int)
+
+const Logistics := preload("res://scripts/world/logistics.gd")
+var passengers: Array = []
+var capacity := 0
+var entity_id: String = ""
+var display_name: String = ""
+var team: int = GameData.Team.PLAYER
+var faction: String = "allied"
+var base_max_hp: float = 100.0
+var max_hp: float = 100.0
+var hp: float = 100.0
+var armor_type: String = "light"
+var sight_range: int = 6
+var selected: bool = false
+var is_alive: bool = true
+var radius: float = 16.0
+var world_ref: Node = null
+
+var vet_rank: int = 0
+var xp: float = 0.0
+var xp_reward: float = 150.0
+var last_attacker: EntityBase = null
+var iron_curtain_timer: float = 0.0
+var chrono_slow_timer: float = 0.0
+
+var _hit_flash: float = 0.0
+
+func is_building() -> bool:
+	return false
+
+func is_unit() -> bool:
+	return false
+
+func can_gain_xp() -> bool:
+	return false
+
+func get_team_color() -> Color:
+	return GameData.COLORS[team]
+
+func get_damage_mult() -> float:
+	if vet_rank == 1:
+		return 1.25
+	elif vet_rank >= 2:
+		return 1.55
+	return 1.0
+
+func get_cooldown_mult() -> float:
+	if vet_rank == 1:
+		return 0.85
+	elif vet_rank >= 2:
+		return 0.65
+	return 1.0
+
+func get_speed_mult() -> float:
+	var base := 1.15 if "march" in world_ref.team_state[team].tech else 1.0
+	return base * (1.25 if vet_rank >= 2 else (1.15 if vet_rank == 1 else 1.0))
+
+func gain_xp(amount: float) -> void:
+	if not is_alive or not can_gain_xp() or amount <= 0.0:
+		return
+	xp += amount
+	if vet_rank == 0 and xp >= 350.0:
+		vet_rank = 1
+		var new_max: float = round(base_max_hp * 1.25)
+		var bonus: float = maxf(0.0, new_max - max_hp)
+		max_hp = new_max
+		hp = minf(max_hp, hp + bonus)
+		if world_ref != null and world_ref.fx != null:
+			world_ref.fx.spawn_popup(global_position + Vector2(0, -14), "★ 晋升老兵!", Color(1.0, 0.88, 0.25))
+		queue_redraw()
+	if vet_rank == 1 and xp >= 1000.0:
+		vet_rank = 2
+		var new_max2: float = round(base_max_hp * 1.55)
+		var bonus2: float = maxf(0.0, new_max2 - max_hp)
+		max_hp = new_max2
+		hp = minf(max_hp, hp + bonus2)
+		if world_ref != null and world_ref.fx != null:
+			world_ref.fx.spawn_popup(global_position + Vector2(0, -18), "★★★ 晋升精英!", Color(1.0, 0.95, 0.40))
+		if team == GameData.Team.PLAYER:
+			AudioSynth.play("ready", -2.0)
+		queue_redraw()
+
+func take_damage(amount: float, damage_type: String, attacker_team: int, attacker_ref: EntityBase = null) -> void:
+	if not is_alive:
+		return
+	if attacker_team != team and world_ref.allied(team, attacker_team):
+		return
+	if iron_curtain_timer > 0.0:
+		_hit_flash = 0.08
+		queue_redraw()
+		return
+	var mult: float = GameData.get_damage_multiplier(damage_type, armor_type)
+	var final_dmg: float = maxf(1.0, amount * mult) if mult > 0.0 else 0.0
+	if final_dmg <= 0.0:
+		return
+	if attacker_ref != null and is_instance_valid(attacker_ref):
+		last_attacker = attacker_ref
+	hp -= final_dmg
+	_hit_flash = 0.12
+	if team == GameData.Team.PLAYER and world_ref != null and not world_ref.allied(team, attacker_team):
+		world_ref.notify_under_attack(self)
+	queue_redraw()
+	if hp <= 0.0:
+		hp = 0.0
+		is_alive = false
+		_on_destroyed(attacker_team)
+		died.emit(self, attacker_team)
+
+func heal(amount: float) -> void:
+	if not is_alive:
+		return
+	hp = minf(max_hp, hp + amount)
+	queue_redraw()
+
+func set_selected(val: bool) -> void:
+	if selected != val:
+		selected = val
+		queue_redraw()
+
+func get_hp_ratio() -> float:
+	if max_hp <= 0.0:
+		return 0.0
+	return clampf(hp / max_hp, 0.0, 1.0)
+
+func _process(delta: float) -> void:
+	if iron_curtain_timer > 0.0:
+		iron_curtain_timer = maxf(0.0, iron_curtain_timer - delta)
+		queue_redraw()
+	if chrono_slow_timer > 0.0:
+		chrono_slow_timer = maxf(0.0, chrono_slow_timer - delta)
+	if is_alive and vet_rank >= 2 and hp < max_hp:
+		heal(5.0 * delta)
+	if _hit_flash > 0.0:
+		_hit_flash = maxf(0.0, _hit_flash - delta)
+		modulate = Color(1.45, 1.25, 1.25) if _hit_flash > 0.0 else Color.WHITE
+
+func _on_destroyed(_attacker_team: int) -> void:
+	pass
+
+func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
+	if world_ref.team_state.size() > 2 or team == GameData.Team.NEUTRAL:
+		draw_rect(Rect2(-5, -half_size.y - 13, 10, 4), get_team_color())
+	var ratio: float = get_hp_ratio()
+	var show_hp: bool = selected or ratio < 0.999 or vet_rank > 0
+	if selected:
+		var col := Color(0.25, 1.0, 0.35) if team == GameData.Team.PLAYER else Color(1.0, 0.30, 0.25)
+		var l: float = clampf(minf(half_size.x, half_size.y) * 0.45, 4.0, 12.0)
+		var x0: float = -half_size.x - 2.0
+		var y0: float = -half_size.y - 2.0
+		var x1: float = half_size.x + 2.0
+		var y1: float = half_size.y + 2.0
+		draw_line(Vector2(x0, y0), Vector2(x0 + l, y0), col, 2.0)
+		draw_line(Vector2(x0, y0), Vector2(x0, y0 + l), col, 2.0)
+		draw_line(Vector2(x1, y0), Vector2(x1 - l, y0), col, 2.0)
+		draw_line(Vector2(x1, y0), Vector2(x1, y0 + l), col, 2.0)
+		draw_line(Vector2(x0, y1), Vector2(x0 + l, y1), col, 2.0)
+		draw_line(Vector2(x0, y1), Vector2(x0, y1 - l), col, 2.0)
+		draw_line(Vector2(x1, y1), Vector2(x1 - l, y1), col, 2.0)
+		draw_line(Vector2(x1, y1), Vector2(x1, y1 - l), col, 2.0)
+
+	if show_hp:
+		var bw: float = bar_width
+		var bh: float = 4.0
+		var bx: float = -bw * 0.5
+		var by: float = -half_size.y - 8.0
+		draw_rect(Rect2(bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0), Color(0.05, 0.06, 0.08, 0.85))
+		var hp_col := Color(0.22, 0.92, 0.30)
+		if ratio < 0.30:
+			hp_col = Color(0.96, 0.22, 0.18)
+		elif ratio < 0.60:
+			hp_col = Color(0.98, 0.78, 0.16)
+		draw_rect(Rect2(bx, by, bw * ratio, bh), hp_col)
+
+		# Veteran / Elite star markers above bar
+		if vet_rank > 0:
+			var star_count: int = 1 if vet_rank == 1 else 3
+			var star_col := Color(1.0, 0.88, 0.22) if vet_rank == 1 else Color(1.0, 0.48, 0.16)
+			for i in range(star_count):
+				var sx: float = bx + 3.0 + float(i) * 6.0
+				var sy: float = by - 4.0
+				draw_circle(Vector2(sx, sy), 2.3, Color(0.08, 0.06, 0.02))
+				draw_circle(Vector2(sx, sy), 1.6, star_col)
+
+	if iron_curtain_timer > 0.0:
+		var pulse: float = 0.55 + 0.35 * sin(Time.get_ticks_msec() * 0.015)
+		draw_rect(Rect2(-half_size - Vector2(2, 2), half_size * 2.0 + Vector2(4, 4)), Color(0.75, 0.12, 0.16, pulse * 0.45), true)
+		draw_rect(Rect2(-half_size - Vector2(2, 2), half_size * 2.0 + Vector2(4, 4)), Color(1.0, 0.35, 0.25, pulse), false, 2.0)

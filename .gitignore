@@ -1,0 +1,9 @@
+# Godot 4 generated cache & user files
+.godot/
+*.tmp
+*.log
+
+# Build & packaging outputs
+build/
+*.exe
+!build_release.ps1

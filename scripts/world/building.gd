@@ -1,0 +1,253 @@
+class_name Building
+extends EntityBase
+## Represents a placed structure: economy, production, radar, superweapon, or active defense turret.
+
+var open := false
+var upgraded := false
+var oil_timer := 5.0
+var grid_origin: Vector2i = Vector2i.ZERO
+var grid_size: Vector2i = Vector2i(2, 2)
+var power_delta: int = 0
+var cost: int = 300
+var is_primary: bool = false
+var is_repairing: bool = false
+var rally_point: Vector2 = Vector2.ZERO
+var orig_faction: String = ""
+var def_data: Dictionary = {}
+
+var _sprite: Sprite2D
+var _dish_sprite: Sprite2D
+var _fire_cd: float = 0.0
+var _turret_angle: float = 0.0
+var _smoke_timer: float = 0.0
+var _build_flash: float = 0.35
+
+func is_building() -> bool:
+	return true
+
+func can_gain_xp() -> bool:
+	return def_data.has("weapon")
+
+func setup(b_id: String, b_team: int, b_faction: String, origin: Vector2i, world: Node) -> void:
+	entity_id = b_id
+	team = b_team
+	faction = b_faction
+	orig_faction = b_faction
+	world_ref = world
+	def_data = GameData.get_building_def(b_id)
+	capacity = def_data.get("capacity", 0)
+	display_name = str(def_data.get("name", b_id))
+	grid_origin = origin
+	grid_size = def_data.get("size", Vector2i(2, 2))
+	cost = int(def_data.get("cost", 300))
+	base_max_hp = float(def_data.get("hp", 500))
+	max_hp = base_max_hp
+	hp = max_hp
+	xp_reward = maxf(180.0, float(cost) * 0.45)
+	power_delta = int(def_data.get("power", 0))
+	sight_range = int(def_data.get("sight", 6))
+	armor_type = str(def_data.get("armor", "building"))
+	radius = float(maxi(grid_size.x, grid_size.y) * GameData.TILE_SIZE) * 0.45
+
+	var ts: int = GameData.TILE_SIZE
+	position = Vector2(origin.x * ts + grid_size.x * ts * 0.5, origin.y * ts + grid_size.y * ts * 0.5)
+	rally_point = position if entity_id in ["airfield", "dock"] else position + Vector2(0.0, float(grid_size.y * ts) * 0.5 + 38.0)
+
+	_sprite = Sprite2D.new()
+	_sprite.texture = SpriteAtlas.get_building_texture(entity_id, faction)
+	_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	add_child(_sprite)
+
+	if entity_id == "radar":
+		_dish_sprite = Sprite2D.new()
+		_dish_sprite.texture = SpriteAtlas.get_misc("radar_dish")
+		_dish_sprite.position = Vector2(0, -2)
+		add_child(_dish_sprite)
+
+func capture_by(new_team: int, new_faction: String) -> void:
+	team = new_team
+	faction = new_faction
+	is_primary = false
+	if _sprite != null:
+		_sprite.texture = SpriteAtlas.get_building_texture(entity_id, faction)
+	queue_redraw()
+
+func get_pixel_half_size() -> Vector2:
+	return Vector2(grid_size.x * GameData.TILE_SIZE * 0.5, grid_size.y * GameData.TILE_SIZE * 0.5)
+
+func get_selection_rect() -> Rect2:
+	var hs: Vector2 = get_pixel_half_size()
+	return Rect2(global_position - hs, hs * 2.0)
+
+func is_powered() -> bool:
+	if not bool(def_data.get("requires_power", false)) and entity_id != "radar":
+		return true
+	if world_ref != null and world_ref.has_method("has_sufficient_power"):
+		return world_ref.has_sufficient_power(team)
+	return true
+
+func activate() -> void:
+	match entity_id:
+		"gate":
+			if open and world_ref.units.any(func(u): return not u.is_air and get_selection_rect().has_point(u.position)): return
+			open = not open
+			world_ref.battle_map.set_building_footprint(grid_origin, grid_size, not open)
+			_sprite.modulate.a = 0.3 if open else 1.0
+		"con_yard":
+			var truck: Unit = world_ref.spawn_unit(team, "mcv", position)
+			truck.hp = truck.max_hp * get_hp_ratio()
+			world_ref._remove_entity(self)
+			world_ref._recompute_power(team)
+			world_ref._update_fog()
+			world_ref._add_to_selection(truck)
+		_:
+			Logistics.unload(self)
+
+func upgrade() -> bool:
+	if upgraded or not world_ref.spend_credits(team, 400): return false
+	upgraded = true
+	hp += max_hp * 0.4
+	max_hp *= 1.4
+	queue_redraw()
+	return true
+
+func _process(delta: float) -> void:
+	super._process(delta)
+	if not is_alive:
+		return
+
+	if team == GameData.Team.NEUTRAL: return
+	Logistics.service(self, delta)
+	if entity_id == "oil":
+		oil_timer -= delta
+		if oil_timer <= 0.0:
+			oil_timer += 5.0
+			world_ref.add_credits(team, 100)
+	if not passengers.is_empty():
+		_fire_cd -= delta
+		if _fire_cd <= 0:
+			_fire_cd = 1.0
+			for person in passengers:
+				var w: Dictionary = GameData.UNITS[person.id].get("weapon", {})
+				if w.is_empty(): continue
+				var target: EntityBase = world_ref.find_best_target(position, w.range + 50.0, team, true, w)
+				if target != null: world_ref.fire_weapon(self, target, w, position)
+	if _build_flash > 0.0:
+		_build_flash = maxf(0.0, _build_flash - delta)
+		if _sprite != null:
+			var s: float = lerpf(1.0, 0.88, _build_flash / 0.35)
+			_sprite.scale = Vector2(s, s)
+
+	# Radar dish animation when powered
+	if _dish_sprite != null and is_powered():
+		_dish_sprite.rotation += delta * 1.6
+
+	# Repair-wrench continuous self-repair
+	if is_repairing and hp < max_hp:
+		var repair_rate: float = 48.0
+		var heal_amt: float = minf(max_hp - hp, repair_rate * delta)
+		var repair_cost: int = int(ceil(heal_amt * 0.25))
+		if world_ref != null and world_ref.spend_credits(team, repair_cost):
+			heal(heal_amt)
+			if hp >= max_hp:
+				is_repairing = false
+		else:
+			is_repairing = false
+	elif is_repairing and hp >= max_hp:
+		is_repairing = false
+
+	# Damage smoke
+	if get_hp_ratio() < 0.55:
+		_smoke_timer -= delta
+		if _smoke_timer <= 0.0:
+			_smoke_timer = 0.22 if get_hp_ratio() < 0.25 else 0.48
+			if world_ref != null and world_ref.fx != null:
+				var off := Vector2(randf_range(-radius * 0.5, radius * 0.5), randf_range(-radius * 0.5, radius * 0.5))
+				world_ref.fx.spawn_smoke(global_position + off, get_hp_ratio() < 0.25)
+
+	# Active turret defense logic
+	if def_data.has("weapon"):
+		_process_defense_weapon(delta)
+
+	if selected or is_repairing:
+		queue_redraw()
+
+func _process_defense_weapon(delta: float) -> void:
+	_fire_cd = maxf(0.0, _fire_cd - delta)
+	if not is_powered():
+		return
+	if _fire_cd > 0.0 or world_ref == null:
+		return
+	var w: Dictionary = def_data["weapon"]
+	var w_range: float = float(w["range"])
+	var target: EntityBase = world_ref.find_best_target(global_position, w_range, team, true, w)
+	if target == null:
+		return
+
+	_turret_angle = global_position.angle_to_point(target.global_position)
+	_fire_cd = float(w["cooldown"]) * get_cooldown_mult()
+	var dmg: float = float(w["damage"]) * get_damage_mult()
+
+	# Prism Tower synergy boost from nearby powered allied Prism Towers
+	if entity_id == "prism_tower" and world_ref.has_method("get_nearby_prism_towers"):
+		var helpers: Array = world_ref.get_nearby_prism_towers(self, 230.0)
+		var boost: float = 1.0 + minf(3.0, float(helpers.size())) * 0.40
+		dmg *= boost
+		for h_tower: Building in helpers:
+			world_ref.fx.spawn_beam(h_tower.global_position, global_position, Color(0.55, 0.92, 1.0), 2.5)
+
+	world_ref.fire_weapon(self, target, w, global_position, dmg)
+	queue_redraw()
+
+func _on_destroyed(attacker_team: int) -> void:
+	if world_ref != null and world_ref.fx != null:
+		world_ref.fx.spawn_explosion(global_position, radius * 1.45, true)
+		if bool(def_data.get("explode_on_death", false)):
+			# Nuclear reactor meltdown!
+			world_ref.fx.spawn_nuke_blast(global_position, 175.0)
+			world_ref.apply_area_damage(global_position, 175.0, 420.0, "siege", attacker_team)
+
+func _draw() -> void:
+	var hs: Vector2 = get_pixel_half_size()
+	# Grounded 2.5D contact shadow under building footprint
+	draw_rect(Rect2(-hs.x + 4, hs.y - 1, hs.x * 2.0 - 2, 6), Color(0.0, 0.0, 0.0, 0.42))
+	draw_rect(Rect2(hs.x - 1, -hs.y + 4, 6, hs.y * 2.0 - 2), Color(0.0, 0.0, 0.0, 0.35))
+	# Turret barrel overlay for pillbox / sentry gun / flak cannon / patriot
+	if entity_id in ["pillbox", "sentry_gun", "flak_cannon", "patriot"]:
+		var dir := Vector2.RIGHT.rotated(_turret_angle)
+		if entity_id == "flak_cannon":
+			var perp := dir.orthogonal() * 3.0
+			draw_line(perp, perp + dir * 13.0, Color(0.18, 0.20, 0.24), 3.0)
+			draw_line(-perp, -perp + dir * 13.0, Color(0.18, 0.20, 0.24), 3.0)
+		elif entity_id == "patriot":
+			draw_line(-dir * 3.0, dir * 11.0, Color(0.75, 0.80, 0.88), 5.0)
+			draw_circle(dir * 10.0, 2.2, Color(0.95, 0.28, 0.22))
+		else:
+			draw_line(Vector2.ZERO, dir * 13.0, Color(0.18, 0.20, 0.24), 4.0)
+			draw_line(Vector2.ZERO, dir * 13.0, Color(0.65, 0.68, 0.72), 2.0)
+
+	# Low power warning badge
+	if not is_powered():
+		draw_circle(Vector2(0, -hs.y + 8), 7.0, Color(0.1, 0.1, 0.1, 0.85))
+		var pulse: float = 0.6 + 0.4 * sin(Time.get_ticks_msec() * 0.01)
+		draw_line(Vector2(2, -hs.y + 2), Vector2(-3, -hs.y + 8), Color(1.0, 0.85, 0.1, pulse), 2.0)
+		draw_line(Vector2(-3, -hs.y + 8), Vector2(2, -hs.y + 8), Color(1.0, 0.85, 0.1, pulse), 2.0)
+		draw_line(Vector2(2, -hs.y + 8), Vector2(-2, -hs.y + 14), Color(1.0, 0.85, 0.1, pulse), 2.0)
+
+	# Repair icon badge
+	if is_repairing:
+		draw_circle(Vector2(hs.x - 9, -hs.y + 9), 7.0, Color(0.1, 0.4, 0.15, 0.9))
+		draw_line(Vector2(hs.x - 13, -hs.y + 9), Vector2(hs.x - 5, -hs.y + 9), Color(0.4, 1.0, 0.5), 2.5)
+		draw_line(Vector2(hs.x - 9, -hs.y + 5), Vector2(hs.x - 9, -hs.y + 13), Color(0.4, 1.0, 0.5), 2.5)
+
+	# Primary building star badge
+	if is_primary:
+		draw_circle(Vector2(-hs.x + 8, -hs.y + 8), 5.0, Color(0.98, 0.78, 0.18))
+
+	# Rally point line when selected
+	if selected and team == GameData.Team.PLAYER and rally_point != position and entity_id in ["barracks", "war_factory", "dock", "airfield"]:
+		var local_rally: Vector2 = to_local(rally_point)
+		draw_dashed_line(Vector2.ZERO, local_rally, Color(0.35, 0.95, 0.45, 0.85), 1.5, 6.0)
+		draw_circle(local_rally, 4.0, Color(0.35, 0.95, 0.45))
+
+	_draw_selection_and_hp(hs, float(grid_size.x * GameData.TILE_SIZE) - 6.0)
