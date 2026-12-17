@@ -114,7 +114,10 @@ func intercept(defender: EntityBase, weapon: Dictionary) -> bool:
 	for i in _projectiles.size():
 		var p := _projectiles[i]
 		if p.type not in ["air_strike", "air_return", "salvo", "v3_missile"] or world_ref.allied(p.team, defender.team): continue
-		if defender.position.distance_to(p.pos) > weapon.range: continue
+		# Missile altitude is a drawing offset, not horizontal travel.
+		var ground_pos: Vector2 = p.pos
+		if p.type in ["salvo", "v3_missile"]: ground_pos = p.start.lerp(p.end, p.t)
+		if defender.position.distance_to(ground_pos) > weapon.range: continue
 		var eta: float
 		if p.type in ["air_strike", "air_return"]:
 			if not _sync_sortie_target(p): continue
@@ -263,12 +266,13 @@ func _update_projectiles(delta: float) -> void:
 		if p.type in ["air_strike", "air_return"]:
 			if _fly_sortie(p, delta): _projectiles.remove_at(i)
 			continue
-		if p.type == "torpedo":
-			if not is_instance_valid(target_ref) or not target_ref.is_alive or world_ref.allied(p.team, target_ref.team) or not target_ref.can_be_hit_by(p):
+		if p.type in ["torpedo", "depth_charge"]:
+			if not is_instance_valid(target_ref) or not target_ref.is_alive or target_ref.is_queued_for_deletion() or world_ref.allied(p.team, target_ref.team) or not target_ref.can_be_hit_by(p) or (target_ref is Unit and target_ref.hidden_from(p.team)):
 				_projectiles.remove_at(i)
 				continue
 			p.end = target_ref.position
-			var next: Vector2 = p.pos.move_toward(p.end, GameData.UNITS.submarine.weapon.speed * delta)
+			var speed: float = GameData.UNITS.submarine.weapon.speed if p.type == "torpedo" else GameData.UNITS.cutter.depth_charge.speed
+			var next: Vector2 = p.pos.move_toward(p.end, speed * delta)
 			if not world_ref.battle_map.clear_water_line(p.pos, next, target_ref):
 				spawn_explosion(p.pos, 10.0)
 				_projectiles.remove_at(i)

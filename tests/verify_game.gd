@@ -580,6 +580,10 @@ func _run_all() -> void:
 	world._clear_selection()
 	world._add_to_selection(test_wing)
 	hud._refresh_hud()
+	_assert(hud._cmd_deploy_btn.disabled, "Parked aircraft cannot return again")
+	test_wing.landed = false
+	test_wing.is_air = true
+	hud._refresh_hud()
 	_assert(not hud._cmd_deploy_btn.disabled, "HUD Deploy/Return button enables for Wing aircraft")
 
 	# 22. Test Multi-Base Cycling (KEY_H), Combat Army Select (KEY_B), Idle Harvester Cycle (KEY_N) & Repair Dispatch

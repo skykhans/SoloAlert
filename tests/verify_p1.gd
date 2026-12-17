@@ -709,8 +709,12 @@ func verify_catalog_production() -> void:
 		var order := ["power_plant", "refinery", "dock", "barracks", "war_factory", "airfield" if faction == "allied" else "radar", "tech_center"]
 		for d in GameData.BUILDINGS.values() + GameData.UNITS.values():
 			if w.roster_allows(0, d) and d.id not in order: order.append(d.id)
+		var exits: Array[Unit] = []
 		for id in order:
 			var building := GameData.BUILDINGS.has(id)
+			if not building and not exits.is_empty():
+				for guard in exits: w._remove_entity(guard)
+				exits.clear()
 			var d: Dictionary = GameData.BUILDINGS[id] if building else GameData.UNITS[id]
 			var balance := w.get_credits(0)
 			var track := w.get_track_for_item(id)
@@ -726,9 +730,13 @@ func verify_catalog_production() -> void:
 			if building:
 				var power: int = w.team_state[0].power_produced - w.team_state[0].power_consumed
 				result = w.place_building(0, id, shore if id == "dock" else _find_spot(0, id))
+				if id in ["barracks", "war_factory"]:
+					# Keep the catalog's later buildings clear of the production exit.
+					exits.append(w.spawn_unit(0, "grizzly_tank", w.ground_exit(result as Building, 20.0)))
 				ok = ok and w.team_state[0].power_produced - w.team_state[0].power_consumed == power + d.power
 			else:
 				result = w.units.back()
+				w._remove_entity(result)
 			ok = ok and result != null and result.entity_id == id and result.faction == faction and result.hp == d.hp
 			check(ok, "09 Production ledger, completion and placement %s %s" % [faction, id])
 
@@ -832,7 +840,9 @@ func verify_task09_production_power() -> void:
 	var bar_b := w.place_building(0, "barracks", Vector2i(18, 62), true)
 	bar_b.rally_point = bar_b.global_position + Vector2(0, 120)
 	w.handle_click(bar_b.position)
-	check(bar_b.is_primary and not bar_a.is_primary, "09 Clicking second barracks sets it as primary")
+	check(not bar_b.is_primary and w.selected_entities == [bar_b], "09 First click inspects barracks")
+	w.handle_click(bar_b.position)
+	check(bar_b.is_primary and not bar_a.is_primary, "09 Second click sets primary barracks")
 	w.enqueue_item(0, "gi")
 	w._process_queues(10.0)
 	var spawned_b: Unit = w.units.back()
@@ -1258,6 +1268,7 @@ func verify_task11_countries() -> void:
 		# Capture a Soviet war factory for non-Soviet countries -> tesla_tank MUST still be blocked!
 		if country != "苏联":
 			var sov_wf := w.place_building(0, "war_factory", Vector2i(22, 62), true, "soviet")
+			w.handle_click(sov_wf.position)
 			w.handle_click(sov_wf.position)
 		var exclusive := {"苏联":"tesla_tank", "英国":"sniper", "法国":"grand_cannon", "德国":"tank_destroyer", "伊拉克":"desolator", "古巴":"terrorist", "利比亚":"demo_truck"}
 		for t in [0, 1]:

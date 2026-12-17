@@ -47,6 +47,10 @@ func _ready() -> void:
 	_lobby_screen.load_save_requested.connect(_load_saved_match)
 	_ui_layer.add_child(_lobby_screen)
 
+func _process(_delta: float) -> void:
+	if _battle_world.visible and get_viewport().gui_get_hovered_control() == _world_viewport_catcher:
+		_world_viewport_catcher.mouse_default_cursor_shape = _battle_world.battlefield_cursor(_battle_world.get_global_mouse_position())
+
 func _on_world_gui_input(event: InputEvent) -> void:
 	if _battle_world != null and _battle_world.visible:
 		_battle_world.handle_world_input(event)
@@ -65,6 +69,8 @@ func _start_match(config: Dictionary) -> void:
 	_battle_hud.visible = true
 	_battle_world.start_match(config)
 	_battle_hud.bind_world(_battle_world)
+	if config.get("mobile_start", false):
+		_battle_world.status_message.emit("选中基地车，再点车身或按部署键展开建造厂", Color.SKY_BLUE)
 	AudioSynth.start_battle_bgm()
 
 func _restart_match() -> void:

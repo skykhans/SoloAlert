@@ -11,8 +11,9 @@ var _ai_diff: String = "normal"
 var _credits: int = 5000
 var _fog_enabled: bool = true
 
-var _p_fac_btns: Dictionary = {}
-var _e_fac_btns: Dictionary = {}
+var _menu := CenterContainer.new()
+var _setup := CenterContainer.new()
+var _countries: Array[OptionButton] = []
 var _map_btns: Dictionary = {}
 var _diff_btns: Dictionary = {}
 var _cred_btns: Dictionary = {}
@@ -49,14 +50,38 @@ func _build_ui() -> void:
 	_bg_decor.draw.connect(_draw_bg_decor)
 	add_child(_bg_decor)
 
-	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(center)
-
+	_menu.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_menu.anchor_left = 0.5
+	add_child(_menu)
+	var actions := VBoxContainer.new()
+	actions.custom_minimum_size.x = 360
+	actions.add_theme_constant_override("separation", 14)
+	_menu.add_child(actions)
+	var title := Label.new()
+	title.text = "SOLO ALERT  ·  孤军警戒"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 30)
+	title.custom_minimum_size.y = 76
+	actions.add_child(title)
+	var skirmish := _menu_button(actions, "单人遭遇战", _show_setup.bind(true))
+	UITheme.style_primary_cta(skirmish, Color(0.72, 0.16, 0.14))
+	_load_save_btn = _menu_button(actions, "读取战局", func():
+		preload("res://scripts/ui/save_slots.gd").open(self, false, load_save_requested.emit)
+	)
+	_menu_button(actions, "画面与按键", func():
+		var dialog := preload("res://scripts/ui/settings.gd").new()
+		add_child(dialog)
+		dialog.popup_centered()
+	)
+	_menu_button(actions, "退出游戏", func(): get_tree().quit())
+	refresh_save_button()
+	_setup.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_setup.hide()
+	add_child(_setup)
 	var main_panel := PanelContainer.new()
-	main_panel.custom_minimum_size = Vector2(1140, 710)
+	main_panel.custom_minimum_size = Vector2(980, 710)
 	main_panel.add_theme_stylebox_override("panel", UITheme.make_bevel_panel(Color(0.078, 0.094, 0.122, 0.96), Color(0.36, 0.42, 0.52), 4))
-	center.add_child(main_panel)
+	_setup.add_child(main_panel)
 
 	var outer_vbox := VBoxContainer.new()
 	outer_vbox.add_theme_constant_override("separation", 0)
@@ -89,13 +114,13 @@ func _build_ui() -> void:
 	banner_hbox.add_child(title_vbox)
 
 	var title_lbl := Label.new()
-	title_lbl.text = "SOLO ALERT · 孤军警戒"
+	title_lbl.text = "单人遭遇战"
 	title_lbl.add_theme_font_size_override("font_size", 28)
 	title_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.72))
 	title_vbox.add_child(title_lbl)
 
 	var sub_lbl := Label.new()
-	sub_lbl.text = "单人遭遇战   /   1 名玩家对战 1～7 名本地 AI"
+	sub_lbl.text = "1 名玩家对战 1～7 名本地 AI"
 	sub_lbl.add_theme_font_size_override("font_size", 13)
 	sub_lbl.add_theme_color_override("font_color", Color(0.85, 0.62, 0.52))
 	title_vbox.add_child(sub_lbl)
@@ -135,26 +160,8 @@ func _build_ui() -> void:
 	left_vbox.add_theme_constant_override("separation", 10)
 	body_hbox.add_child(left_vbox)
 
-	left_vbox.add_child(_make_section_label("01 // 选择我方阵营"))
-	var p_row := HBoxContainer.new()
-	p_row.add_theme_constant_override("separation", 10)
-	left_vbox.add_child(p_row)
-	for fac_id in ["allied", "soviet"]:
-		var b := Button.new()
-		b.text = "  " + str(GameData.FACTIONS[fac_id]["name"])
-		b.icon = SpriteAtlas.get_faction_crest(fac_id)
-		b.expand_icon = true
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, 48)
-		b.toggle_mode = true
-		var fid: String = fac_id
-		b.pressed.connect(func() -> void:
-			seats[0].faction = fid
-			AudioSynth.play("click")
-			_refresh_selection_states()
-		)
-		p_row.add_child(b)
-		_p_fac_btns[fac_id] = b
+	left_vbox.add_child(_make_section_label("01 // 玩家国家"))
+	_add_country(left_vbox, 0)
 
 	var fac_info_box := PanelContainer.new()
 	fac_info_box.add_theme_stylebox_override("panel", UITheme.make_recessed_box())
@@ -171,24 +178,8 @@ func _build_ui() -> void:
 	_faction_desc.add_theme_color_override("font_color", Color(0.68, 0.86, 1.0))
 	fi_m.add_child(_faction_desc)
 
-	left_vbox.add_child(_make_section_label("02 // 电脑阵营与难度"))
-	var e_row := HBoxContainer.new()
-	e_row.add_theme_constant_override("separation", 8)
-	left_vbox.add_child(e_row)
-	for fac_id in ["allied", "soviet"]:
-		var b := Button.new()
-		b.text = "电脑 1 · " + str(GameData.FACTIONS[fac_id]["short_name"])
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, 34)
-		b.toggle_mode = true
-		var fid: String = fac_id
-		b.pressed.connect(func() -> void:
-			seats[1].faction = fid
-			AudioSynth.play("click")
-			_refresh_selection_states()
-		)
-		e_row.add_child(b)
-		_e_fac_btns[fac_id] = b
+	left_vbox.add_child(_make_section_label("02 // 电脑 1 国家与全局难度"))
+	_add_country(left_vbox, 1)
 
 	var deployment := Button.new()
 	deployment.text = "1 名本地 AI  ·  调整数量、国家与队伍"
@@ -254,9 +245,9 @@ func _build_ui() -> void:
 	)
 	opt_row.add_child(_fog_btn)
 
-	# Middle Column: Live Map Selector + Satellite Preview
+	# Right Column: Live Map Selector + Satellite Preview
 	var mid_panel := PanelContainer.new()
-	mid_panel.custom_minimum_size = Vector2(300, 0)
+	mid_panel.custom_minimum_size = Vector2(410, 0)
 	mid_panel.add_theme_stylebox_override("panel", UITheme.make_bevel_panel(Color(0.068, 0.082, 0.106), Color(0.28, 0.34, 0.42), 3))
 	body_hbox.add_child(mid_panel)
 
@@ -281,7 +272,7 @@ func _build_ui() -> void:
 	preview_frame.add_child(preview_center)
 
 	_map_preview_rect = TextureRect.new()
-	_map_preview_rect.custom_minimum_size = Vector2(228, 228)
+	_map_preview_rect.custom_minimum_size = Vector2(286, 286)
 	_map_preview_rect.stretch_mode = TextureRect.STRETCH_SCALE
 	_map_preview_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	preview_center.add_child(_map_preview_rect)
@@ -310,49 +301,23 @@ func _build_ui() -> void:
 	_map_desc.add_theme_color_override("font_color", Color(0.75, 0.82, 0.88))
 	mid_vbox.add_child(_map_desc)
 
-	# Right Column: Tactical Field Manual
-	var right_panel := PanelContainer.new()
-	right_panel.custom_minimum_size = Vector2(345, 0)
-	right_panel.add_theme_stylebox_override("panel", UITheme.make_bevel_panel(Color(0.068, 0.082, 0.106), Color(0.28, 0.34, 0.42), 3))
-	body_hbox.add_child(right_panel)
-
-	var r_pad := MarginContainer.new()
-	r_pad.add_theme_constant_override("margin_left", 14)
-	r_pad.add_theme_constant_override("margin_right", 14)
-	r_pad.add_theme_constant_override("margin_top", 12)
-	r_pad.add_theme_constant_override("margin_bottom", 12)
-	right_panel.add_child(r_pad)
-
-	var r_vbox := VBoxContainer.new()
-	r_vbox.add_theme_constant_override("separation", 8)
-	r_pad.add_child(r_vbox)
-
-	r_vbox.add_child(_make_section_label("作战指挥手册 · 操作指南"))
-
-	var manual_box := PanelContainer.new()
-	manual_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	manual_box.add_theme_stylebox_override("panel", UITheme.make_recessed_box())
-	r_vbox.add_child(manual_box)
-
-	var mb_pad := MarginContainer.new()
-	mb_pad.add_theme_constant_override("margin_left", 10)
-	mb_pad.add_theme_constant_override("margin_right", 10)
-	mb_pad.add_theme_constant_override("margin_top", 8)
-	mb_pad.add_theme_constant_override("margin_bottom", 8)
-	manual_box.add_child(mb_pad)
-
+	var manual := AcceptDialog.new()
+	manual.title = "操作指南"
+	add_child(manual)
 	var manual_body := Label.new()
 	manual_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	manual_body.add_theme_font_size_override("font_size", 12)
 	manual_body.add_theme_color_override("font_color", Color(0.84, 0.89, 0.94))
 	manual_body.text = (
 		"【基础发育流程】\n" +
-		"1. 优先建 [发电厂]，电力不足将拖慢建造并关闭雷达与防空/高级塔。\n" +
+		"1. 选中基地车，再点车身或按 D 展开，然后建造发电设施。\n" +
 		"2. 建 [矿石精炼厂] 自动获赠采矿车，采集金矿与紫宝石。\n" +
 		"3. 盟军建空指部，苏军建雷达站。配合战车工厂解锁作战实验室。\n\n" +
 		"【默认按键】\n" +
 		"• 左键框选，Shift 加减选。双击或 T 选屏内同型，连按 T 选全图同型\n" +
 		"• 左键移动、攻击、采矿或设集结点，右键取消指令或清除选择\n" +
+		"• 再点选中的生产设施指定主厂，再点载人运输单位或驻军建筑卸载。\n" +
+		"• 雷达图左键拖动视角，右键快速下令。瞄准时左键指定位置，右键取消。\n" +
 		"• 方向键、贴边、中键或右键拖动平移视角，滚轮缩放\n" +
 		"• [A] 强攻  [S] 停止  [D] 部署  [H] 基地  [B] 全军  [N] 矿车  [空格] 警报点\n" +
 		"• [K] 维修  [L] 出售  [Ctrl+数字] 编队  [Shift+数字] 加选  [Q/W/E/R] 分页\n\n" +
@@ -362,9 +327,8 @@ func _build_ui() -> void:
 		"• [恐怖机器人] 可寄生地面载具，可通过维修厂、科技前哨站或工程师步兵车清除。\n" +
 		"• 单位击杀晋升 ★老兵/★★★精英；[光棱塔] 相邻增伤，[航空/船厂] 立体作战。"
 	)
-	mb_pad.add_child(manual_body)
+	manual.add_child(manual_body)
 
-	# Bottom Primary Launch + Load Save CTA Row
 	var cta_row := HBoxContainer.new()
 	cta_row.add_theme_constant_override("separation", 12)
 	root_vbox.add_child(cta_row)
@@ -378,31 +342,48 @@ func _build_ui() -> void:
 	start_btn.pressed.connect(func() -> void:
 		AudioSynth.play("ready")
 		start_game_requested.emit({
-			"seats": seats, "map_id": _map_id, "ai_difficulty": _ai_diff,
+			"seats": seats, "map_id": _map_id, "mobile_start": true, "ai_difficulty": _ai_diff,
 			"starting_credits": _credits, "fog_enabled": _fog_enabled, "seed": randi(),
 		})
 	)
+	_menu_button(cta_row, "返回主菜单", _show_setup.bind(false)).custom_minimum_size.x = 180
+	_menu_button(cta_row, "操作指南", func(): manual.popup_centered(Vector2i(720, 520))).custom_minimum_size.x = 160
 	cta_row.add_child(start_btn)
 
-	var settings := Button.new()
-	settings.text = "画面与按键"
-	settings.custom_minimum_size.x = 150
-	settings.pressed.connect(func():
-		var dialog := preload("res://scripts/ui/settings.gd").new()
-		add_child(dialog)
-		dialog.popup_centered()
+func _menu_button(parent: Container, caption: String, action: Callable) -> Button:
+	var button := Button.new()
+	button.text = caption
+	button.custom_minimum_size.y = 50
+	button.add_theme_font_size_override("font_size", 18)
+	button.pressed.connect(action)
+	parent.add_child(button)
+	return button
+
+func _show_setup(open: bool) -> void:
+	_menu.visible = not open
+	_setup.visible = open
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if is_visible_in_tree() and _setup.visible and event.is_action_pressed("ui_cancel"):
+		_show_setup(false)
+		get_viewport().set_input_as_handled()
+
+func _add_country(parent: Container, index: int) -> void:
+	var options := OptionButton.new()
+	options.custom_minimum_size.y = 38
+	for faction in GameData.COUNTRIES:
+		for country in GameData.COUNTRIES[faction]:
+			options.add_item(GameData.FACTIONS[faction].name + " · " + country)
+			options.set_item_metadata(options.item_count - 1, [country, faction])
+			options.get_popup().set_item_tooltip(options.item_count - 1, GameData.country_description(country))
+	options.item_selected.connect(func(i):
+		var choice: Array = options.get_item_metadata(i)
+		seats[index].country = choice[0]
+		seats[index].faction = choice[1]
+		_refresh_selection_states()
 	)
-	cta_row.add_child(settings)
-	_load_save_btn = Button.new()
-	_load_save_btn.text = "读取战局"
-	_load_save_btn.custom_minimum_size = Vector2(210, 54)
-	_load_save_btn.add_theme_font_size_override("font_size", 16)
-	_load_save_btn.pressed.connect(func() -> void:
-		AudioSynth.play("ready")
-		preload("res://scripts/ui/save_slots.gd").open(self, false, load_save_requested.emit)
-	)
-	cta_row.add_child(_load_save_btn)
-	refresh_save_button()
+	_countries.append(options)
+	parent.add_child(options)
 
 func refresh_save_button() -> void:
 	if _load_save_btn != null:
@@ -473,10 +454,12 @@ func _refresh_selection_states() -> void:
 	for seat in seats:
 		var countries: Array = GameData.COUNTRIES[seat.faction]
 		if seat.get("country") not in countries: seat.country = countries[0]
-	for k: String in _p_fac_btns:
-		(_p_fac_btns[k] as Button).button_pressed = (k == seats[0].faction)
-	for k: String in _e_fac_btns:
-		(_e_fac_btns[k] as Button).button_pressed = (k == seats[1].faction)
+	for i in _countries.size():
+		var options := _countries[i]
+		for j in options.item_count:
+			if options.get_item_metadata(j)[0] == seats[i].country:
+				options.select(j)
+				break
 	for k: String in _map_btns:
 		(_map_btns[k] as Button).button_pressed = (k == _map_id)
 	for k: String in _diff_btns:

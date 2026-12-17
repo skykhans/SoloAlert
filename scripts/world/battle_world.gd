@@ -163,9 +163,7 @@ func start_match(config: Dictionary) -> void:
 		_recompute_power(t)
 	_update_fog()
 
-	var p_hq := find_first_building(GameData.Team.PLAYER, "con_yard")
-	if p_hq != null:
-		camera.jump_to(p_hq.global_position)
+	camera.jump_to(battle_map.cell_to_world(spawn_points[GameData.Team.PLAYER]))
 	hud_dirty.emit()
 
 # -----------------------------------------------------------------------------
@@ -567,8 +565,11 @@ func _clear_world() -> void:
 	control_groups.clear()
 
 func _spawn_starting_base(t: int, fac: String, spawn_cell: Vector2i) -> void:
-	var hq := place_building(t, "con_yard", spawn_cell - Vector2i(1, 1), true)
-	var center: Vector2 = hq.global_position if hq != null else battle_map.cell_to_world(spawn_cell)
+	var center := battle_map.cell_to_world(spawn_cell)
+	if match_config.get("mobile_start", false):
+		spawn_unit(t, "mcv", center, fac)
+	else:
+		place_building(t, "con_yard", spawn_cell - Vector2i.ONE, true)
 	var starter_inf: String = "gi" if fac == "allied" else "conscript"
 	for i in range(3):
 		var offset := Vector2(float(i - 1) * 28.0, 68.0 if t == GameData.Team.PLAYER else -68.0)
@@ -787,12 +788,14 @@ func infiltrate(spy: Unit, site: Building) -> void:
 		notify_under_attack(site)
 	spy.is_alive = false
 	_remove_entity(spy)
-	if site.entity_id == "tech_center" or site.entity_id in GameData.TRAINING_SITES:
-		for building in buildings:
-			if building.entity_id != site.entity_id: continue
-			if site.entity_id == "tech_center" and building.faction != site.faction: continue
-			for agent in units:
-				if agent.team == t and agent.entity_id == "spy": agent.cancel_site_orders(building)
+	for agent in units:
+		if agent.entity_id != "spy": continue
+		if agent.order_mode == Unit.OrderMode.CAPTURE_OR_REPAIR and not agent.can_target(agent.target_entity):
+			agent._clear_current_order()
+		for i in range(agent.orders.size() - 1, -1, -1):
+			var cmd: Dictionary = agent.orders[i]
+			if cmd.mode == Unit.OrderMode.ATTACK_TARGET and cmd.value is Building and not agent.can_target(cmd.value):
+				agent.orders.remove_at(i)
 	hud_dirty.emit()
 
 func can_queue_item(t: int, item_id: String) -> bool:
@@ -1022,9 +1025,17 @@ func _advance_queue_entry(t: int, entry: Dictionary, eff_delta: float) -> bool:
 	entry["progress"] = next_prog
 	return next_prog >= 1.0
 
-func ground_exit(factory: Building) -> Vector2:
-	var exit_pos := factory.position + Vector2(0.0, factory.get_pixel_half_size().y + 20.0)
-	return battle_map.cell_to_world(battle_map.find_nearest_walkable(battle_map.world_to_cell(exit_pos), 5))
+func ground_exit(factory: Building, radius: float) -> Vector2:
+	var front := factory.position + Vector2(0.0, factory.get_pixel_half_size().y + 20.0)
+	var best := Vector2.INF
+	var distance := INF
+	for cell in EntityBase.Logistics.exit_cells(factory):
+		var point := battle_map.cell_to_world(cell)
+		var d := point.distance_squared_to(front)
+		if d >= distance or not EntityBase.Logistics.has_space(self, cell, radius): continue
+		distance = d
+		best = point
+	return best
 
 func _spawn_produced_unit(t: int, u_id: String, fac_b: Building) -> bool:
 	var prod_b_id := fac_b.entity_id
@@ -1032,8 +1043,9 @@ func _spawn_produced_unit(t: int, u_id: String, fac_b: Building) -> bool:
 	if prod_b_id == "dock":
 		spawn_world = EntityBase.Logistics.launch_position(fac_b, GameData.UNITS[u_id].radius)
 		if spawn_world == Vector2.INF: return false
-	elif prod_b_id != "airfield":
-		spawn_world = ground_exit(fac_b)
+	elif not GameData.UNITS[u_id].get("is_air", false):
+		spawn_world = ground_exit(fac_b, GameData.UNITS[u_id].radius)
+		if spawn_world == Vector2.INF: return false
 	var u: Unit = spawn_unit(t, u_id, spawn_world, fac_b.faction)
 	if prod_b_id in team_state[t].training_sites: u.gain_xp(GameData.VETERAN_XP)
 	team_state[t].stats.units_built += 1
@@ -1152,10 +1164,12 @@ func deploy_mcv(mcv: Unit) -> bool:
 		return false
 	var origin := center_cell - Vector2i.ONE
 	var t: int = mcv.team
+	var selected := mcv in selected_entities
 	_remove_entity(mcv)
 	var yard := place_building(t, "con_yard", origin, true, mcv.faction)
 	yard.hp = yard.max_hp * mcv.get_hp_ratio()
 	if t == GameData.Team.PLAYER:
+		if selected: _add_to_selection(yard)
 		AudioSynth.play("place")
 	return true
 
@@ -1201,9 +1215,7 @@ func capture_building(b: Building, new_team: int) -> void:
 	b.capture_by(new_team)
 	for u in units:
 		if b.entity_id == "tesla_coil" and u.entity_id == "tesla_trooper" and u.team == old_team:
-			if u.order_mode == Unit.OrderMode.CHARGE and u.target_entity == b: u._clear_current_order()
-			for i in range(u.orders.size() - 1, -1, -1):
-				if u.orders[i].mode == Unit.OrderMode.CHARGE and u.orders[i].value == b: u.orders.remove_at(i)
+			u.cancel_charging(b)
 		if u.entity_id != "spy" and (not u.can_capture or allied(old_team, u.team) == allied(new_team, u.team)): continue
 		u.cancel_site_orders(b)
 	_ensure_primary(old_team, b.entity_id, b.faction)
@@ -1295,7 +1307,7 @@ func _sync_power_status(t: int, was_offline: bool) -> void:
 	var sufficient := has_sufficient_power(t)
 	if was_offline and sufficient:
 		for u in units:
-			if u.team == t and u.order_mode == Unit.OrderMode.CHARGE: u._clear_current_order()
+			if u.team == t and u.entity_id == "tesla_trooper": u.cancel_charging()
 
 	if t == GameData.Team.PLAYER:
 		if selected_power != "" and not power_ready(t, selected_power): set_cursor_mode(CursorMode.NORMAL)
@@ -1386,6 +1398,11 @@ func _apply_support(t: int, id: String, target_pos: Vector2, squad: Array[Unit])
 			u.position = dest
 			u.order_stop()
 			if u.grip_left > 0.0: u.break_grip()
+		# Both ends may be in the same transfer.
+		for entry in destinations:
+			var moved: Unit = entry.unit
+			moved.check_control_link()
+			if moved.controller != null: moved.controller.check_control_link()
 		fx.spawn_popup(target_pos, "超时空传送!", Color(0.45, 0.94, 1.0))
 		AudioSynth.play("prism", 1.0)
 	else:
@@ -1532,7 +1549,7 @@ func _play_weapon_audio(proj_type: String, attacker: EntityBase, muzzle_pos: Vec
 		AudioSynth.play("cannon", -3.0)
 
 func fire_weapon(attacker: EntityBase, target: EntityBase, weapon: Dictionary, muzzle_pos: Vector2, dmg_override: float = -1.0) -> void:
-	if attacker == null or target == null or not target.is_alive or not target.can_be_hit_by(weapon):
+	if attacker == null or target == null or not target.is_alive or allied(attacker.team, target.team) or not target.can_be_hit_by(weapon):
 		return
 	var dmg: float = dmg_override if dmg_override > 0.0 else float(weapon.get("damage", 20.0))
 	var dmg_type: String = str(weapon.get("damage_type", "cannon"))
@@ -1579,20 +1596,24 @@ func fire_weapon(attacker: EntityBase, target: EntityBase, weapon: Dictionary, m
 			apply_area_damage(target.global_position, splash, dmg, dmg_type, attacker.team, attacker, bool(weapon.get("can_hit_air", false)))
 		else:
 			target.take_damage(dmg, dmg_type, attacker.team, attacker)
-		# Prism Tank chain splits!
 		var splits: int = int(weapon.get("chain_splits", 0))
 		if splits > 0:
-			var count: int = 0
-			for u in units:
-				if count >= splits:
-					break
-				if is_instance_valid(u) and u.is_alive and not allied(u.team, attacker.team) and u != target:
-					if not u.can_be_hit_by(weapon):
-						continue
-					if u.global_position.distance_to(target.global_position) <= 110.0:
-						fx.spawn_beam(target.global_position, u.global_position, Color(0.65, 0.96, 1.0), 1.8)
-						u.take_damage(dmg * 0.50, dmg_type, attacker.team, attacker)
-						count += 1
+			var origin := target.global_position
+			var candidates: Array[Unit] = []
+			for u in nearby_units(origin, 110.0):
+				if u == target or not u.is_alive or allied(u.team, attacker.team): continue
+				if origin.distance_squared_to(u.position) > 110.0 * 110.0: continue
+				if u.can_be_hit_by(weapon) and spotted(u, attacker.team): candidates.append(u)
+			candidates.sort_custom(func(a: Unit, b: Unit):
+				var da := origin.distance_squared_to(a.position)
+				var db := origin.distance_squared_to(b.position)
+				return da < db if da != db else a.get_index() < b.get_index())
+			for u in candidates:
+				if splits == 0: break
+				if not u.is_alive or allied(u.team, attacker.team): continue
+				fx.spawn_beam(origin, u.position, Color(0.65, 0.96, 1.0), 1.8)
+				u.take_damage(dmg * 0.50, dmg_type, attacker.team, attacker)
+				splits -= 1
 		return
 	elif proj_type == "tesla":
 		fx.spawn_tesla_arc(muzzle_pos, target.global_position, 3.0)
@@ -1755,13 +1776,15 @@ func _remove_entity(ent: EntityBase) -> void:
 	if ent.is_building():
 		var b := ent as Building
 		buildings.erase(b)
+		for agent in units:
+			if agent.entity_id == "spy" or agent.can_capture: agent.cancel_site_orders(b)
+			if b.entity_id == "tesla_coil" and agent.entity_id == "tesla_trooper": agent.cancel_charging(b)
 		_ensure_primary(b.team, b.entity_id, b.faction)
 		_recheck_production(b.team)
 		battle_map.set_building_footprint(b.grid_origin, b.grid_size, false)
 	else:
 		var u := ent as Unit
-		if u.entity_id == "squid" and is_instance_valid(u.target_entity) and u.target_entity is Unit and u.target_entity.gripped_by == u:
-			u.target_entity.break_grip()
+		if u.entity_id == "squid": u.target_entity = null
 		if u.controlled_unit != null: u.release_control()
 		if u.controller != null: u.controller.release_control()
 		u.set_notify_local_transform(false)
@@ -2016,6 +2039,7 @@ func command(kc: int) -> void:
 			for u in squad:
 				if kc == KEY_S: u.order_stop()
 				else: u.order_guard()
+			status_message.emit(("停止" if kc == KEY_S else "警戒") + " · %d 个单位" % squad.size(), Color.SKY_BLUE)
 			AudioSynth.play("select")
 			hud_dirty.emit()
 		KEY_D:
@@ -2057,8 +2081,15 @@ func cycle_con_yard() -> Building:
 		AudioSynth.play("select")
 		hud_dirty.emit()
 		return target_hq
-	if not get_team_units(GameData.Team.PLAYER).is_empty():
-		camera.jump_to(get_team_units(GameData.Team.PLAYER)[0].global_position)
+	var troops := get_team_units(GameData.Team.PLAYER)
+	for unit in troops:
+		if unit.entity_id != "mcv": continue
+		camera.jump_to(unit.position)
+		_clear_selection()
+		_add_to_selection(unit)
+		hud_dirty.emit()
+		return null
+	if not troops.is_empty(): camera.jump_to(troops[0].global_position)
 	return null
 
 func select_combat_army() -> int:
@@ -2181,19 +2212,22 @@ func _select_same_type(examples: Array, whole_map: bool) -> void:
 	for unit in matches: _add_to_selection(unit)
 	AudioSynth.play("select")
 
-func _on_left_press(mb: InputEventMouseButton) -> void:
-	_last_select_key = -1
-	var world_pos := get_canvas_transform().affine_inverse() * mb.position
+func battlefield_cursor(world_pos: Vector2) -> Control.CursorShape:
+	if cursor_mode == CursorMode.PLACE_BUILDING:
+		var id := get_ready_building(GameData.Team.PLAYER)
+		return Control.CURSOR_CROSS if can_place_building(0, id, _get_placement_origin(world_pos, id)) else Control.CURSOR_FORBIDDEN
+	if cursor_mode != CursorMode.NORMAL or _box_selecting:
+		return Control.CURSOR_CROSS
+	var target := _pick_entity_at(world_pos)
+	if target == null:
+		return Control.CURSOR_MOVE if not _get_selected_units().is_empty() else Control.CURSOR_ARROW
+	if target.team != GameData.Team.NEUTRAL and not allied(0, target.team):
+		for unit in _get_selected_units():
+			if unit.can_target(target): return Control.CURSOR_CROSS
+	return Control.CURSOR_POINTING_HAND
+
+func issue_map_target(world_pos: Vector2, append: bool) -> bool:
 	match cursor_mode:
-		CursorMode.PLACE_BUILDING:
-			var built_id := get_ready_building(GameData.Team.PLAYER)
-			var cell := _get_placement_origin(world_pos, built_id)
-			if built_id == "wall" and can_place_building(GameData.Team.PLAYER, built_id, cell):
-				_wall_start = cell
-			elif place_building(GameData.Team.PLAYER, built_id, cell) == null:
-				AudioSynth.play("alert")
-				status_message.emit("无法建造: 必须在己方建筑辐射范围内且地形平坦无障碍!", Color(1.0, 0.38, 0.25))
-			return
 		CursorMode.AIRDROP:
 			var site: Building = selected_entities[0] as Building if selected_entities.size() == 1 else null
 			if site == null or site.team != GameData.Team.PLAYER or not site.drop_ready():
@@ -2202,18 +2236,38 @@ func _on_left_press(mb: InputEventMouseButton) -> void:
 				set_cursor_mode(CursorMode.NORMAL)
 			else:
 				status_message.emit("落区不足，请选择有足够空地的陆地", Color.ORANGE)
+		CursorMode.ATTACK_MOVE, CursorMode.PATROL:
+			var mode := Unit.OrderMode.PATROL if cursor_mode == CursorMode.PATROL else Unit.OrderMode.ATTACK_MOVE
+			_formation_order(_get_selected_units(), world_pos, mode, append)
+			set_cursor_mode(CursorMode.NORMAL)
+		CursorMode.FORCE_FIRE:
+			issue_force_fire_order(world_pos, append)
+			set_cursor_mode(CursorMode.NORMAL)
+		CursorMode.SUPERWEAPON, CursorMode.SUPPORT:
+			var id := selected_power
+			if fire_power(GameData.Team.PLAYER, id, world_pos):
+				status_message.emit("已使用%s" % GameData.BUILDINGS[id].name, Color.LIGHT_GREEN)
+		_:
+			return false
+	return true
+
+func _on_left_press(mb: InputEventMouseButton) -> void:
+	_last_select_key = -1
+	var world_pos := get_canvas_transform().affine_inverse() * mb.position
+	if issue_map_target(world_pos, mb.shift_pressed): return
+	match cursor_mode:
+		CursorMode.PLACE_BUILDING:
+			var built_id := get_ready_building(GameData.Team.PLAYER)
+			var cell := _get_placement_origin(world_pos, built_id)
+			if built_id == "wall" and can_place_building(GameData.Team.PLAYER, built_id, cell):
+				_wall_start = cell
+			elif place_building(GameData.Team.PLAYER, built_id, cell) == null:
+				AudioSynth.play("alert")
+				var hint := "船厂需要靠近可通航水域" if built_id == "dock" and battle_map.water_exit(cell).x < 0 else "请选择己方建造范围内的无障碍空地"
+				status_message.emit(hint, Color.ORANGE)
 			return
 		CursorMode.FOLLOW:
 			_follow_order(_pick_entity_at(world_pos) as Unit, mb.shift_pressed)
-			set_cursor_mode(CursorMode.NORMAL)
-			return
-		CursorMode.ATTACK_MOVE, CursorMode.PATROL:
-			var mode := Unit.OrderMode.PATROL if cursor_mode == CursorMode.PATROL else Unit.OrderMode.ATTACK_MOVE
-			_formation_order(_get_selected_units(), world_pos, mode, mb.shift_pressed)
-			set_cursor_mode(CursorMode.NORMAL)
-			return
-		CursorMode.FORCE_FIRE:
-			issue_force_fire_order(world_pos, mb.shift_pressed)
 			set_cursor_mode(CursorMode.NORMAL)
 			return
 		CursorMode.REPAIR:
@@ -2230,11 +2284,6 @@ func _on_left_press(mb: InputEventMouseButton) -> void:
 			if b != null:
 				sell_building(b)
 				set_cursor_mode(CursorMode.NORMAL)
-			return
-		CursorMode.SUPERWEAPON, CursorMode.SUPPORT:
-			var id := selected_power
-			if fire_power(GameData.Team.PLAYER, id, world_pos):
-				status_message.emit("已使用%s" % GameData.BUILDINGS[id].name, Color.LIGHT_GREEN)
 			return
 
 	_box_selecting = true
@@ -2306,6 +2355,23 @@ func handle_click(world_pos: Vector2, shift_held := false, orders_only := false)
 	var clicked: EntityBase = _pick_entity_at(world_pos)
 	var now: int = Time.get_ticks_msec()
 
+	if not shift_held and not orders_only and selected_entities.size() == 1 and clicked != null and clicked == selected_entities[0] and clicked.team == GameData.Team.PLAYER:
+		if clicked is Building:
+			if not clicked.passengers.is_empty():
+				clicked.activate()
+			elif clicked.supports_rally() or clicked.entity_id == "con_yard":
+				for b in get_team_buildings(GameData.Team.PLAYER):
+					if b.entity_id == clicked.entity_id:
+						b.is_primary = b == clicked
+						b.queue_redraw()
+				status_message.emit("主生产设施 · " + clicked.display_name, Color.LIGHT_GREEN)
+				AudioSynth.play("click")
+			hud_dirty.emit()
+			return
+		if clicked is Unit and clicked.deployment_available() and (clicked.entity_id == "mcv" or clicked.capacity > 0 or clicked != _last_clicked_entity or now - _last_click_time >= 380):
+			_last_clicked_entity = null
+			if clicked.trigger_deploy(): hud_dirty.emit()
+			return
 	if not selected_entities.is_empty() and _try_order(world_pos, clicked, shift_held):
 		_last_clicked_entity = null
 		return
@@ -2341,12 +2407,6 @@ func handle_click(world_pos: Vector2, shift_held := false, orders_only := false)
 	else:
 		_clear_selection()
 		_add_to_selection(clicked)
-		# Click a Production facility -> also set Primary building!
-		if clicked.is_building() and clicked.entity_id in ["con_yard", "barracks", "war_factory", "dock", "airfield", "cloning_center"]:
-			for b in buildings:
-				if is_instance_valid(b) and b.team == GameData.Team.PLAYER and b.entity_id == clicked.entity_id:
-					b.is_primary = (b == clicked)
-					b.queue_redraw()
 	AudioSynth.play("select")
 
 func _handle_box_select(shift_held: bool) -> void:
@@ -2762,6 +2822,11 @@ func _draw_tactical_overlay() -> void:
 		_draw_unit_orders()
 		if selected_entities.size() == 1:
 			var source := selected_entities[0]
+			if source is Unit and source.team == GameData.Team.PLAYER and source.entity_id == "mcv":
+				var base_cell := battle_map.world_to_cell(source.position)
+				var footprint := Rect2(Vector2(base_cell - Vector2i.ONE) * GameData.TILE_SIZE, Vector2(GameData.BUILDINGS.con_yard.size) * GameData.TILE_SIZE)
+				var possible: bool = source.deployment_available() and can_deploy_at(base_cell, source)
+				tactical_overlay.draw_rect(footprint, Color("74e49d") if possible else Color("ff725e"), false, 2.0)
 			if source is Building and source.team == GameData.Team.PLAYER and source.def_data.has("weapon"):
 				var weapon: Dictionary = source.def_data.weapon
 				tactical_overlay.draw_arc(source.position, weapon.range, 0.0, TAU, 80, Color(0.38, 0.95, 0.55, 0.65), 1.5)

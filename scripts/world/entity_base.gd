@@ -195,7 +195,10 @@ func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
 	var ratio: float = get_hp_ratio()
 	var show_hp: bool = selected or ratio < 0.999 or vet_rank > 0
 	if selected:
-		var col := Color(0.25, 1.0, 0.35) if team == GameData.Team.PLAYER else Color(1.0, 0.30, 0.25)
+		var col := Color(1.0, 0.30, 0.25)
+		if team == GameData.Team.PLAYER: col = Color(0.25, 1.0, 0.35)
+		elif team == GameData.Team.NEUTRAL: col = Color.LIGHT_GRAY
+		elif world_ref.allied(team, GameData.Team.PLAYER): col = Color.SKY_BLUE
 		var l: float = clampf(minf(half_size.x, half_size.y) * 0.45, 4.0, 12.0)
 		var x0: float = -half_size.x - 2.0
 		var y0: float = -half_size.y - 2.0
@@ -222,6 +225,9 @@ func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
 		elif ratio < 0.60:
 			hp_col = Color(0.98, 0.78, 0.16)
 		draw_rect(Rect2(bx, by, bw * ratio, bh), hp_col)
+		var segments := clampi(roundi(bw / 6.0), 2, 12)
+		for i in range(1, segments):
+			draw_rect(Rect2(bx + roundf(bw * i / segments), by, 1, bh), Color(0, 0, 0, 0.55))
 
 		# Veteran / Elite star markers above bar
 		if vet_rank > 0:
@@ -229,7 +235,7 @@ func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
 			var star_col := Color(1.0, 0.88, 0.22) if vet_rank == 1 else Color(1.0, 0.48, 0.16)
 			for i in range(star_count):
 				var sx: float = bx + 3.0 + float(i) * 6.0
-				var sy: float = by - 4.0
+				var sy: float = by - 8.0
 				draw_circle(Vector2(sx, sy), 2.3, Color(0.08, 0.06, 0.02))
 				draw_circle(Vector2(sx, sy), 1.6, star_col)
 

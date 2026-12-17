@@ -13,7 +13,6 @@ var _pages := {}
 var _crest_rect: TextureRect
 var _credits_label: Label
 var _timer_label: Label
-var _speed_btn: Button
 var _mute_btn: Button
 var _minimap: MinimapView
 var _repair_btn: Button
@@ -49,7 +48,6 @@ var _pause_overlay: ColorRect
 var _pause_speed_btns: Dictionary = {}
 var _pause_edge_btn: Button
 var _vol_slider: HSlider
-var _game_speed: float = 1.0
 
 var _item_slots: Array[Dictionary]:
 	get: return _pages[active_tab].slots
@@ -181,17 +179,6 @@ func _build_ui() -> void:
 	_timer_label.add_theme_color_override("font_color", Color(0.68, 0.78, 0.88))
 	top_row.add_child(_timer_label)
 
-	_speed_btn = Button.new()
-	_speed_btn.text = "1x"
-	_speed_btn.custom_minimum_size = Vector2(34, 24)
-	_speed_btn.add_theme_font_size_override("font_size", 11)
-	_speed_btn.pressed.connect(func() -> void:
-		var next_s: float = 1.5 if is_equal_approx(_game_speed, 1.0) else (2.0 if is_equal_approx(_game_speed, 1.5) else 1.0)
-		_set_game_speed(next_s)
-		AudioSynth.play("click")
-	)
-	top_row.add_child(_speed_btn)
-
 	_mute_btn = Button.new()
 	_mute_btn.text = "静" if AudioSynth.muted else "声"
 	_mute_btn.custom_minimum_size = Vector2(28, 24)
@@ -223,7 +210,7 @@ func _build_ui() -> void:
 	_minimap = MinimapView.new()
 	map_center.add_child(_minimap)
 
-	# Repair / Sell / Superweapon Tactical Strip
+	# Repair and sell
 	var tools_row := HBoxContainer.new()
 	tools_row.add_theme_constant_override("separation", 4)
 	sb_vbox.add_child(tools_row)
@@ -247,21 +234,6 @@ func _build_ui() -> void:
 		command_buttons[action] = tool
 	_repair_btn = command_buttons[KEY_K]
 	_sell_btn = command_buttons[KEY_L]
-
-	# Superweapon + Tactical Support Row
-	var sw_row := HBoxContainer.new()
-	sw_row.add_theme_constant_override("separation", 4)
-	sb_vbox.add_child(sw_row)
-
-	for id in GameData.POWER_COOLDOWNS:
-		var button := Button.new()
-		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		button.custom_minimum_size = Vector2(0, 26)
-		button.add_theme_font_size_override("font_size", 11)
-		button.visible = false
-		button.pressed.connect(func() -> void: world_ref.select_power(id))
-		sw_row.add_child(button)
-		_power_buttons[id] = button
 
 	# 4 Classic Production Tabs
 	var tab_row := HBoxContainer.new()
@@ -333,6 +305,22 @@ func _build_ui() -> void:
 		var slots: Array[Dictionary] = []
 		_pages[tab] = {"scroll": scroll, "grid": grid, "slots": slots, "roster": null}
 
+	# Superweapon + Tactical Support Row
+	var sw_row := HBoxContainer.new()
+	sw_row.custom_minimum_size.y = 42
+	sw_row.add_theme_constant_override("separation", 4)
+	sb_vbox.add_child(sw_row)
+
+	for id in GameData.POWER_COOLDOWNS:
+		var button := Button.new()
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.custom_minimum_size = Vector2(0, 26)
+		button.add_theme_font_size_override("font_size", 11)
+		button.visible = false
+		button.pressed.connect(func() -> void: world_ref.select_power(id))
+		sw_row.add_child(button)
+		_power_buttons[id] = button
+
 	# Hover details temporarily replace selection information without moving the grid.
 	var info := PanelContainer.new()
 	info.custom_minimum_size.y = 88
@@ -365,6 +353,7 @@ func _build_ui() -> void:
 	for action in [KEY_A, KEY_S, KEY_D, KEY_G, KEY_P, KEY_F, KEY_V, KEY_X, KEY_T, KEY_B, KEY_N, KEY_H]:
 		var button := Button.new()
 		command_buttons[action] = button
+		button.toggle_mode = action in [KEY_A, KEY_P, KEY_F]
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.custom_minimum_size.y = 26
 		button.add_theme_font_size_override("font_size", 11)
@@ -747,11 +736,14 @@ func _create_item_slot(item_def: Dictionary, fac: String) -> Dictionary:
 	}
 	var radial_ov := Control.new()
 	radial_ov.set_anchors_preset(Control.PRESET_FULL_RECT)
+	radial_ov.offset_bottom = -20
+	radial_ov.clip_contents = true
 	radial_ov.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	radial_ov.draw.connect(func() -> void:
 		_draw_cameo_overlay(radial_ov, slot_state)
 	)
 	btn.add_child(radial_ov)
+	btn.move_child(radial_ov, 1)
 	slot_state["overlay"] = radial_ov
 
 	var badge_lbl := Label.new()
@@ -805,17 +797,17 @@ func _draw_cameo_overlay(ov: Control, st: Dictionary) -> void:
 	if not bool(st["active"]):
 		return
 
-	# Classic RA2 clockwise radial sweep mask over remaining angle
+	# Reveal the portrait clockwise while keeping the price and name readable.
 	var prog: float = clampf(float(st["progress"]), 0.0, 1.0)
 	var shade_col := Color(0.90, 0.68, 0.12, 0.38) if bool(st["paused"]) else Color(0.05, 0.10, 0.18, 0.56)
-	if prog <= 0.01:
+	if prog <= 0.0:
 		ov.draw_rect(Rect2(Vector2.ZERO, s), shade_col)
-	elif prog < 0.99:
+	elif prog < 1.0:
 		var center := s * 0.5
 		var rad: float = s.length() * 0.62
 		var start_ang: float = -PI * 0.5 + prog * TAU
 		var end_ang: float = PI * 1.5
-		if end_ang - start_ang > 0.05:
+		if end_ang > start_ang:
 			var pts := PackedVector2Array()
 			pts.append(center)
 			var steps: int = maxi(3, int(ceil((end_ang - start_ang) / 0.28)))
@@ -823,13 +815,17 @@ func _draw_cameo_overlay(ov: Control, st: Dictionary) -> void:
 				var a: float = lerpf(start_ang, end_ang, float(i) / float(steps))
 				pts.append(center + Vector2.from_angle(a) * rad)
 			ov.draw_polygon(pts, PackedColorArray([shade_col]))
-	ov.draw_rect(Rect2(1, 1, s.x - 2, s.y - 2), Color(0.35, 0.80, 1.0, 0.75), false, 1.5)
+	var accent := Color.GOLD if st.paused else Color.SKY_BLUE
+	ov.draw_rect(Rect2(1, 1, s.x - 2, s.y - 2), accent, false, 1.5)
+	ov.draw_rect(Rect2(1, s.y - 4, (s.x - 2) * prog, 3), accent)
 
 func _on_slot_left_click(item_id: String, shift_held: bool) -> void:
 	if world_ref == null:
 		return
 	if world_ref.get_ready_building(GameData.Team.PLAYER) == item_id:
 		world_ref.set_cursor_mode(BattleWorld.CursorMode.PLACE_BUILDING)
+		var action := "左键拖动铺设围墙" if item_id == "wall" else "左键放置建筑"
+		world_ref.status_message.emit(action + "，右键退出并保留成品", Color.SKY_BLUE)
 		AudioSynth.play("click")
 		return
 	if not world_ref.enqueue_item(GameData.Team.PLAYER, item_id, shift_held):
@@ -861,10 +857,7 @@ func _set_paused(paused: bool) -> void:
 		get_tree().paused = paused
 
 func _set_game_speed(spd: float) -> void:
-	_game_speed = spd
 	Engine.time_scale = spd
-	if _speed_btn != null:
-		_speed_btn.text = ("%.1fx" % spd) if not is_equal_approx(spd, 1.0) else "1x"
 	for k: float in _pause_speed_btns:
 		(_pause_speed_btns[k] as Button).button_pressed = is_equal_approx(k, spd)
 
@@ -902,6 +895,9 @@ func _refresh_hud() -> void:
 
 	_repair_btn.button_pressed = (world_ref.cursor_mode == BattleWorld.CursorMode.REPAIR)
 	_sell_btn.button_pressed = (world_ref.cursor_mode == BattleWorld.CursorMode.SELL)
+	command_buttons[KEY_A].button_pressed = world_ref.cursor_mode == BattleWorld.CursorMode.ATTACK_MOVE
+	command_buttons[KEY_P].button_pressed = world_ref.cursor_mode == BattleWorld.CursorMode.PATROL
+	command_buttons[KEY_F].button_pressed = world_ref.cursor_mode == BattleWorld.CursorMode.FOLLOW
 
 	var timers: Dictionary = world_ref.team_state[t].power_timers
 	for id in _power_buttons:
@@ -1061,7 +1057,7 @@ func _refresh_selection_panel() -> void:
 			elif u.entity_id == "gi":
 				_selection_detail.text = "状态: %s  |  按部署键部署/收起沙袋阵地" % ("沙袋部署中 (+射程+护甲)" if u.deployed else "机动行军")
 			elif u.entity_id == "mcv":
-				_selection_detail.text = "按部署键在平坦空地展开为建造厂"
+				_selection_detail.text = "再点车身或按部署键，在平坦空地展开建造厂"
 			elif u.can_cloak:
 				_selection_detail.text = "状态: %s  |  %s" % ["已伪装成松树 (静止隐蔽)" if u.cloaked else "未伪装 (静止1.25秒后伪装)", str(u.def_data.get("desc", ""))]
 			elif u.can_chrono_blink:
@@ -1075,13 +1071,12 @@ func _refresh_selection_panel() -> void:
 			_cmd_deploy_btn.disabled = u.team != GameData.Team.PLAYER or not u.deployment_available()
 		else:
 			var b := e as Building
-			var extra: String = "  (主要集结建筑)" if b.is_primary else ""
-			_selection_detail.text = str(b.def_data.get("desc", "")) + extra
+			_selection_detail.text = str(b.def_data.get("desc", ""))
 			_cmd_deploy_btn.disabled = b.team != 0 or (b.entity_id != "con_yard" and b.passengers.is_empty())
 			if b.entity_id == "barracks" and b.team == 0 and not world_ref.team_state[0].stolen_plans.is_empty():
 				var specialists := PackedStringArray()
 				for id in world_ref.team_state[0].stolen_plans: specialists.append(GameData.UNITS[id].name)
-				_selection_detail.text = "已获取蓝图 · " + "、".join(specialists) + extra
+				_selection_detail.text = "已获取蓝图 · " + "、".join(specialists)
 			elif b.entity_id in EntityBase.Logistics.FACILITIES and b.team == 0:
 				var operation := "治疗步兵" if b.entity_id == "hospital" else "维修载具并清除寄生"
 				var status := "空闲 · 派伤员到入口" if b.entity_id == "hospital" else "空闲 · 派车辆到入口"
@@ -1118,6 +1113,8 @@ func _refresh_selection_panel() -> void:
 				elif b.charging_trooper() != null:
 					_selection_detail.text = "已接入磁暴步兵 · 协同射击"
 			elif b.entity_id == "con_yard": _selection_detail.text += "  ·  部署键收起基地"
+			if b.team == GameData.Team.PLAYER and (b.supports_rally() or b.entity_id == "con_yard"):
+				_selection_title.text += " · 主厂" if b.is_primary else " · 再点设为主厂"
 
 		if e is Unit and e.team == GameData.Team.PLAYER:
 			if e.order_mode == Unit.OrderMode.PATROL:

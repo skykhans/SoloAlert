@@ -58,7 +58,11 @@ var _blink_cd: float = 0.0
 var order_mode: int = OrderMode.IDLE
 var service_since := -1.0
 var target_pos: Vector2 = Vector2.ZERO
-var target_entity: EntityBase = null
+var target_entity: EntityBase = null:
+	set(value):
+		if entity_id == "squid" and target_entity != value and is_instance_valid(target_entity) and target_entity is Unit and target_entity.gripped_by == self:
+			target_entity.break_grip()
+		target_entity = value
 var target_ore_cell: Vector2i = Vector2i(-1, -1)
 var target_refinery: Building = null
 var target_bridge_id: int = -1
@@ -193,9 +197,16 @@ func refresh_ifv_mount() -> void:
 	if not passengers.is_empty() and passengers[0].id in ["flak_trooper", "sniper"]:
 		mount = passengers[0].id
 	_turret_sprite.texture = SpriteAtlas.get_unit_turret(entity_id, faction, "" if mount == "rocket" else mount)
-	if order_mode == OrderMode.SERVICE and mount != "repair": _clear_current_order()
-	if order_mode == OrderMode.ATTACK_TARGET and not can_target(target_entity): _clear_current_order()
-	if order_mode == OrderMode.ATTACK_GROUND and not GameData.can_force_fire(get_active_weapon()): _clear_current_order()
+	if not _mount_supports(order_mode, target_entity): _clear_current_order()
+	for i in range(orders.size() - 1, -1, -1):
+		if not _mount_supports(orders[i].mode, orders[i].value): orders.remove_at(i)
+
+func _mount_supports(mode: int, target: Variant) -> bool:
+	match mode:
+		OrderMode.SERVICE: return is_repair_vehicle()
+		OrderMode.ATTACK_TARGET: return is_instance_valid(target) and can_target(target)
+		OrderMode.ATTACK_GROUND: return GameData.can_force_fire(get_active_weapon())
+	return true
 
 func get_active_weapon(enemy: EntityBase = null) -> Dictionary:
 	if is_parachuting() or landed or returning: return {}
@@ -229,6 +240,13 @@ func take_control(victim: Unit) -> void:
 		world_ref.status_message.emit(result + victim.display_name, Color("d3a6ff"))
 	world_ref.hud_dirty.emit()
 
+func check_control_link() -> void:
+	if controlled_unit == null: return
+	if controlled_unit.iron_curtain_timer > 0.0 or position.distance_to(controlled_unit.position) > sight_range * GameData.TILE_SIZE:
+		release_control()
+	else:
+		queue_redraw()
+
 func release_control() -> void:
 	var victim := controlled_unit
 	controlled_unit = null
@@ -244,7 +262,7 @@ func get_speed_mult() -> float:
 	return super.get_speed_mult() * (0.78 if parasite_team >= 0 else 1.0)
 
 func _grip_active() -> bool:
-	if not is_instance_valid(gripped_by) or not gripped_by.is_alive or gripped_by.target_entity != self: return false
+	if not is_instance_valid(gripped_by) or not gripped_by.is_alive or gripped_by.chrono_lock > 0.0 or gripped_by.target_entity != self: return false
 	if iron_curtain_timer > 0.0 or gripped_by.sonar_mark > 0.0 or not can_be_hit_by(GameData.UNITS.squid.weapon): return false
 	return position.distance_to(gripped_by.position) <= GameData.UNITS.squid.weapon.range + radius and gripped_by.has_firing_line(self, GameData.UNITS.squid.weapon)
 
@@ -257,7 +275,7 @@ func can_be_infested_by(attacker_team: int) -> bool:
 	return is_alive and iron_curtain_timer <= 0.0 and not is_infantry and not def_data.get("is_air", false) and not is_naval() and not bool(def_data.get("is_drone", false)) and parasite_team < 0 and world_ref != null and not world_ref.allied(team, attacker_team)
 
 func infest_with(drone: Unit) -> bool:
-	if not drone.is_alive or drone.entity_id != "terror_drone" or drone.chrono_lock > 0.0 or not drone.demolition.is_empty() or not can_be_infested_by(drone.team):
+	if not drone.is_alive or drone.entity_id != "terror_drone" or drone._fire_cd > 0.0 or drone.chrono_lock > 0.0 or not drone.demolition.is_empty() or not can_be_infested_by(drone.team):
 		return false
 	parasite_team = drone.team
 	parasite_faction = drone.faction
@@ -500,6 +518,11 @@ func order_attack_move(dest: Vector2) -> void:
 	target_pos = dest
 	order_mode = OrderMode.ATTACK_MOVE
 	_request_path(dest)
+
+func cancel_charging(tower: Building = null) -> void:
+	if order_mode == OrderMode.CHARGE and (tower == null or target_entity == tower): _clear_current_order()
+	for i in range(orders.size() - 1, -1, -1):
+		if orders[i].mode == OrderMode.CHARGE and (tower == null or orders[i].value == tower): orders.remove_at(i)
 
 func cancel_site_orders(site: Building) -> void:
 	if order_mode == OrderMode.CAPTURE_OR_REPAIR and target_entity == site: _clear_current_order()
@@ -763,13 +786,8 @@ func _physics_process(delta: float) -> void:
 
 	if entity_id != "wing": advance_cooldown(delta)
 	elif not landed and _fire_cd > 0.0: _begin_return(true)
-	if controlled_unit != null:
-		if controlled_unit.iron_curtain_timer > 0.0 or position.distance_to(controlled_unit.position) > sight_range * GameData.TILE_SIZE:
-			release_control()
-		else:
-			queue_redraw()
+	check_control_link()
 	_repath_timer = maxf(0.0, _repath_timer - delta)
-	_blink_cd = maxf(0.0, _blink_cd - delta)
 	_scan_timer -= delta
 	if sonar_mark > 0.0 or grip_left > 0.0:
 		sonar_mark = maxf(0.0, sonar_mark - delta)
@@ -798,9 +816,13 @@ func _physics_process(delta: float) -> void:
 					return
 
 	if chrono_lock > 0.0:
-		chrono_lock = 0.0 if iron_curtain_timer > 0.0 else maxf(0.0, chrono_lock - delta)
+		if iron_curtain_timer > 0.0: chrono_lock = 0.0
+		var frozen := minf(chrono_lock, delta)
+		chrono_lock -= frozen
+		delta -= frozen
 		queue_redraw()
-		if chrono_lock > 0.0: return
+		if delta <= 0.0: return
+	_blink_cd = maxf(0.0, _blink_cd - delta)
 	var moved: bool = false
 	if order_mode == OrderMode.IDLE and (entity_id != "wing" or ready_for_orders()):
 		pace = 0.0
@@ -1176,7 +1198,7 @@ func _process_combat_and_move(delta: float) -> bool:
 	return false
 
 func has_firing_line(target: EntityBase, weapon: Dictionary) -> bool:
-	if weapon.get("proj_type") not in ["torpedo", "echo", "grip"]: return true
+	if weapon.get("proj_type") not in ["torpedo", "depth_charge", "echo", "grip"]: return true
 	return world_ref.battle_map.clear_water_line(position, target.position, target)
 
 func _try_terror_infest(target: EntityBase, dist: float, w_range: float) -> bool:
@@ -1280,7 +1302,7 @@ func _check_crush_infantry() -> void:
 			u.take_damage(9999.0, "cannon", team, self)
 
 func _on_destroyed(attacker_team: int) -> void:
-	var explosive := entity_id == "terrorist" or _rider_arms.get("id") == "terrorist"
+	var explosive: bool = entity_id == "terrorist" or _rider_arms.get("id") == "terrorist"
 	Logistics.lose_passengers(self, attacker_team)
 	if entity_id == "demo_truck" or (explosive and attacker_team == team):
 		var w: Dictionary = GameData.UNITS.terrorist.weapon if explosive else def_data.weapon

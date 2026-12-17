@@ -148,7 +148,7 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 	var carriers := {}
 	for shot in snapshot.projectiles:
 		if not shot is Dictionary or not _reference(shot.get("target"), total) or not _reference(shot.get("attacker"), total): return false
-		if shot.get("type") in ["air_strike", "air_return"] and shot.attacker != -1:
+		if shot.get("type") in ["air_strike", "air_return"]:
 			if shot.attacker < count or carriers.has(shot.attacker): return false
 			var carrier: Dictionary = data.units[shot.attacker - count]
 			if carrier.id != "carrier" or carrier.team != shot.get("team"): return false

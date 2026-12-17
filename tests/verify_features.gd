@@ -48,7 +48,7 @@ func run() -> void:
 	deploy.rows[0].get_child(1).select(4)
 	deploy.rows[1].get_child(1).select(6)
 	deploy.validate()
-	check(deploy.rows[0].get_child(1).tooltip_text.contains("属性相同") and deploy.rows[1].get_child(1).tooltip_text.contains("通用") and deploy.rows[0].get_child(1).get_popup().get_item_tooltip(5).contains("磁暴坦克"), "Deployment distinguishes shared, name-only and exclusive rules")
+	check(deploy.rows[0].get_child(1).tooltip_text.contains("黑鹰战机") and deploy.rows[1].get_child(1).tooltip_text.contains("辐射工兵") and deploy.rows[0].get_child(1).get_popup().get_item_tooltip(5).contains("磁暴坦克"), "Deployment shows national specialties")
 	var seats := deploy.seats.duplicate(true)
 	deploy.hide()
 	var dialog := preload("res://scripts/ui/settings.gd").new()
@@ -118,6 +118,9 @@ func run() -> void:
 	w.control_groups[1] = squad
 	w._select_control_group(1)
 	w.formation = 3
+	for x in range(38, 44):
+		for y in range(33, 39):
+			w.battle_map.set_tile(Vector2i(x, y), GameData.TileType.DIRT)
 	w.handle_click(Vector2(1300, 1150))
 	w.handle_click(Vector2(1450, 1150), true)
 	check(tank.pace == squad[0].move_speed and tank.orders.size() == 1 and tank.target_pos - squad[0].target_pos == tank.position - squad[0].position, "Mixed formation and queued waypoint")
@@ -165,6 +168,7 @@ func run() -> void:
 	verify_sabotage_and_lock()
 	verify_special_power_access()
 	verify_specialist_weapons()
+	verify_prism_targets()
 	verify_specialist_transfers()
 	verify_specialist_unload()
 	verify_naval_weapons()
@@ -172,6 +176,7 @@ func run() -> void:
 	verify_shipyard()
 	verify_airlift()
 	verify_special_buildings()
+	verify_ground_production()
 	verify_producer_capture()
 	verify_placement()
 	verify_wall_line()
@@ -215,7 +220,12 @@ func verify_skirmish() -> void:
 	var lobby := main._lobby_screen
 	var buttons := lobby.find_children("*", "Button", true, false)
 	var setup: Button = buttons.filter(func(b): return b.text.contains("调整数量"))[0]
+	var skirmish: Button = buttons.filter(func(b): return b.text == "单人遭遇战")[0]
 	var play: Button = buttons.filter(func(b): return b.text.contains("立即出击"))[0]
+	lobby._show_setup(false)
+	check(skirmish.is_visible_in_tree() and not play.is_visible_in_tree(), "Main menu precedes match configuration")
+	skirmish.pressed.emit()
+	check(play.is_visible_in_tree() and lobby._countries[0].item_count == 9, "Skirmish opens setup with nine countries")
 	for n in range(1, 8):
 		setup.pressed.emit()
 		var dialog = lobby.get_child(-1)
@@ -225,9 +235,18 @@ func verify_skirmish() -> void:
 		dialog.confirmed.emit()
 		dialog.hide()
 		play.pressed.emit()
+		check(w.count_unit_type(0, "mcv") == 1 and not w.can_queue_item(0, "power_plant"), "New skirmish starts with a mobile base")
+		var start := w.battle_map.cell_to_world(w.spawn_points[0])
+		w.handle_click(start)
+		check(w.selected_entities.size() == 1 and w.selected_entities[0].entity_id == "mcv", "First click selects the mobile base")
+		w.handle_click(start)
+		check(w.has_building_type(0, "con_yard") and w.can_queue_item(0, "power_plant") and w.selected_entities == [w.find_first_building(0, "con_yard")], "Second click deploys and selects the yard")
+		for commander in w.commanders.values(): commander._tick_ai()
+		check(range(1, n + 1).all(func(t): return w.has_building_type(t, "con_yard")), "Each AI deploys its starting base")
 		check(w.commanders.size() == n and not w.commanders.has(0) and range(1, n + 1).all(func(i): return w.commanders[i].team == i and w.commanders[i].difficulty == w.match_config.ai_difficulty), "Only seat zero is human with %d AI" % n)
 		check(w.save_match() and w.load_match() and w.commanders.size() == n, "Load %d local AI" % n)
 		main._restart_match()
+		check(w.count_unit_type(0, "mcv") == 1 and not w.has_building_type(0, "con_yard"), "Restart restores mobile deployment")
 		check(w.team_state.size() == n + 1 and w.commanders.size() == n, "Restart with %d local AI" % n)
 		hud.return_to_lobby_requested.emit()
 	main._start_match({"map_id":"twin_bridges", "seed":2026})
@@ -408,8 +427,11 @@ func verify_field() -> void:
 	check(ferry.passengers.size() == 1 and car not in w.units, "Vehicle boards amphibious ferry by click")
 	ferry.order_move(map.cell_to_world(Vector2i(15,28)))
 	for i in 230: ferry._physics_process(0.05)
-	ferry.trigger_deploy()
+	w._clear_selection()
+	w.handle_click(ferry.position)
+	w.handle_click(ferry.position)
 	check(ferry.passengers.is_empty() and w.units.back().entity_id == "grizzly_tank" and w.units.back().hp == car_hp and ferry.position.y < 960, "Ferry unloads vehicle on opposite shore")
+	w._clear_selection()
 	var station := w.place_building(0, "outpost", Vector2i(19,58), true)
 	var soldier := w.spawn_unit(0, "gi", station.position + Vector2(56,0))
 	soldier.issue(Unit.OrderMode.BOARD, station)
@@ -418,7 +440,8 @@ func verify_field() -> void:
 	station._process(1.0)
 	w.fx._process(1.0)
 	check(station.passengers.size() == 1 and foe.hp < foe.max_hp, "Garrison defends occupied structure")
-	station.activate()
+	w.handle_click(station.position)
+	w.handle_click(station.position)
 	check(station.passengers.is_empty() and w.units.back().entity_id == "gi", "Garrison evacuation")
 	var carrier := w.spawn_unit(0, "ifv", Vector2(710,1920))
 	var infantry := w.spawn_unit(0, "gi", carrier.position + Vector2(24,0))
@@ -764,8 +787,9 @@ func verify_controls() -> void:
 	mouse_order(inverse * (edge - Vector2(55,15)), MOUSE_BUTTON_LEFT, Vector2(128,30))
 	check(visible_unit.selected and not hidden_unit.selected and not w._box_selecting, "Drag ends at the sidebar without selecting obscured units")
 	var drag := Vector2(55, -34)
+	var drag_start := cam.position
 	mouse_order(center, MOUSE_BUTTON_MIDDLE, drag)
-	check((cam.position - center).is_equal_approx(-drag / cam.zoom) and not cam._middle_dragging, "Middle drag follows screen pixels at zoom")
+	check((cam.position - drag_start).is_equal_approx(-drag / cam.zoom) and not cam._middle_dragging, "Middle drag follows screen pixels at zoom")
 	cam.jump_to(center)
 	mouse_order(center, MOUSE_BUTTON_RIGHT, drag)
 	check((cam.position - center).is_equal_approx(-drag / cam.zoom) and visible_unit.selected, "Right drag pans without losing selection")
@@ -809,6 +833,13 @@ func verify_controls() -> void:
 	check(cam.position.distance_to(radar._local_to_world(point + pan - radar.global_position)) < 1 and not radar._dragging, "Powered minimap drag pans and releases")
 	mouse_order(w.get_canvas_transform().affine_inverse() * point, MOUSE_BUTTON_RIGHT)
 	check(a.order_mode == Unit.OrderMode.MOVE and a.selected, "Minimap right click issues an order")
+	var before_target := cam.position
+	w.set_cursor_mode(BattleWorld.CursorMode.ATTACK_MOVE)
+	mouse_at_pixel(point)
+	check(a.order_mode == Unit.OrderMode.ATTACK_MOVE and cam.position == before_target and not radar._dragging, "Minimap targets attack move without panning")
+	w.set_cursor_mode(BattleWorld.CursorMode.PATROL)
+	mouse_at_pixel(point, MOUSE_BUTTON_RIGHT)
+	check(w.cursor_mode == BattleWorld.CursorMode.NORMAL and a.order_mode == Unit.OrderMode.ATTACK_MOVE and a.selected, "Radar right click cancels targeting only")
 	press_key(KEY_S)
 	for button in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_RIGHT]:
 		held.button_index = button
@@ -1093,12 +1124,23 @@ func verify_sabotage_and_lock() -> void:
 	var radar := w.place_building(1, "radar", Vector2i(46, 61), true)
 	w.ai_commander._known_bases[Vector2(64, 64)] = 100
 	check(w.is_radar_online(1) and w.can_infiltrate(0, radar), "Enemy radar is operational before infiltration")
+	var reserve := w.spawn_unit(0, "spy", radar.position + Vector2(0, 48))
+	reserve.issue(Unit.OrderMode.ATTACK_TARGET, radar)
+	reserve.issue(Unit.OrderMode.ATTACK_TARGET, plant, true)
+	reserve.issue(Unit.OrderMode.MOVE, reserve.position, true)
 	w.infiltrate(w.spawn_unit(0, "spy", radar.position), radar)
+	check(reserve.order_mode == Unit.OrderMode.IDLE and reserve.orders.size() == 2, "Radar sabotage cancels duplicate infiltration but keeps the power mission")
 	check(not w.is_radar_online(1) and w.has_sufficient_power(1) and w.ai_commander._known_bases.is_empty(), "Radar infiltration clears intelligence without cutting power")
 	w._tick_sabotage(2.0)
 	w.infiltrate(w.spawn_unit(0, "spy", plant.position), plant)
+	check(reserve.orders.size() == 1 and reserve.orders[0].mode == Unit.OrderMode.MOVE, "Blackout removes the queued power mission and preserves movement")
 	check(not w.has_sufficient_power(1) and not w.can_infiltrate(0, plant), "Blackout cannot be extended by another spy")
 	var legion := w.spawn_unit(0, "chrono_legion", Vector2(800, 800))
+	legion._blink_cd = 0.5
+	legion.chrono_lock = 0.2
+	legion._physics_process(0.1)
+	check(legion._blink_cd == 0.5, "Frozen troops cannot recharge their blink")
+	legion._physics_process(0.1)
 	var tank := w.spawn_unit(1, "rhino_tank", Vector2(900, 800))
 	tank.order_move(Vector2(1024, 800))
 	w.fire_weapon(legion, tank, legion.get_active_weapon(), legion.position)
@@ -1154,6 +1196,22 @@ func verify_special_power_access() -> void:
 	var timers: Dictionary = w.team_state[0].power_timers.duplicate()
 	check(timers.size() == 4 and w.save_match() and w.load_match() and w.team_state[0].power_timers == timers, "All four independent timers survive save and load")
 
+func verify_prism_targets() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
+	var center := Vector2(1120, 1456)
+	var source := w.spawn_unit(0, "prism_tank", center + Vector2(-220, 0))
+	var target := w.spawn_unit(1, "rhino_tank", center)
+	var far := w.spawn_unit(1, "rhino_tank", center + Vector2(105, 0))
+	var hidden := w.spawn_unit(1, "mirage_tank", center + Vector2(-55, 0))
+	hidden._set_cloaked(true)
+	var friendly := w.spawn_unit(0, "grizzly_tank", center + Vector2(60, 0))
+	var close: Array[Unit] = []
+	for offset in [Vector2(0, 70), Vector2(0, -76), Vector2(60, 60)]:
+		close.append(w.spawn_unit(1, "rhino_tank", center + offset))
+	w.fire_weapon(source, target, source.def_data.weapon, source.position)
+	check(target.hp < target.max_hp and close.all(func(u): return u.hp < u.max_hp), "Prism splits hit the three closest visible enemies")
+	check(far.hp == far.max_hp and hidden.hp == hidden.max_hp and friendly.hp == friendly.max_hp, "Earlier spawns, hidden units and allies do not displace valid prism targets")
+
 func verify_specialist_weapons() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
 	var pos := Vector2(1120, 1456)
@@ -1205,6 +1263,12 @@ func verify_specialist_weapons() -> void:
 	psion._physics_process(0.1)
 	check(psion.controlled_unit == null and tank.team == 0, "Control ends at the signal range")
 	tank.position = pos + Vector2(80, 0)
+	w.fire_weapon(psion, tank, psion.def_data.weapon, psion.position)
+	var pair: Array[Unit] = [psion, tank]
+	check(w._apply_support(1, "chronosphere", pos + Vector2(512, 0), pair) and tank.controller == psion, "A joint transfer checks control only after both units arrive")
+	var solo: Array[Unit] = [tank]
+	check(w._apply_support(1, "chronosphere", pos, solo) and tank.team == 0 and psion.controlled_unit == null, "A separate transfer releases a distant victim immediately")
+	psion.position = tank.position + Vector2(80, 0)
 	w.fire_weapon(psion, tank, psion.def_data.weapon, psion.position)
 	psion.take_damage(1000, "siege", 0)
 	check(tank.team == 0 and tank.controller == null and tank.original_team == -1, "Killing the controller releases its victim")
@@ -1260,9 +1324,14 @@ func verify_specialist_unload() -> void:
 	var demo := w.spawn_unit(0, "demolition", pos)
 	var drone := w.spawn_unit(1, "terror_drone", pos)
 	var truck := w.spawn_unit(0, "mcv", pos)
+	w.fire_weapon(demo, truck, demo.def_data.weapon, demo.position)
+	check(truck.demolition.is_empty(), "A friendly vehicle cannot receive a timed charge")
 	drone.plant_charge(demo, demo.def_data.weapon.damage)
 	check(not truck.infest_with(drone) and not drone.demolition.is_empty(), "Infestation cannot discard a timed charge")
 	drone.disarm()
+	drone._fire_cd = drone.def_data.weapon.cooldown
+	check(not truck.infest_with(drone) and drone.is_alive, "A drone cannot infest while its attack is cooling down")
+	drone._fire_cd = 0.0
 	check(truck.infest_with(drone) and not truck.deployment_available(), "An infested construction vehicle cannot evade its parasite by deploying")
 	EntityBase.Logistics.board(w.spawn_unit(0, "engineer", pos), car)
 	car.issue(Unit.OrderMode.SERVICE, truck)
@@ -1294,6 +1363,13 @@ func verify_naval_weapons() -> void:
 	var health := sub.hp
 	w.apply_area_damage(sea, 60, 200, "cannon", 0)
 	check(health < sub.max_hp and sub.hp == health, "Ordinary splash does not bypass underwater targeting")
+	w.fire_weapon(destroyer, sub, destroyer.get_active_weapon(sub), destroyer.position)
+	w.fx._update_projectiles(0.1)
+	check(w.fx._projectiles.size() == 1 and is_equal_approx(w.fx._projectiles[0].pos.distance_to(destroyer.position), GameData.UNITS.cutter.depth_charge.speed * 0.1), "Depth charges travel at the configured underwater speed")
+	destroyer.chrono_lock = 1.0
+	w.fx._update_projectiles(1.0)
+	check(w.fx._projectiles.is_empty() and sub.hp == health, "A submerged contact lost before impact cannot be tracked through concealment")
+	destroyer.chrono_lock = 0.0
 	check(sub.can_target(destroyer) and not sub.can_target(aircraft) and not sub.can_target(w.buildings[0]), "Torpedoes require a naval target")
 	var beached := w.spawn_unit(0, "ferry", w.battle_map.cell_to_world(Vector2i(35, 60)))
 	check(not sub.can_target(beached), "A beached amphibious transport cannot be hit by a torpedo")
@@ -1313,6 +1389,11 @@ func verify_naval_weapons() -> void:
 	squid.order_attack(air_defense)
 	squid._physics_process(0.05)
 	check(sub.sonar_mark > 0 and air_defense.get_speed_mult() < 1.0, "Sonar marks a submerged target and tentacles slow a ship")
+	squid.order_stop()
+	check(air_defense.gripped_by == null and air_defense.grip_left == 0.0, "Stopping the squid releases its victim before the next physics tick")
+	squid.order_attack(air_defense)
+	squid._fire_cd = 0.0
+	squid._physics_process(0.05)
 	destroyer.position -= Vector2(512, 0)
 	dolphin.position -= Vector2(512, 0)
 	check(not sub.hidden_from(0) and w.save_match() and w.load_match(), "Mark keeps a contact after the detector leaves")
@@ -1325,7 +1406,7 @@ func verify_naval_weapons() -> void:
 	w.fire_weapon(dolphin, squid, dolphin.get_active_weapon(squid), dolphin.position)
 	check(air_defense.grip_left == 0 and air_defense.gripped_by == null, "Sonar breaks a saved grip immediately")
 	dolphin.position -= Vector2(512, 0)
-	sub.order_move(sea - Vector2(320, 0))
+	sub.order_move(sea + Vector2(320, 0))
 	for i in 50: sub._physics_process(0.05)
 	air_defense._physics_process(1.5)
 	check(sub.hidden_from(0) and air_defense.get_speed_mult() == 1.0, "Naval effects expire")
@@ -1373,6 +1454,10 @@ func verify_naval_weapons() -> void:
 	check(w.fx.sortie_phase(carrier) == "air_return", "Strike aborts when its target disappears")
 	w.fx._update_projectiles(1.0)
 	check(not w.fx.has_sortie(carrier), "Aborted aircraft return to the carrier")
+	var missile_center: Vector2 = tank.position + Vector2.UP * (aa.range - 1.0)
+	w.fx.spawn_projectile(missile_center - Vector2(80, 0), null, missile_center + Vector2(80, 0), GameData.UNITS.missile_ship.weapon, 0)
+	w.fx._update_projectiles(w.fx._projectiles[0].dur * 0.5)
+	check(w.fx.intercept(tank, aa), "A missile at the horizontal range limit remains interceptable at the top of its arc")
 	var ground_hp := carrier.hp
 	w.apply_area_damage(carrier.position, 100, 80, "rocket", 1, tank, true, false, true)
 	check(heli.hp < heli.max_hp and carrier.hp == ground_hp, "Anti-air splash does not damage surface targets")
@@ -1386,6 +1471,12 @@ func verify_naval_weapons() -> void:
 		w.fire_weapon(gunner, heli, flak, gunner.position)
 		w.fx._update_projectiles(1.0)
 		check(heli.hp < health and carrier.hp == ground_hp, "%s fires above surface ships without ground splash" % id)
+	health = tank.hp
+	w.fire_weapon(carrier, tank, carrier.get_active_weapon(tank), carrier.position)
+	check(w.fx.has_sortie(carrier), "Carrier launches before sinking")
+	w._remove_entity(carrier)
+	w.fx._update_projectiles(1.0)
+	check(w.fx._projectiles.is_empty() and tank.hp == health, "A lost carrier cannot complete an outstanding strike")
 
 func verify_fleet_screen() -> void:
 	main._start_match({"map_id":"split_coast", "seed":2026, "enemy_faction":"allied", "player_faction":"soviet", "fog_enabled":false})
@@ -1396,6 +1487,7 @@ func verify_fleet_screen() -> void:
 	var cruiser := w.spawn_unit(1, "aa_cruiser", sea - Vector2(224, 0))
 	var sub := w.spawn_unit(0, "submarine", sea + Vector2(128, 0))
 	var aircraft := w.spawn_unit(0, "kirov", sea + Vector2(0, 96))
+	carrier.order_attack_move(sea + Vector2(320, 0))
 	ai._observe()
 	ai._coordinate_fleet(w.get_team_units(1))
 	check(destroyer.order_mode == Unit.OrderMode.PATROL and destroyer.target_entity == sub, "Sonar escort patrols ahead and selects the submerged threat")
@@ -1497,9 +1589,32 @@ func verify_airlift() -> void:
 		rider._physics_process(0.05)
 	ai._manage_airlift()
 	check(transport.target_pos == beach and transport.path.size() == 1, "AI airlift takes a direct flight across the water")
+	var escort := w.spawn_unit(1, "transport_heli", home)
+	EntityBase.Logistics.board(w.spawn_unit(1, "gi", home), escort)
+	ai._manage_airlift()
+	check(escort.order_mode == Unit.OrderMode.MOVE and escort.target_pos != transport.target_pos, "Loaded helicopters reserve distinct landing points")
 	transport.position = beach
 	ai._manage_airlift()
 	check(transport.passengers.is_empty() and transport.target_pos == home, "AI returns the empty helicopter after unloading")
+
+func verify_ground_production() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "player_faction":"allied"})
+	var factory := w.place_building(0, "war_factory", Vector2i(24, 66), true)
+	var exits := EntityBase.Logistics.exit_cells(factory)
+	for cell in exits: w.battle_map.set_tile(cell, GameData.TileType.WATER)
+	var before := w.count_unit_type(0, "ifv")
+	var balance := w.get_credits(0) - int(GameData.UNITS.ifv.cost)
+	w.enqueue_item(0, "ifv")
+	w._process_queues(60)
+	check(w.get_queue_size(0, "vehicle") == 1 and w.get_credits(0) == balance and w.count_unit_type(0, "ifv") == before, "Blocked factory keeps the paid order")
+	w.battle_map.set_tile(exits[0], GameData.TileType.DIRT)
+	var point := w.battle_map.cell_to_world(exits[0])
+	var blocker := w.spawn_unit(0, "grizzly_tank", point)
+	w._process_queues(1)
+	check(w.get_queue_size(0, "vehicle") == 1, "Occupied exit blocks production")
+	blocker.position += Vector2(0, 96)
+	w._process_queues(1)
+	check(w.get_queue_size(0, "vehicle") == 0 and w.get_credits(0) == balance and w.units.back().position == point and w.count_unit_type(0, "ifv") == before + 1, "Clearing the exit delivers exactly one vehicle without a second charge")
 
 func verify_special_buildings() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":true})
@@ -1563,6 +1678,8 @@ func verify_special_buildings() -> void:
 	check(w.units.back().target_pos == rally, "Clone uses the producing center's rally point")
 	w._clear_selection()
 	w.handle_click(second.position)
+	check(not second.is_primary, "Inspecting a cloning center keeps the existing primary")
+	w.handle_click(second.position)
 	second.rally_point = w.battle_map.cell_to_world(EntityBase.Logistics.exit_cells(second)[0])
 	w.enqueue_item(0, "conscript")
 	w._process_queues(60)
@@ -1620,6 +1737,8 @@ func verify_producer_capture() -> void:
 		w.capture_building(lab, 1)
 		check(w.get_credits(0) == before and w.get_queue_size(0, "vehicle") == 0 and not w.can_queue_item(0, advanced), "Losing the last lab refunds an advanced order")
 		w.handle_click(barracks.position)
+		w.handle_click(barracks.position)
+		w.handle_click(factory.position)
 		w.handle_click(factory.position)
 		var ai := SkirmishAI.new()
 		ai.setup(w, 0, faction, "normal")
@@ -1628,6 +1747,7 @@ func verify_producer_capture() -> void:
 		hud._switch_tab("vehicle")
 		var miner_name := "武装采矿车" if other == "soviet" else "超时空采矿车"
 		check(hud._item_slots.any(func(slot): return slot.id == "harvester" and slot.def.name == miner_name) and w.enqueue_item(0, "harvester"), "Shared variant matches selected factory")
+		w.handle_click(native.position)
 		w.handle_click(native.position)
 		hud._refresh_hud()
 		check(hud._item_slots.any(func(slot): return slot.id == "harvester" and slot.def.name == miner_name and slot.btn.get_child(0).texture == SpriteAtlas.get_icon("harvester", other)), "Queued variant keeps its icon and name")
@@ -1704,12 +1824,17 @@ func verify_boarding_slots() -> void:
 	check(EntityBase.Logistics.incoming(house, 0).size() == house.capacity, "Garrison reservations stop at available capacity")
 
 	var mount := w.spawn_unit(0, "ifv", pos + Vector2(0, 128))
-	var passenger := w.spawn_unit(0, "gi", mount.position)
+	var passenger := w.spawn_unit(0, "sniper", mount.position)
+	var aircraft := w.spawn_unit(1, "kirov", mount.position + Vector2(160, 0))
+	mount.issue(Unit.OrderMode.ATTACK_TARGET, aircraft)
+	mount.issue(Unit.OrderMode.MOVE, pos, true)
+	mount.issue(Unit.OrderMode.ATTACK_TARGET, aircraft, true)
 	passenger.chrono_lock = 0.1
 	check(not EntityBase.Logistics.board(passenger, mount), "Frozen infantry cannot clear the effect by boarding")
 	passenger.chrono_lock = 0.0
 	passenger._fire_cd = 0.25
 	check(EntityBase.Logistics.board(passenger, mount) and mount._fire_cd == 0.25, "Boarding preserves the rider's active cooldown")
+	check(mount.order_mode == Unit.OrderMode.IDLE and mount.orders.size() == 1 and mount.orders[0].mode == Unit.OrderMode.MOVE, "Changing to a ground weapon removes current and queued air attacks but preserves movement")
 	mount._fire_cd = 0.5
 	check(mount.trigger_deploy() and w.units.back()._fire_cd == 0.5, "Dismounting preserves the mounted weapon cooldown")
 	var bomber := w.spawn_unit(0, "terrorist", mount.position)
@@ -1897,11 +2022,15 @@ func verify_ai_tactics() -> void:
 	for x in range(18, 58):
 		for y in range(37, 46): map.set_tile(Vector2i(x, y), GameData.TileType.DIRT)
 	w.place_building(1, "war_factory", Vector2i(54, 37), true)
-	var mine := w.place_building(1, "refinery", Vector2i(50, 37), true)
-	var plane := w.spawn_unit(0, "kirov", mine.position + Vector2(96, 0))
+	w.place_building(1, "refinery", Vector2i(50, 37), true)
+	var plane := w.spawn_unit(0, "kirov", map.cell_to_world(Vector2i(51, 42)))
 	ai._contacts.assign([plane])
 	check(ai._pick_vehicle() == "ifv", "Observed aircraft prompt a mobile air defense order")
+	var mechanic := w.spawn_unit(1, "ifv", map.cell_to_world(Vector2i(50, 43)))
+	check(EntityBase.Logistics.board(w.spawn_unit(1, "engineer", mechanic.position), mechanic), "Engineer converts an AI vehicle for repairs")
+	check(ai._counter_unit(["ifv", "flak_track"], 1, plane) == "ifv", "Repair mounts do not count toward air defense")
 	var escort := w.spawn_unit(1, "ifv", map.cell_to_world(Vector2i(51, 43)))
+	check(ai._counter_unit(["ifv", "flak_track"], 1, plane).is_empty(), "An armed escort satisfies the air defense requirement")
 	var tank := w.spawn_unit(1, "grizzly_tank", map.cell_to_world(Vector2i(52, 43)))
 	var route := map.cell_to_world(Vector2i(21, 43))
 	escort.order_attack_move(route)
@@ -1912,17 +2041,24 @@ func verify_ai_tactics() -> void:
 	var yard := w.place_building(0, "war_factory", Vector2i(28, 37), true)
 	ai._contacts.assign([plant, yard])
 	for i in 12: w.spawn_unit(1, "grizzly_tank", map.cell_to_world(Vector2i(45 + i, 44)))
-	ai._coordinate_army()
-	var army := w.get_team_units(1)
-	check(army.any(func(u): return u.target_pos == plant.position) and army.any(func(u): return u.target_pos == yard.position), "A full wave splits between separated high-value sites")
 	for t in [0, 1]:
-		for i in 4: w.place_building(t, "power_plant", Vector2i(10 + 3 * i, 12 + 45 * t), true)
+		for i in 6: w.place_building(t, "power_plant", Vector2i(10 + 3 * i, 12 + 45 * t), true)
+	w.place_building(1, "chronosphere", Vector2i(60, 42), true)
+	w.team_state[1].power_timers.chronosphere = 0.0
+	var army := w.get_team_units(1)
+	var origins := {}
+	for u in army: origins[u] = u.position
+	ai._coordinate_army()
+	check(army.any(func(u): return u.target_pos == plant.position) and army.any(func(u): return u.target_pos == yard.position), "A full wave splits between separated high-value sites")
+	check(army.any(func(u): return u.target_pos == plant.position and u.position != origins[u]) and army.all(func(u): return u.target_pos != yard.position or u.position == origins[u]), "Only the main force teleports to the primary objective")
 	var silo := w.place_building(0, "nuclear_silo", Vector2i(35, 37), true)
 	w.place_building(1, "weather_controller", Vector2i(60, 37), true)
 	w.team_state[0].power_timers.nuclear_silo = 0.0
 	w.team_state[1].power_timers.weather_controller = 0.0
 	ai._contacts.assign([silo, plant])
-	ai._known_bases = {plant.position: 5000, silo.position: silo.cost}
+	ai._known_bases.clear()
+	ai._known_bases[plant.position] = 5000
+	ai._known_bases[silo.position] = silo.cost
 	ai._try_fire_superweapon()
 	check(w.fx._storms.size() == 1 and w.fx._storms[0].center == silo.position, "A visible ready superweapon takes priority over cached building value")
 
@@ -2019,7 +2155,9 @@ func verify_backup_power() -> void:
 	var helper := w.spawn_unit(1, "tesla_trooper", tower.position + Vector2(48,0))
 	w.ai_commander._manage_specialists()
 	check(helper.target_entity == tower and tower.is_powered(), "AI supplies an offline defense")
+	helper.issue(Unit.OrderMode.CHARGE, tower, true)
 	w.place_building(1, "power_plant", start + Vector2i(3, 0), true)
+	check(helper.orders.is_empty(), "Grid recovery removes queued backup links")
 	helper._physics_process(0.05)
 	check(helper.order_mode == Unit.OrderMode.IDLE and tower.is_powered(), "Grid recovery releases the helper")
 	var vehicle := w.spawn_unit(0, "grizzly_tank", tower.position + Vector2(60, 0))
@@ -2101,6 +2239,7 @@ func verify_producer_loss() -> void:
 	check(w.get_queue_size(0, "vehicle") == 0 and w.get_credits(0) == balance, "Last airport refunds paid amount once")
 	var yard := w.find_first_building(1, "con_yard")
 	w.capture_building(yard, 0)
+	w.handle_click(yard.position)
 	w.handle_click(yard.position)
 	w.control_groups[2] = [yard]
 	w.enqueue_item(0, "power_plant")

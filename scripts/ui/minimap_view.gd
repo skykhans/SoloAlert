@@ -45,10 +45,11 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
-			_dragging = mb.pressed
-			if mb.pressed:
+			_dragging = mb.pressed and not world_ref.issue_map_target(_local_to_world(mb.position), mb.shift_pressed)
+			if _dragging:
 				_pan_camera_to_local(mb.position)
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
+			_dragging = false
 			if world_ref.cursor_mode != BattleWorld.CursorMode.NORMAL:
 				world_ref.cancel_action()
 				return

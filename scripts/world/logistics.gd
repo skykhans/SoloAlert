@@ -44,7 +44,6 @@ static func board(unit: Unit, host: EntityBase) -> bool:
 	if not accepts(host, unit): return false
 	if host.team == GameData.Team.NEUTRAL:
 		unit.world_ref.capture_building(host, unit.team)
-	if host.entity_id == "ifv": host.order_stop()
 	var record := {"id":unit.entity_id, "faction":unit.faction, "hp":unit.hp, "max_hp":unit.max_hp, "xp":unit.xp, "rank":unit.vet_rank, "cargo":unit.cargo}
 	if not unit.disguise.is_empty(): record.disguise = unit.disguise
 	for timer in PASSENGER_TIMERS:
@@ -58,11 +57,13 @@ static func board(unit: Unit, host: EntityBase) -> bool:
 	host.queue_redraw()
 	return true
 
-static func has_space(world: BattleWorld, cell: Vector2i) -> bool:
+static func has_space(world: BattleWorld, cell: Vector2i, radius := 0.0) -> bool:
 	if not world.battle_map.is_walkable_tile(cell): return false
 	var pos := world.battle_map.cell_to_world(cell)
-	for unit in world.nearby_units(pos, 24):
-		if (not unit.is_air or unit.is_parachuting()) and unit.position.distance_to(pos) < 24: return false
+	for unit in world.nearby_units(pos, maxf(24.0, radius + world._max_unit_radius)):
+		if unit.is_air and not unit.is_parachuting(): continue
+		var clearance := radius + unit.radius if radius > 0.0 else 24.0
+		if unit.position.distance_to(pos) < clearance: return false
 	return true
 
 static func exit_cells(building: Building) -> Array[Vector2i]:
@@ -116,19 +117,19 @@ static func drop_zone(world: BattleWorld, center: Vector2i) -> Array[Vector2i]:
 	zone.clear()
 	return zone
 
-static func ferry_shore(world: BattleWorld, center: Vector2i, goal: Vector2i) -> Vector2i:
+static func ferry_shore(world: BattleWorld, center: Vector2i, goal: Vector2i, radius: float) -> Vector2i:
 	var map := world.battle_map
 	if map.is_walkable_tile(center): return center
 	var nearest := Vector2i(-1, -1)
 	for direction in [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]:
 		var cell: Vector2i = center + direction
 		if not map.is_walkable_tile(cell) or (goal.x >= 0 and not map.can_walk_between(cell, goal)): continue
-		if has_space(world, cell): return cell
+		if has_space(world, cell, radius): return cell
 		nearest = cell
 	return nearest
 
 static func unload(host: EntityBase, destination := Vector2.ZERO) -> void:
-	if host.passengers.is_empty(): return
+	if host.passengers.is_empty() or (host is Unit and host.chrono_lock > 0.0): return
 	var world: BattleWorld = host.world_ref
 	var map := world.battle_map
 	var center := map.world_to_cell(host.global_position)
@@ -139,7 +140,7 @@ static func unload(host: EntityBase, destination := Vector2.ZERO) -> void:
 	var aboard := host.passengers.size()
 	var shore := center if host is Unit and map.is_walkable_tile(center) else goal
 	if host.entity_id == "ferry":
-		shore = ferry_shore(world, center, goal)
+		shore = ferry_shore(world, center, goal, GameData.UNITS[host.passengers[0].id].radius)
 		if shore.x < 0:
 			if host.team == GameData.Team.PLAYER: world.status_message.emit("请先靠岸", Color.ORANGE)
 			return
@@ -152,7 +153,7 @@ static func unload(host: EntityBase, destination := Vector2.ZERO) -> void:
 				if maxi(absi(x), absi(y)) != r or not map.is_walkable_tile(cell): continue
 				if shore.x >= 0 and not map.can_walk_between(shore, cell): continue
 				land = true
-				if not has_space(world, cell): continue
+				if not has_space(world, cell, GameData.UNITS[host.passengers[0].id].radius): continue
 				var record: Dictionary = host.passengers.pop_front()
 				if host.entity_id == "ifv":
 					if host.controlled_unit != null: host.release_control()
