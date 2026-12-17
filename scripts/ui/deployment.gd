@@ -40,7 +40,9 @@ func _ready() -> void:
 		row.add_child(label)
 		var countries: Array = GameData.COUNTRIES.allied + GameData.COUNTRIES.soviet
 		var names := countries.map(func(c): return ("盟军 · " if c in GameData.COUNTRIES.allied else "苏军 · ") + c)
-		_options(row, names, countries.find(seat.get("country", GameData.COUNTRIES[seat.faction][0])))
+		var selector := _options(row, names, countries.find(seat.get("country", GameData.COUNTRIES[seat.faction][0])))
+		for j in countries.size():
+			selector.get_popup().set_item_tooltip(j, GameData.country_description(countries[j]))
 		_options(row, ["队伍 1", "队伍 2", "队伍 3", "队伍 4", "队伍 5", "队伍 6", "队伍 7", "队伍 8"], seat.side)
 		_options(row, SPAWNS, seat.spawn)
 		_options(row, ["均衡", "快攻", "防守"] if i > 0 else ["手动"], seat.style).disabled = i == 0
@@ -65,6 +67,7 @@ func validate() -> void:
 		taken[slot] = true
 		sides[side] = true
 		var country: String = (GameData.COUNTRIES.allied + GameData.COUNTRIES.soviet)[row.get_child(1).selected]
+		row.get_child(1).tooltip_text = GameData.country_description(country)
 		seats.append({"country":country, "faction": "allied" if country in GameData.COUNTRIES.allied else "soviet", "side": side, "spawn": slot, "style": row.get_child(4).selected})
 	warning.text = "各自成队即为自由混战"
 	if taken.size() != seats.size(): warning.text = "出生点有重复，请调整"

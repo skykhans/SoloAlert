@@ -48,6 +48,7 @@ func run() -> void:
 	deploy.rows[0].get_child(1).select(4)
 	deploy.rows[1].get_child(1).select(6)
 	deploy.validate()
+	check(deploy.rows[0].get_child(1).tooltip_text.contains("属性相同") and deploy.rows[1].get_child(1).tooltip_text.contains("通用") and deploy.rows[0].get_child(1).get_popup().get_item_tooltip(5).contains("磁暴坦克"), "Deployment distinguishes shared, name-only and exclusive rules")
 	var seats := deploy.seats.duplicate(true)
 	deploy.hide()
 	var dialog := preload("res://scripts/ui/settings.gd").new()
@@ -73,6 +74,30 @@ func run() -> void:
 		check(w.commanders.size() == 7 and w.buildings.size() == 12 and w.units.size() == 24, "Eight bases · " + map.id)
 		check(w.allied(0, 2) and w.fog_of_war.is_cell_visible(w.spawn_points[2]), "Allied vision · " + map.id)
 	check(controls_fit(hud) and hud.command_buttons[KEY_A].text.contains(OS.get_keycode_string(free_key)), "Battle HUD fits and shows custom key")
+	var left_edge := hud.get_viewport_rect().size.x - RTSCamera.SIDEBAR_WIDTH
+	check(hud.command_buttons.values().all(func(b): return b.global_position.x >= left_edge) and hud._country_label.global_position.x >= left_edge and hud._selection_title.global_position.x >= left_edge, "All persistent commands and selection info stay inside sidebar")
+	var icon: Button = hud._item_slots[0].btn
+	icon.mouse_entered.emit()
+	check(hud._tooltip_label.visible and not hud._selection_panel.visible, "Build details replace unit info on hover")
+	icon.mouse_exited.emit()
+	check(not hud._tooltip_label.visible and hud._selection_panel.visible, "Unit info returns after hover")
+	var power: Button = hud._item_slots.filter(func(slot): return slot.id == "power_plant")[0].btn
+	var point := power.get_global_rect().get_center()
+	var cash := w.get_credits(0)
+	mouse_at_pixel(point)
+	w._process_queues(0.5)
+	var paid := cash - w.get_credits(0)
+	check(paid > 0 and w.get_item_queue_count(0, "power_plant") == 1 and not w._box_selecting, "Sidebar click queues production without selecting the field")
+	mouse_at_pixel(point, MOUSE_BUTTON_RIGHT)
+	w._process_queues(0.5)
+	check(w.get_active_queue_entry(0, "building").get("paused", false) and w.get_credits(0) == cash - paid, "First right click holds production and spending")
+	mouse_at_pixel(point, MOUSE_BUTTON_RIGHT)
+	check(w.get_queue_size(0, "building") == 0 and w.get_credits(0) == cash, "Second right click cancels and refunds paid credits")
+	mouse_at_pixel(hud._repair_btn.get_global_rect().get_center())
+	check(w.cursor_mode == BattleWorld.CursorMode.REPAIR, "Repair button and hotkey activate the same tool")
+	mouse_at_pixel(hud._sell_btn.get_global_rect().get_center())
+	check(w.cursor_mode == BattleWorld.CursorMode.SELL and not hud._repair_btn.button_pressed, "Sell button replaces repair without issuing a map order")
+	w.cancel_action()
 	var friend := w.get_team_units(2)[0]
 	friend.take_damage(100, "siege", 0)
 	check(friend.hp == friend.max_hp and w.find_best_target(friend.position, 100, 0, true) == null, "No targeting or damage across alliance")
@@ -130,14 +155,25 @@ func run() -> void:
 	check(w.match_ended and hud._end_title.text.contains("VICTORY"), "Living ally can win")
 	verify_skirmish()
 	verify_orders()
+	verify_group_orders()
 	verify_standard_rules()
 	verify_catalog()
 	verify_country_rosters()
 	verify_producer_capture()
 	verify_placement()
+	verify_wall_line()
+	verify_backup_power()
+	verify_service_orders()
+	verify_mining_routes()
+	verify_passengers()
+	verify_boarding_slots()
+	verify_partial_unload()
 	verify_producer_loss()
+	verify_airfields()
 	verify_legacy_save()
+	await verify_sidebar()
 	verify_controls()
+	await verify_frame_input()
 	verify_timing()
 	await verify_field()
 	main.queue_free()
@@ -240,6 +276,45 @@ func verify_orders() -> void:
 	ai._coordinate_army()
 	check(w.buildings[1].iron_curtain_timer > 0 and not w.team_state[1].support_ready, "AI uses available support when threatened")
 
+func verify_group_orders() -> void:
+	main._start_match({"map_id":"split_coast", "seed":2026, "fog_enabled":false})
+	var map := w.battle_map
+	var start := map.cell_to_world(Vector2i(35, 54))
+	var end := map.cell_to_world(Vector2i(42, 54))
+	var across := map.cell_to_world(Vector2i(42, 30))
+	var runner := w.spawn_unit(0, "gi", start)
+	var scout := w.spawn_unit(0, "sky_trooper", start)
+	var leader := w.spawn_unit(0, "gi", end)
+	runner.issue(Unit.OrderMode.MOVE, end)
+	runner.issue(Unit.OrderMode.MOVE, start, true)
+	w._clear_selection()
+	w._add_to_selection(runner)
+	w._add_to_selection(scout)
+	w._formation_order(w._get_selected_units(), across, Unit.OrderMode.PATROL, false)
+	hud._refresh_hud()
+	check(runner.order_mode == Unit.OrderMode.MOVE and runner.target_pos == end and runner.orders.size() == 1 and runner.orders[0].value == start, "Unreachable patrol preserves the original route and queue")
+	check(scout.order_mode == Unit.OrderMode.PATROL and scout.pace == scout.move_speed and hud._selection_title.text.contains("巡逻 1") and hud._alert_label.text.contains("无法到达 1"), "Only the reachable patrol contributes to speed and order feedback")
+	w._clear_selection()
+	w._add_to_selection(runner)
+	w._follow_order(leader, false)
+	runner.issue(Unit.OrderMode.MOVE, start, true)
+	runner._physics_process(0.05)
+	hud._refresh_hud()
+	check(runner.order_mode == Unit.OrderMode.FOLLOW and runner.orders.size() == 1 and hud._selection_title.text.contains("跟随") and hud._selection_title.text.contains("待执行 1"), "Queued move waits for the follower to catch up")
+	w._clear_selection()
+	w._add_to_selection(leader)
+	w._follow_order(runner, false)
+	check(leader.order_mode == Unit.OrderMode.IDLE and runner.leader == leader, "Reciprocal follow would create a cycle")
+	w._clear_selection()
+	w._add_to_selection(runner)
+	check(w.save_match() and w.load_match(), "Save following with a queued return")
+	runner = w.selected_entities[0]
+	check(is_instance_valid(runner.leader) and runner.leader.position == end, "Following still points at the same leader")
+	for tick in 160:
+		runner._physics_process(0.05)
+		if runner.order_mode == Unit.OrderMode.MOVE: break
+	check(runner.order_mode == Unit.OrderMode.MOVE and runner.target_pos == start and runner.position.distance_to(end) < 70 and runner.orders.is_empty(), "Following hands off once in range")
+
 func verify_field() -> void:
 	main._start_match({"map_id":"tidal_bay", "seed":2026, "starting_credits":20000, "fog_enabled":false})
 	await get_tree().process_frame
@@ -307,14 +382,14 @@ func verify_field() -> void:
 	w._process_queues(30)
 	var plane: Unit = w.units.back()
 	for i in 20: plane._physics_process(0.05)
-	check(plane.entity_id == "wing" and plane.landed and plane.fuel == 30 and plane.position == airport.position, "Plane waits at airport for orders")
+	check(plane.entity_id == "wing" and plane.landed and plane.fuel == 30 and plane.airfield == airport and plane.position == plane.parking_position(), "Plane waits at airport for orders")
 	check(not EntityBase.Logistics.accepts(ferry, plane), "Parked aircraft cannot board ferries")
 	plane.order_move(airport.position + Vector2(320, 0))
 	for i in 20: plane._physics_process(0.05)
 	check(plane.is_air and plane.fuel < 30 and plane.position.distance_to(airport.position) > 80, "Takeoff consumes fuel")
 	plane.fuel = 0.05
 	for i in 180: plane._physics_process(0.05)
-	check(plane.landed and plane.fuel == 30.0 and plane.position == airport.position, "Low fuel triggers landing and resupply")
+	check(plane.landed and plane.fuel == 30.0 and plane.airfield == airport and plane.position == plane.parking_position(), "Low fuel triggers landing and resupply")
 	airport.rally_point = airport.position + Vector2(180, 0)
 	w.enqueue_item(0,"wing")
 	w._process_queues(30)
@@ -441,8 +516,11 @@ func verify_standard_rules() -> void:
 	check(miner.cargo == 0 and w.team_state[0].stats.ore_delivered == 100, "Allied miner returns cargo across the map")
 
 func mouse_order(pos: Vector2, button := MOUSE_BUTTON_LEFT, drag := Vector2.ZERO, shift := false, ctrl := false) -> void:
+	mouse_at_pixel(w.get_canvas_transform() * pos, button, drag, shift, ctrl)
+
+func mouse_at_pixel(pixel: Vector2, button := MOUSE_BUTTON_LEFT, drag := Vector2.ZERO, shift := false, ctrl := false) -> void:
 	var mb := InputEventMouseButton.new()
-	mb.position = w.get_canvas_transform() * pos
+	mb.position = pixel
 	mb.button_index = button
 	mb.shift_pressed = shift
 	mb.ctrl_pressed = ctrl
@@ -460,13 +538,100 @@ func mouse_order(pos: Vector2, button := MOUSE_BUTTON_LEFT, drag := Vector2.ZERO
 	mb.button_mask = 0
 	get_viewport().push_input(mb, true)
 
-func press_key(code: Key, ctrl := false) -> void:
+func press_key(code: Key, ctrl := false, shift := false) -> void:
 	var event := InputEventKey.new()
 	event.keycode = code
 	event.ctrl_pressed = ctrl
+	event.shift_pressed = shift
 	for down in [true, false]:
 		event.pressed = down
 		get_viewport().push_input(event, true)
+
+func verify_sidebar() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
+	w.place_building(0, "power_plant", Vector2i(6, 62), true)
+	w.place_building(0, "barracks", Vector2i(12, 62), true)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var scroll: ScrollContainer = hud._pages.main.scroll
+	var zoom := w.camera.zoom
+	mouse_at_pixel(scroll.get_global_rect().get_center(), MOUSE_BUTTON_WHEEL_DOWN)
+	var offset := scroll.scroll_vertical
+	var first: Button = hud._item_slots.front().btn
+	press_key(KEY_Q)
+	check(offset > 0 and scroll.scroll_vertical == offset and hud._item_slots.front().btn == first and w.camera.zoom == zoom, "Scroll over icons stays in sidebar and same tab keeps position")
+	press_key(KEY_E)
+	await get_tree().process_frame
+	check(hud.active_tab == "infantry" and hud._pages.infantry.scroll.scroll_vertical == 0, "Infantry starts at its own top row")
+	press_key(KEY_Q)
+	await get_tree().process_frame
+	check(hud.active_tab == "main" and scroll.scroll_vertical == offset and hud._item_slots.front().btn == first, "Returning to a longer tab restores its scroll offset")
+	press_key(KEY_R)
+	press_key(KEY_W)
+	press_key(KEY_E)
+	await get_tree().process_frame
+	check(hud.active_tab == "infantry" and hud._pages.infantry.scroll.scroll_vertical == 0 and hud._item_slots.all(func(slot): return slot.def.tab == "infantry"), "Rapid tab changes keep only the last category")
+	var icon: Dictionary = hud._item_slots.filter(func(slot): return slot.id == "gi")[0]
+	var point: Vector2 = icon.btn.get_global_rect().get_center()
+	var cash := w.get_credits(0)
+	mouse_at_pixel(point, MOUSE_BUTTON_LEFT, Vector2.ZERO, true)
+	check(w.get_item_queue_count(0, "gi") == 5 and icon.badge.text == "x5", "Shift click queues five and shows one batch count")
+	w._process_queues(0.3)
+	var paid := cash - w.get_credits(0)
+	mouse_at_pixel(point, MOUSE_BUTTON_RIGHT)
+	mouse_at_pixel(point, MOUSE_BUTTON_RIGHT, Vector2.ZERO, true)
+	var active := w.get_active_queue_entry(0, "infantry")
+	check(paid > 0 and active.get("paused", false) and w.get_queue_size(0, "infantry") == 1 and icon.badge.text == "暂停" and w.get_credits(0) == cash - paid, "Short batch stops at paid order without cancelling it")
+	mouse_at_pixel(point, MOUSE_BUTTON_LEFT, Vector2.ZERO, true)
+	check(not active.get("paused", true) and w.get_queue_size(0, "infantry") == 1 and active.get("paid") == paid, "Shift resume does not append unintended orders")
+	w.enqueue_item(0, "engineer")
+	w.enqueue_item(0, "gi")
+	mouse_at_pixel(point, MOUSE_BUTTON_RIGHT, Vector2.ZERO, true)
+	check(w.get_queue_size(0, "infantry") == 2 and w.get_item_queue_count(0, "engineer") == 1 and active.get("paused", false), "Bulk cancellation skips other unit types")
+	w._add_to_selection(w.get_team_units(0)[0])
+	press_key(KEY_0, true)
+	check(w.save_match() and w.load_match(), "Paused mixed queue and group zero round trip")
+	hud.bind_world(w)
+	check(hud.active_tab == "main" and scroll.scroll_vertical == 0, "Binding a loaded match resets the sidebar")
+	press_key(KEY_E)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	w._clear_selection()
+	press_key(KEY_0)
+	var soldier := w.get_team_units(0)[0]
+	var dest := soldier.position + Vector2(120, 0)
+	w.handle_click(dest)
+	check(w.selected_entities == [soldier] and soldier.order_mode == Unit.OrderMode.MOVE, "Restored group can receive commands immediately")
+	w._process_queues(2)
+	check(w.get_credits(0) == cash - paid and w.get_active_queue_entry(0, "infantry").get("paused", false), "Paused batch stays frozen after load")
+	mouse_at_pixel(point, MOUSE_BUTTON_RIGHT, Vector2.ZERO, true)
+	check(w.get_credits(0) == cash and w.get_active_queue_entry(0, "infantry").get("id") == "engineer", "Next batch gesture refunds once and preserves unrelated order")
+	w.enqueue_item(0, "gi", true)
+	w.enqueue_item(0, "gi", true)
+	w.enqueue_item(0, "gi", true)
+	check(w.get_queue_size(0, "infantry") == 12 and not w.enqueue_item(0, "gi", true), "Bulk production respects remaining queue capacity")
+	w.place_building(0, "airfield", Vector2i(18, 62), true)
+	check(w.enqueue_item(0, "wing", true) and w.get_item_queue_count(0, "wing") == GameData.AIR_SLOTS and not w.enqueue_item(0, "wing", true), "Batch cannot reserve more than available aircraft slots")
+
+	w.enqueue_item(0, "power_plant")
+	w.team_state[0].credits = 37
+	w._process_queues(1.0)
+	var payments := 0
+	for track in ["building", "infantry", "vehicle"]:
+		payments += int(w.get_active_queue_entry(0, track).paid)
+	check(payments == 37 and w.get_credits(0) == 0, "Three concurrent queues never overdraw the available balance")
+	var engineer: Dictionary = hud._item_slots.filter(func(slot): return slot.id == "engineer")[0]
+	check(engineer.badge.text == "缺资金", "Empty balance shows a production warning")
+	w.add_credits(0, 1000)
+	w._process_queues(0.5)
+	var spent := 0
+	for track in ["building", "infantry", "vehicle"]:
+		var entry := w.get_active_queue_entry(0, track)
+		spent += int(entry.paid)
+		check(entry.paid > 0, "Queue resumes when funded · " + track)
+	check(spent + w.get_credits(0) == 1037, "Resumed orders conserve total credits")
+	for track in ["building", "infantry", "vehicle"]: w.cancel_queue(0, track)
+	check(w.get_credits(0) == 1037, "All tracks refund only the amounts paid")
 
 func verify_controls() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
@@ -489,6 +654,22 @@ func verify_controls() -> void:
 	mouse_order(b.position, MOUSE_BUTTON_LEFT, Vector2.ZERO, true)
 	check(a.selected and b.selected, "Shift adds an unselected peer")
 	press_key(KEY_1, true)
+	mouse_order(a.position)
+	press_key(KEY_0, true)
+	press_key(KEY_T)
+	check(a.selected and b.selected and not remote.selected, "Type key selects on-screen peers")
+	press_key(KEY_T)
+	check(a.selected and b.selected and remote.selected, "Double type key extends to map")
+	press_key(KEY_0)
+	check(w.selected_entities == [a], "Group zero recalls original selection")
+	press_key(KEY_1, false, true)
+	check(w.selected_entities == [a,b], "Shift group adds members without duplicates")
+	press_key(KEY_K)
+	check(w.cursor_mode == BattleWorld.CursorMode.REPAIR and hud._repair_btn.button_pressed, "Repair shortcut activates sidebar tool")
+	press_key(KEY_L)
+	check(w.cursor_mode == BattleWorld.CursorMode.SELL and hud._sell_btn.button_pressed and not hud._repair_btn.button_pressed, "Sell replaces repair")
+	press_key(KEY_L)
+	check(w.cursor_mode == BattleWorld.CursorMode.NORMAL and not hud._sell_btn.button_pressed, "Repeated tool key cancels mode")
 	mouse_order(anchor, MOUSE_BUTTON_RIGHT)
 	cam.jump_to(center + Vector2(160, 0))
 	press_key(KEY_1)
@@ -527,6 +708,11 @@ func verify_controls() -> void:
 	var drag := Vector2(55, -34)
 	mouse_order(center, MOUSE_BUTTON_MIDDLE, drag)
 	check((cam.position - center).is_equal_approx(-drag / cam.zoom) and not cam._middle_dragging, "Middle drag follows screen pixels at zoom")
+	cam.jump_to(center)
+	mouse_order(center, MOUSE_BUTTON_RIGHT, drag)
+	check((cam.position - center).is_equal_approx(-drag / cam.zoom) and visible_unit.selected, "Right drag pans without losing selection")
+	mouse_order(center, MOUSE_BUTTON_RIGHT, Vector2(2, 1))
+	check(w.selected_entities.is_empty(), "Right click tolerates small pointer motion")
 	press_key(KEY_H)
 	var yard := w.find_first_building(0, "con_yard")
 	check(w.selected_entities == [yard] and Rect2(Vector2.ZERO, get_viewport().get_visible_rect().size - Vector2(RTSCamera.SIDEBAR_WIDTH,0)).has_point(w.get_canvas_transform() * yard.position) and cam.position != center, "Home selects and moves to construction yard")
@@ -560,15 +746,15 @@ func verify_controls() -> void:
 	mouse_order(w.get_canvas_transform().affine_inverse() * point, MOUSE_BUTTON_RIGHT)
 	check(a.order_mode == Unit.OrderMode.MOVE and a.selected, "Minimap right click issues an order")
 	press_key(KEY_S)
-	for button in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE]:
+	for button in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_RIGHT]:
 		held.button_index = button
 		held.pressed = true
 		get_viewport().push_input(held, true)
-		check(w._box_selecting if button == MOUSE_BUTTON_LEFT else cam._middle_dragging, "Drag starts before pause %d" % button)
+		check({MOUSE_BUTTON_LEFT:w._box_selecting, MOUSE_BUTTON_MIDDLE:cam._middle_dragging, MOUSE_BUTTON_RIGHT:cam._right_down}[button], "Drag starts before pause %d" % button)
 		hud._set_paused(true)
 		var tab_before := hud.active_tab
 		press_key(KEY_Q if tab_before != "main" else KEY_R)
-		check(hud.active_tab == tab_before and not w._box_selecting and not cam._middle_dragging, "Pause clears pointer gestures and locks production tabs %d" % button)
+		check(hud.active_tab == tab_before and not w._box_selecting and not cam._middle_dragging and not cam._right_down, "Pause clears pointer gestures and locks production tabs %d" % button)
 		hud._set_paused(false)
 		held.pressed = false
 		get_viewport().push_input(held, true)
@@ -644,6 +830,29 @@ func verify_move_timing() -> void:
 	for i in 12: unit._physics_process(1.0 / 60)
 	check(ticks == 11 and unit.position == stopped, "Quarter turn and zero stopping drift")
 	print("TIMING turn_ticks=", ticks, " drift=", stopped.distance_to(unit.position))
+
+func verify_frame_input() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
+	var start := w.battle_map.cell_to_world(Vector2i(30, 47))
+	for x in range(28, 41): w.battle_map.set_tile(Vector2i(x,47), GameData.TileType.DIRT)
+	w.camera.edge_scroll_enabled = false
+	w.camera.jump_to(start)
+	var unit := w.spawn_unit(0, "grizzly_tank", start)
+	mouse_order(start)
+	var speed := Engine.time_scale
+	for factor in [1.0, 1.5, 2.0]:
+		Engine.time_scale = factor
+		await get_tree().physics_frame
+		var before := unit.position
+		mouse_order(start + Vector2(128, 0))
+		mouse_order(start + Vector2(192, 0))
+		await get_tree().physics_frame
+		check(unit.position.x > before.x and unit.target_pos.is_equal_approx(start + Vector2(192, 0)) and unit.orders.is_empty(), "Latest click moves on the next engine physics frame at %sx" % factor)
+		var stop := unit.position
+		press_key(KEY_S)
+		await get_tree().physics_frame
+		check(unit.position == stop and unit.order_mode == Unit.OrderMode.IDLE, "Stop has no extra engine frame of movement at %sx" % factor)
+	Engine.time_scale = speed
 
 func verify_timing() -> void:
 	for fps in [20, 30, 60, 120]:
@@ -815,6 +1024,272 @@ func verify_placement() -> void:
 	check(w.count_building_type(0, "power_plant") == 1 and w.get_ready_building(0).is_empty() and w.cursor_mode == BattleWorld.CursorMode.NORMAL, "Sidebar placement consumes one completed order")
 	check(w.can_place_building(0, "power_plant", next) and w.place_building(0, "power_plant", next) == null and w.team_state[0].stats.buildings_built == 1 and w.get_credits(0) == cash - GameData.BUILDINGS.power_plant.cost, "Consumed order cannot be placed twice")
 
+func verify_boarding_slots() -> void:
+	main._start_match({"map_id":"split_coast", "seed":2026, "fog_enabled":false})
+	var pos := w.battle_map.cell_to_world(Vector2i(23, 65))
+	var car := w.spawn_unit(0, "ifv", pos)
+	var rider := w.spawn_unit(0, "engineer", pos + Vector2(180, 0))
+	var spare := w.spawn_unit(0, "gi", pos + Vector2(96, 0))
+	spare.order_guard()
+	w._clear_selection()
+	w._add_to_selection(rider)
+	w._add_to_selection(spare)
+	w.handle_click(pos)
+	check(rider.order_mode == Unit.OrderMode.BOARD and spare.order_mode == Unit.OrderMode.GUARD, "Final seat goes to one passenger without disturbing the other order")
+	rider.order_stop()
+	w._clear_selection()
+	w._add_to_selection(spare)
+	spare.order_move(pos + Vector2(64, 0))
+	w.handle_click(pos, true)
+	w.handle_click(pos, true)
+	check(spare.orders.size() == 1 and EntityBase.Logistics.incoming(car, 0) == [spare], "Stop releases the seat and repeated Shift clicks reserve it once")
+	check(w.save_match() and w.load_match(), "Save a seat reserved by a queued order")
+	spare = w.selected_entities[0]
+	car = spare.orders.front().value as Unit
+	w._clear_selection()
+	w._add_to_selection(car)
+	hud._refresh_hud()
+	check(hud._selection_title.text.contains("在途 1") and EntityBase.Logistics.incoming(car, 0) == [spare], "Loaded transport shows one incoming passenger")
+	spare.order_stop()
+	var house := w.find_first_building(GameData.Team.NEUTRAL, "outpost")
+	w._clear_selection()
+	for i in house.capacity + 1:
+		w._add_to_selection(w.spawn_unit(0, "gi", pos + Vector2(0, i * 24)))
+	w.handle_click(house.position)
+	check(EntityBase.Logistics.incoming(house, 0).size() == house.capacity, "Garrison reservations stop at available capacity")
+
+func verify_partial_unload() -> void:
+	main._start_match({"map_id":"split_coast", "seed":2026})
+	var map := w.battle_map
+	var cell := Vector2i(40, 41)
+	var ferry := w.spawn_unit(0, "ferry", map.cell_to_world(cell))
+	var miner := w.spawn_unit(0, "harvester", ferry.position)
+	miner.cargo = 235
+	miner.hp -= 30
+	EntityBase.Logistics.board(w.spawn_unit(0, "gi", ferry.position), ferry)
+	EntityBase.Logistics.board(miner, ferry)
+	EntityBase.Logistics.board(w.spawn_unit(0, "engineer", ferry.position), ferry)
+	check(not ferry.trigger_deploy() and ferry.passengers.size() == 3 and hud._alert_label.text.contains("靠岸"), "No unloading into open water")
+	map.set_tile(cell + Vector2i.RIGHT, GameData.TileType.GRASS)
+	map.set_tile(cell + Vector2i.LEFT * 2, GameData.TileType.GRASS)
+	check(ferry.trigger_deploy() and w.units.back().entity_id == "gi" and ferry.passengers.size() == 2 and ferry.passengers[0].id == "harvester", "One unload cannot split passengers across disconnected shores")
+	map.set_tile(cell + Vector2i.LEFT * 2, GameData.TileType.WATER)
+	check(not ferry.trigger_deploy() and hud._alert_label.text.contains("已占用") and hud._alert_label.text.contains("剩余 2"), "Occupied landing keeps remaining passengers aboard")
+	w._clear_selection()
+	w._add_to_selection(ferry)
+	check(w.save_match() and w.load_match(), "Save a partially unloaded transport")
+	ferry = w.selected_entities[0]
+	ferry.position = map.cell_to_world(Vector2i(40, 49))
+	ferry.trigger_deploy()
+	miner = w.units[-2]
+	check(ferry.passengers.is_empty() and miner.entity_id == "harvester" and miner.cargo == 235 and miner.hp == miner.max_hp - 30 and w.units[-1].entity_id == "engineer", "New landing preserves manifest order, cargo and health after reload")
+
+func verify_passengers() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
+	var pos := w.battle_map.cell_to_world(Vector2i(30, 30))
+	var ferry := w.spawn_unit(0, "ferry", pos)
+	var miner := w.spawn_unit(0, "harvester", pos, "soviet")
+	miner.cargo = 314
+	miner.hp -= 25
+	miner.iron_curtain_timer = 2.5
+	miner.chrono_slow_timer = 1.5
+	miner._fire_cd = 0.5
+	var rider := w.spawn_unit(0, "chrono_legion", pos)
+	rider.gain_xp(400)
+	rider._blink_cd = 2.0
+	var logistics := EntityBase.Logistics
+	check(logistics.board(miner, ferry) and not logistics.board(miner, ferry) and logistics.board(rider, ferry), "Each passenger boards once")
+	w.elapsed_time += 1.0
+	check(w.save_match() and w.load_match(), "Mixed passenger manifest survives reload")
+	ferry = w.get_team_units(0).filter(func(u): return u.entity_id == "ferry")[0]
+	ferry.trigger_deploy()
+	miner = w.units[-2]
+	rider = w.units[-1]
+	check(ferry.passengers.is_empty() and miner.faction == "soviet" and miner.hp == miner.max_hp - 25 and miner.cargo == 314 and rider.vet_rank == 1 and rider.xp == 400, "Unload preserves origin, cargo, damage, experience and rank")
+	check(miner.iron_curtain_timer == 1.5 and miner.chrono_slow_timer == 0.5 and miner._fire_cd == 0 and rider._blink_cd == 1, "Passenger timers expire in transit without resets")
+	logistics.board(miner, ferry)
+	logistics.board(rider, ferry)
+	ferry.take_damage(99999, "siege", 1)
+	check(w.team_state[0].stats.units_lost == 3 and w.team_state[1].stats.units_killed == 3 and ferry.passengers.is_empty(), "Sunk transport and lost passengers count once")
+	var house := w.find_first_building(GameData.Team.NEUTRAL, "outpost")
+	var soldier := w.spawn_unit(0, "gi", house.position)
+	soldier.hp = 4
+	logistics.board(soldier, house)
+	house.take_damage(99999, "siege", 1)
+	check(w.units.back().hp <= 4 and w.team_state[0].stats.units_lost == 3, "Surviving evacuee is neither healed nor counted as lost")
+
+func verify_service_orders() -> void:
+	main._start_match({"map_id":"split_coast", "seed":2026, "fog_enabled":false})
+	var pos := w.battle_map.cell_to_world(Vector2i(24, 64))
+	var car := w.spawn_unit(0, "ifv", pos)
+	EntityBase.Logistics.board(w.spawn_unit(0, "engineer", pos), car)
+	var first := w.spawn_unit(0, "grizzly_tank", pos + Vector2(48, 0))
+	var second := w.spawn_unit(0, "grizzly_tank", pos + Vector2(0, 64))
+	first.hp -= 18
+	second.hp -= 36
+	second.parasite_team = 1
+	w._clear_selection()
+	w._add_to_selection(car)
+	w.handle_click(second.position)
+	w.handle_click(first.position, true)
+	car._physics_process(1.0)
+	check(second.hp == second.max_hp - 18 and second.parasite_team < 0 and first.hp == first.max_hp - 18, "Assigned repair takes priority and applies once")
+	second.position = pos + Vector2(320, 0)
+	car._physics_process(0.1)
+	check(car.target_pos == second.position and car.position.x > pos.x, "Repair vehicle follows a moving patient")
+	check(w.save_match() and w.load_match(), "Save an active repair with another patient queued")
+	car = w.selected_entities[0]
+	second = car.target_entity as Unit
+	first = car.orders.front().value as Unit
+	second.position = car.position + Vector2(60, 0)
+	car._physics_process(1.0)
+	car._physics_process(0.1)
+	check(second.hp == second.max_hp and car.target_entity == first and first.hp > first.max_hp - 18, "Repair queue resumes after load and completion")
+	car.trigger_deploy()
+	car._physics_process(0.1)
+	check(car.order_mode == Unit.OrderMode.IDLE and car.target_entity == null, "Unloading the engineer cancels directed repairs")
+	var clinic := w.find_first_building(GameData.Team.NEUTRAL, "hospital")
+	w.capture_building(clinic, 0)
+	var patient := w.spawn_unit(0, "gi", clinic.position + Vector2(96, 0))
+	patient.hp -= 40
+	check(w.dispatch_unit_repair(patient.position) and patient.target_entity == clinic, "Repair cursor sends infantry to the hospital")
+	patient.issue(Unit.OrderMode.MOVE, pos, true)
+	clinic._process(1.0)
+	check(clinic.servicing_count == 1 and patient.hp == patient.max_hp - 8, "Hospital counts patients and retains the existing recovery rate")
+	w.capture_building(clinic, 1)
+	patient._physics_process(0.1)
+	patient._physics_process(0.1)
+	check(patient.order_mode == Unit.OrderMode.MOVE and patient.target_pos == pos, "Hospital capture releases the next order")
+	var site := w.find_first_building(GameData.Team.NEUTRAL, "depot")
+	site.hp -= 50
+	var engineer := w.spawn_unit(0, "engineer", site.position + Vector2(160, 0))
+	engineer.order_attack(site)
+	var taking_site := engineer.order_mode == Unit.OrderMode.CAPTURE_OR_REPAIR
+	w.capture_building(site, 0)
+	engineer.position = site.position + Vector2(48, 0)
+	engineer._physics_process(0.1)
+	check(taking_site and engineer.is_alive and engineer.order_mode == Unit.OrderMode.IDLE and site.hp == site.max_hp - 50, "Capture by another engineer never turns into an unintended repair")
+	var medics: Array[Unit] = []
+	for i in 2:
+		var helper := w.spawn_unit(1, "ifv", pos + Vector2(i * 160, 80))
+		EntityBase.Logistics.board(w.spawn_unit(1, "engineer", helper.position), helper)
+		medics.append(helper)
+	var hurt := w.spawn_unit(1, "rhino_tank", pos)
+	hurt.hp *= 0.5
+	var infected := w.spawn_unit(1, "rhino_tank", pos + Vector2(32, 0))
+	infected.parasite_team = 0
+	var soldier := w.spawn_unit(1, "conscript", pos)
+	soldier.hp *= 0.2
+	w.ai_commander._manage_specialists()
+	w.ai_commander._coordinate_army()
+	check(medics[0].target_entity == infected and medics[1].target_entity == hurt and soldier.target_entity == clinic, "AI prioritizes parasites, splits repair targets and preserves treatment orders")
+
+func verify_mining_routes() -> void:
+	main._start_match({"map_id":"split_coast", "seed":2026, "fog_enabled":false})
+	var map := w.battle_map
+	var north := w.place_building(0, "refinery", Vector2i(28, 30), true)
+	var pos := map.cell_to_world(Vector2i(28, 52))
+	var truck := w.spawn_unit(0, "harvester", pos, "soviet")
+	truck.cargo = 280
+	truck.order_return_refinery(north)
+	check(truck.waiting_for_ore_route() and truck.cargo == 280, "Ground miner waits with cargo when only the other shore has a refinery")
+	var chrono := w.spawn_unit(0, "harvester", pos, "allied")
+	chrono.cargo = 100
+	chrono.order_return_refinery(north)
+	chrono._physics_process(0.4)
+	check(chrono.cargo == 0 and chrono.position.distance_to(north.position) <= north.radius + 32, "Loaded teleporting miner can reach the opposite bank")
+	var south := w.place_building(0, "refinery", Vector2i(8, 76), true)
+	truck._physics_process(0.5)
+	check(truck.target_refinery == south and not truck.path.is_empty(), "A new accessible refinery restarts ground deliveries")
+	w.capture_building(south, 1)
+	truck._physics_process(0.1)
+	check(truck.waiting_for_ore_route() and truck.cargo == 280, "A captured refinery cannot receive the shipment")
+	var ore := Vector2i(32, 52)
+	map.set_tile(ore, GameData.TileType.ORE)
+	truck.order_harvest_cell(ore)
+	for direction in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+		w.place_building(0, "wall", ore + direction, true)
+	truck._physics_process(0.1)
+	check(map.ore_amounts.has(ore) and truck.target_ore_cell != ore and truck.target_ore_cell.x >= 0, "A sealed ore tile is replaced even while it still contains ore")
+
+func verify_backup_power() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "player_faction":"soviet", "fog_enabled":false})
+	var start := w.find_first_building(0, "con_yard").grid_origin + Vector2i(5, -2)
+	var tower := w.place_building(0, "tesla_coil", start, true)
+	var other := w.place_building(0, "tesla_coil", start + Vector2i(0, 3), true)
+	var soldier := w.spawn_unit(0, "tesla_trooper", tower.position + Vector2(220,0))
+	var target := w.spawn_unit(1, "rhino_tank", tower.position - Vector2(75,0))
+	w._add_to_selection(soldier)
+	w.handle_click(tower.position)
+	check(soldier.order_mode == Unit.OrderMode.CHARGE and not tower.is_powered(), "Backup power requires the assigned soldier to reach range")
+	for i in 120:
+		soldier._physics_process(0.05)
+		if tower.is_powered(): break
+	check(tower.is_powered() and not other.is_powered() and not w.has_sufficient_power(0), "Only the assigned tower receives local power")
+	tower._process(0.05)
+	check(target.hp < target.max_hp and tower.hp == tower.max_hp, "Locally powered defense fires without taking friendly damage")
+	check(w.save_match() and w.load_match(), "Save while supplying local power")
+	tower = w.find_first_building(0, "tesla_coil")
+	soldier = w.selected_entities[0]
+	hud._refresh_hud()
+	check(soldier.target_entity == tower and tower.is_powered() and hud._selection_detail.text.contains("供电"), "Backup power, selection and target restored")
+	soldier.order_stop()
+	check(not tower.is_powered(), "Stop interrupts backup power immediately")
+	soldier.issue(Unit.OrderMode.CHARGE, tower)
+	w.capture_building(tower, 1)
+	soldier._physics_process(0.05)
+	check(soldier.order_mode == Unit.OrderMode.IDLE and not tower.is_powered(), "Capture breaks the power link")
+	var helper := w.spawn_unit(1, "tesla_trooper", tower.position + Vector2(48,0))
+	w.ai_commander._manage_specialists()
+	check(helper.target_entity == tower and tower.is_powered(), "AI supplies an offline defense")
+	w.place_building(1, "power_plant", start + Vector2i(3, 0), true)
+	helper._physics_process(0.05)
+	check(helper.order_mode == Unit.OrderMode.IDLE and tower.is_powered(), "Grid recovery releases the helper")
+
+func verify_wall_line() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
+	var start := w.find_first_building(0, "con_yard").grid_origin + Vector2i(4, -1)
+	var map := w.battle_map
+	for x in 5:
+		for y in 4: map.set_tile(start + Vector2i(x,y), GameData.TileType.DIRT)
+	var cash := w.get_credits(0)
+	var price: int = GameData.BUILDINGS.wall.cost
+	w.enqueue_item(0, "wall")
+	w._process_queues(2)
+	hud._on_slot_left_click("wall", false)
+	var press := InputEventMouseButton.new()
+	press.position = w.get_canvas_transform() * map.cell_to_world(start)
+	press.pressed = true
+	press.button_index = MOUSE_BUTTON_LEFT
+	w.handle_world_input(press)
+	w.notification(NOTIFICATION_APPLICATION_FOCUS_OUT)
+	press.pressed = false
+	w.handle_world_input(press)
+	check(w.get_ready_building(0) == "wall" and w.count_building_type(0, "wall") == 0, "Focus loss cancels wall gesture without spending the ready segment")
+	map.set_tile(start + Vector2i(2,0), GameData.TileType.WATER)
+	mouse_order(map.cell_to_world(start), MOUSE_BUTTON_LEFT, Vector2(128,5))
+	check(w.get_ready_building(0) == "wall" and w.get_credits(0) == cash - price, "Blocked wall line preserves the ready segment")
+	map.set_tile(start + Vector2i(2,0), GameData.TileType.DIRT)
+	mouse_order(map.cell_to_world(start + Vector2i(4,0)), MOUSE_BUTTON_LEFT, Vector2(-128,5))
+	check(w.count_building_type(0, "wall") == 1 and w.get_queue_size(0, "building") == 1 and w.get_credits(0) == cash - price, "Reverse drag places one paid segment and starts the next")
+	w._process_queues(0.5)
+	w.toggle_pause_or_cancel(0, "wall")
+	w._process_queues(10)
+	check(w.get_credits(0) == cash - price - price / 2 and w.save_match() and w.load_match(), "Paused wall line survives reload with its partial payment")
+	w.enqueue_item(0, "wall")
+	for i in 4: w._process_queues(1)
+	check(w.count_building_type(0, "wall") == 5 and w.get_item_queue_count(0, "wall") == 0 and w.get_credits(0) == cash - 5 * price and not map.is_walkable_tile(start), "Wall line finishes at the endpoint and charges once per tile")
+	w.enqueue_item(0, "wall")
+	w._process_queues(2)
+	hud._on_slot_left_click("wall", false)
+	mouse_order(map.cell_to_world(start + Vector2i.DOWN), MOUSE_BUTTON_LEFT, Vector2(2,64))
+	var blocker := w.spawn_unit(0, "gi", map.cell_to_world(start + Vector2i(0,2)))
+	w._process_queues(1)
+	check(w.count_building_type(0, "wall") == 6 and w.get_ready_building(0) == "wall" and w.get_queue_size(0, "building") == 0, "New blocker halts automatic placement without losing payment")
+	w._remove_entity(blocker)
+	w.cancel_queue(0, "building")
+	check(w.get_credits(0) == cash - 6 * price, "Only the unplaced wall segment is refunded")
+
 func verify_producer_loss() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "ai_difficulty":"brutal", "starting_credits":20000, "fog_enabled":false})
 	var first := w.place_building(1, "barracks", Vector2i(54, 21), true)
@@ -858,6 +1333,40 @@ func verify_producer_loss() -> void:
 	w.capture_building(yard, 1)
 	check(w.get_credits(0) == balance and w.get_ready_building(0).is_empty() and not w.team_state[0].has("ready_faction") and w.cursor_mode == BattleWorld.CursorMode.NORMAL and w.control_groups[2].is_empty(), "Recaptured yard clears ready building, selection mode and group")
 
+func verify_airfields() -> void:
+	main._start_match({"map_id":"ore_valley", "starting_credits":20000})
+	var first := w.place_building(0, "airfield", Vector2i(13, 58), true)
+	var second := w.place_building(0, "airfield", Vector2i(20, 58), true)
+	var pads := {}
+	for i in 6:
+		w.enqueue_item(0, "wing")
+		w._process_queues(60)
+		var plane: Unit = w.units.back()
+		pads[plane.position] = true
+		plane.order_move(plane.position + Vector2(400, 0))
+		for j in 10: plane._physics_process(0.05)
+		plane.trigger_deploy()
+	check(pads.size() == 6 and w.occupied_air_slots(first).size() == 4 and w.occupied_air_slots(second).size() == 2, "Primary airfield fills before secondary and reserves unique pads")
+	check(w.save_match() and w.load_match(), "Save six concurrent returns")
+	var planes := w.get_team_units(0).filter(func(u): return u.entity_id == "wing")
+	for u in planes:
+		for i in 20: u._physics_process(0.05)
+		pads.erase(u.position)
+	check(pads.is_empty() and planes.all(func(u): return u.landed and not u.returning), "All planes return to their own pads after reload")
+	first = w.find_primary_building(0, "airfield")
+	w.capture_building(first, 1)
+	second = w.find_primary_building(0, "airfield")
+	for u in planes:
+		for i in 50: u._physics_process(0.05)
+	check(w.occupied_air_slots(second).size() == 4 and planes.filter(func(u): return u.landed and u.airfield == second).size() == 4 and planes.filter(func(u): return u.airfield == null and u.is_air).size() == 2, "Captured airfield diverts only as many planes as can land")
+	w.capture_building(first, 0)
+	for u in planes:
+		for i in 30: u._physics_process(0.05)
+	check(planes.all(func(u): return u.landed and u.position == u.parking_position()), "Reclaimed airfield takes waiting aircraft")
+	w._add_to_selection(first)
+	hud._refresh_hud()
+	check(hud._selection_detail.text.contains("2/4") and hud._selection_detail.text.contains("断电"), "Selected airfield reports local reservations and power loss")
+
 func verify_legacy_save() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
 	var house := w.find_first_building(8, "outpost")
@@ -900,9 +1409,22 @@ func verify_legacy_save() -> void:
 	check(soldier.orders[0].value == enemy and w.fx._projectiles[0].attacker == soldier and w.fx._projectiles[0].target == enemy, "Queued target and projectile references survive migration twice")
 	var migrated: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(w.SAVE_PATH))
 	check(not migrated.has("campaign") and not migrated.config.has("mode"), "New saves only contain skirmish state")
-	for kind in ["mode", "scripted", "seat_count", "seat_id", "captured", "passenger", "queue", "ready", "wrong_origin", "wrong_country"]:
+	for kind in ["mode", "scripted", "seat_count", "seat_id", "captured", "passenger", "queue", "ready", "wrong_origin", "wrong_country", "queue_origin", "queue_cost", "queue_time", "unit_origin", "national_unit", "seat_country", "wall_line",
+		"selected", "group", "leader", "queued_target", "airfield", "projectile", "crossing", "speed", "path", "order_mode"]:
 		var invalid := saved.duplicate(true)
+		var state: Dictionary = Marshalls.base64_to_variant(saved.snapshot)
+		var first: Dictionary = state.entities[saved.buildings.size()]
 		match kind:
+			"selected": state.selected[0] = state.entities.size()
+			"group": state.groups[2][0] = -1
+			"leader": first.leader = saved.buildings.size()
+			"queued_target": first.orders[0].ref = -2
+			"airfield": first.airfield = 0
+			"projectile": state.projectiles[0].attacker = state.entities.size()
+			"crossing": state.ai[0]._crossing = {"enemy":0, "pickup":Vector2.ZERO, "landing":Vector2.INF, "goal":Vector2.ZERO, "deadline":0.0, "outbound":true}
+			"speed": state.speed = 0.0
+			"path": first.path = PackedVector2Array([Vector2.INF])
+			"order_mode": invalid.units[0].order_mode = 1.5
 			"mode": invalid.config.mode = "tutorial"
 			"scripted": invalid.campaign.active = true
 			"seat_count": invalid.config.seats = [{}]
@@ -913,15 +1435,24 @@ func verify_legacy_save() -> void:
 				for b in invalid.buildings:
 					if b.id == "institute": b.team = 0
 			"passenger":
-				for entity in snapshot.entities:
+				for entity in state.entities:
 					if not entity.passengers.is_empty(): entity.passengers[0].id = "obsolete_unit"
-				invalid.snapshot = Marshalls.variant_to_base64(snapshot)
 			"queue": invalid.team_state["0"].queues.infantry[0].id = "obsolete_unit"
 			"ready": invalid.team_state["0"].ready_building = "outpost"
 			"wrong_origin":
 				invalid.team_state["0"].ready_building = "sentry_gun"
 				invalid.team_state["0"].ready_faction = "allied"
 			"wrong_country": invalid.team_state["0"].country = "古巴"
+			"queue_origin": invalid.team_state["0"].queues.infantry[0].faction = "allied"
+			"queue_cost": invalid.team_state["0"].queues.infantry[0].cost = 0
+			"queue_time": invalid.team_state["0"].queues.infantry[0].duration = 0
+			"unit_origin": invalid.units[0].faction = "soviet"
+			"national_unit":
+				invalid.units[0].id = "tesla_tank"
+				invalid.units[0].faction = "soviet"
+			"seat_country": invalid.config.seats = [{"country":"法国", "faction":"allied"}, {"faction":"soviet"}]
+			"wall_line": invalid.team_state["0"].queues.infantry[0].wall_line = [[10,10]]
+		invalid.snapshot = Marshalls.variant_to_base64(state)
 		var contents := JSON.stringify(invalid)
 		file = FileAccess.open(w.SAVE_PATH, FileAccess.WRITE)
 		file.store_string(contents)

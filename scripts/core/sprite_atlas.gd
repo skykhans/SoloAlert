@@ -213,6 +213,17 @@ func _generate_building_texture(building_id: String, faction: String) -> Texture
 		"wall":
 			for y in [3,12,21]:
 				_draw_bevel_rect(img, 2, y, 28, 8, Color("717a84"))
+		"airstrip":
+			_draw_bevel_rect(img, 5, 5, 54, 54, Color("3a4652"))
+			for x in [9, 53]:
+				_fill_rect(img, x, 9, 2, 46, Color("eeeacb"))
+				for y in [10, 26, 42]: _fill_rect(img, x - 2, y, 5, 3, Color("ffb64a"))
+			for y in [9, 45]:
+				for x in range(18, 48, 6): _fill_rect(img, x, y, 3, 10, Color("d7e3e7"))
+			_fill_circle(img, 32, 32, 10, Color("32868f"))
+			_fill_rect(img, 23, 31, 18, 3, Color.WHITE)
+			_fill_rect(img, 30, 24, 4, 16, Color.WHITE)
+			_fill_rect(img, 27, 37, 10, 2, Color.WHITE)
 		"dock", "airfield":
 			_draw_bevel_rect(img, 5, 5, w - 10, h - 10, Color("245576") if building_id == "dock" else Color("43494f"))
 			for x in [7, w - 18]:

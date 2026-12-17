@@ -40,6 +40,7 @@ func run() -> void:
 	verify_task07_combat()
 	verify_task08_economy()
 	verify_task09_production_power()
+	verify_catalog_production()
 	verify_task10_abilities()
 	verify_task11_countries()
 
@@ -695,6 +696,41 @@ func verify_task08_economy() -> void:
 # =============================================================================
 # TASK 09: Prerequisites, Power, Multi-Factory, Primary, Rally, Air Slots, Interrupts
 # =============================================================================
+func verify_catalog_production() -> void:
+	for faction in GameData.COUNTRIES:
+		_start_clean({"player_faction":faction, "starting_credits":100000})
+		var center := w.spawn_points[0]
+		for i in 6: w.place_building(0, "power_plant", Vector2i(28 + i * 3, 55), true)
+		var shore := center + Vector2i(6, 0)
+		for x in 2:
+			for y in 2: w.battle_map.set_tile(shore + Vector2i(x, y), GameData.TileType.DIRT)
+		w.battle_map.set_tile(shore + Vector2i.UP, GameData.TileType.WATER)
+		var order := ["power_plant", "refinery", "dock", "barracks", "war_factory", "radar", "tech_center"]
+		for d in GameData.BUILDINGS.values() + GameData.UNITS.values():
+			if d.tab not in ["neutral", "none"] and d.faction in ["both", faction] and d.id not in order: order.append(d.id)
+		for id in order:
+			var building := GameData.BUILDINGS.has(id)
+			var d: Dictionary = GameData.BUILDINGS[id] if building else GameData.UNITS[id]
+			var balance := w.get_credits(0)
+			var track := w.get_track_for_item(id)
+			if not w.enqueue_item(0, id):
+				check(false, "09 Queue %s %s" % [faction,id])
+				continue
+			w._process_queues(d.build_time / 2.0)
+			var entry := w.get_active_queue_entry(0, track)
+			var ok: bool = entry.progress == 0.5 and balance - w.get_credits(0) == floori(d.cost * 0.5)
+			w._process_queues(d.build_time / 2.0)
+			ok = ok and w.get_credits(0) == balance - d.cost and w.get_queue_size(0, track) == 0
+			var result: EntityBase
+			if building:
+				var power: int = w.team_state[0].power_produced - w.team_state[0].power_consumed
+				result = w.place_building(0, id, shore if id == "dock" else _find_spot(0, id))
+				ok = ok and w.team_state[0].power_produced - w.team_state[0].power_consumed == power + d.power
+			else:
+				result = w.units.back()
+			ok = ok and result != null and result.entity_id == id and result.faction == faction and result.hp == d.hp
+			check(ok, "09 Production ledger, completion and placement %s %s" % [faction, id])
+
 func verify_task09_production_power() -> void:
 	# 9a. Soviet nuclear_reactor provides power_plant
 	_start_clean({"player_faction": "soviet", "enemy_faction": "allied"})

@@ -22,10 +22,12 @@ func run() -> void:
 	elif args[0] == "checks":
 		verify_routes()
 		verify_commanders()
+		verify_crossing()
+		verify_blocked_crossing()
 		for size in [500, 1000]:
 			await get_tree().process_frame
 			verify_combat(size)
-	elif not await simulate(args[0] == "soak", int(args[1])):
+	elif not await simulate(args[0] == "soak", int(args[1]), args[0] == "maps"):
 		failures += 1
 	if failures > 0:
 		get_tree().quit(1)
@@ -68,7 +70,7 @@ func benchmark(size: int) -> void:
 	check(index_valid(), "Index after %d-unit movement" % size)
 	print("BENCH units=%d active=%d avg_ms=%.3f p95_ms=%.3f path_batch_ms=%.3f path_avg_us=%.2f path_p95_us=%d wall_ms=%.1f" % [size, world.units.size(), total / 60000.0, times[56] / 1000.0, path_us / 1000.0, float(path_us) / size, samples[ceili(0.95 * size) - 1], (Time.get_ticks_usec()-started)/1000.0])
 
-func simulate(realtime: bool, seconds: int) -> bool:
+func simulate(realtime: bool, seconds: int, per_map: bool) -> bool:
 	var seats := []
 	for i in 8:
 		seats.append({"side": i % 2, "spawn": i, "faction": "allied" if i in [0, 1, 4, 5] else "soviet", "style": i % 3})
@@ -79,19 +81,31 @@ func simulate(realtime: bool, seconds: int) -> bool:
 	var peak := 0
 	var simulated := 0.0
 	var observed := {}
+	var countries := {}
+	var reloads := 0
 	var next_report := 60.0
 	var clock := 0.0
-	var maps := ["ore_valley", "tidal_bay", "twin_bridges", "iron_fortress"]
-	while clock < seconds:
-		var map_id: String = maps[rounds % maps.size()]
-		seed(3026 + rounds)
-		world.start_match({"map_id":map_id, "seed":3026 + rounds, "seats":seats, "starting_credits":10000, "ai_difficulty":"normal"})
+	var maps := GameData.MAPS
+	var games := 0
+	while (games < maps.size() if per_map else clock < seconds):
+		var map_id: String = maps[games % maps.size()].id
+		if realtime:
+			var faction_index := {"allied":games, "soviet":games}
+			for seat in seats:
+				var roster: Array = GameData.COUNTRIES[seat.faction]
+				seat.country = roster[faction_index[seat.faction] % roster.size()]
+				countries[seat.country] = true
+				faction_index[seat.faction] += 1
+		seed(3026 + games)
+		world.start_match({"map_id":map_id, "seed":3026 + games, "seats":seats, "starting_credits":10000, "ai_difficulty":"normal"})
+		games += 1
 		var player := SkirmishAI.new()
 		world.add_child(player)
 		player.setup(world, 0, "allied", "normal")
 		var loaded := false
+		var next_load := 90.0
 		if realtime: world.process_mode = Node.PROCESS_MODE_INHERIT
-		while not world.match_ended and clock < seconds:
+		while not world.match_ended and (world.elapsed_time < seconds if per_map else clock < seconds):
 			if realtime:
 				await get_tree().process_frame
 			else:
@@ -99,25 +113,42 @@ func simulate(realtime: bool, seconds: int) -> bool:
 				if ticks % 10 == 0: await get_tree().process_frame
 			ticks += 1
 			peak = maxi(peak, world.units.size())
-			if not loaded and world.elapsed_time >= 90.0:
-				var count := world.units.size()
-				if not world.save_match() or not world.load_match() or world.units.size() != count or not index_valid(): return false
+			if not world.match_ended and world.elapsed_time >= next_load:
+				var before := match_state()
+				if not world.save_match() or not world.load_match():
+					printerr("Save/load failed: ", world.load_error)
+					return false
+				var after := match_state()
+				if after != before or not index_valid():
+					for i in mini(before.size(), after.size()):
+						if before[i] != after[i]:
+							printerr("State ", i, ": ", before[i], " -> ", after[i])
+							break
+					printerr("Reload mismatch on ", map_id, " at ", world.elapsed_time)
+					return false
 				loaded = true
+				reloads += 1
+				next_load = next_load + 300.0 if realtime else INF
 			clock = (Time.get_ticks_msec() - start) / 1000.0 if realtime else simulated + world.elapsed_time
 			if ticks % 30 == 0:
 				for u in world.units:
 					if u.entity_id == "wing" and u.is_air: observed.airborne = true
+					if u.entity_id == "ferry" and not u.passengers.is_empty(): observed.ferry = true
 					if u.entity_id == "cutter" and u.order_mode == Unit.OrderMode.ATTACK_MOVE: observed.patrol = true
 				for b in world.buildings:
 					if b.team != GameData.Team.NEUTRAL and b.def_data.tab == "neutral": observed.capture = true
 				for t in 8:
 					if world.count_building_type(t, "con_yard") > 1: observed.expansion = true
 			if clock >= next_report:
-				if not index_valid(): return false
+				if not index_valid() or not valid_economy(): return false
 				var bases := []
 				for t in 8: bases.append(world.remaining_bases(t))
 				print("PROGRESS seconds=%d map=%s game=%.1f units=%d bases=%s kills=%d" % [clock, map_id, world.elapsed_time, world.units.size(), bases, world._sum_alliance_stats(true).units_killed + world._sum_alliance_stats(false).units_killed])
 				next_report += 60
+		if not index_valid(): return false
+		if per_map:
+			print("MAP id=%s seed=%d time=%.1f resumed=%s ended=%s" % [map_id, 3025 + games, world.elapsed_time, loaded, world.match_ended])
+			if world.elapsed_time >= 90 and not loaded: return false
 		world.remove_child(player)
 		player.queue_free()
 		if loaded and world.elapsed_time > 91: resumed += 1
@@ -126,9 +157,31 @@ func simulate(realtime: bool, seconds: int) -> bool:
 			rounds += 1
 			var winner: int = world.team_state.keys().filter(func(t): return world.remaining_bases(t) > 0).front()
 			print("RESULT map=%s time=%.1f side=%d allies=%s enemies=%s" % [map_id,world.elapsed_time,world.team_state[winner].side,world._sum_alliance_stats(true),world._sum_alliance_stats(false)])
-	print("OBSERVED ", observed)
+	print("OBSERVED ", observed, " reloads=", reloads, " countries=", countries.keys())
+	if realtime and seconds >= 3600 and countries.size() != GameData.COUNTRIES.allied.size() + GameData.COUNTRIES.soviet.size(): return false
 	print("RUN mode=%s elapsed=%.1f simulated=%.1f rounds=%d resumed=%d peak_units=%d ticks=%d" % ["realtime" if realtime else "accelerated",clock,simulated,rounds,resumed,peak,ticks])
 	return ticks > 0 and peak >= 8 and (seconds < 100 or resumed > 0) and (seconds < 900 or rounds > 0)
+
+func match_state() -> Array:
+	var state := [world.units.size(), world.buildings.size(), world.commanders.size()]
+	for t in world.team_state:
+		var team: Dictionary = world.team_state[t]
+		state.append([team.country, int(team.credits), int(team.power_produced), int(team.power_consumed), team.ready_building])
+		for track in ["building", "infantry", "vehicle"]:
+			var queue: Array = team.queues[track]
+			state.append([track, queue.size()])
+			for entry in queue: state.append([entry.id, int(entry.paid), entry.paused])
+	for unit in world.units:
+		state.append([unit.team, unit.entity_id, unit.order_mode, unit.passengers.size(), unit.air_slot, unit.cargo])
+	return state
+
+func valid_economy() -> bool:
+	for team in world.team_state.values():
+		if team.credits < 0: return false
+		for queue in team.queues.values():
+			for entry in queue:
+				if entry.paid < 0 or entry.paid > entry.cost or entry.progress < 0 or entry.progress > 1: return false
+	return true
 
 func step(dt: float) -> void:
 	world._process(dt)
@@ -203,6 +256,105 @@ func verify_routes() -> void:
 	check(carrier.passengers.size() == 1 and index_valid(), "Boarding removes the passenger from the index")
 	carrier.trigger_deploy()
 	check(carrier.passengers.is_empty() and index_valid(), "Unloading restores the passenger to the index")
+
+func verify_crossing() -> void:
+	world.start_match({"map_id":"split_coast", "seed":2026, "starting_credits":10000})
+	var ai := world.ai_commander
+	var map := world.battle_map
+	var origin := Vector2i(45, 34)
+	map.set_tile(Vector2i(45, 49), GameData.TileType.GEM)
+	map.set_tile(Vector2i(45, 17), GameData.TileType.ORE)
+	var ore := map.find_nearest_ore_cell(map.cell_to_world(origin))
+	check(ore.y < 35 and map.same_land(origin, ore), "Mining ignores richer but unreachable deposits across the strait")
+	var dock_cell := ai._find_build_spot("dock")
+	check(dock_cell.x >= 0, "Shore base can build a dock")
+	if dock_cell.x < 0: return
+	world.place_building(1, "dock", dock_cell, true)
+	world.place_building(1, "refinery", Vector2i(67, 24), true)
+	ai._manage_ferry()
+	ai._plan_units()
+	check(world.get_item_queue_count(1, "ferry") == 1, "AI queues ferry without a land factory")
+	world._process_queues(30)
+	var saved := false
+	var delivered := false
+	var returned := false
+	for tick in 1100:
+		world.elapsed_time += 0.05
+		if tick % 10 == 0: ai._manage_ferry()
+		for u in world.get_team_units(1):
+			u._physics_process(0.05)
+			if u.entity_id != "ferry":
+				if map.world_to_cell(u.position).y >= 49 and u.order_mode == Unit.OrderMode.ATTACK_MOVE: delivered = true
+			elif delivered and u.passengers.is_empty() and not ai._crossing.is_empty() and u.position.distance_to(ai._crossing.pickup) <= 24: returned = true
+		if not saved and ai._crossing.get("outbound", false):
+			saved = world.save_match() and world.load_match()
+			ai = world.ai_commander
+		if returned: break
+	check(saved and delivered and returned and index_valid(), "Board, reload in transit, land, advance and return")
+	world.start_match({"map_id":"twin_bridges", "seed":2026})
+	var bridge: Dictionary = map.bridges[0]
+	map.damage_bridge_near(bridge.center, 100, 2000)
+	var engineer := world.spawn_unit(1, "engineer", map.cell_to_world(map.find_nearest_walkable(map.world_to_cell(bridge.center))))
+	world.ai_commander._manage_specialists()
+	engineer._physics_process(0.05)
+	check(bridge.intact, "AI engineer restores a broken bridge")
+	var shelter := world.find_first_building(GameData.Team.NEUTRAL, "outpost")
+	EntityBase.Logistics.board(world.spawn_unit(1, "conscript", shelter.position), shelter)
+	shelter.hp = 1
+	world.ai_commander._manage_specialists()
+	check(shelter.passengers.is_empty() and shelter.team == GameData.Team.NEUTRAL, "AI abandons critically damaged shelter")
+
+func verify_blocked_crossing() -> void:
+	world.start_match({"map_id":"split_coast", "seed":2026, "starting_credits":10000})
+	var ai := world.ai_commander
+	var map := world.battle_map
+	world.place_building(1, "dock", Vector2i(70, 33), true)
+	world.place_building(1, "refinery", Vector2i(67, 24), true)
+	ai._manage_ferry()
+	check(not ai._crossing.is_empty(), "AI plans a crossing from the north shore")
+	if ai._crossing.is_empty(): return
+	var pickup: Vector2 = ai._crossing.pickup
+	world.place_building(1, "wall", map.world_to_cell(pickup), true)
+	ai._manage_ferry()
+	check(not ai._crossing.is_empty() and ai._crossing.pickup != pickup, "Wall on pickup triggers a new assembly point")
+	if ai._crossing.is_empty(): return
+	var landing := map.world_to_cell(ai._crossing.landing)
+	map.set_tile(landing, GameData.TileType.CLIFF)
+	ai._manage_ferry()
+	ai._plan_units()
+	check(ai._crossing.get("blocked", false) and world.get_item_queue_count(1, "ferry") == 0, "No ferry production while the landing is blocked")
+	world.elapsed_time = ai._crossing_retry
+	ai._manage_ferry()
+	check(not ai._crossing.is_empty() and map.world_to_cell(ai._crossing.landing) != landing, "A new landing is chosen at the retry deadline")
+	if ai._crossing.is_empty(): return
+	var ferry := world.spawn_unit(1, "ferry", ai._crossing.pickup)
+	EntityBase.Logistics.board(world.spawn_unit(1, "conscript", ferry.position), ferry)
+	var waiting := world.spawn_unit(1, "conscript", ferry.position)
+	waiting.issue(Unit.OrderMode.BOARD, ferry)
+	for x in BattleMap.W: map.set_tile(Vector2i(x, 49), GameData.TileType.CLIFF)
+	ai._manage_ferry()
+	check(ai._crossing.get("blocked", false) and waiting.order_mode == Unit.OrderMode.IDLE and ferry.passengers.size() == 1, "Lost route releases waiting troops and keeps passengers aboard")
+	var retry := ai._crossing_retry
+	check(world.save_match() and world.load_match(), "Save paused crossing with a loaded ferry")
+	ai = world.ai_commander
+	ferry = world.get_team_units(1).filter(func(u): return u.entity_id == "ferry")[0]
+	ai._manage_ferry()
+	check(ai._crossing.get("blocked", false) and ai._crossing_retry == retry and ferry.passengers.size() == 1, "Reload keeps the retry deadline and manifest")
+	world.elapsed_time = retry
+	ai._manage_ferry()
+	check(ai._crossing.get("blocked", false) and ai._crossing_retry > retry, "A failed route search schedules another attempt")
+	for x in BattleMap.W: map.set_tile(Vector2i(x, 49), GameData.TileType.GRASS)
+	world.elapsed_time = ai._crossing_retry
+	ai._manage_ferry()
+	check(ai._crossing.get("outbound", false) and ferry.order_mode == Unit.OrderMode.MOVE and ferry.passengers.size() == 1, "Restored corridor sends the original ferry on its way")
+	ferry.position = ai._crossing.pickup
+	world._remove_entity(world.find_first_building(0, "con_yard"))
+	ai._manage_ferry()
+	check(ai._crossing.is_empty() and ferry.passengers.is_empty() and ferry.order_mode == Unit.OrderMode.IDLE, "Lost objective unloads troops at home and cancels the old sailing order")
+	EntityBase.Logistics.board(world.spawn_unit(1, "conscript", ferry.position), ferry)
+	world.elapsed_time = ai._crossing_retry
+	ai._manage_ferry()
+	check(ai._crossing.is_empty() and ferry.passengers.size() == 1, "Loaded ferry without a prior route waits for a valid target")
 
 func verify_commanders() -> void:
 	var seats := [{"faction":"allied", "side":0, "spawn":0}, {"faction":"allied", "side":1, "spawn":1}, {"faction":"soviet", "side":1, "spawn":2}]

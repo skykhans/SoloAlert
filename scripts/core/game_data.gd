@@ -81,7 +81,7 @@ const BUILDINGS := {
 		"sight": 6,
 		"armor": "building",
 		"requires": ["con_yard"],
-		"desc": "阻挡地面通行，可被破坏。",
+		"desc": "左键拖出横向或纵向围墙，逐段施工、扣费。Shift 单击续订一段。",
 	},
 	"outpost": {
 		"id": "outpost",
@@ -143,6 +143,22 @@ const BUILDINGS := {
 		"armor": "building",
 		"requires": ["radar"],
 		"desc": "提供4个战机机位，停机补给需要电力。",
+	},
+	"airstrip": {
+		"id": "airstrip",
+		"name": "科技机场",
+		"faction": "both",
+		"tab": "neutral",
+		"size": Vector2i(2, 2),
+		"cost": 0,
+		"build_time": 1,
+		"hp": 800,
+		"power": 0,
+		"sight": 6,
+		"armor": "building",
+		"requires": [],
+		"squad_size": 4,
+		"desc": "工程师占领后可空降基础步兵。就绪时按部署键选择落区。",
 	},
 	"oil": {
 		"id": "oil",
@@ -486,7 +502,7 @@ const BUILDINGS := {
 			"splash": 18.0,
 			"can_hit_air": true,
 		},
-		"desc": "苏军高压电弧塔，对步兵与装甲皆具毁灭性伤害。需充足电力。",
+		"desc": "需要电力，停电时可由磁暴步兵单独供电。",
 	},
 	"weather_controller": {
 		"id": "weather_controller",
@@ -806,7 +822,7 @@ const UNITS := {
 			"speed": 0.0,
 			"splash": 10.0,
 		},
-		"desc": "重甲电弧步兵，无法被坦克碾压，近距离释放高压磁暴电弧。",
+		"desc": "重甲步兵，无法被碾压。停电时左键点击己方磁暴线圈，停止攻击并为其供电。",
 	},
 	# --- Shared Infantry ---
 	"engineer": {
@@ -1162,6 +1178,8 @@ const UNITS := {
 }
 
 const MAPS := [
+	{"id": "split_coast", "name": "断潮海峡 (Split Coast)", "desc": "两岸没有陆路。沿海建造船厂，用运输艇将部队送上对岸。"},
+	{"id": "ring_road", "name": "环山公路 (Ring Road)", "desc": "环线公路连接四角矿区，穿过山口可直抵中心宝石矿。"},
 	{"id": "tidal_bay", "name": "潮汐湾 (Tidal Bay)", "desc": "南北两岸隔海相望，岸边船厂可生产舰船和两栖运输艇。西侧陆桥连接两岸。"},
 	{
 		"id": "twin_bridges",
@@ -1180,6 +1198,11 @@ const MAPS := [
 	},
 ]
 
+static func country_description(country: String) -> String:
+	if country == UNITS.tesla_tank.country: return "苏军 · 作战实验室解锁磁暴坦克"
+	if country == "韩国": return "盟军 · 黑鹰战机与入侵者战机属性相同"
+	return "盟军 · 通用生产列表" if country in COUNTRIES.allied else "苏军 · 通用生产列表"
+
 static func faction_item(item: Dictionary, faction: String, country: String) -> Dictionary:
 	var allied := faction == "allied"
 	var d := item.duplicate()
@@ -1190,6 +1213,7 @@ static func faction_item(item: Dictionary, faction: String, country: String) -> 
 			if not allied: d.weapon = UNITS.conscript.weapon
 		"mcv": d.name = "盟军基地车" if allied else "苏军基地车"
 		"power_plant": d.name = "发电厂" if allied else "磁能反应炉"
+		"service": d.name = "盟军维修厂" if allied else "苏军维修厂"
 		"dock": d.name = "盟军船厂" if allied else "苏军船厂"
 		"ferry": d.name = "盟军两栖运输艇" if allied else "苏军两栖运输艇"
 		"cutter":

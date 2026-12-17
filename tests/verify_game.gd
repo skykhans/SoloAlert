@@ -543,7 +543,7 @@ func _run_all() -> void:
 	var workshop := world.place_building(1, "service", ai_hq.grid_origin + Vector2i(5, 0), true)
 	world.ai_commander._tick_ai()
 	_assert(neut_oil != null and ai_eng.order_mode == Unit.OrderMode.CAPTURE_OR_REPAIR, "SkirmishAI dispatches idle Engineer to capture nearby neutral Oil Derrick")
-	_assert(ai_infested.order_mode == Unit.OrderMode.MOVE and ai_infested.target_pos == workshop.position, "AI returns infested vehicles to service")
+	_assert(ai_infested.order_mode == Unit.OrderMode.SEEK_SERVICE and ai_infested.target_entity == workshop, "AI returns infested vehicles to service")
 
 	# 21. Test Captured Enemy Superweapons/Support, Garrison Ejection on Collapse & Queue Shift-Cancel
 	for _p in range(3):
@@ -603,7 +603,7 @@ func _run_all() -> void:
 	hurt_tank.hp = hurt_tank.max_hp * 0.5
 	var repair_mech: Unit = world.spawn_unit(GameData.Team.PLAYER, "ifv", first_sel_hq.global_position + Vector2(-155, 85))
 	EntityBase.Logistics.board(world.spawn_unit(repair_mech.team, "engineer", repair_mech.position), repair_mech)
-	_assert(world.dispatch_unit_repair(hurt_tank.global_position) and repair_mech.order_mode == Unit.OrderMode.MOVE and repair_mech.target_pos == hurt_tank.global_position, "Repair cursor dispatches nearest repair IFV to damaged friendly vehicle")
+	_assert(world.dispatch_unit_repair(hurt_tank.global_position) and repair_mech.order_mode == Unit.OrderMode.SERVICE and repair_mech.target_entity == hurt_tank, "Repair cursor dispatches nearest repair IFV to damaged friendly vehicle")
 
 	print("=========================================")
 	main.queue_free()

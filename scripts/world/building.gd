@@ -3,6 +3,8 @@ extends EntityBase
 ## Represents a placed structure: economy, production, radar, superweapon, or active defense turret.
 
 var oil_timer := 5.0
+var drop_left := GameData.SUPPORT_COOLDOWN
+var servicing_count := 0
 var grid_origin: Vector2i = Vector2i.ZERO
 var grid_size: Vector2i = Vector2i(2, 2)
 var power_delta: int = 0
@@ -65,6 +67,8 @@ func _reset_rally_point() -> void:
 
 func capture_by(new_team: int) -> void:
 	team = new_team
+	if entity_id == "airstrip": drop_left = GameData.SUPPORT_COOLDOWN
+	servicing_count = 0
 	_reset_rally_point()
 	is_primary = false
 	is_repairing = false
@@ -81,12 +85,21 @@ func get_selection_rect() -> Rect2:
 func is_powered() -> bool:
 	if not bool(def_data.get("requires_power", false)) and entity_id not in ["radar", "airfield"]:
 		return true
-	if world_ref != null and world_ref.has_method("has_sufficient_power"):
-		return world_ref.has_sufficient_power(team)
-	return true
+	if world_ref == null or world_ref.has_sufficient_power(team): return true
+	if entity_id == "tesla_coil":
+		for u: Unit in world_ref.nearby_units(position, GameData.UNITS.tesla_trooper.weapon.range):
+			if u.target_entity == self and u.charging_in_range(): return true
+	return false
 
 func activate() -> void:
 	match entity_id:
+		"airstrip":
+			if team != GameData.Team.PLAYER: return
+			if drop_left > 0:
+				world_ref.status_message.emit("空降准备中 · 还需 %d 秒" % ceili(drop_left), Color.ORANGE)
+				return
+			world_ref.set_cursor_mode(BattleWorld.CursorMode.AIRDROP)
+			world_ref.status_message.emit("左键选择空降区，右键取消", Color.SKY_BLUE)
 		"con_yard":
 			var truck: Unit = world_ref.spawn_unit(team, "mcv", position, faction)
 			truck.hp = truck.max_hp * get_hp_ratio()
@@ -106,7 +119,12 @@ func _process(delta: float) -> void:
 		return
 
 	if team == GameData.Team.NEUTRAL: return
-	Logistics.service(self, delta)
+	servicing_count = Logistics.service(self, delta)
+	if entity_id == "airstrip" and drop_left > 0:
+		drop_left = maxf(0.0, drop_left - delta)
+		if drop_left == 0.0 and team == GameData.Team.PLAYER:
+			world_ref.status_message.emit("科技机场空降就绪 · 选中机场后按部署键", Color.LIGHT_GREEN)
+			world_ref.hud_dirty.emit()
 	if entity_id == "oil":
 		oil_timer -= delta
 		while oil_timer <= 0.0:
@@ -199,9 +217,9 @@ func _process_defense_weapon(delta: float) -> void:
 func _on_destroyed(attacker_team: int) -> void:
 	if not passengers.is_empty() and world_ref != null:
 		for person in passengers:
-			person["hp"] = maxf(10.0, float(person.get("hp", 50.0)) * 0.45)
+			person.hp = minf(person.hp, maxf(10.0, person.hp * 0.45))
 		Logistics.unload(self)
-		passengers.clear()
+		Logistics.lose_passengers(self, attacker_team)
 	if world_ref != null and world_ref.fx != null:
 		world_ref.fx.spawn_explosion(global_position, radius * 1.45, true)
 		if bool(def_data.get("explode_on_death", false)):

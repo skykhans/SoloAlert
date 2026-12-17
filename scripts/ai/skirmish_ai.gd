@@ -9,6 +9,7 @@ var difficulty: String = "normal" # "easy", "normal", "brutal"
 
 var style := 0
 var _contacts: Array[EntityBase] = []
+var _known_bases := {}
 var _last_seen := Vector2.ZERO
 var _memory_time := 0.0
 var _scout_index := 0
@@ -17,6 +18,8 @@ var _think_timer: float = 0.0
 var _wave_threshold: int = 7
 var _income_mult: float = 1.0
 var _dock_retry := 0.0
+var _crossing := {}
+var _crossing_retry := 0.0
 var _attack_cd: float = 0.0
 var _expansion_target: Vector2 = Vector2.ZERO
 
@@ -86,6 +89,7 @@ func _tick_ai() -> void:
 	_plan_buildings()
 
 	# 5. Unit Production (Infantry & Vehicles)
+	_manage_ferry()
 	_plan_units()
 
 	# 6. Superweapon Launch
@@ -152,13 +156,13 @@ func _plan_buildings() -> void:
 	var max_aa_def: int = 2 if enemy_has_air else (1 if difficulty != "easy" else 0)
 
 	# Invest after the first defensive position while the mines are productive.
-	if difficulty != "easy" and world_ref.count_building_type(team, low_def_id) > 0 and world_ref.count_unit_type(team, "harvester") >= 2:
+	if world_ref.count_building_type(team, low_def_id) > 0 and world_ref.count_unit_type(team, "harvester") >= 2:
 		if world_ref.elapsed_time >= _dock_retry and not world_ref.has_building_type(team, "dock"):
 			if _find_build_spot("dock").x >= 0:
 				world_ref.enqueue_item(team, "dock")
 				return
 			_dock_retry = world_ref.elapsed_time + 30.0
-		if not world_ref.has_building_type(team, "airfield") and world_ref.can_queue_item(team, "airfield"):
+		if difficulty != "easy" and not world_ref.has_building_type(team, "airfield") and world_ref.can_queue_item(team, "airfield"):
 			world_ref.enqueue_item(team, "airfield")
 			return
 	if world_ref.count_building_type(team, low_def_id) < max_low_def and world_ref.can_queue_item(team, low_def_id):
@@ -167,7 +171,7 @@ func _plan_buildings() -> void:
 	if world_ref.count_building_type(team, aa_def_id) < max_aa_def and world_ref.can_queue_item(team, aa_def_id):
 		world_ref.enqueue_item(team, aa_def_id)
 		return
-	if tech_count == 0 and difficulty != "easy" and credits >= 900 and world_ref.can_queue_item(team, "tech_center"):
+	if tech_count == 0 and difficulty != "easy" and (credits >= 900 or not _crossing.is_empty()) and world_ref.can_queue_item(team, "tech_center"):
 		world_ref.enqueue_item(team, "tech_center")
 		return
 	if world_ref.count_building_type(team, hi_def_id) < max_hi_def and credits >= 700 and world_ref.can_queue_item(team, hi_def_id):
@@ -181,7 +185,7 @@ func _plan_buildings() -> void:
 			world_ref.enqueue_item(team, support)
 			return
 		var sw_id: String = "weather_controller" if yard.faction == "allied" else "nuclear_silo"
-		if world_ref.count_building_type(team, sw_id) == 0 and credits >= 1500 and world_ref.can_queue_item(team, sw_id):
+		if world_ref.count_building_type(team, sw_id) == 0 and (credits >= 1500 or not _crossing.is_empty()) and world_ref.can_queue_item(team, sw_id):
 			world_ref.enqueue_item(team, sw_id)
 			return
 		if wf_count < 2 and credits >= 1600 and world_ref.can_queue_item(team, "war_factory"):
@@ -190,19 +194,23 @@ func _plan_buildings() -> void:
 
 func _plan_units() -> void:
 	var credits: int = world_ref.get_credits(team)
-	if credits < 120:
-		return
+	if credits < 120: return
+	var needs_lift: bool = not _crossing.is_empty() and not _crossing.get("blocked", false) and world_ref.count_unit_type(team, "ferry") == 0 and world_ref.can_queue_item(team, "ferry")
+	if needs_lift and world_ref.count_unit_type(team, "harvester") > 0:
+		if world_ref.get_item_queue_count(team, "ferry") == 0: world_ref.enqueue_item(team, "ferry")
+		if credits < GameData.UNITS.ferry.cost: return
 
 	# Ensure Harvesters if refinery exists
 	var ref_count: int = world_ref.count_building_type(team, "refinery")
 	var harv_count: int = world_ref.count_unit_type(team, "harvester") + world_ref.get_item_queue_count(team, "harvester")
 	var desired_harv: int = mini(3, ref_count + (1 if difficulty == "brutal" else 0))
 
+	if needs_lift and credits < 1000 and harv_count >= desired_harv: return
 	if credits < 500 and harv_count >= desired_harv and (world_ref.get_queue_size(team, "building") > 0 or world_ref.get_item_queue_count(team, "mcv") > 0): return
-	if world_ref.has_building_type(team, "war_factory") and world_ref.get_queue_size(team, "vehicle") < 2:
+	if world_ref.get_queue_size(team, "vehicle") < 2:
 		if harv_count < desired_harv and world_ref.can_queue_item(team, "harvester"):
 			world_ref.enqueue_item(team, "harvester")
-		elif _should_build_expansion_mcv() and world_ref.can_queue_item(team, "mcv"):
+		elif world_ref.can_queue_item(team, "mcv") and _should_build_expansion_mcv():
 			world_ref.enqueue_item(team, "mcv")
 		else:
 			var veh_choice := _pick_vehicle()
@@ -210,7 +218,7 @@ func _plan_units() -> void:
 				world_ref.enqueue_item(team, veh_choice)
 
 	if world_ref.has_building_type(team, "barracks") and world_ref.get_queue_size(team, "infantry") < 2:
-		if difficulty != "easy" and credits >= 550 and world_ref.count_unit_type(team, "engineer") == 0 and world_ref.get_item_queue_count(team, "engineer") == 0 and _find_uncaptured_neutral_site() != null and world_ref.can_queue_item(team, "engineer"):
+		if difficulty != "easy" and credits >= 550 and world_ref.count_unit_type(team, "engineer") == 0 and world_ref.get_item_queue_count(team, "engineer") == 0 and (_broken_bridge() >= 0 or _find_uncaptured_neutral_site() != null) and world_ref.can_queue_item(team, "engineer"):
 			world_ref.enqueue_item(team, "engineer")
 		else:
 			var inf_choice := _pick_infantry()
@@ -233,12 +241,16 @@ func _pick_infantry() -> String:
 func _pick_vehicle() -> String:
 	var r: float = randf()
 	if difficulty != "easy":
-		for id in ["cutter", "wing"]:
+		if not _crossing.is_empty() and world_ref.can_queue_item(team, "kirov") and world_ref.count_unit_type(team, "kirov") < 2:
+			return "kirov"
+		for id in ["wing", "cutter"]:
 			if not world_ref.can_queue_item(team, id): continue
 			var count: int = world_ref.count_unit_type(team, id) + world_ref.get_item_queue_count(team, id)
 			if count == 0 or (count < 3 and r < 0.18): return id
+	var factory: Building = world_ref.find_primary_building(team, "war_factory")
+	if factory == null: return ""
 	var enemy_air: bool = _enemy_has_air_units()
-	if world_ref.find_primary_building(team, "war_factory").faction == "allied":
+	if factory.faction == "allied":
 		if enemy_air and r < 0.42 and world_ref.can_queue_item(team, "ifv"):
 			return "ifv"
 		if world_ref.can_queue_item(team, "prism_tank") and r < 0.32:
@@ -284,12 +296,43 @@ func _observe() -> void:
 					_contacts.append(entity)
 					break
 
+	# Remove stale sightings only when the location becomes visible again.
+	if unrestricted:
+		_known_bases.clear()
+	else:
+		for pos: Vector2 in _known_bases.keys():
+			for o in observers:
+				if Vector2(o.x, o.y).distance_squared_to(pos) <= o.z:
+					_known_bases.erase(pos)
+					break
+	for entity in _contacts:
+		if entity is Building and entity.def_data.tab != "neutral":
+			_known_bases[entity.position] = entity.cost
+
 func _try_fire_superweapon() -> void:
-	if world_ref.get_ready_superweapon(team) == "": return
-	var best: Building
-	for target in _contacts:
-		if target is Building and (best == null or target.cost > best.cost): best = target
-	if best != null: world_ref.fire_superweapon(team, best.global_position)
+	if world_ref.get_ready_superweapon(team) == "" or _known_bases.is_empty(): return
+	var best := Vector2.ZERO
+	var value := -1
+	for pos: Vector2 in _known_bases:
+		var score: int = _known_bases[pos]
+		for other: Vector2 in _known_bases:
+			if pos.distance_squared_to(other) < 96 * 96: score += _known_bases[other]
+		if score > value:
+			best = pos
+			value = score
+	world_ref.fire_superweapon(team, best)
+	_known_bases.erase(best)
+
+func _can_reach(u: Unit, destination: Vector2) -> bool:
+	var map: BattleMap = world_ref.battle_map
+	return u.is_air or map.same_land(map.world_to_cell(u.position), map.world_to_cell(destination))
+
+func _reserved_vehicles(troops: Array[Unit]) -> Array:
+	var reserved := []
+	for u in troops:
+		if u.order_mode in [Unit.OrderMode.BOARD, Unit.OrderMode.SERVICE] and is_instance_valid(u.target_entity) and u.target_entity is Unit:
+			reserved.append(u.target_entity)
+	return reserved
 
 func _coordinate_army() -> void:
 	var bases: Array = world_ref.get_team_buildings(team)
@@ -318,18 +361,23 @@ func _coordinate_army() -> void:
 		_last_seen = objective
 		_memory_time = 45.0
 	elif _memory_time > 0.0: objective = _last_seen
+	elif not _known_bases.is_empty(): objective = _known_bases.keys().back()
 	var available: Array[Unit] = []
 	var advance: Unit
 	var aircraft: Array[Unit] = []
-	for u: Unit in world_ref.get_team_units(team):
+	var troops: Array[Unit] = world_ref.get_team_units(team)
+	var reserved := _reserved_vehicles(troops)
+	for u in troops:
+		if u in reserved: continue
 		if u.entity_id == "wing":
 			if not u.returning and u.order_mode == Unit.OrderMode.IDLE and (not u.landed or u.fuel >= 30.0): aircraft.append(u)
 			continue
 		if u.entity_id == "cutter":
 			if u.order_mode == Unit.OrderMode.IDLE: _patrol_coast(u)
 			continue
+		if u.order_mode in [Unit.OrderMode.BOARD, Unit.OrderMode.CHARGE, Unit.OrderMode.SERVICE, Unit.OrderMode.SEEK_SERVICE]: continue
 		if u.can_harvest or u.parasite_team >= 0 or u.get_active_weapon().is_empty(): continue
-		if u.get_hp_ratio() < 0.28:
+		if u.get_hp_ratio() < 0.28 and _can_reach(u, home):
 			if u.global_position.distance_to(home) > 210.0 and u.order_mode != Unit.OrderMode.MOVE:
 				u.order_move(home + Vector2(0, 95))
 			continue
@@ -339,22 +387,32 @@ func _coordinate_army() -> void:
 	if destination != Vector2.ZERO:
 		for wing in aircraft: wing.order_attack_move(destination)
 	if threat != Vector2.ZERO:
-		for u in available: u.order_attack_move(threat)
+		for u in available:
+			if _can_reach(u, threat): u.order_attack_move(threat)
 		if world_ref.get_support_info(team).ready: world_ref.fire_support_power(team, home)
 		return
 	if relief != Vector2.ZERO and available.size() >= 2:
-		for i in mini(3, available.size() / 2): available.pop_front().order_attack_move(relief)
+		var reinforcements := mini(3, available.size() / 2)
+		for u in available.duplicate():
+			if not _can_reach(u, relief): continue
+			u.order_attack_move(relief)
+			available.erase(u)
+			reinforcements -= 1
+			if reinforcements == 0: break
 	if objective == Vector2.ZERO and (not available.is_empty() or not aircraft.is_empty()) and _scout_cd <= 0.0:
 		var destinations: Array[Vector2i] = []
 		for t in world_ref.team_state:
-			if not world_ref.allied(t, team): destinations.append(world_ref.spawn_points[t])
+			if not world_ref.allied(t, team) and world_ref.remaining_bases(t) > 0: destinations.append(world_ref.spawn_points[t])
 		if destinations.is_empty(): return
 		var dest: Vector2 = world_ref.battle_map.cell_to_world(destinations[_scout_index % destinations.size()])
 		_scout_index += 1
 		_scout_cd = 18.0
 		if not aircraft.is_empty(): aircraft.front().order_attack_move(dest)
 		var scouts := available.size() if world_ref.elapsed_time > 120 and available.size() >= 3 else mini(1, available.size())
-		for i in scouts: available[i].order_attack_move(dest)
+		for i in scouts:
+			var scout := available[i]
+			if _can_reach(scout, dest):
+				scout.order_attack_move(dest)
 		return
 	if _attack_cd > 0.0 or objective == Vector2.ZERO: return
 	var needed := 2 if advance != null or world_ref.elapsed_time > 120.0 else _wave_threshold
@@ -363,24 +421,221 @@ func _coordinate_army() -> void:
 	if world_ref.get_support_info(team).ready:
 		world_ref.fire_support_power(team, objective if faction == "allied" else available[0].global_position)
 	for u in available:
-		u.order_attack_move(objective + Vector2(randf_range(-48, 48), randf_range(-48, 48)))
+		if _can_reach(u, objective): u.order_attack_move(objective + Vector2(randf_range(-48, 48), randf_range(-48, 48)))
+
+func _plan_crossing(dock: Building) -> void:
+	var map: BattleMap = world_ref.battle_map
+	var exit := map.water_exit(dock.grid_origin)
+	if exit.x < 0: return
+	var base := map.find_nearest_walkable(world_ref.spawn_points[team])
+	var home := map.approach_point(map.cell_to_world(base), map.cell_to_world(exit), 6 * BattleMap.TS)
+	if home == Vector2.INF: return
+	var best := INF
+	for t in world_ref.team_state:
+		if world_ref.allied(t, team) or world_ref.remaining_bases(t) == 0: continue
+		var goal := map.cell_to_world(world_ref.spawn_points[t])
+		var end := map.find_nearest_walkable(map.world_to_cell(goal))
+		var route := map.water_route(home, map.cell_to_world(end), true)
+		if route.size() >= best or route.is_empty() or map.world_to_cell(route[-1]) != end: continue
+		var first := -1
+		var last := -1
+		for i in route.size():
+			if map.get_tile(map.world_to_cell(route[i])) == GameData.TileType.WATER:
+				if first < 0: first = i
+				last = i
+		if first < 1 or last - first < 4 or last + 1 >= route.size(): continue
+		var pickup := route[first - 1]
+		if dock.position.distance_to(pickup) > 1100: continue
+		if not map.can_walk_between(base, map.world_to_cell(pickup)): continue
+		best = route.size()
+		_crossing = {"pickup":pickup, "landing":route[last + 1], "goal":goal, "enemy":t, "deadline":0.0, "outbound":false}
+
+func _redirect_ferry(ferry: Unit) -> bool:
+	var map: BattleMap = world_ref.battle_map
+	var goal := map.find_nearest_walkable(map.world_to_cell(_crossing.goal))
+	var route := map.water_route(ferry.position, map.cell_to_world(goal), true)
+	for point in route:
+		var cell := map.world_to_cell(point)
+		if not map.can_walk_between(cell, goal) or not EntityBase.Logistics.has_space(world_ref, cell): continue
+		if point.distance_to(ferry.position) <= 24: continue
+		_crossing.landing = point
+		ferry.order_move(point)
+		return true
+	return false
+
+func _pause_crossing(fleet: Array[Unit], troops: Array[Unit]) -> void:
+	_crossing.blocked = true
+	_crossing_retry = world_ref.elapsed_time + 30.0
+	for u in troops:
+		if u.order_mode == Unit.OrderMode.BOARD and u.target_entity in fleet: u.order_stop()
+	for ferry in fleet: ferry.order_stop()
+
+func _resume_crossing(fleet: Array[Unit], loaded: int) -> void:
+	var previous := _crossing
+	_crossing = {}
+	var dock: Building = world_ref.find_first_building(team, "dock")
+	if dock != null: _plan_crossing(dock)
+	elif previous.is_empty(): return
+	_crossing_retry = world_ref.elapsed_time + 30.0
+	if loaded == 0: return
+	if not _crossing.is_empty():
+		_crossing.outbound = true
+		return
+	if previous.is_empty(): return
+	_crossing = previous
+	var map: BattleMap = world_ref.battle_map
+	var base := map.find_nearest_walkable(world_ref.spawn_points[team])
+	if not map.can_walk_between(base, map.world_to_cell(previous.pickup)):
+		if not map.is_walkable_tile(base): return
+		_crossing.pickup = map.cell_to_world(base)
+	if world_ref.remaining_bases(previous.enemy) == 0 or previous.get("returning", false):
+		_crossing.returning = true
+	else:
+		var redirected := false
+		for ferry in fleet:
+			if not ferry.passengers.is_empty() and _redirect_ferry(ferry):
+				redirected = true
+				break
+		if not redirected: return
+	_crossing.blocked = false
+	_crossing.outbound = true
+
+func _manage_ferry() -> void:
+	var fleet: Array[Unit] = []
+	var loaded := 0
+	var capacity := 0
+	var troops: Array[Unit] = world_ref.get_team_units(team)
+	for u in troops:
+		if u.entity_id == "ferry":
+			fleet.append(u)
+			loaded += u.passengers.size()
+			capacity += u.capacity
+	var map: BattleMap = world_ref.battle_map
+	if not _crossing.is_empty() and not _crossing.get("blocked", false):
+		var pickup_cell := map.world_to_cell(_crossing.pickup)
+		var base := map.find_nearest_walkable(world_ref.spawn_points[team])
+		var lost_goal: bool = world_ref.remaining_bases(_crossing.enemy) == 0 and not _crossing.get("returning", false)
+		if lost_goal or not map.can_walk_between(base, pickup_cell):
+			_pause_crossing(fleet, troops)
+			_crossing_retry = world_ref.elapsed_time
+	if _crossing.is_empty() or _crossing.get("blocked", false):
+		if world_ref.elapsed_time < _crossing_retry: return
+		_resume_crossing(fleet, loaded)
+		if _crossing.is_empty() or _crossing.get("blocked", false): return
+	if _crossing.get("returning", false):
+		for ferry in fleet:
+			if ferry.passengers.is_empty(): continue
+			if not _sail_to(ferry, _crossing.pickup):
+				_pause_crossing(fleet, troops)
+				return
+			if ferry.position.distance_to(_crossing.pickup) <= 24:
+				EntityBase.Logistics.unload(ferry)
+				if not ferry.passengers.is_empty():
+					_pause_crossing(fleet, troops)
+					return
+		if fleet.all(func(f): return f.passengers.is_empty()): _crossing.clear()
+		return
+	if _crossing.outbound:
+		for ferry in fleet:
+			if not ferry.passengers.is_empty() and not _land_passengers(ferry):
+				_pause_crossing(fleet, troops)
+				return
+			if ferry.passengers.is_empty() and not _sail_to(ferry, _crossing.pickup):
+				_pause_crossing(fleet, troops)
+				return
+		if fleet.any(func(f): return not f.passengers.is_empty()): return
+		_crossing.outbound = false
+		_crossing.deadline = 0.0
+		return
+	var goal_cell := map.find_nearest_walkable(map.world_to_cell(_crossing.goal))
+	if not map.can_walk_between(map.world_to_cell(_crossing.landing), goal_cell):
+		_pause_crossing(fleet, troops)
+		return
+	if fleet.is_empty(): return
+
+	var seats := {}
+	for ferry in fleet:
+		if not _sail_to(ferry, _crossing.pickup):
+			_pause_crossing(fleet, troops)
+			return
+		if ferry.position.distance_to(_crossing.pickup) <= 24:
+			seats[ferry] = ferry.capacity - ferry.passengers.size()
+	var boarding: Array[Unit] = []
+	var candidates: Array[Unit] = []
+	var reserved := _reserved_vehicles(troops)
+	for u in troops:
+		if u in reserved: continue
+		if u.order_mode == Unit.OrderMode.BOARD and u.target_entity in fleet:
+			boarding.append(u)
+			if seats.has(u.target_entity): seats[u.target_entity] -= 1
+		elif u.order_mode in [Unit.OrderMode.IDLE, Unit.OrderMode.GUARD, Unit.OrderMode.ATTACK_MOVE] and not u.can_harvest and not u.get_active_weapon().is_empty() and u.parasite_team < 0 and EntityBase.Logistics.can_carry("ferry", u.def_data) and _can_reach(u, _crossing.pickup):
+			candidates.append(u)
+	if loaded == capacity and fleet.any(func(f): return not f.can_travel_to(_crossing.landing)):
+		_pause_crossing(fleet, troops)
+		return
+	if loaded == capacity and candidates.size() >= GameData.UNITS.ferry.capacity and world_ref.get_item_queue_count(team, "ferry") == 0 and world_ref.get_credits(team) >= GameData.UNITS.ferry.cost:
+		world_ref.enqueue_item(team, "ferry")
+	if loaded == capacity or (loaded > 0 and world_ref.elapsed_time >= _crossing.deadline):
+		for u in boarding: u.order_stop()
+		_crossing.outbound = true
+		for ferry in fleet:
+			if not ferry.passengers.is_empty() and not _sail_to(ferry, _crossing.landing):
+				_pause_crossing(fleet, troops)
+				return
+		return
+	if loaded == 0 and boarding.is_empty(): _crossing.deadline = world_ref.elapsed_time + 10.0
+	var pickup: Vector2 = _crossing.pickup
+	candidates.sort_custom(func(a, b): return a.position.distance_squared_to(pickup) < b.position.distance_squared_to(pickup))
+	for u in candidates:
+		for ferry: Unit in seats:
+			if seats[ferry] <= 0: continue
+			if EntityBase.Logistics.boarding_point(u, ferry) == Vector2.INF: continue
+			u.issue(Unit.OrderMode.BOARD, ferry)
+			seats[ferry] -= 1
+			break
+
+func _sail_to(ferry: Unit, destination: Vector2) -> bool:
+	if ferry.position.distance_to(destination) <= 24:
+		if ferry.order_mode == Unit.OrderMode.MOVE: ferry.order_stop()
+		return true
+	if ferry.order_mode != Unit.OrderMode.MOVE or ferry.target_pos != destination or ferry.path.is_empty():
+		ferry.order_move(destination)
+	return not ferry.path.is_empty() and ferry.path[-1].distance_to(destination) <= 24
+
+func _land_passengers(ferry: Unit) -> bool:
+	var map: BattleMap = world_ref.battle_map
+	var goal := map.find_nearest_walkable(map.world_to_cell(_crossing.goal))
+	if not map.can_walk_between(map.world_to_cell(_crossing.landing), goal):
+		return _redirect_ferry(ferry)
+	if ferry.position.distance_to(_crossing.landing) > 24:
+		return _sail_to(ferry, _crossing.landing) or _redirect_ferry(ferry)
+	var aboard := ferry.passengers.size()
+	EntityBase.Logistics.unload(ferry, _crossing.goal)
+	if ferry.passengers.size() < aboard:
+		var support: Dictionary = world_ref.get_support_info(team)
+		if support.ready and support.type == "iron_curtain": world_ref.fire_support_power(team, ferry.position)
+	return ferry.passengers.is_empty() or _redirect_ferry(ferry)
 
 func _patrol_coast(ship: Unit) -> void:
 	var map: BattleMap = world_ref.battle_map
-	var reach: float = ship.get_active_weapon().range
-	var target: EntityBase
-	var best := INF
+	var weapon := ship.get_active_weapon()
+	var reach: float = weapon.range
+	var targets: Array[EntityBase] = []
 	for contact in _contacts:
-		if contact is Unit and contact.is_air and not ship.get_active_weapon().get("can_hit_air", false): continue
-		var distance := ship.position.distance_to(contact.position)
-		if distance <= reach: return
-		if distance < best:
-			best = distance
-			target = contact
-	if target == null: return
-	var route := map.water_route(ship.position, target.position, false)
-	if not route.is_empty() and route[-1].distance_to(target.position) <= reach + target.radius:
-		ship.order_attack_move(route[-1])
+		if contact is Unit and contact.is_air and not weapon.get("can_hit_air", false): continue
+		if ship.position.distance_to(contact.position) <= reach: return
+		targets.append(contact)
+	targets.sort_custom(func(a, b): return ship.position.distance_squared_to(a.position) < ship.position.distance_squared_to(b.position))
+	for target in targets:
+		var route := map.water_route(ship.position, target.position, false)
+		var radius := target.radius if target.is_building() else 0.0
+		if not route.is_empty() and route[-1].distance_to(target.position) <= reach + radius:
+			ship.order_attack_move(route[-1])
+			return
+	if _crossing.get("outbound", false) and not _crossing.get("blocked", false) and not _crossing.get("returning", false):
+		var escort := map.water_route(ship.position, _crossing.landing, false)
+		if not escort.is_empty() and ship.position.distance_to(escort[-1]) > reach:
+			ship.order_attack_move(escort[-1])
 
 func _unserved_yard() -> Building:
 	if world_ref.count_building_type(team, "con_yard") < 2: return null
@@ -454,7 +709,7 @@ func _find_nearest_local_ore_dist() -> float:
 
 func _manage_expansion_mcv() -> void:
 	for u: Unit in world_ref.get_team_units(team):
-		if u.entity_id != "mcv":
+		if u.entity_id != "mcv" or u.order_mode == Unit.OrderMode.SEEK_SERVICE:
 			continue
 		if _expansion_target != Vector2.ZERO and u.position.distance_to(_expansion_target) < 14.0:
 			_expansion_target = Vector2.ZERO
@@ -479,7 +734,7 @@ func _pick_expansion_world_pos(from_pos: Vector2) -> Vector2:
 				if not map.find_path(from_pos, dest).is_empty(): return dest
 	return Vector2.ZERO
 
-func _find_uncaptured_neutral_site(reserved: Array = []) -> Building:
+func _find_uncaptured_neutral_site(reserved: Array = [], engineer: Unit = null) -> Building:
 	var bases: Array = world_ref.get_team_buildings(team)
 	if bases.is_empty():
 		return null
@@ -490,44 +745,127 @@ func _find_uncaptured_neutral_site(reserved: Array = []) -> Building:
 		if b not in reserved and b.entity_id in ["oil", "depot", "hospital"]:
 			var d2: float = home.distance_squared_to(b.global_position)
 			if d2 > 1400.0 * 1400.0: continue
+			if not world_ref.battle_map.same_land(world_ref.battle_map.world_to_cell(home), b.grid_origin): continue
 			if b.entity_id == "oil": d2 *= 0.65
 			if d2 < best_d2:
+				if engineer != null and world_ref.battle_map.approach_point(engineer.position, b.position, b.radius + 26.0) == Vector2.INF: continue
 				best_d2 = d2
 				best = b
 	return best
 
+func _broken_bridge(engineer: Unit = null, reserved: Array = []) -> int:
+	var map: BattleMap = world_ref.battle_map
+	var closest := -1
+	var distance := INF
+	for bridge in map.bridges:
+		if bridge.intact or bridge.id in reserved: continue
+		if engineer == null: return bridge.id
+		var d := engineer.position.distance_squared_to(bridge.center)
+		if d < distance and map.approach_point(engineer.position, bridge.center, Unit.BRIDGE_REPAIR_RANGE) != Vector2.INF:
+			closest = bridge.id
+			distance = d
+	return closest
+
+func _nearby_shelter(unit: Unit, shelters: Array[Building], occupied: Dictionary) -> Building:
+	var best: Building
+	var distance := 360.0
+	for b in shelters:
+		if b.passengers.size() + occupied.get(b, 0) >= b.capacity: continue
+		var d := unit.position.distance_to(b.position)
+		if d >= distance or EntityBase.Logistics.boarding_point(unit, b) == Vector2.INF: continue
+		best = b
+		distance = d
+	return best
+
+func _assign_service(troops: Array[Unit], facilities: Array[Building], reserved: Array) -> bool:
+	var helpers: Array[Unit] = []
+	var patients: Array[Unit] = []
+	for u in troops:
+		if u.order_mode in [Unit.OrderMode.BOARD, Unit.OrderMode.CHARGE, Unit.OrderMode.CAPTURE_OR_REPAIR, Unit.OrderMode.REPAIR_BRIDGE, Unit.OrderMode.SERVICE, Unit.OrderMode.SEEK_SERVICE]: continue
+		if u in reserved or u.entity_id in ["ferry", "cutter"]: continue
+		if u.is_repair_vehicle() and u.order_mode in [Unit.OrderMode.IDLE, Unit.OrderMode.GUARD] and u.parasite_team < 0:
+			helpers.append(u)
+		if EntityBase.Logistics.needs_service(u) and (u.parasite_team >= 0 or u.get_hp_ratio() < 0.75): patients.append(u)
+	patients.sort_custom(func(a: Unit, b: Unit):
+		if (a.parasite_team >= 0) != (b.parasite_team >= 0): return a.parasite_team >= 0
+		return a.get_hp_ratio() < b.get_hp_ratio())
+	var need_helper := false
+	for u in patients:
+		if u.order_mode == Unit.OrderMode.SERVICE: continue
+		var helper := EntityBase.Logistics.nearest_service(u, helpers) as Unit
+		if helper != null:
+			helper.issue(Unit.OrderMode.SERVICE, u)
+			helpers.erase(helper)
+			helpers.erase(u)
+		elif not u.can_harvest or u.parasite_team >= 0 or u.get_hp_ratio() < 0.28:
+			var facility := EntityBase.Logistics.nearest_service(u, facilities)
+			if facility != null:
+				u.issue(Unit.OrderMode.SEEK_SERVICE, facility)
+				helpers.erase(u)
+			elif u.parasite_team >= 0:
+				need_helper = true
+	return need_helper
+
 func _manage_specialists() -> void:
-	var reserved := []
-	var repair_target: Unit = null
-	var empty_ifv: Unit
-	var infantry: Unit
-	var shelter: Building = world_ref.find_first_building(GameData.Team.NEUTRAL, "outpost")
-	for friendly in world_ref.get_team_units(team):
-		if friendly.order_mode in [Unit.OrderMode.IDLE, Unit.OrderMode.GUARD]:
-			if friendly.entity_id == "ifv" and friendly.passengers.is_empty(): empty_ifv = friendly
-			if friendly.entity_id in ["gi", "conscript"] and shelter != null and friendly.position.distance_to(shelter.position) < 360:
-				infantry = friendly
+	var bridges := []
+	var shelters: Array[Building] = []
+	var occupied := {}
+	for b in world_ref.get_team_buildings(GameData.Team.NEUTRAL):
+		if b.entity_id == "outpost" and b.get_hp_ratio() >= 0.3: shelters.append(b)
+	var offline: Array[Building] = []
+	var facilities: Array[Building] = []
+	for b in world_ref.get_team_buildings(team):
+		if b.entity_id in EntityBase.Logistics.FACILITIES: facilities.append(b)
+		if b.entity_id == "tesla_coil" and not b.is_powered(): offline.append(b)
+		if b.entity_id == "outpost":
+			if b.get_hp_ratio() >= 0.3: shelters.append(b)
+			elif not b.passengers.is_empty(): b.activate()
+	var troops: Array[Unit] = world_ref.get_team_units(team)
+	var reserved := _reserved_vehicles(troops)
+	var incoming_engineer := false
+	for friendly in troops:
+		if friendly.order_mode == Unit.OrderMode.CHARGE: offline.erase(friendly.target_entity)
+		if friendly.order_mode == Unit.OrderMode.REPAIR_BRIDGE: bridges.append(friendly.target_bridge_id)
+		if friendly.order_mode == Unit.OrderMode.BOARD and is_instance_valid(friendly.target_entity):
+			if friendly.can_capture and friendly.target_entity.entity_id == "ifv": incoming_engineer = true
+			if friendly.target_entity.entity_id == "outpost": occupied[friendly.target_entity] = occupied.get(friendly.target_entity, 0) + 1
 		if friendly.can_capture and friendly.order_mode == Unit.OrderMode.CAPTURE_OR_REPAIR and is_instance_valid(friendly.target_entity):
 			if world_ref.allied(friendly.target_entity.team, team): friendly.order_stop()
 			else: reserved.append(friendly.target_entity)
-		if not friendly.def_data.get("is_air", false) and not friendly.is_infantry and (friendly.parasite_team >= 0 or (repair_target == null and friendly.get_hp_ratio() < 0.75)):
-			repair_target = friendly
-	if infantry != null and world_ref.count_unit_type(team, infantry.entity_id) > 3:
-		infantry.issue(Unit.OrderMode.BOARD, shelter)
-	for u: Unit in world_ref.get_team_units(team):
-		if u.can_capture and u.order_mode in [Unit.OrderMode.IDLE, Unit.OrderMode.GUARD]:
-			if repair_target != null and repair_target.parasite_team >= 0 and empty_ifv != null:
-				u.issue(Unit.OrderMode.BOARD, empty_ifv)
-				empty_ifv = null
+	var need_helper := _assign_service(troops, facilities, reserved) and not incoming_engineer
+	var available := {}
+	for u in troops:
+		if u.entity_id in ["gi", "conscript"] and u.order_mode != Unit.OrderMode.BOARD:
+			available[u.entity_id] = available.get(u.entity_id, 0) + 1
+	for u in troops:
+		if u.order_mode not in [Unit.OrderMode.IDLE, Unit.OrderMode.GUARD]: continue
+		if available.get(u.entity_id, 0) > 3:
+			var shelter := _nearby_shelter(u, shelters, occupied)
+			if shelter == null: continue
+			u.issue(Unit.OrderMode.BOARD, shelter)
+			occupied[shelter] = occupied.get(shelter, 0) + 1
+			available[u.entity_id] -= 1
+		elif u.entity_id == "tesla_trooper":
+			for tower in offline:
+				if not _can_reach(u, tower.position): continue
+				u.issue(Unit.OrderMode.CHARGE, tower)
+				offline.erase(tower)
+				break
+		elif u.can_capture:
+			if need_helper:
+				for car in troops:
+					if car.entity_id != "ifv" or not car.passengers.is_empty() or car in reserved: continue
+					if car.order_mode not in [Unit.OrderMode.IDLE, Unit.OrderMode.GUARD] or world_ref.battle_map.find_path(u.position, car.position).is_empty(): continue
+					u.issue(Unit.OrderMode.BOARD, car)
+					need_helper = false
+					break
+				if u.order_mode == Unit.OrderMode.BOARD: continue
+			var bridge := _broken_bridge(u, bridges)
+			if bridge >= 0:
+				u.issue(Unit.OrderMode.REPAIR_BRIDGE, bridge)
+				bridges.append(bridge)
 				continue
-			var target_site := _find_uncaptured_neutral_site(reserved)
+			var target_site := _find_uncaptured_neutral_site(reserved, u)
 			if target_site != null:
 				reserved.append(target_site)
 				u.order_attack(target_site)
-		elif u.is_repair_vehicle() and repair_target != null and u.order_mode in [Unit.OrderMode.IDLE, Unit.OrderMode.GUARD]:
-			u.order_move(repair_target.global_position)
-			return
-	if repair_target != null and repair_target.parasite_team >= 0:
-		var service: Building = world_ref.find_first_building(team, "service")
-		if service != null and repair_target.order_mode != Unit.OrderMode.MOVE:
-			repair_target.order_move(service.position)

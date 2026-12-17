@@ -33,7 +33,7 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_PAUSED:
+	if what in [NOTIFICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT]:
 		_dragging = false
 
 func _gui_input(event: InputEvent) -> void:

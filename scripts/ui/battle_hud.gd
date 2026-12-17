@@ -7,7 +7,7 @@ signal restart_match_requested
 
 var world_ref: BattleWorld = null
 var active_tab: String = "main"
-var _roster := {}
+var _pages := {}
 
 # Sidebar widgets
 var _crest_rect: TextureRect
@@ -23,7 +23,6 @@ var _support_btn: Button
 var _power_led: Control
 var _power_label: Label
 var _tab_buttons: Dictionary = {}
-var _grid_container: GridContainer
 var _tooltip_label: Label
 
 # Power state for custom LED bar
@@ -53,7 +52,8 @@ var _pause_edge_btn: Button
 var _vol_slider: HSlider
 var _game_speed: float = 1.0
 
-var _item_slots: Array[Dictionary] = []
+var _item_slots: Array[Dictionary]:
+	get: return _pages[active_tab].slots
 var _refresh_accum: float = 0.0
 
 func _ready() -> void:
@@ -86,13 +86,15 @@ func bind_world(w: BattleWorld) -> void:
 		command_buttons[action].text = "%s(%s)" % [Profile.COMMANDS[action], "空格" if key == "Space" else key]
 	w.camera.edge_scroll_enabled = _pause_edge_btn.button_pressed
 	_minimap.set_world(w)
+	_alert_timer = 0.0
+	_alert_panel.visible = false
 	_end_overlay.visible = false
 	_set_paused(false)
 	_set_game_speed(Engine.time_scale)
 	var fac: String = world_ref.get_team_faction(GameData.Team.PLAYER)
 	if _crest_rect != null:
 		_crest_rect.texture = SpriteAtlas.get_faction_crest(fac)
-	_switch_tab("main", false)
+	_switch_tab("main", true)
 
 func _process(delta: float) -> void:
 	if _alert_timer > 0.0:
@@ -335,17 +337,18 @@ func _build_ui() -> void:
 	sc_pad.add_theme_constant_override("margin_bottom", 4)
 	scroll_bg.add_child(sc_pad)
 
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	sc_pad.add_child(scroll)
-
-	_grid_container = GridContainer.new()
-	_grid_container.columns = 2
-	_grid_container.add_theme_constant_override("h_separation", 5)
-	_grid_container.add_theme_constant_override("v_separation", 5)
-	scroll.add_child(_grid_container)
+	for tab in _tab_buttons:
+		var scroll := ScrollContainer.new()
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.visible = tab == active_tab
+		sc_pad.add_child(scroll)
+		var grid := GridContainer.new()
+		grid.columns = 2
+		grid.add_theme_constant_override("h_separation", 5)
+		grid.add_theme_constant_override("v_separation", 5)
+		scroll.add_child(grid)
+		var slots: Array[Dictionary] = []
+		_pages[tab] = {"scroll": scroll, "grid": grid, "slots": slots, "roster": null}
 
 	# Hover details temporarily replace selection information without moving the grid.
 	var info := PanelContainer.new()
@@ -659,34 +662,40 @@ func _draw_power_led() -> void:
 	# Demand threshold marker line
 	_power_led.draw_line(Vector2(2.0, cons_y), Vector2(s.x - 2.0, cons_y), Color(1.0, 0.95, 0.95), 2.0)
 
-func _switch_tab(tab_id: String, play_sound := true) -> void:
+func _switch_tab(tab_id: String, reset := false) -> void:
+	if reset:
+		for page in _pages.values():
+			page.scroll.scroll_vertical = 0
+			page.roster = null
+	elif active_tab != tab_id:
+		AudioSynth.play("tab")
+	_show_item_info(false)
 	active_tab = tab_id
-	for k: String in _tab_buttons:
-		(_tab_buttons[k] as Button).button_pressed = (k == active_tab)
-	if play_sound: AudioSynth.play("tab")
-	_grid_container.get_parent().scroll_vertical = 0
-	_refresh_hud(true)
+	for tab in _tab_buttons:
+		_tab_buttons[tab].button_pressed = tab == active_tab
+		_pages[tab].scroll.visible = tab == active_tab
+	_refresh_hud()
 
 func _show_item_info(show_item: bool) -> void:
 	_tooltip_label.visible = show_item
 	_selection_panel.visible = not show_item
 
-func _rebuild_grid_slots() -> void:
+func _rebuild_grid_slots(roster: Dictionary) -> void:
 	_show_item_info(false)
-	for ch in _grid_container.get_children():
+	var page: Dictionary = _pages[active_tab]
+	page.roster = roster
+	for ch in page.grid.get_children():
 		ch.hide()
 		ch.queue_free()
 	_item_slots.clear()
-	if world_ref == null or world_ref.team_state.is_empty():
-		return
 
 	var catalog: Dictionary = GameData.BUILDINGS if active_tab in ["main", "defense"] else GameData.UNITS
-	var ids := _roster.keys()
+	var ids := roster.keys()
 	ids.sort_custom(func(a, b): return catalog[a].cost < catalog[b].cost)
 	for id in ids:
-		var item_def := GameData.faction_item(catalog[id], _roster[id], world_ref.team_state[0].country)
-		var slot := _create_item_slot(item_def, _roster[id])
-		_grid_container.add_child(slot["btn"])
+		var item_def := GameData.faction_item(catalog[id], roster[id], world_ref.team_state[0].country)
+		var slot := _create_item_slot(item_def, roster[id])
+		page.grid.add_child(slot.btn)
 		_item_slots.append(slot)
 
 func _create_item_slot(item_def: Dictionary, fac: String) -> Dictionary:
@@ -834,27 +843,15 @@ func _draw_cameo_overlay(ov: Control, st: Dictionary) -> void:
 func _on_slot_left_click(item_id: String, shift_held: bool) -> void:
 	if world_ref == null:
 		return
-	var track: String = world_ref.get_track_for_item(item_id)
-	if track == "building" and world_ref.get_ready_building(GameData.Team.PLAYER) == item_id:
+	if world_ref.get_ready_building(GameData.Team.PLAYER) == item_id:
 		world_ref.set_cursor_mode(BattleWorld.CursorMode.PLACE_BUILDING)
 		AudioSynth.play("click")
 		return
-	var repeat: int = 5 if (shift_held and track != "building") else 1
-	var queued_any: bool = false
-	for _i in range(repeat):
-		if world_ref.enqueue_item(GameData.Team.PLAYER, item_id):
-			queued_any = true
-	if not queued_any:
+	if not world_ref.enqueue_item(GameData.Team.PLAYER, item_id, shift_held):
 		AudioSynth.play("alert")
-	_refresh_hud()
 
 func _on_slot_right_click(item_id: String, shift_held: bool = false) -> void:
-	if world_ref == null:
-		return
-	var repeat: int = 5 if (shift_held and world_ref.get_track_for_item(item_id) != "building") else 1
-	for _i in range(repeat):
-		world_ref.toggle_pause_or_cancel(GameData.Team.PLAYER, item_id)
-	_refresh_hud()
+	world_ref.toggle_pause_or_cancel(GameData.Team.PLAYER, item_id, shift_held)
 
 func _on_hud_dirty() -> void:
 	_refresh_hud()
@@ -901,7 +898,7 @@ func _on_match_finished(victory: bool, summary: Dictionary) -> void:
 	_end_overlay.visible = true
 	get_tree().paused = true
 
-func _refresh_hud(rebuild := false) -> void:
+func _refresh_hud() -> void:
 	if world_ref == null or world_ref.team_state.is_empty():
 		return
 	var t: int = GameData.Team.PLAYER
@@ -937,6 +934,7 @@ func _refresh_hud(rebuild := false) -> void:
 		_support_btn.disabled = true
 
 	_country_label.text = world_ref.team_state[0].country
+	_country_label.tooltip_text = GameData.country_description(_country_label.text)
 
 	_pow_prod = world_ref.get_power_produced(t)
 	_pow_cons = world_ref.get_power_consumed(t)
@@ -946,9 +944,8 @@ func _refresh_hud(rebuild := false) -> void:
 	_power_led.queue_redraw()
 
 	var roster := world_ref.production_roster(t, active_tab)
-	if rebuild or roster != _roster:
-		_roster = roster
-		_rebuild_grid_slots()
+	if roster != _pages[active_tab].roster:
+		_rebuild_grid_slots(roster)
 
 	var ready_b: String = world_ref.get_ready_building(t)
 	for slot in _item_slots:
@@ -973,12 +970,17 @@ func _refresh_hud(rebuild := false) -> void:
 			slot["active"] = true
 			slot["progress"] = frac
 			slot["paused"] = bool(active_entry["paused"])
-			badge.text = "暂停" if bool(active_entry["paused"]) else ("x" + str(q_cnt) if q_cnt > 1 else "%d%%" % int(frac * 100.0))
+			if slot.paused: badge.text = "暂停"
+			elif world_ref.get_credits(t) == 0: badge.text = "缺资金"
+			elif _pow_prod < _pow_cons: badge.text = "低电力"
+			else: badge.text = "x" + str(q_cnt) if q_cnt > 1 else "%d%%" % int(frac * 100.0)
 		else:
 			slot["ready"] = false
 			slot["active"] = false
 			slot["progress"] = 0.0
 			badge.text = ("x" + str(q_cnt)) if q_cnt > 0 else ""
+			if item_id == "wing" and q_cnt == 0 and world_ref.has_building_type(t, "airfield") and world_ref._free_air_slots(t) <= 0:
+				badge.text = "满机位"
 		ov.queue_redraw()
 
 	_refresh_selection_panel()
@@ -990,7 +992,7 @@ func _refresh_selection_panel() -> void:
 			sel.append(e)
 	if sel.is_empty():
 		_selection_title.text = "Ctrl + 数字编队 · 双按数字定位"
-		_selection_detail.text = "左键选择或下令，右键取消。生产图标左键排队，右键暂停或取消，Shift 批量生产。"
+		_selection_detail.text = "左键选择或下令，右键取消或拖动视角。生产图标左键排队，右键暂停或取消，Shift 批量生产。"
 		_cmd_deploy_btn.disabled = true
 		return
 
@@ -1005,17 +1007,33 @@ func _refresh_selection_panel() -> void:
 		_selection_title.text = "[%s] %s%s  %d/%d" % [team_tag, e.display_name, vet_tag, int(ceil(e.hp)), int(e.max_hp)]
 		if e.is_unit():
 			var u := e as Unit
-			if u.parasite_team >= 0:
-				_selection_detail.text = "⚠ 遭到恐怖机器人寄生! 请派搭载工程师的多功能步兵车或前往维修中心清除! | " + str(u.def_data.get("desc", ""))
+			if u.order_mode == Unit.OrderMode.SERVICE and is_instance_valid(u.target_entity):
+				var working := u.position.distance_to(u.target_entity.position) <= EntityBase.Logistics.VEHICLE_RANGE
+				_selection_detail.text = "%s%s · 目标耐久 %d%%" % ["正在维修" if working else "正在跟随", u.target_entity.display_name, ceili(u.target_entity.get_hp_ratio() * 100)]
+			elif u.order_mode == Unit.OrderMode.SEEK_SERVICE and is_instance_valid(u.target_entity):
+				var arrived := u.position.distance_to(u.target_entity.position) <= EntityBase.Logistics.FACILITY_RANGE
+				var activity := "治疗中" if u.is_infantry else "维修中"
+				_selection_detail.text = "%s%s · %s" % ["寄生待清除 · " if u.parasite_team >= 0 else "", u.target_entity.display_name, activity if arrived else "前往途中"]
+			elif u.parasite_team >= 0:
+				_selection_detail.text = "遭到恐怖机器人寄生 · 按 %s 后点击载具安排维修" % Profile.key_name(KEY_K)
+			elif u.order_mode == Unit.OrderMode.CAPTURE_OR_REPAIR and is_instance_valid(u.target_entity):
+				var action := "修复" if world_ref.allied(u.team, u.target_entity.team) else "占领"
+				_selection_detail.text = "前往%s%s" % [action, u.target_entity.display_name]
+			elif u.order_mode == Unit.OrderMode.REPAIR_BRIDGE:
+				_selection_detail.text = "正在前往断桥维修点"
+			elif u.order_mode == Unit.OrderMode.CHARGE:
+				_selection_detail.text = "正在为线圈供电 · 停止或移动可中断" if u.charging_in_range() else "正在前往线圈"
 			elif u.is_repair_vehicle():
-				_selection_detail.text = "工程维修模式 · 自动修复附近载具，部署键卸客"
+				_selection_detail.text = "左键指定受损载具 · Shift 追加维修 · 部署键卸客"
 			elif u.entity_id == "ifv" and not u.passengers.is_empty():
 				var rider_name: String = str(GameData.UNITS[u.passengers[0].id].get("name", u.passengers[0].id))
 				_selection_detail.text = "乘员模式: %s  |  按部署键卸客" % rider_name
 			elif u.entity_id == "wing":
 				_selection_detail.text = "%s · 续航 %d 秒 · 部署键返航" % ["停机补给" if u.landed else ("返航" if u.returning else "飞行中"), u.fuel]
+				if not is_instance_valid(u.airfield) or u.airfield.team != u.team: _selection_detail.text += " · 无可用机位"
+				elif u.landed and u.fuel < 30 and not u.airfield.is_powered(): _selection_detail.text += " · 断电暂停"
 			elif u.can_harvest:
-				_selection_detail.text = "载矿量: $%d / $%d  |  左键矿区采矿或精炼厂卸矿" % [u.cargo, u.harvest_capacity]
+				_selection_detail.text = "%s · 载矿 $%d / $%d" % [u.harvest_status(), u.cargo, u.harvest_capacity]
 			elif u.entity_id == "gi":
 				_selection_detail.text = "状态: %s  |  按部署键部署/收起沙袋阵地" % ("沙袋部署中 (+射程+护甲)" if u.deployed else "机动行军")
 			elif u.entity_id == "mcv":
@@ -1036,21 +1054,60 @@ func _refresh_selection_panel() -> void:
 			var extra: String = "  (主要集结建筑)" if b.is_primary else ""
 			_selection_detail.text = str(b.def_data.get("desc", "")) + extra
 			_cmd_deploy_btn.disabled = b.team != 0 or (b.entity_id != "con_yard" and b.passengers.is_empty())
-			if b.entity_id == "con_yard": _selection_detail.text += "  ·  部署键收起基地"
-			elif b.capacity > 0 and not b.passengers.is_empty(): _selection_detail.text += "  ·  部署键卸载驻军"
-		if e.capacity > 0: _selection_title.text += "   搭载 %d/%d" % [e.passengers.size(), e.capacity]
+			if b.entity_id in EntityBase.Logistics.FACILITIES and b.team == 0:
+				var operation := "治疗步兵" if b.entity_id == "hospital" else "维修载具并清除寄生"
+				var status := "范围内无伤员" if b.entity_id == "hospital" else "范围内无受损载具"
+				if b.servicing_count > 0: status = "服务中 %d" % b.servicing_count
+				_selection_detail.text = "%s · %s" % [operation, status]
+			elif b.entity_id == "airfield" and b.team == 0:
+				_selection_detail.text = "已分配机位 %d/%d · 排队 %d 架 · %s" % [world_ref.occupied_air_slots(b).size(), GameData.AIR_SLOTS, world_ref.get_item_queue_count(0, "wing"), "可补给" if b.is_powered() else "断电暂停"]
+			elif b.entity_id == "tesla_coil" and b.team == 0 and not world_ref.has_sufficient_power(0):
+				_selection_detail.text = "磁暴步兵正在供电" if b.is_powered() else "停电 · 选中磁暴步兵后点击线圈供电"
+			elif b.entity_id == "con_yard": _selection_detail.text += "  ·  部署键收起基地"
+
+		if e is Unit and e.team == GameData.Team.PLAYER:
+			if e.order_mode == Unit.OrderMode.PATROL:
+				_selection_title.text += " · 巡逻中" if e.orders.is_empty() else " · 到点后接续"
+			elif e.order_mode == Unit.OrderMode.FOLLOW and is_instance_valid(e.leader):
+				_selection_title.text += " · 跟随" + e.leader.display_name
+			elif e.order_mode == Unit.OrderMode.BOARD and is_instance_valid(e.target_entity):
+				_selection_title.text += " · 前往" + e.target_entity.display_name
+			if not e.orders.is_empty(): _selection_title.text += " · 待执行 %d" % e.orders.size()
+		if e.capacity > 0:
+			_selection_title.text += "   %s %d/%d" % ["驻军" if e.is_building() else "搭载", e.passengers.size(), e.capacity]
+			if e.team == GameData.Team.PLAYER or e.team == GameData.Team.NEUTRAL:
+				var inbound := EntityBase.Logistics.incoming(e, GameData.Team.PLAYER).size()
+				if inbound > 0: _selection_title.text += " · 在途 %d" % inbound
+			if e.team == GameData.Team.PLAYER and e.capacity > 1 and not e.passengers.is_empty():
+				var counts := {}
+				for rider in e.passengers:
+					var label: String = GameData.faction_item(GameData.UNITS[rider.id], rider.get("faction", e.faction), world_ref.team_state[0].country).name
+					counts[label] = counts.get(label, 0) + 1
+				var manifest := PackedStringArray()
+				for label in counts: manifest.append("%s×%d" % [label, counts[label]])
+				_selection_detail.text = "、".join(manifest) + " · 部署键卸载"
 	else:
 		var counts: Dictionary = {}
 		var has_deployable: bool = false
+		var patrols := 0
+		var followers := 0
+		var boarding := 0
 		for e in sel:
 			counts[e.display_name] = int(counts.get(e.display_name, 0)) + 1
 			if e.is_unit():
 				var su := e as Unit
+				match su.order_mode:
+					Unit.OrderMode.PATROL: patrols += 1
+					Unit.OrderMode.FOLLOW: followers += 1
+					Unit.OrderMode.BOARD: boarding += 1
 				if su.can_deploy or su.entity_id == "wing" or (su.capacity > 0 and not su.passengers.is_empty()):
 					has_deployable = true
 		var parts: Array[String] = []
 		for k: String in counts:
 			parts.append("%s x%d" % [k, int(counts[k])])
 		_selection_title.text = "已选中 %d 个单位 · %s" % [sel.size(), BattleWorld.FORMATIONS[world_ref.formation]]
+		if patrols: _selection_title.text += " · 巡逻 %d" % patrols
+		if followers: _selection_title.text += " · 跟随 %d" % followers
+		if boarding: _selection_title.text += " · 登乘 %d" % boarding
 		_selection_detail.text = "  |  ".join(parts)
 		_cmd_deploy_btn.disabled = not has_deployable

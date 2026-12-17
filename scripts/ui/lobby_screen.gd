@@ -286,9 +286,13 @@ func _build_ui() -> void:
 	_map_preview_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	preview_center.add_child(_map_preview_rect)
 
+	var map_grid := GridContainer.new()
+	map_grid.columns = 2
+	mid_vbox.add_child(map_grid)
 	for m_info in GameData.MAPS:
 		var b := Button.new()
-		b.text = str(m_info["name"])
+		b.text = str(m_info["name"]).get_slice(" (", 0)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.custom_minimum_size = Vector2(0, 32)
 		b.toggle_mode = true
 		var mid: String = str(m_info["id"])
@@ -297,7 +301,7 @@ func _build_ui() -> void:
 			AudioSynth.play("click")
 			_refresh_selection_states()
 		)
-		mid_vbox.add_child(b)
+		map_grid.add_child(b)
 		_map_btns[mid] = b
 
 	_map_desc = Label.new()
@@ -347,13 +351,13 @@ func _build_ui() -> void:
 		"2. 建 [矿石精炼厂] 自动获赠采矿车，采集金矿与紫宝石。\n" +
 		"3. 建造 [兵营] [战车工厂] [雷达站] [作战实验室] 解锁空军与超武。\n\n" +
 		"【默认按键】\n" +
-		"• 左键拖拽：框选部队 (双击选屏内同型 / Shift 加选)\n" +
+		"• 左键框选，Shift 加减选。双击或 T 选屏内同型，连按 T 选全图同型\n" +
 		"• 左键移动、攻击、采矿或设集结点，右键取消指令或清除选择\n" +
-		"• 方向键 / 贴边 / 中键拖拽：平移视角，滚轮缩放\n" +
+		"• 方向键、贴边、中键或右键拖动平移视角，滚轮缩放\n" +
 		"• [A] 强攻  [S] 停止  [D] 部署  [H] 基地  [B] 全军  [N] 矿车  [空格] 警报点\n" +
-		"• [C/Ctrl+左键] 强行开火  [X] 散开  [Ctrl+1~9] 编队  [Q/W/E/R] 分页\n\n" +
+		"• [K] 维修  [L] 出售  [Ctrl+数字] 编队  [Shift+数字] 加选  [Q/W/E/R] 分页\n\n" +
 		"【指挥与后勤】\n" +
-		"• Shift 连续下令或队列 x5，P 巡逻，F 跟随，V 队形，Esc 暂停。\n" +
+		"• Shift 追加指令或批量生产，Ctrl+左键强制攻击，X 散开，Esc 取消或暂停。\n" +
 		"• 左键上车/驻军；工程师占领敌方生产设施，可使用该设施的生产选项。\n" +
 		"• [恐怖机器人] 可寄生敌方载具并脱壳重生，需 [工程师乘坐的多功能步兵车/维修中心] 清除。\n" +
 		"• 单位击杀晋升 ★老兵/★★★精英；[光棱塔] 相邻增伤，[航空/船厂] 立体作战。"
@@ -483,7 +487,8 @@ func _refresh_selection_states() -> void:
 	_fog_btn.button_pressed = _fog_enabled
 	_fog_btn.text = "战争迷雾: 开启" if _fog_enabled else "战争迷雾: 关闭"
 
-	_faction_desc.text = "%s · %s" % [seats[0].country, GameData.FACTIONS[seats[0].faction].desc]
+	_faction_desc.text = "%s · %s" % [seats[0].country, GameData.country_description(seats[0].country)]
+	_faction_desc.tooltip_text = GameData.FACTIONS[seats[0].faction].desc
 	_crest_player_rect.texture = SpriteAtlas.get_faction_crest(seats[0].faction)
 	_crest_enemy_rect.texture = SpriteAtlas.get_faction_crest(seats[1].faction)
 	_map_preview_rect.texture = _get_map_preview(_map_id)

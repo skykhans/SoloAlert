@@ -11,6 +11,9 @@ const SIDEBAR_WIDTH: float = 304.0
 var world_bounds: Vector2 = Vector2(2688.0, 2688.0)
 var edge_scroll_enabled: bool = true
 var _middle_dragging: bool = false
+var _right_down := false
+var _right_dragging := false
+var _right_origin := Vector2.ZERO
 var _shake_strength: float = 0.0
 
 func _ready() -> void:
@@ -21,6 +24,7 @@ func configure_bounds(size: Vector2) -> void:
 	world_bounds = size
 	zoom = Vector2.ONE
 	_middle_dragging = false
+	_right_down = false
 	_shake_strength = 0.0
 	offset = Vector2.ZERO
 	_clamp_position()
@@ -33,23 +37,35 @@ func jump_to(world_pos: Vector2) -> void:
 func add_shake(amount: float) -> void:
 	_shake_strength = minf(24.0, _shake_strength + amount)
 
-func handle_camera_input(event: InputEvent) -> void:
+func handle_camera_input(event: InputEvent) -> bool:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
-		if mb.button_index == MOUSE_BUTTON_MIDDLE:
+		if mb.button_index == MOUSE_BUTTON_RIGHT:
+			var click := _right_down and not mb.pressed and not _right_dragging
+			_right_down = mb.pressed
+			_right_dragging = false
+			_right_origin = mb.position
+			return click
+		elif mb.button_index == MOUSE_BUTTON_MIDDLE:
 			_middle_dragging = mb.pressed
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
 			_zoom_at_cursor(1.12, mb.position)
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			_zoom_at_cursor(1.0 / 1.12, mb.position)
-	elif event is InputEventMouseMotion and _middle_dragging:
-		var mm := event as InputEventMouseMotion
-		position -= mm.relative / zoom
-		_clamp_position()
+	elif event is InputEventMouseMotion and (_middle_dragging or _right_down):
+		var movement: Vector2 = event.relative
+		if _right_down and not _right_dragging:
+			movement = event.position - _right_origin
+			if movement.length_squared() < 25.0: return false
+			_right_dragging = true
+		jump_to(position - movement / zoom)
+	return false
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_PAUSED:
+	if what in [NOTIFICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT]:
 		_middle_dragging = false
+		_right_down = false
+		_right_dragging = false
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
@@ -86,7 +102,7 @@ func _process(delta: float) -> void:
 	if Input.is_action_pressed("cam_down"):
 		move_vec.y += 1.0
 
-	if edge_scroll_enabled and not _middle_dragging and DisplayServer.window_is_focused():
+	if edge_scroll_enabled and not _middle_dragging and not _right_down and DisplayServer.window_is_focused():
 		move_vec += edge_direction(get_viewport().get_mouse_position(), get_viewport_rect().size)
 
 	if move_vec != Vector2.ZERO:

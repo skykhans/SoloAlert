@@ -16,13 +16,20 @@ enum OrderMode {
 	BOARD,
 	PATROL,
 	ATTACK_GROUND,
+	CHARGE,
+	SERVICE,
+	SEEK_SERVICE,
 }
+
+const BRIDGE_REPAIR_RANGE := 135.0
 
 var def_data: Dictionary = {}
 var move_speed: float = 70.0
 var is_infantry: bool = false
 var is_air: bool = false
 var fuel := 30.0
+var airfield: Building
+var air_slot := -1
 var landed := false
 var returning := false
 var air_altitude: float = 0.0
@@ -227,33 +234,132 @@ func _execute(cmd: Dictionary) -> void:
 			patrol_end = global_position
 			order_attack_move(arg)
 			order_mode = OrderMode.PATROL
+		OrderMode.SERVICE, OrderMode.SEEK_SERVICE:
+			if is_instance_valid(arg) and can_order_service(cmd.mode, arg):
+				var point := Logistics.service_point(self, arg) if cmd.mode == OrderMode.SERVICE else Logistics.service_point(arg, self)
+				if point == Vector2.INF:
+					if team == GameData.Team.PLAYER: world_ref.status_message.emit("没有可达的服务位置", Color.ORANGE)
+					return
+				order_move(point)
+				target_pos = arg.position
+				target_entity = arg
+				order_mode = cmd.mode
+		OrderMode.CHARGE:
+			if can_charge(arg):
+				var point: Vector2 = world_ref.battle_map.approach_point(position, arg.position, def_data.weapon.range)
+				if point == Vector2.INF: return
+				order_move(point)
+				target_entity = arg
+				order_mode = OrderMode.CHARGE
 		OrderMode.BOARD:
 			if is_instance_valid(arg) and Logistics.accepts(arg, self):
-				order_move(arg.position)
+				var pickup := Logistics.boarding_point(self, arg)
+				if pickup == Vector2.INF: return
+				order_move(pickup)
+				target_pos = arg.position
 				target_entity = arg
 				order_mode = OrderMode.BOARD
 		OrderMode.FOLLOW:
-			if is_instance_valid(arg) and arg != self:
+			if is_instance_valid(arg) and can_follow(arg):
 				order_move(arg.global_position)
 				leader = arg
 				order_mode = OrderMode.FOLLOW
 
+func can_order_service(mode: int, other: EntityBase) -> bool:
+	if mode == OrderMode.SERVICE:
+		return other is Unit and Logistics.can_service(self, other)
+	return other is Building and entity_id not in ["cutter", "ferry"] and Logistics.can_service(other, self)
+
+func _process_service(delta: float) -> bool:
+	if is_instance_valid(target_entity) and not target_entity.is_queued_for_deletion() and can_order_service(order_mode, target_entity):
+		var reach := Logistics.VEHICLE_RANGE if order_mode == OrderMode.SERVICE else Logistics.FACILITY_RANGE
+		if position.distance_to(target_entity.position) <= reach:
+			path.clear()
+			return false
+		return _approach_entity(reach, delta)
+	target_entity = null
+	order_mode = OrderMode.IDLE
+	return false
+
+func _approach_entity(reach: float, delta: float) -> bool:
+	if (_arrived() or _repath_timer <= 0) and target_pos != target_entity.position:
+		path.clear()
+	if path.is_empty(): target_pos = target_entity.position
+	return _approach_work_site(target_pos, reach, delta)
+
+func _approach_goal(delta: float) -> bool:
+	# A waypoint can be reached just outside the actual service or unloading radius.
+	if _arrived():
+		if not _move_direct(position.direction_to(_path_goal), delta):
+			path.clear()
+			return false
+		return true
+	return _step_along_path(delta)
+
+func can_charge(tower: EntityBase) -> bool:
+	return entity_id == "tesla_trooper" and is_instance_valid(tower) and tower.is_alive and tower.entity_id == "tesla_coil" and tower.team == team and not world_ref.has_sufficient_power(team)
+
+func charging_in_range() -> bool:
+	return order_mode == OrderMode.CHARGE and can_charge(target_entity) and position.distance_to(target_entity.position) <= def_data.weapon.range
+
+func _charge(delta: float) -> bool:
+	if not can_charge(target_entity):
+		target_entity = null
+		order_mode = OrderMode.IDLE
+		return false
+	if not charging_in_range(): return _approach_work_site(target_entity.position, def_data.weapon.range, delta)
+	_hull_angle = position.angle_to_point(target_entity.position)
+	if _fire_cd <= 0.0:
+		world_ref.fx.spawn_tesla_arc(position, target_entity.position, 3.0)
+		_fire_cd += def_data.weapon.cooldown * get_cooldown_mult()
+	return false
+
 func _board(delta: float) -> bool:
-	if not is_instance_valid(target_entity) or not target_entity.is_alive or not Logistics.accepts(target_entity, self):
+	if not is_instance_valid(target_entity) or target_entity.is_queued_for_deletion() or not Logistics.accepts(target_entity, self):
+		target_entity = null
 		order_mode = OrderMode.IDLE
 		return false
 	if position.distance_to(target_entity.position) <= target_entity.radius + 35.0:
 		Logistics.board(self, target_entity)
 		return false
-	return _follow_route(target_entity.position, delta, true)
+	return _approach_entity(target_entity.radius + 35.0, delta)
+
+func can_travel_to(dest: Vector2) -> bool:
+	var map: BattleMap = world_ref.battle_map
+	var cell := map.world_to_cell(dest)
+	if not map.in_bounds(cell): return false
+	if def_data.get("is_air", false): return true
+	if entity_id in ["ferry", "cutter"]:
+		var route := map.water_route(position, dest, entity_id == "ferry")
+		return not route.is_empty() and map.world_to_cell(route[-1]) == cell
+	return map.can_walk_between(map.find_nearest_walkable(map.world_to_cell(position), 4), cell)
+
+func can_follow(other: Unit) -> bool:
+	if not other.is_alive or not world_ref.allied(team, other.team): return false
+	var cursor := other
+	var seen := {}
+	while is_instance_valid(cursor):
+		if cursor == self or seen.has(cursor): return false
+		if cursor.order_mode != OrderMode.FOLLOW: break
+		seen[cursor] = true
+		cursor = cursor.leader
+	return true
 
 func _follow(delta: float) -> bool:
-	if not is_instance_valid(leader) or not leader.is_alive or not orders.is_empty():
+	if not is_instance_valid(leader) or not leader.is_alive or leader.is_queued_for_deletion():
+		leader = null
 		order_mode = OrderMode.IDLE
 		return false
-	if global_position.distance_to(leader.global_position) < 65.0:
+	target_pos = leader.position
+	if position.distance_to(target_pos) < 65.0:
+		if not orders.is_empty():
+			leader = null
+			order_mode = OrderMode.IDLE
 		return false
-	target_pos = leader.global_position
+	if _repath_timer <= 0.0 and (path.is_empty() or _arrived()) and not can_travel_to(target_pos):
+		leader = null
+		order_mode = OrderMode.IDLE
+		return false
 	return _follow_route(target_pos, delta, true)
 
 func order_move(dest: Vector2) -> void:
@@ -274,28 +380,26 @@ func order_attack_move(dest: Vector2) -> void:
 	order_mode = OrderMode.ATTACK_MOVE
 	_request_path(dest)
 
-func order_attack(enemy: EntityBase) -> void:
-	if enemy == null or not enemy.is_alive:
-		return
+func can_target(enemy: EntityBase) -> bool:
+	if not is_instance_valid(enemy) or not enemy.is_alive: return false
 	if can_capture and enemy.is_building():
-		if enemy.entity_id == "outpost": return
-		if world_ref != null and world_ref.allied(enemy.team, team) and enemy.hp >= enemy.max_hp:
-			return
-		if deployed:
-			deployed = false
+		return enemy.entity_id != "outpost" and (not world_ref.allied(enemy.team, team) or enemy.hp < enemy.max_hp)
+	var w: Dictionary = def_data.get("weapon", {}) if entity_id == "wing" else get_active_weapon()
+	if w.is_empty(): return false
+	if enemy is Unit and enemy.is_air: return w.get("can_hit_air", false)
+	return not w.get("air_only", false)
+
+func order_attack(enemy: EntityBase) -> void:
+	if not can_target(enemy): return
+	if can_capture and enemy.is_building():
+		var point: Vector2 = world_ref.battle_map.approach_point(position, enemy.position, enemy.radius + 26.0)
+		if point == Vector2.INF: return
+		order_move(point)
 		target_entity = enemy
 		order_mode = OrderMode.CAPTURE_OR_REPAIR
-		_request_path(enemy.global_position)
-		return
-	var w: Dictionary = def_data.get("weapon", {}) if entity_id == "wing" else get_active_weapon()
-	if w.is_empty():
-		return
-	if enemy.is_unit() and (enemy as Unit).is_air and not bool(w.get("can_hit_air", false)):
-		return
-	if bool(w.get("air_only", false)) and (not enemy.is_unit() or not (enemy as Unit).is_air):
 		return
 	if deployed and entity_id == "gi":
-		var eff_r: float = float(w.get("range", 180.0)) + (enemy.radius if enemy.is_building() else 0.0)
+		var eff_r: float = float(get_active_weapon().get("range", 180.0)) + (enemy.radius if enemy.is_building() else 0.0)
 		if global_position.distance_to(enemy.global_position) > eff_r:
 			deployed = false
 			queue_redraw()
@@ -320,10 +424,11 @@ func order_repair_bridge(bridge_id: int) -> void:
 	var br: Dictionary = world_ref.battle_map.get_bridge_by_id(bridge_id)
 	if br.is_empty() or bool(br["intact"]):
 		return
+	var point: Vector2 = world_ref.battle_map.approach_point(position, br.center, BRIDGE_REPAIR_RANGE)
+	if point == Vector2.INF: return
+	order_move(point)
 	target_bridge_id = bridge_id
-	target_entity = null
 	order_mode = OrderMode.REPAIR_BRIDGE
-	_request_path(br["center"])
 
 func order_harvest_cell(cell: Vector2i) -> void:
 	if not can_harvest or world_ref == null:
@@ -334,12 +439,35 @@ func order_harvest_cell(cell: Vector2i) -> void:
 	_request_path(world_ref.battle_map.cell_to_world(cell))
 
 func order_return_refinery(ref: Building = null) -> void:
-	if not can_harvest or world_ref == null:
-		return
-	target_refinery = ref if ref != null else world_ref.find_nearest_refinery(team, global_position)
-	if target_refinery != null:
-		order_mode = OrderMode.RETURN_ORE
-		_request_path(target_refinery.global_position)
+	if not can_harvest or world_ref == null: return
+	order_mode = OrderMode.RETURN_ORE
+	target_entity = null
+	_unload_tick = 0.0
+	var teleport := faction == "allied" and cargo > 0
+	var dock := Vector2.INF
+	if is_instance_valid(ref) and ref.is_alive and not ref.is_queued_for_deletion() and ref.team == team and ref.entity_id == "refinery":
+		dock = world_ref.battle_map.approach_point(position, ref.position, ref.radius + 32.0, teleport)
+	if dock == Vector2.INF:
+		ref = world_ref.find_nearest_refinery(team, position, teleport)
+		if ref != null: dock = world_ref.battle_map.approach_point(position, ref.position, ref.radius + 32.0, teleport)
+	target_refinery = ref
+	path.clear()
+	path_idx = 0
+	_repath_timer = 0.5
+	if ref != null and not teleport and dock != position: _request_path(dock)
+
+func waiting_for_ore_route() -> bool:
+	if order_mode == OrderMode.RETURN_ORE: return not is_instance_valid(target_refinery)
+	return order_mode == OrderMode.HARVEST and target_ore_cell.x < 0 and not world_ref.battle_map.ore_amounts.has(world_ref.battle_map.world_to_cell(position))
+
+func harvest_status() -> String:
+	if waiting_for_ore_route(): return "等待可达的精炼厂" if order_mode == OrderMode.RETURN_ORE else "等待可达的矿点"
+	if order_mode == OrderMode.RETURN_ORE:
+		if position.distance_to(target_refinery.position) <= target_refinery.radius + 32.0: return "正在卸矿"
+		return "运矿回厂"
+	if order_mode != OrderMode.HARVEST: return "暂停采矿"
+	if world_ref.battle_map.ore_amounts.has(world_ref.battle_map.world_to_cell(position)): return "正在采矿"
+	return "前往矿点"
 
 func order_stop() -> void:
 	orders.clear()
@@ -363,8 +491,9 @@ func trigger_deploy() -> bool:
 	if capacity > 0:
 		if passengers.is_empty():
 			return false
+		var aboard := passengers.size()
 		Logistics.unload(self)
-		return true
+		return passengers.size() < aboard
 	if not can_deploy:
 		return false
 	if entity_id == "gi":
@@ -403,35 +532,35 @@ func _follow_route(dest: Vector2, delta: float, moving_target := false) -> bool:
 func _arrived() -> bool:
 	return not path.is_empty() and path_idx == path.size()
 
+func parking_position() -> Vector2:
+	return airfield.position + Vector2(air_slot % 2 - 0.5, air_slot / 2 - 0.5) * 40.0
+
 func _flight(delta: float) -> bool:
-	var airport: Building = null
-	for b: Building in world_ref.buildings:
-		if b.team == team and b.entity_id == "airfield" and (airport == null or position.distance_to(b.position) < position.distance_to(airport.position)):
-			airport = b
+	if not is_instance_valid(airfield) or airfield.is_queued_for_deletion() or airfield.team != team:
+		world_ref.reserve_air_slot(self)
 	if landed:
-		if airport == null or position.distance_to(airport.position) > 40:
-			landed = false
-			is_air = true
+		if airfield == null or position.distance_to(airfield.position) > 40:
+			returning = true
 		elif fuel < 30:
-			if airport.is_powered(): fuel = minf(30.0, fuel + 6.0 * delta)
+			if airfield.is_powered(): fuel = minf(30.0, fuel + 6.0 * delta)
 			return true
 		elif order_mode == OrderMode.IDLE:
 			return true
-		else:
-			landed = false
-			is_air = true
-			z_index = 25
+		landed = false
+		is_air = true
+		z_index = 25
 	air_altitude = move_toward(air_altitude, 24, 32 * delta)
 	fuel = maxf(0, fuel - delta)
+	if airfield != null and fuel * move_speed <= position.distance_to(parking_position()): returning = true
 	if fuel <= 0: returning = true
 	if not returning: return false
-	if airport == null:
-		take_damage(delta * 12, "siege", team)
+	if airfield == null:
+		if fuel <= 0: take_damage(delta * 12, "siege", team)
 		return true
-	position = position.move_toward(airport.position, move_speed * delta)
-	if position.distance_to(airport.position) < 90:
-		air_altitude = minf(air_altitude, position.distance_to(airport.position) * 0.27)
-	if position == airport.position:
+	var pad := parking_position()
+	position = position.move_toward(pad, move_speed * delta)
+	air_altitude = minf(air_altitude, position.distance_to(pad) * 0.27)
+	if position == pad:
 		order_stop()
 		landed = true
 		returning = false
@@ -473,11 +602,15 @@ func _physics_process(delta: float) -> void:
 	var moved: bool = false
 	if order_mode == OrderMode.IDLE:
 		pace = 0.0
-		if not orders.is_empty():
+		while order_mode == OrderMode.IDLE and not orders.is_empty():
 			_execute(orders.pop_front())
 	if is_repair_vehicle(): Logistics.service(self, delta)
 	if entity_id == "wing" and _flight(delta):
 		queue_redraw()
+	elif order_mode in [OrderMode.SERVICE, OrderMode.SEEK_SERVICE]:
+		moved = _process_service(delta)
+	elif order_mode == OrderMode.CHARGE:
+		moved = _charge(delta)
 	elif order_mode == OrderMode.BOARD:
 		moved = _board(delta)
 	elif order_mode == OrderMode.FOLLOW:
@@ -554,46 +687,40 @@ func _process_harvester(delta: float) -> bool:
 		order_mode = OrderMode.HARVEST
 
 	if order_mode == OrderMode.RETURN_ORE:
-		if not is_instance_valid(target_refinery) or not target_refinery.is_alive or target_refinery.team != team:
-			target_refinery = world_ref.find_nearest_refinery(team, global_position)
-		if target_refinery == null:
-			return false
-		var dock_pos: Vector2 = target_refinery.global_position
-		if faction == "allied" and cargo > 0 and position.distance_to(dock_pos) > target_refinery.radius + 32.0:
-			var best_cell := bmap.find_nearest_walkable(target_refinery.grid_origin + Vector2i(1, target_refinery.grid_size.y))
-			var best_dist := bmap.cell_to_world(best_cell).distance_to(dock_pos) if bmap.is_walkable_tile(best_cell) else INF
-			for dy in range(-1, target_refinery.grid_size.y + 1):
-				for dx in range(-1, target_refinery.grid_size.x + 1):
-					var c := target_refinery.grid_origin + Vector2i(dx, dy)
-					if not bmap.is_walkable_tile(c): continue
-					var d := bmap.cell_to_world(c).distance_to(dock_pos)
-					if d < best_dist:
-						best_dist = d
-						best_cell = c
-			if bmap.is_walkable_tile(best_cell):
-				var dest := bmap.cell_to_world(best_cell)
-				if dest.distance_to(dock_pos) < position.distance_to(dock_pos) - 16.0:
-					position = dest
-					path.clear()
-		var dist: float = global_position.distance_to(dock_pos)
-		if dist <= target_refinery.radius + 32.0:
-			_unload_tick += delta
-			if _unload_tick >= 0.35:
-				_unload_tick = 0.0
-				if cargo > 0:
-					var stats: Dictionary = world_ref.team_state[team].stats
-					stats.ore_delivered = stats.get("ore_delivered", 0) + cargo
-					world_ref.add_credits(team, cargo)
-					if team == GameData.Team.PLAYER or world_ref.fog_of_war.is_world_visible(global_position):
-						world_ref.fx.spawn_popup(global_position + Vector2(0, -18), "+$" + str(cargo), Color(0.98, 0.85, 0.22))
-						if team == GameData.Team.PLAYER:
-							AudioSynth.play("ore_dump", -3.0)
-					cargo = 0
-					queue_redraw()
-				order_mode = OrderMode.HARVEST if orders.is_empty() else OrderMode.IDLE
-				target_ore_cell = Vector2i(-1, -1)
-			return false
-		return _follow_route(dock_pos, delta)
+		if not is_instance_valid(target_refinery) and _repath_timer > 0.0: return false
+		if not is_instance_valid(target_refinery) or not target_refinery.is_alive or target_refinery.team != team or target_refinery.is_queued_for_deletion():
+			order_return_refinery()
+			if target_refinery == null: return false
+		var dock_pos := target_refinery.position
+		var reach := target_refinery.radius + 32.0
+		if position.distance_to(dock_pos) > reach:
+			if faction == "allied" and cargo > 0:
+				var landing := bmap.approach_point(position, dock_pos, reach, true)
+				if landing == Vector2.INF:
+					order_return_refinery()
+					return false
+				position = landing
+			else:
+				if path.is_empty() or _path_goal == dock_pos or not bmap.can_walk_between(bmap.world_to_cell(position), bmap.world_to_cell(_path_goal)):
+					order_return_refinery(target_refinery)
+					if target_refinery == null: return false
+				return _approach_goal(delta)
+		_unload_tick += delta
+		if _unload_tick >= 0.35:
+			_unload_tick = 0.0
+			if cargo > 0:
+				var stats: Dictionary = world_ref.team_state[team].stats
+				stats.ore_delivered = stats.get("ore_delivered", 0) + cargo
+				world_ref.add_credits(team, cargo)
+				if team == GameData.Team.PLAYER or world_ref.fog_of_war.is_world_visible(global_position):
+					world_ref.fx.spawn_popup(global_position + Vector2(0, -18), "+$" + str(cargo), Color(0.98, 0.85, 0.22))
+					if team == GameData.Team.PLAYER:
+						AudioSynth.play("ore_dump", -3.0)
+				cargo = 0
+				queue_redraw()
+			order_mode = OrderMode.HARVEST if orders.is_empty() else OrderMode.IDLE
+			target_ore_cell = Vector2i(-1, -1)
+		return false
 
 	# HARVEST mode
 	if cargo >= harvest_capacity:
@@ -602,12 +729,16 @@ func _process_harvester(delta: float) -> bool:
 
 	var cur_cell: Vector2i = bmap.world_to_cell(global_position)
 	if bmap.ore_amounts.has(cur_cell):
+		target_ore_cell = cur_cell
 		_collect_ore(cur_cell, delta)
 		return false
 
-	if not bmap.ore_amounts.has(target_ore_cell):
-		target_ore_cell = bmap.find_nearest_ore_cell(global_position, 65)
+	if target_ore_cell.x < 0 and _repath_timer > 0.0 and path.is_empty(): return false
+	if not bmap.ore_amounts.has(target_ore_cell) or not bmap.can_walk_between(cur_cell, target_ore_cell):
+		target_ore_cell = bmap.find_nearest_ore_cell(global_position, 65, true)
 		if target_ore_cell == Vector2i(-1, -1):
+			path.clear()
+			_repath_timer = 0.5
 			if cargo > 0:
 				order_return_refinery()
 			return false
@@ -631,8 +762,20 @@ func _collect_ore(cell: Vector2i, delta: float) -> void:
 			order_return_refinery()
 			break
 
-func _process_engineer(_delta: float) -> bool:
-	if not is_instance_valid(target_entity) or not target_entity.is_alive or not target_entity.is_building() or target_entity.entity_id == "outpost":
+func _approach_work_site(center: Vector2, reach: float, delta: float) -> bool:
+	if path.is_empty() or _path_goal == center:
+		var point: Vector2 = world_ref.battle_map.approach_point(position, center, reach)
+		if point == Vector2.INF:
+			target_entity = null
+			target_bridge_id = -1
+			order_mode = OrderMode.IDLE
+			return false
+		_request_path(point)
+	return _approach_goal(delta)
+
+func _process_engineer(delta: float) -> bool:
+	if not is_instance_valid(target_entity) or not target_entity.is_alive or not target_entity.is_building() or target_entity.is_queued_for_deletion() or target_entity.entity_id == "outpost":
+		target_entity = null
 		order_mode = OrderMode.IDLE
 		return false
 	var b := target_entity as Building
@@ -653,23 +796,24 @@ func _process_engineer(_delta: float) -> bool:
 		is_alive = false
 		died.emit(self, team)
 		return false
-	return _follow_route(b.global_position, _delta)
+	return _approach_work_site(b.position, b.radius + 26.0, delta)
 
 func _process_engineer_bridge(delta: float) -> bool:
 	var br: Dictionary = world_ref.battle_map.get_bridge_by_id(target_bridge_id)
 	if br.is_empty() or bool(br["intact"]):
+		target_bridge_id = -1
 		order_mode = OrderMode.IDLE
 		return false
 	var br_center: Vector2 = br["center"]
 	var dist: float = global_position.distance_to(br_center)
-	if dist <= 135.0:
+	if dist <= BRIDGE_REPAIR_RANGE:
 		if world_ref.battle_map.repair_bridge(target_bridge_id):
 			world_ref.fx.spawn_popup(br_center, "桥梁已修复!", Color(0.35, 1.0, 0.45))
 			AudioSynth.play("ready")
 			is_alive = false
 			died.emit(self, team)
 			return false
-	return _follow_route(br_center, delta)
+	return _approach_work_site(br_center, BRIDGE_REPAIR_RANGE, delta)
 
 func _process_combat_and_move(delta: float) -> bool:
 	var w: Dictionary = get_active_weapon()
@@ -873,7 +1017,8 @@ func _check_crush_infantry() -> void:
 			world_ref.fx.spawn_popup(u.global_position, "碾压!", Color(1.0, 0.45, 0.25))
 			u.take_damage(9999.0, "cannon", team, self)
 
-func _on_destroyed(_attacker_team: int) -> void:
+func _on_destroyed(attacker_team: int) -> void:
+	Logistics.lose_passengers(self, attacker_team)
 	if world_ref != null and world_ref.fx != null:
 		world_ref.fx.spawn_explosion(global_position, radius * 1.4, not is_infantry)
 	if parasite_team >= 0 and not _killed_by_legion and world_ref != null:
