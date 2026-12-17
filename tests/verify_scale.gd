@@ -27,7 +27,7 @@ func run() -> void:
 		for size in [500, 1000]:
 			await get_tree().process_frame
 			verify_combat(size)
-	elif not await simulate(args[0] == "soak", int(args[1]), args[0] == "maps"):
+	elif not await simulate(args[0] == "soak", int(args[1]), args[0] == "maps", args[0] == "ffa"):
 		failures += 1
 	if failures > 0:
 		get_tree().quit(1)
@@ -70,10 +70,10 @@ func benchmark(size: int) -> void:
 	check(index_valid(), "Index after %d-unit movement" % size)
 	print("BENCH units=%d active=%d avg_ms=%.3f p95_ms=%.3f path_batch_ms=%.3f path_avg_us=%.2f path_p95_us=%d wall_ms=%.1f" % [size, world.units.size(), total / 60000.0, times[56] / 1000.0, path_us / 1000.0, float(path_us) / size, samples[ceili(0.95 * size) - 1], (Time.get_ticks_usec()-started)/1000.0])
 
-func simulate(realtime: bool, seconds: int, per_map: bool) -> bool:
+func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -> bool:
 	var seats := []
 	for i in 8:
-		seats.append({"side": i % 2, "spawn": i, "faction": "allied" if i in [0, 1, 4, 5] else "soviet", "style": i % 3})
+		seats.append({"side": i if free_for_all else i % 2, "spawn": i, "faction": "allied" if i in [0, 1, 4, 5] else "soviet", "style": i % 3})
 	var start := Time.get_ticks_msec()
 	var rounds := 0
 	var resumed := 0
@@ -97,7 +97,9 @@ func simulate(realtime: bool, seconds: int, per_map: bool) -> bool:
 				countries[seat.country] = true
 				faction_index[seat.faction] += 1
 		seed(3026 + games)
-		world.start_match({"map_id":map_id, "seed":3026 + games, "seats":seats, "starting_credits":10000, "ai_difficulty":"normal"})
+		world.start_match({"map_id":map_id, "seed":3026 + games, "seats":seats, "mobile_start":free_for_all, "starting_credits":10000, "ai_difficulty":"normal"})
+		if free_for_all:
+			check(world.commanders.size() == 7 and range(1, 8).all(func(t): return not world.allied(0, t)), "Player faces seven local opponents")
 		games += 1
 		var player := SkirmishAI.new()
 		world.add_child(player)
@@ -136,6 +138,7 @@ func simulate(realtime: bool, seconds: int, per_map: bool) -> bool:
 					if u.entity_id == "ferry" and not u.passengers.is_empty(): observed.ferry = true
 					if u.entity_id == "cutter" and u.order_mode == Unit.OrderMode.ATTACK_MOVE: observed.patrol = true
 				for b in world.buildings:
+					if b.team in world.commanders and b.entity_id == "tech_center": observed.tech = true
 					if b.team != GameData.Team.NEUTRAL and b.def_data.tab == "neutral": observed.capture = true
 				for t in 8:
 					if world.count_building_type(t, "con_yard") > 1: observed.expansion = true

@@ -113,14 +113,11 @@ func run() -> void:
 	for controller in w.commanders.values(): controller._tick_ai()
 	check(w.get_team_buildings(7).size() > 1, "Last AI can build")
 	var squad := w.get_team_units(0)
-	var tank := w.spawn_unit(0, "ifv", squad[0].position + Vector2(50, 0))
+	var tank := w.spawn_unit(0, "ifv", squad[0].position + Vector2(0, 64))
 	squad.append(tank)
 	w.control_groups[1] = squad
 	w._select_control_group(1)
 	w.formation = 3
-	for x in range(38, 44):
-		for y in range(33, 39):
-			w.battle_map.set_tile(Vector2i(x, y), GameData.TileType.DIRT)
 	w.handle_click(Vector2(1300, 1150))
 	w.handle_click(Vector2(1450, 1150), true)
 	check(tank.pace == squad[0].move_speed and tank.orders.size() == 1 and tank.target_pos - squad[0].target_pos == tank.position - squad[0].position, "Mixed formation and queued waypoint")
@@ -160,6 +157,7 @@ func run() -> void:
 	verify_orders()
 	verify_group_orders()
 	verify_combat_orders()
+	verify_column_and_mining()
 	verify_standard_rules()
 	verify_catalog()
 	verify_country_rosters()
@@ -316,6 +314,35 @@ func verify_orders() -> void:
 	ai._coordinate_army()
 	check(w.buildings[1].iron_curtain_timer > 0 and not w.power_ready(1, "iron_curtain"), "AI uses available support when threatened")
 
+func verify_column_and_mining() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
+	var map := w.battle_map
+	for x in range(18, 62):
+		for y in range(34, 47):
+			map.set_tile(Vector2i(x,y), GameData.TileType.WATER if x in range(34, 40) and y != 40 else GameData.TileType.DIRT)
+	var column: Array[Unit] = []
+	for i in 16:
+		column.append(w.spawn_unit(0, "grizzly_tank", map.cell_to_world(Vector2i(33 - i, 40))))
+	w.formation = 0
+	w._formation_order(column, map.cell_to_world(Vector2i(49,40)), Unit.OrderMode.MOVE, false)
+	var slots := {}
+	for tank in column: slots[map.world_to_cell(tank.target_pos)] = true
+	check(slots.size() == column.size(), "Large formation reserves distinct destinations")
+	for tick in 450:
+		for tank in column: tank._physics_process(0.05)
+	check(column.all(func(tank): return map.world_to_cell(tank.position).x >= 40), "Entire column clears a single-tile passage")
+	var ore := Vector2i(26, 40)
+	map.set_tile(ore, GameData.TileType.ORE)
+	map.set_tile(ore + Vector2i.RIGHT, GameData.TileType.ORE)
+	var a := w.spawn_unit(0, "harvester", map.cell_to_world(ore))
+	var b := w.spawn_unit(0, "harvester", a.position)
+	a._physics_process(0.05)
+	b._physics_process(0.05)
+	check(a.target_ore_cell == ore and b.target_ore_cell == ore + Vector2i.RIGHT, "Automatic miners split adjacent ore cells")
+	b.order_harvest_cell(ore)
+	b._physics_process(0.5)
+	check(b.target_ore_cell == ore and b.cargo > 0, "Manual mining can share an occupied patch")
+
 func verify_combat_orders() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
 	var map := w.battle_map
@@ -326,6 +353,14 @@ func verify_combat_orders() -> void:
 	var a := w.spawn_unit(0, "grizzly_tank", start)
 	var b := w.spawn_unit(0, "grizzly_tank", start)
 	var squad: Array[Unit] = [a, b]
+	b.position += Vector2(24, 0)
+	a._move_direct(Vector2.RIGHT, 0.05)
+	check(a.position.x > start.x and a.position.y != start.y, "A vehicle steers around a head-on obstruction")
+	a.position = start
+	b.position = start
+	a._scan_timer = 0.2
+	a.order_attack_move(dest)
+	check(a._scan_timer == 0.0, "Attack move immediately checks for nearby targets")
 	w.formation = 3
 	w.place_building(0, "wall", Vector2i(35, 40), true)
 	w._formation_order(squad, dest, Unit.OrderMode.MOVE, false)
@@ -335,9 +370,9 @@ func verify_combat_orders() -> void:
 	for u in squad: w._add_to_selection(u)
 	w._try_order(enemy.position, enemy, false)
 	check(a.target_entity == enemy and b.target_entity == enemy, "Both tanks focus the selected target")
+	check(a.path.is_empty() and b.path.is_empty(), "In-range focus fire does not route the squad into the target")
 	a.issue(Unit.OrderMode.MOVE, start + Vector2(32, 0), true)
 	w._remove_entity(enemy)
-	a._physics_process(0.05)
 	a._physics_process(0.05)
 	check(a.order_mode == Unit.OrderMode.MOVE and a.orders.is_empty(), "A removed target yields to the queued command")
 	var distant := w.spawn_unit(1, "conscript", start + Vector2(600, 0))
@@ -352,6 +387,14 @@ func verify_combat_orders() -> void:
 	dog.target_entity = distant
 	dog._physics_process(0.05)
 	check(dog.target_entity == null and dog._path_goal == start, "Guard dog returns to its post beyond the pursuit limit")
+	dog.order_stop()
+	var stopped := dog.position
+	for tick in 10: dog._physics_process(0.05)
+	check(dog.position == stopped and dog.target_entity == null, "Stop prevents an idle dog from chasing beyond melee range")
+	dog.order_attack(distant)
+	dog.issue(Unit.OrderMode.MOVE, start)
+	dog._physics_process(0.05)
+	check(dog.target_entity == null and dog.position.x < stopped.x, "A retreat immediately replaces pursuit despite a visible enemy")
 
 func verify_group_orders() -> void:
 	main._start_match({"map_id":"split_coast", "seed":2026, "fog_enabled":false})
@@ -1066,6 +1109,14 @@ func verify_infiltration() -> void:
 	heli.trigger_deploy()
 	spy = w.get_team_units(0).filter(func(u): return u.entity_id == "spy")[0]
 	check(spy.disguise.id == "conscript" and spy.hidden_from(1), "Disguise survives transport and reload")
+	var patrol := w.spawn_unit(1, "ifv", spy.position + Vector2(42, 0))
+	check(EntityBase.Logistics.board(w.spawn_unit(1, "guard_dog", patrol.position), patrol) and not spy.hidden_from(1) and patrol.get_active_weapon().proj_type == "rocket", "Mounted dog detects disguises without losing missiles")
+	patrol.trigger_deploy()
+	w._remove_entity(w.get_team_units(1).filter(func(u): return u.entity_id == "guard_dog")[0])
+	check(spy.hidden_from(1), "Detection ends after the dog leaves")
+	check(EntityBase.Logistics.board(w.spawn_unit(1, "spy", patrol.position), patrol) and patrol.sight_range == 11, "Spy extends IFV sight")
+	patrol.trigger_deploy()
+	check(patrol.sight_range == 8, "IFV returns to normal sight on unload")
 	var dog := w.spawn_unit(1, "guard_dog", spy.position - Vector2(18, 0))
 	w.ai_commander._observe()
 	check(spy in w.ai_commander._contacts and dog.can_target(spy) and not dog.can_target(heli) and not dog.can_target(w.buildings[0]), "Guard dog sees the spy and only attacks ground infantry")
@@ -1151,6 +1202,18 @@ func verify_sabotage_and_lock() -> void:
 	var before := tank.position
 	tank._physics_process(0.1)
 	check(tank.position == before and tank.chrono_lock > 0 and tank.order_mode == Unit.OrderMode.MOVE, "Frozen unit retains its movement order after reload")
+	legion = w.get_team_units(0).filter(func(u): return u.entity_id == "chrono_legion")[0]
+	var kills: int = w.team_state[0].stats.units_killed
+	w.fire_weapon(legion, tank, legion.get_active_weapon(), legion.position)
+	check(not tank.is_alive and w.team_state[0].stats.units_killed == kills + 1, "Third hit after reload erases the tank exactly once")
+	tank = w.spawn_unit(1, "apocalypse_tank", before)
+	for i in 2: w.fire_weapon(legion, tank, legion.get_active_weapon(), legion.position)
+	tank._process(2.5)
+	tank._physics_process(2.5)
+	w.fire_weapon(legion, tank, legion.get_active_weapon(), legion.position)
+	check(tank.is_alive and not tank.chrono_primed, "An expired mark restarts the sequence")
+	w.fire_weapon(legion, tank, legion.get_active_weapon(), legion.position)
+	check(tank.chrono_primed and w._apply_support(1, "iron_curtain", tank.position, []) and not tank.chrono_primed and tank.chrono_slow_timer == 0, "Iron curtain removes erasure marks")
 	w._tick_sabotage(GameData.SABOTAGE_DURATION - 2.0)
 	check(w.team_state[1].radar_jam == 0 and not w.is_radar_online(1), "Blackout outlasts the radar timer")
 	w._tick_sabotage(2.0)
@@ -1419,18 +1482,23 @@ func verify_naval_weapons() -> void:
 	check(carrier.hp < carrier.max_hp, "Unintercepted missile inflicts damage")
 	w.fire_weapon(carrier, ship, carrier.get_active_weapon(), carrier.position)
 	w.fx._update_projectiles(1.0)
-	check(ship.hp < ship.max_hp and w.fx.has_sortie(carrier) and w.fx._projectiles[0].type == "air_return", "Carrier strike changes to a recovery flight after one impact")
+	check(ship.hp < ship.max_hp and w.fx.sortie_phase(carrier) == "air_return" and w.fx._projectiles.is_empty(), "Carrier strike changes to a recovery flight after one impact")
+	var plane := w.fx.planes[carrier]
+	w.apply_area_damage(plane.position, 30, 25, "rocket", 1, ship, true, false, true)
+	check(plane.hp == 50 and plane.returning, "Anti-air splash damages a returning aircraft")
 	check(w.save_match() and w.load_match(), "Reload with a returning carrier sortie")
 	ship = w.get_team_units(1).filter(func(u): return u.entity_id == "missile_ship")[0]
 	carrier = w.get_team_units(0).filter(func(u): return u.entity_id == "carrier")[0]
 	health = ship.hp
+	check(w.fx.planes[carrier].hp == 50, "Reload preserves carrier aircraft damage")
+	carrier.position += Vector2(12, 0)
 	w.fx._update_projectiles(2.0)
 	check(not w.fx.has_sortie(carrier) and ship.hp == health, "Recovery is never a second strike")
 	w.fire_weapon(carrier, ship, carrier.get_active_weapon(), carrier.position)
 	w.fx._update_projectiles(0.25)
 	carrier.order_stop()
 	w.fire_weapon(carrier, ship, carrier.get_active_weapon(), carrier.position)
-	check(w.fx._projectiles.size() == 1 and w.fx.sortie_phase(carrier) == "air_return", "Stop recalls the aircraft and blocks a second launch during recovery")
+	check(w.fx.planes.size() == 1 and w.fx.sortie_phase(carrier) == "air_return", "Stop recalls the aircraft and blocks a second launch during recovery")
 	w.fx._update_projectiles(1.0)
 	check(not w.fx.has_sortie(carrier) and ship.hp == health, "A recalled aircraft never drops its payload")
 	var tank := w.spawn_unit(1, "apocalypse_tank", sea)
@@ -1441,7 +1509,7 @@ func verify_naval_weapons() -> void:
 	var aa := tank.get_active_weapon(heli)
 	for distance in [120, 40]:
 		w.fx.spawn_projectile(sea, null, sea + Vector2(distance, 0), GameData.UNITS.missile_ship.weapon, 0)
-	check(w.fx.intercept(tank, aa) and w.fx.has_sortie(carrier) and w.fx._projectiles[1].end == sea + Vector2(120, 0), "Intercept the earliest impact before a returning aircraft or later missile")
+	check(w.fx.intercept(tank, aa) and w.fx.has_sortie(carrier) and w.fx._projectiles[0].end == sea + Vector2(120, 0), "Intercept the earliest impact before a returning aircraft or later missile")
 	check(w.fx.intercept(tank, aa) and w.fx.has_sortie(carrier), "Remaining missile takes priority over recovery")
 	check(w.fx.intercept(tank, aa) and not w.fx.has_sortie(carrier), "Recovery remains interceptable after threats clear")
 	w.fire_weapon(carrier, ship, carrier.get_active_weapon(), carrier.position)
@@ -1476,7 +1544,7 @@ func verify_naval_weapons() -> void:
 	check(w.fx.has_sortie(carrier), "Carrier launches before sinking")
 	w._remove_entity(carrier)
 	w.fx._update_projectiles(1.0)
-	check(w.fx._projectiles.is_empty() and tank.hp == health, "A lost carrier cannot complete an outstanding strike")
+	check(w.fx.planes.is_empty() and w.fx._projectiles.is_empty() and tank.hp == health, "A lost carrier cannot complete an outstanding strike")
 
 func verify_fleet_screen() -> void:
 	main._start_match({"map_id":"split_coast", "seed":2026, "enemy_faction":"allied", "player_faction":"soviet", "fog_enabled":false})
@@ -1932,6 +2000,12 @@ func verify_service_orders() -> void:
 	car._physics_process(1.0)
 	car._physics_process(0.1)
 	check(second.hp == second.max_hp and car.target_entity == first and first.hp > first.max_hp - 18, "Repair queue resumes after load and completion")
+	w._remove_entity(first)
+	first.free()
+	car._physics_process(0.1)
+	check(car.order_mode == Unit.OrderMode.IDLE and car.target_entity == null, "Repair ends when the assigned vehicle has been freed")
+	second.hp -= 18
+	car.issue(Unit.OrderMode.SERVICE, second)
 	car.trigger_deploy()
 	car._physics_process(0.1)
 	check(car.order_mode == Unit.OrderMode.IDLE and car.target_entity == null, "Unloading the engineer cancels directed repairs")
@@ -2089,6 +2163,15 @@ func verify_refinery_queue() -> void:
 	w.elapsed_time += 0.15
 	first._physics_process(0.4)
 	check(site.unload_queue() == [second, first] and first._unload_tick == 0 and first.harvest_status().contains("前方 1"), "Arrival time determines refinery priority, independent of spawn order")
+	var spare := w.place_building(0, "refinery", Vector2i(34, 60), true)
+	var third := w.spawn_unit(0, "harvester", first.position, "allied")
+	third.cargo = 100
+	third.order_return_refinery()
+	check(third.target_refinery == spare, "Automatic teleport chooses the free unloading dock")
+	third.order_return_refinery(site)
+	check(third.target_refinery == site, "Explicit refinery orders override queue balancing")
+	w._remove_entity(third)
+	w._remove_entity(spare)
 	check(w.save_match() and w.load_match(), "Save a partially completed unloading operation with a waiting truck")
 	site = w.find_first_building(0, "refinery")
 	var queue := site.unload_queue()

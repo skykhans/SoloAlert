@@ -682,13 +682,21 @@ func find_primary_building(t: int, b_id: String, faction := "both") -> Building:
 		if first == null: first = b
 	return first
 
-func find_nearest_refinery(t: int, from_pos: Vector2, teleport := false) -> Building:
+func find_nearest_refinery(t: int, from_pos: Vector2, teleport := false, speed := 0.0) -> Building:
 	var best: Building = null
-	var best_d: float = INF
+	var best_time := INF
+	var best_d := INF
 	for b in buildings:
 		if is_instance_valid(b) and b.is_alive and b.team == t and b.entity_id == "refinery":
-			var d: float = from_pos.distance_squared_to(b.global_position)
-			if d < best_d and battle_map.approach_point(from_pos, b.position, b.radius + 32.0, teleport) != Vector2.INF:
+			var d := from_pos.distance_to(b.position)
+			var eta := 0.0
+			if speed > 0.0:
+				var travel := 0.0 if teleport else maxf(0.0, d - b.radius - 32.0) / speed
+				var queue := b.unload_queue()
+				var wait := 0.0 if queue.is_empty() else queue.size() * Unit.UNLOAD_SECONDS - queue[0]._unload_tick
+				eta = maxf(travel, wait)
+			if (eta < best_time or (eta == best_time and d < best_d)) and battle_map.approach_point(from_pos, b.position, b.radius + 32.0, teleport) != Vector2.INF:
+				best_time = eta
 				best_d = d
 				best = b
 	return best
@@ -1412,6 +1420,7 @@ func _apply_support(t: int, id: String, target_pos: Vector2, squad: Array[Unit])
 			if not u.is_infantry and u.global_position.distance_squared_to(target_pos) <= rad2:
 				u.iron_curtain_timer = 14.0
 				u.chrono_slow_timer = 0.0
+				u.chrono_primed = false
 				u.chrono_lock = 0.0
 				if u.parasite_team >= 0: u.purge_parasite()
 				if u.controller != null: u.controller.release_control()
@@ -1462,18 +1471,23 @@ func find_best_target(from_pos: Vector2, max_range: float, my_team: int, prefer_
 	var best_score: float = INF
 	var r2: float = max_range * max_range
 	var min_range: float = float(weapon.get("min_range", 0.0))
-	var min_r2: float = min_range * min_range
 
 	for u in nearby_units(from_pos, max_range):
 		var d2 := from_pos.distance_squared_to(u.global_position)
-		if d2 > r2 or (min_range > 0.0 and d2 < min_r2) or not u.is_alive or allied(u.team, my_team):
+		if d2 > r2 or not u.is_alive or allied(u.team, my_team):
 			continue
 		var active := shooter.get_active_weapon(u) if shooter != null else weapon
+		var active_min: float = active.get("min_range", 0.0)
+		if d2 < active_min * active_min: continue
+		var reach: float = active.get("range", max_range)
+		var needs_chase := shooter != null and d2 > reach * reach
+		if needs_chase and shooter.order_mode == Unit.OrderMode.IDLE: continue
 		if not u.can_be_hit_by(active) or (shooter != null and not shooter.has_firing_line(u, active)): continue
 		if spotted(u, my_team):
 			var sc: float = d2 * (0.75 if prefer_units else 0.90)
 			if bool(weapon.get("prefer_vehicles", false)) and u is Unit and (u as Unit).can_be_infested_by(my_team):
 				sc *= 0.25
+			if needs_chase: sc += r2 * 2.0
 			if sc < best_score:
 				best_score = sc
 				best = u
@@ -1487,9 +1501,12 @@ func find_best_target(from_pos: Vector2, max_range: float, my_team: int, prefer_
 		if not b.can_be_hit_by(weapon): continue
 		var center_dist: float = from_pos.distance_to(b.global_position)
 		var dist: float = center_dist - b.radius
+		var needs_chase: bool = shooter != null and dist > weapon.get("range", max_range)
+		if needs_chase and shooter.order_mode == Unit.OrderMode.IDLE: continue
 		if dist <= max_range and (min_range <= 0.0 or center_dist >= min_range) and spotted(b, my_team):
 			if shooter != null and not shooter.has_firing_line(b, weapon): continue
 			var sc: float = dist * dist * (1.25 if prefer_units else 1.0)
+			if needs_chase: sc += r2 * 2.0
 			if sc < best_score:
 				best_score = sc
 				best = b
@@ -1590,6 +1607,10 @@ func fire_weapon(attacker: EntityBase, target: EntityBase, weapon: Dictionary, m
 		fx.spawn_beam(muzzle_pos, target.global_position, beam_col, 3.0)
 		if proj_type == "chrono_beam" and target is Unit and target.iron_curtain_timer <= 0.0:
 			if target.chrono_slow_timer > 0.0 and not target.is_parachuting():
+				if target.chrono_primed:
+					target.erase_from_time(attacker)
+					return
+				target.chrono_primed = true
 				target.chrono_lock = weapon.cooldown
 			target.chrono_slow_timer = 2.4
 		if splash > 1.0:
@@ -1647,7 +1668,10 @@ func fire_weapon_at_pos(attacker: EntityBase, target_pos: Vector2, weapon: Dicti
 	_launch_rounds(attacker, null, target_pos, weapon, muzzle_pos, dmg)
 
 func _launch_rounds(attacker: EntityBase, target: EntityBase, point: Vector2, weapon: Dictionary, muzzle: Vector2, damage: float) -> void:
-	if weapon.proj_type == "air_strike" and fx.has_sortie(attacker as Unit): return
+	if weapon.proj_type == "air_strike":
+		if not fx.has_sortie(attacker):
+			fx.launch_sortie(attacker, muzzle, target, point, damage, target == null)
+		return
 	if weapon.proj_type in ["dual_shell", "salvo"]:
 		var perp := muzzle.direction_to(point).orthogonal() * 5.0
 		for side in [-1, 1]:
@@ -1657,6 +1681,12 @@ func _launch_rounds(attacker: EntityBase, target: EntityBase, point: Vector2, we
 		fx.spawn_projectile(muzzle, target, point, weapon, attacker.team, damage, attacker, target == null)
 
 func apply_area_damage(center: Vector2, splash_rad: float, base_dmg: float, dmg_type: String, attacker_team: int, attacker_ref: EntityBase = null, hit_air: bool = false, force_fire: bool = false, air_only := false) -> void:
+	if hit_air:
+		for plane in fx.planes.values():
+			if allied(plane.carrier.team, attacker_team): continue
+			var distance: float = center.distance_to(plane.position)
+			if distance <= splash_rad:
+				fx.hit_plane(plane, base_dmg * lerpf(1.0, 0.4, distance / splash_rad))
 	for u in nearby_units(center, splash_rad + _max_unit_radius):
 		if not is_instance_valid(u) or not u.is_alive or allied(u.team, attacker_team):
 			continue
@@ -1784,6 +1814,7 @@ func _remove_entity(ent: EntityBase) -> void:
 		battle_map.set_building_footprint(b.grid_origin, b.grid_size, false)
 	else:
 		var u := ent as Unit
+		if u.entity_id == "carrier": fx.remove_sortie(u)
 		if u.entity_id == "squid": u.target_entity = null
 		if u.controlled_unit != null: u.release_control()
 		if u.controller != null: u.controller.release_control()
@@ -2585,12 +2616,21 @@ func _try_order(world_pos: Vector2, clicked: EntityBase, append: bool) -> bool:
 	_formation_order(sel_units, world_pos, Unit.OrderMode.MOVE, append)
 	return true
 
+func _formation_space(cell: Vector2i, radius: float, reserved: Dictionary) -> bool:
+	var reach := ceili((radius + _max_unit_radius) / GameData.TILE_SIZE) - 1
+	for y in range(-reach, reach + 1):
+		for x in range(-reach, reach + 1):
+			var other := cell + Vector2i(x, y)
+			if reserved.has(other) and Vector2(x, y).length() * GameData.TILE_SIZE < radius + reserved[other]:
+				return false
+	return true
+
 func _ground_formation_slot(u: Unit, dest: Vector2, reserved: Dictionary) -> Vector2:
 	var cell := battle_map.world_to_cell(dest)
 	var start := battle_map.find_nearest_walkable(battle_map.world_to_cell(u.position), 4)
 	if battle_map.is_walkable_tile(cell):
 		if not battle_map.can_walk_between(start, cell): return Vector2.INF
-		if not reserved.has(cell): return dest
+		if _formation_space(cell, u.radius, reserved): return dest
 	for r in range(1, 9):
 		var best := Vector2.INF
 		var distance := INF
@@ -2598,7 +2638,7 @@ func _ground_formation_slot(u: Unit, dest: Vector2, reserved: Dictionary) -> Vec
 			for x in range(-r, r + 1):
 				if maxi(absi(x), absi(y)) != r: continue
 				var candidate := cell + Vector2i(x, y)
-				if reserved.has(candidate) or not battle_map.can_walk_between(start, candidate): continue
+				if not _formation_space(candidate, u.radius, reserved) or not battle_map.can_walk_between(start, candidate): continue
 				var point := battle_map.cell_to_world(candidate)
 				var d := dest.distance_squared_to(point)
 				if d < distance:
@@ -2626,7 +2666,7 @@ func _formation_order(squad: Array[Unit], center: Vector2, mode: int, append: bo
 		if not u.is_naval() and not u.def_data.get("is_air", false):
 			dest = _ground_formation_slot(u, dest, reserved)
 			if dest == Vector2.INF: continue
-			reserved[battle_map.world_to_cell(dest)] = true
+			reserved[battle_map.world_to_cell(dest)] = u.radius
 		elif not u.can_travel_to(dest): continue
 		destinations[u] = dest
 		speed = minf(speed, u.move_speed * u.get_speed_mult())

@@ -798,6 +798,11 @@ func _generate_unit_turret(unit_id: String, faction: String, mount: String) -> T
 		"ifv":
 			_fill_rect(img, cx - 5, cy - 5, 10, 10, Color(0.38, 0.42, 0.48))
 			match mount:
+				"guard_dog", "spy":
+					_fill_rect(img, cx, cy - 3, 12, 6, tc)
+					_fill_circle(img, cx - 2, cy, 5, Color("23374c"))
+					_fill_circle(img, cx - 2, cy, 3, Color("ffc768") if mount == "guard_dog" else Color("6ce7e9"))
+					_fill_rect(img, cx - 2, cy - 6, 1, 7, Color.WHITE)
 				"detonate":
 					_draw_bevel_rect(img, cx - 5, cy - 5, 11, 11, Color("a93726"))
 					for dy in [-3, 0, 3]: _fill_rect(img, cx - 3, cy + dy, 7, 1, Color("ffdb69"))

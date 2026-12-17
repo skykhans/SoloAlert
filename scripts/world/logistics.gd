@@ -46,6 +46,7 @@ static func board(unit: Unit, host: EntityBase) -> bool:
 		unit.world_ref.capture_building(host, unit.team)
 	var record := {"id":unit.entity_id, "faction":unit.faction, "hp":unit.hp, "max_hp":unit.max_hp, "xp":unit.xp, "rank":unit.vet_rank, "cargo":unit.cargo}
 	if not unit.disguise.is_empty(): record.disguise = unit.disguise
+	if unit.chrono_primed: record.chrono_primed = true
 	for timer in PASSENGER_TIMERS:
 		if unit.get(timer) > 0: record[timer] = unit.world_ref.elapsed_time + unit.get(timer)
 	host.passengers.append(record)
@@ -168,6 +169,7 @@ static func unload(host: EntityBase, destination := Vector2.ZERO) -> void:
 				if record.has("disguise"): unit.disguise = record.disguise
 				for timer in PASSENGER_TIMERS:
 					if record.has(timer): unit.set(timer, maxf(0.0, record[timer] - world.elapsed_time))
+				unit.chrono_primed = unit.chrono_slow_timer > 0.0 and record.has("chrono_primed")
 				if destination != Vector2.ZERO: unit.order_attack_move(map.cell_to_world(goal))
 				if host.passengers.is_empty(): return
 	if host.is_alive and host.team == GameData.Team.PLAYER:
@@ -234,8 +236,9 @@ static func _restore(unit: Unit, amount: float) -> void:
 static func service(source: EntityBase, delta: float) -> int:
 	if source.team == GameData.Team.NEUTRAL: return 0
 	if source is Unit and source.order_mode == Unit.OrderMode.SERVICE:
+		if not is_instance_valid(source.target_entity): return 0
 		var target: EntityBase = source.target_entity
-		if is_instance_valid(target) and target is Unit and can_service(source, target) and source.position.distance_to(target.position) <= VEHICLE_RANGE:
+		if target is Unit and can_service(source, target) and source.position.distance_to(target.position) <= VEHICLE_RANGE:
 			_restore(target, VEHICLE_RATE * delta)
 			return 1
 		return 0

@@ -716,6 +716,7 @@ func verify_catalog_production() -> void:
 				for guard in exits: w._remove_entity(guard)
 				exits.clear()
 			var d: Dictionary = GameData.BUILDINGS[id] if building else GameData.UNITS[id]
+			var unit_count := w.units.size()
 			var balance := w.get_credits(0)
 			var track := w.get_track_for_item(id)
 			if not w.enqueue_item(0, id):
@@ -735,8 +736,9 @@ func verify_catalog_production() -> void:
 					exits.append(w.spawn_unit(0, "grizzly_tank", w.ground_exit(result as Building, 20.0)))
 				ok = ok and w.team_state[0].power_produced - w.team_state[0].power_consumed == power + d.power
 			else:
-				result = w.units.back()
-				w._remove_entity(result)
+				if w.units.size() > unit_count: result = w.units[unit_count]
+				# Clear both the original and any clone before the next independent order.
+				while w.units.size() > unit_count: w._remove_entity(w.units.back())
 			ok = ok and result != null and result.entity_id == id and result.faction == faction and result.hp == d.hp
 			check(ok, "09 Production ledger, completion and placement %s %s" % [faction, id])
 
@@ -1286,14 +1288,15 @@ func verify_task11_countries() -> void:
 			var pick := ai._pick_vehicle()
 			if pick == "tesla_tank" and not expect_tesla:
 				c_errors.append(country + ":ai_picked_tesla")
-		# Check wing name variant (韩国 = 黑鹰战机, other allied = 入侵者战机, identical numeric stats)
+		# The Korean missile upgrade must not mutate other countries' aircraft.
 		if fac == "allied":
 			var p_wing := w.spawn_unit(0, "wing", Vector2(800, 1900))
 			var a_wing := w.spawn_unit(1, "wing", Vector2(2000, 700))
 			var exp_wname := "黑鹰战机" if country == "韩国" else "入侵者战机"
 			if p_wing.display_name != exp_wname or a_wing.display_name != exp_wname:
 				c_errors.append(country + ":wing_name")
-			if p_wing.max_hp != 330.0 or p_wing.move_speed != 195.0 or int(p_wing.def_data.weapon.damage) != 55:
+			var expected_damage := 75 if country == "韩国" else 55
+			if p_wing.max_hp != 330.0 or p_wing.move_speed != 195.0 or p_wing.def_data.weapon.damage != expected_damage or a_wing.def_data.weapon.damage != expected_damage or GameData.UNITS.wing.weapon.damage != 55:
 				c_errors.append(country + ":wing_stats")
 		print("COUNTRY|%s|%s|%s" % [country, fac, GameData.country_description(country)])
 	check(c_errors.is_empty(), "11 All 9 countries verified for Player, AI, HUD and captured-factory gating %s" % [c_errors])
@@ -1330,7 +1333,7 @@ func verify_task11_countries() -> void:
 		if w.team_state[i].country != multi_seats[i].country:
 			persist_ok = false
 	var loaded_kor_wing: Unit = w.get_team_units(2).filter(func(u): return u.entity_id == "wing")[0]
-	if loaded_kor_wing.display_name != "黑鹰战机":
+	if loaded_kor_wing.display_name != "黑鹰战机" or loaded_kor_wing.def_data.weapon.damage != 75:
 		persist_ok = false
 	main._restart_match()
 	for i in multi_seats.size():

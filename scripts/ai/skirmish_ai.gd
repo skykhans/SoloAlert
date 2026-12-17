@@ -158,9 +158,15 @@ func _plan_buildings() -> void:
 	var max_hi_def: int = 1 if difficulty == "easy" else (2 if difficulty == "normal" else 3)
 	var enemy_has_air: bool = _enemy_has_air_units()
 	var max_aa_def: int = 2 if enemy_has_air else (1 if difficulty != "easy" else 0)
+	if enemy_has_air and not world_ref.has_building_type(team, aa_def_id) and world_ref.can_queue_item(team, aa_def_id):
+		world_ref.enqueue_item(team, aa_def_id)
+		return
 
 	# Invest after the first defensive position while the mines are productive.
 	if world_ref.count_building_type(team, low_def_id) > 0 and world_ref.count_unit_type(team, "harvester") >= 2:
+		if difficulty != "easy" and tech_count == 0 and credits >= GameData.BUILDINGS.tech_center.cost and world_ref.can_queue_item(team, "tech_center"):
+			world_ref.enqueue_item(team, "tech_center")
+			return
 		if world_ref.elapsed_time >= _dock_retry and not world_ref.has_building_type(team, "dock"):
 			if _find_build_spot("dock").x >= 0:
 				world_ref.enqueue_item(team, "dock")
@@ -205,6 +211,11 @@ func _plan_buildings() -> void:
 
 func _plan_units() -> void:
 	var credits: int = world_ref.get_credits(team)
+	# Keep the first replacement miner ahead of discretionary purchases.
+	if world_ref.has_building_type(team, "refinery") and world_ref.count_unit_type(team, "harvester") == 0:
+		if world_ref.get_item_queue_count(team, "harvester") == 0 and world_ref.can_queue_item(team, "harvester"):
+			world_ref.enqueue_item(team, "harvester")
+		return
 	if credits < 120: return
 	var needs_lift: bool = not _crossing.is_empty() and not _crossing.get("blocked", false) and world_ref.count_unit_type(team, "ferry") == 0 and world_ref.can_queue_item(team, "ferry")
 	if needs_lift and world_ref.count_unit_type(team, "harvester") > 0:
@@ -272,6 +283,10 @@ func _counter_unit(ids: Array, threats: int, air_target: Unit = null) -> String:
 	return choice if fielded * 2 < threats else ""
 
 func _pick_infantry() -> String:
+	if world_ref.find_primary_building(team, "barracks").faction == "soviet":
+		var air := _contacts.filter(func(e): return e is Unit and e.is_air)
+		if not air.is_empty() and not _counter_unit(["flak_trooper", "flak_track"], air.size(), air[0]).is_empty():
+			if world_ref.can_queue_item(team, "flak_trooper"): return "flak_trooper"
 	var infantry := _contacts.filter(func(e): return e is Unit and e.is_infantry and not e.is_air).size()
 	var specialist := _counter_unit(["sniper", "desolator"], infantry)
 	if not specialist.is_empty(): return specialist
@@ -457,6 +472,7 @@ func _coordinate_army() -> void:
 	var protected_site := home
 	var threat_distance := 520.0 * 520.0
 	var attacker: Unit
+	var raiders := 0
 	for b: Building in bases:
 		if b.entity_id != "sensor": continue
 		var alerts: Dictionary = world_ref.incoming_orders(b)
@@ -475,6 +491,7 @@ func _coordinate_army() -> void:
 	for target in _contacts:
 		var distance := home.distance_to(target.global_position)
 		if target is Unit and (not target.get_active_weapon().is_empty() or target.can_capture or target.entity_id == "spy"):
+			if sites.any(func(site: Building): return site.position.distance_squared_to(target.position) < 520.0 * 520.0): raiders += 1
 			for site: Building in sites:
 				var d := site.position.distance_squared_to(target.position)
 				if d >= threat_distance: continue
@@ -545,9 +562,14 @@ func _coordinate_army() -> void:
 		for wing in aircraft:
 			if air_mission == null or wing.can_target(air_mission): wing.order_attack_move(destination)
 	if threat != Vector2.ZERO:
+		available.sort_custom(func(a: Unit, b: Unit): return a.position.distance_squared_to(threat) < b.position.distance_squared_to(threat))
+		var defenders := raiders * 2 if attacker != null else available.size()
 		for u in available:
 			if attacker != null and not u.can_target(attacker): continue
-			if _can_reach(u, threat): u.order_attack_move(threat)
+			if _can_reach(u, threat):
+				u.order_attack_move(threat)
+				defenders -= 1
+				if defenders == 0: break
 		world_ref.fire_power(team, "iron_curtain", protected_site)
 		return
 	if ally_attacker != null and available.size() >= 2:
@@ -576,10 +598,14 @@ func _coordinate_army() -> void:
 	if _attack_cd > 0.0 or objective == Vector2.ZERO: return
 	var needed := 2 if advance != null or world_ref.elapsed_time > 120.0 else _wave_threshold
 	if available.size() < needed: return
+	if primary != null:
+		available = available.filter(func(u: Unit): return u.can_target(primary) or (secondary != null and u.can_target(secondary)))
+		if available.size() < needed: return
 	var main_force: Array[Unit] = []
 	var flank := 0
 	if difficulty != "easy" and secondary_value >= 1000.0 and secondary.position.distance_to(objective) > 96.0 and available.size() >= _wave_threshold:
 		flank = available.size() / 3
+		available.sort_custom(func(a: Unit, b: Unit): return a.position.distance_squared_to(secondary.position) < b.position.distance_squared_to(secondary.position))
 	var sent := 0
 	for u in available:
 		if flank > 0 and u.can_target(secondary) and _can_reach(u, secondary.position):

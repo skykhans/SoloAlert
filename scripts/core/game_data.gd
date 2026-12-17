@@ -674,6 +674,7 @@ const UNITS := {
 	},
 	"carrier": {
 		"id": "carrier", "name": "航空母舰", "faction": "allied", "tab": "vehicle",
+		"plane_hp": 75,
 		"cost": 1800, "build_time": 12.5, "hp": 1400, "speed": 52.0, "sight": 10,
 		"armor": "heavy", "radius": 20.0, "producer": "dock", "requires": ["dock", "tech_center"],
 		"weapon": {"damage": 195, "cooldown": 3.4, "range": 355.0, "min_range": 95.0, "damage_type": "siege", "proj_type": "air_strike", "speed": 195.0, "splash": 30.0},
@@ -858,7 +859,7 @@ const UNITS := {
 			"splash": 0.0,
 			"can_hit_air": true,
 		},
-		"desc": "远距离移动时闪现。射线首次命中减速，在减速期间再次命中会短暂冻结单位的行动。",
+		"desc": "远距离移动时闪现。连续命中单位时先减速、再冻结，第三击抹除。间隔超过2.4秒或铁幕保护会清除标记。",
 	},
 	# --- Soviet Infantry ---
 	"conscript": {
@@ -1068,7 +1069,7 @@ const UNITS := {
 			"splash": 14.0,
 			"can_hit_air": true,
 		},
-		"desc": "搭载工程师后改为维修车，搭载作战步兵切换武器。警犬和间谍乘车时保留导弹。",
+		"desc": "搭载工程师可维修，作战步兵切换武器。警犬识破伪装，间谍扩大视野，两者均保留导弹。",
 	},
 	"grizzly_tank": {
 		"id": "grizzly_tank",
@@ -1362,7 +1363,7 @@ const MAPS := [
 static func country_description(country: String) -> String:
 	var side := "盟军" if country in COUNTRIES.allied else "苏军"
 	if country == "美国": return "盟军 · 空指部提供空降部队"
-	if country == "韩国": return "盟军 · 黑鹰战机"
+	if country == "韩国": return "盟军 · 黑鹰战机配备重型空地导弹"
 	for item in UNITS.values() + BUILDINGS.values():
 		if item.get("country") == country: return side + " · " + item.name
 	return side
@@ -1393,6 +1394,8 @@ static func faction_item(item: Dictionary, faction: String, country: String) -> 
 		"wing":
 			if country == "韩国":
 				d.name = "黑鹰战机"
+				d.weapon = item.weapon.merged({"damage": 75}, true)
+				d.desc = "重型空地导弹基础伤害75。发射后返航，通电补给后继续任务。"
 	if item.id in ["flak_track", "flak_trooper"] or (item.id == "cutter" and not allied):
 		d.anti_air_weapon = d.weapon.merged({"proj_type": "flak", "can_hit_air": true, "air_only": true}, true)
 	return d

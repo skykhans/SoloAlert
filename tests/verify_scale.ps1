@@ -1,6 +1,6 @@
 param(
     [string]$Godot = 'C:\Test\Godot_v4.7.2-stable_win64.exe',
-    [ValidateSet('bench','checks','simulate','maps','soak')][string]$Mode = 'bench',
+    [ValidateSet('bench','checks','simulate','maps','soak','ffa')][string]$Mode = 'bench',
     [ValidateRange(1,86400)][int]$Seconds = 3600
 )
 $ErrorActionPreference = 'Stop'

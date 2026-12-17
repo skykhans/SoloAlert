@@ -27,6 +27,7 @@ var xp_reward: float = 150.0
 var last_attacker: EntityBase = null
 var iron_curtain_timer: float = 0.0
 var chrono_slow_timer: float = 0.0
+var chrono_primed := false
 var demolition: Dictionary = {}
 
 var _hit_flash: float = 0.0
@@ -174,6 +175,9 @@ func _process(delta: float) -> void:
 		queue_redraw()
 	if chrono_slow_timer > 0.0:
 		chrono_slow_timer = maxf(0.0, chrono_slow_timer - delta)
+		if chrono_slow_timer == 0.0:
+			chrono_primed = false
+			queue_redraw()
 	if is_alive and vet_rank >= 2 and hp < max_hp:
 		heal(5.0 * delta)
 	if _hit_flash > 0.0:

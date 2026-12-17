@@ -95,11 +95,13 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 			controllers[index] = true
 		for passenger in state.passengers:
 			if not passenger is Dictionary or not passenger.get("id") is String: return false
+			if passenger.has("chrono_primed") and (passenger.chrono_primed != true or not _finite_number(passenger.get("chrono_slow_timer"))): return false
 			if passenger.has("disguise") and not _valid_disguise(passenger.id, passenger.disguise, data.team_state.size()): return false
 		if i < count:
 			if data.buildings[i].id == "airstrip" and (not _finite_number(state.get("drop_left")) or state.drop_left < 0 or state.drop_left > GameData.SUPPORT_COOLDOWN): return false
 			continue
 		var unit: Dictionary = data.units[i - count]
+		if state.has("chrono_primed") and (state.chrono_primed != true or not _finite_number(state.get("chrono_slow_timer")) or state.chrono_slow_timer <= 0.0): return false
 		if state.has("disguise") and not _valid_disguise(unit.id, state.disguise, data.team_state.size()): return false
 		if state.has("chrono_lock") and (not _finite_number(state.chrono_lock) or state.chrono_lock < 0 or state.chrono_lock > GameData.UNITS.chrono_legion.weapon.cooldown): return false
 		for field in ["sonar_mark", "grip_left"]:
@@ -153,6 +155,10 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 			var carrier: Dictionary = data.units[shot.attacker - count]
 			if carrier.id != "carrier" or carrier.team != shot.get("team"): return false
 			if shot.type == "air_return" and shot.target != shot.attacker: return false
+			var hp = shot.get("plane_hp", GameData.UNITS.carrier.plane_hp)
+			if not _finite_number(hp) or hp <= 0 or hp > GameData.UNITS.carrier.plane_hp: return false
+			if not shot.get("pos") is Vector2 or not shot.pos.is_finite() or not shot.get("end") is Vector2 or not shot.end.is_finite(): return false
+			if not _finite_number(shot.get("damage")) or shot.damage <= 0 or not shot.get("force_fire") is bool: return false
 			carriers[shot.attacker] = true
 	return true
 
@@ -233,6 +239,7 @@ static func capture(world: Node) -> Dictionary:
 			if not e.disguise.is_empty(): state.disguise = e.disguise
 			if e.sonar_mark > 0.0: state.sonar_mark = e.sonar_mark
 			if e.chrono_lock > 0.0: state.chrono_lock = e.chrono_lock
+			if e.chrono_primed: state.chrono_primed = true
 			if e.grip_left > 0.0 and ids.has(e.gripped_by):
 				state.grip_left = e.grip_left
 				state.gripped_by = ids[e.gripped_by]
@@ -253,11 +260,15 @@ static func capture(world: Node) -> Dictionary:
 		groups[key] = world.control_groups[key].map(func(e): return ids[e])
 	var projectiles := []
 	for shot in world.fx._projectiles:
-		if shot.type in ["air_strike", "air_return"] and not ids.has(shot.attacker): continue
 		var p: Dictionary = shot.duplicate()
 		projectiles.append(p)
 		p.target = ids.get(p.target, -1)
 		p.attacker = ids.get(p.attacker, -1)
+	# Keep the on-disk flight records compatible with existing v4 saves.
+	for plane in world.fx.planes.values():
+		projectiles.append({"type": world.fx.sortie_phase(plane.carrier), "attacker": ids[plane.carrier],
+			"team": plane.carrier.team, "target": ids.get(plane.target, -1), "pos": plane.position, "end": plane.destination,
+			"damage": plane.damage, "force_fire": plane.force_fire, "plane_hp": plane.hp})
 	return {"entities": entries, "groups": groups, "selected": world.selected_entities.map(func(e): return ids[e]),
 		"world": fields(world, WORLD), "ai": world.commanders.values().map(func(ai): return fields(ai, AI)), "regen": world.battle_map._ore_regen_timer,
 		"grid": world.battle_map.grid, "projectiles": projectiles, "storms": world.fx._storms, "nukes": world.fx._nukes,
@@ -284,6 +295,7 @@ static func restore(world: Node, data: Dictionary) -> void:
 			if state.has("disguise"): e.disguise = state.disguise
 			if state.has("sonar_mark"): e.sonar_mark = state.sonar_mark
 			if state.has("chrono_lock"): e.chrono_lock = state.chrono_lock
+			e.chrono_primed = state.has("chrono_primed")
 			if state.has("grip_left"):
 				e.grip_left = state.grip_left
 				e.gripped_by = all[state.gripped_by]
@@ -305,7 +317,12 @@ static func restore(world: Node, data: Dictionary) -> void:
 	for p in data.projectiles:
 		p.target = all[p.target]
 		p.attacker = all[p.attacker]
-	world.fx._projectiles.assign(data.projectiles)
+		if p.type in ["air_strike", "air_return"]:
+			var plane = world.fx.launch_sortie(p.attacker, p.pos, p.target, p.end, p.damage, p.force_fire)
+			if p.has("plane_hp"): plane.hp = p.plane_hp
+			if p.type == "air_return": plane.recall()
+		else:
+			world.fx._projectiles.append(p)
 	world.fx._storms.assign(data.storms)
 	world.fx._nukes.assign(data.nukes)
 	apply_fields(world, WORLD, data.world)

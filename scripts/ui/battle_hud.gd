@@ -997,6 +997,8 @@ func _refresh_selection_panel() -> void:
 			var u := e as Unit
 			if u.controlled_unit != null:
 				_selection_detail.text = "已接管%s · 部署键解除控制" % u.controlled_unit.display_name
+			elif u.chrono_primed:
+				_selection_detail.text = "时空冻结 · 再次命中将被抹除" if u.chrono_lock > 0.0 else "时空标记 %.1f 秒 · 再次命中将被抹除" % u.chrono_slow_timer
 			elif u.chrono_lock > 0.0:
 				_selection_detail.text = "时空冻结 · 解除后继续执行指令"
 			elif u.controller != null:
@@ -1029,8 +1031,8 @@ func _refresh_selection_panel() -> void:
 				_selection_detail.text = ("暂时暴露" if exposed else "潜航中") + " · " + u.def_data.desc
 			elif u.entity_id == "carrier":
 				match world_ref.fx.sortie_phase(u):
-					"air_strike": _selection_detail.text = "舰载机出击中 · 停止可召回"
-					"air_return": _selection_detail.text = "舰载机正在返航 · 等待回收"
+					"air_strike": _selection_detail.text = "舰载机出击中 · 耐久 %d · 停止可召回" % world_ref.fx.planes[u].hp
+					"air_return": _selection_detail.text = "舰载机返航中 · 耐久 %d · 等待回收" % world_ref.fx.planes[u].hp
 					_: _selection_detail.text = u.def_data.desc
 			elif u.order_mode == Unit.OrderMode.REPAIR_BRIDGE:
 				_selection_detail.text = "正在前往断桥维修点"
@@ -1041,8 +1043,10 @@ func _refresh_selection_panel() -> void:
 				_selection_detail.text = "左键指定受损载具 · Shift 追加维修 · 部署键卸客"
 			elif u.entity_id == "ifv" and not u.passengers.is_empty():
 				var rider_name: String = str(GameData.UNITS[u.passengers[0].id].get("name", u.passengers[0].id))
-				var weapon_names := {"bullet":"狙击枪" if u.passengers[0].id == "sniper" else "机枪", "rocket":"导弹", "tesla":"电弧", "chrono_beam":"减速光束", "charge":"定时爆破", "detonate":"近身自爆", "control":"心灵控制", "radiation":"辐射射线"}
+				var weapon_names := {"bullet":"狙击枪" if u.passengers[0].id == "sniper" else "机枪", "rocket":"导弹", "tesla":"电弧", "chrono_beam":"时空射线", "charge":"定时爆破", "detonate":"近身自爆", "control":"心灵控制", "radiation":"辐射射线"}
 				var mount: String = "高射炮" if u.passengers[0].id == "flak_trooper" else weapon_names[u.get_active_weapon().proj_type]
+				if u.passengers[0].id == "guard_dog": mount += "、识破伪装"
+				if u.passengers[0].id == "spy": mount += "、视野+3"
 				_selection_detail.text = "%s · %s · 部署键卸客" % [rider_name, mount]
 			elif u.entity_id == "wing":
 				var phase := ("待命" if u.ready_for_orders() else "停机补给") if u.landed else ("返航" if u.returning else "飞行中")
