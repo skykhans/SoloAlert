@@ -46,7 +46,7 @@ func get_income_multiplier() -> float:
 	return _income_mult
 
 func _process(delta: float) -> void:
-	if world_ref == null or world_ref.match_ended or world_ref.campaign_ctrl.mission_id == "tutorial":
+	if world_ref == null or world_ref.match_ended:
 		return
 	_attack_cd = maxf(0.0, _attack_cd - delta)
 	_scout_cd -= delta

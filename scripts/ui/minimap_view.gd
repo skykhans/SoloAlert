@@ -11,6 +11,7 @@ var _dragging: bool = false
 var _ui_font: Font
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_PAUSABLE
 	custom_minimum_size = Vector2(246, 224)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_ui_font = UITheme.get_system_font()
@@ -31,10 +32,14 @@ func _process(delta: float) -> void:
 		_refresh_pixels()
 	queue_redraw()
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PAUSED:
+		_dragging = false
+
 func _gui_input(event: InputEvent) -> void:
 	if world_ref == null or world_ref.battle_map == null:
 		return
-	if world_ref.is_paused or world_ref.match_ended or not world_ref.is_radar_online(GameData.Team.PLAYER):
+	if world_ref.match_ended or not world_ref.is_radar_online(GameData.Team.PLAYER):
 		_dragging = false
 		return
 	if event is InputEventMouseButton:

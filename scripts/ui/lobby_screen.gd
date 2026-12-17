@@ -6,20 +6,11 @@ signal start_game_requested(config: Dictionary)
 signal load_save_requested(path: String)
 
 var seats := [{"faction":"allied", "side":0, "spawn":0, "style":0}, {"faction":"soviet", "side":1, "spawn":1, "style":0}]
-var _game_mode: String = "skirmish"
-var _mission_id: String = "iron_hold"
-var _player_faction: String = "allied"
-var _enemy_faction: String = "soviet"
 var _map_id: String = "twin_bridges"
 var _ai_diff: String = "normal"
 var _credits: int = 5000
 var _fog_enabled: bool = true
 
-var _mode_btns: Dictionary = {}
-var _campaign_btns: Dictionary = {}
-var _skirmish_box: VBoxContainer
-var _campaign_box: VBoxContainer
-var _campaign_desc: Label
 var _p_fac_btns: Dictionary = {}
 var _e_fac_btns: Dictionary = {}
 var _map_btns: Dictionary = {}
@@ -104,7 +95,7 @@ func _build_ui() -> void:
 	title_vbox.add_child(title_lbl)
 
 	var sub_lbl := Label.new()
-	sub_lbl.text = "战术指挥终端  //  遭遇战部署简报   |   建造基地 · 采矿供电 · 装甲洪流 · 超级武器"
+	sub_lbl.text = "单人遭遇战   /   1 名玩家对战 1～7 名本地 AI"
 	sub_lbl.add_theme_font_size_override("font_size", 13)
 	sub_lbl.add_theme_color_override("font_color", Color(0.85, 0.62, 0.52))
 	title_vbox.add_child(sub_lbl)
@@ -138,73 +129,16 @@ func _build_ui() -> void:
 	body_hbox.add_theme_constant_override("separation", 20)
 	root_vbox.add_child(body_hbox)
 
-	# Left Column: Mode Switch + Skirmish/Campaign Config
+	# Local skirmish settings
 	var left_vbox := VBoxContainer.new()
 	left_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left_vbox.add_theme_constant_override("separation", 10)
 	body_hbox.add_child(left_vbox)
 
-	var mode_row := HBoxContainer.new()
-	mode_row.add_theme_constant_override("separation", 8)
-	left_vbox.add_child(mode_row)
-	for mpair in [["skirmish", "遭遇战模式 (SKIRMISH)"], ["campaign", "剧情战役模式 (CAMPAIGN)"]]:
-		var mb := Button.new()
-		mb.text = mpair[1]
-		mb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		mb.custom_minimum_size = Vector2(0, 38)
-		mb.toggle_mode = true
-		var mid_val: String = mpair[0]
-		mb.pressed.connect(func() -> void:
-			_game_mode = mid_val
-			AudioSynth.play("tab")
-			_refresh_selection_states()
-		)
-		mode_row.add_child(mb)
-		_mode_btns[mid_val] = mb
-
-	_campaign_box = VBoxContainer.new()
-	_campaign_box.add_theme_constant_override("separation", 10)
-	_campaign_box.visible = false
-	left_vbox.add_child(_campaign_box)
-
-	_campaign_box.add_child(_make_section_label("选择战役关卡 (3 关完整剧情挑战)"))
-	for camp in GameData.CAMPAIGNS:
-		var cb := Button.new()
-		cb.text = str(camp["name"])
-		cb.custom_minimum_size = Vector2(0, 48)
-		cb.toggle_mode = true
-		var cid: String = str(camp["id"])
-		cb.pressed.connect(func() -> void:
-			_mission_id = cid
-			AudioSynth.play("click")
-			_refresh_selection_states()
-		)
-		_campaign_box.add_child(cb)
-		_campaign_btns[cid] = cb
-
-	var camp_info := PanelContainer.new()
-	camp_info.add_theme_stylebox_override("panel", UITheme.make_recessed_box())
-	_campaign_box.add_child(camp_info)
-	var ci_m := MarginContainer.new()
-	ci_m.add_theme_constant_override("margin_left", 12)
-	ci_m.add_theme_constant_override("margin_right", 12)
-	ci_m.add_theme_constant_override("margin_top", 10)
-	ci_m.add_theme_constant_override("margin_bottom", 10)
-	camp_info.add_child(ci_m)
-	_campaign_desc = Label.new()
-	_campaign_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_campaign_desc.add_theme_font_size_override("font_size", 14)
-	_campaign_desc.add_theme_color_override("font_color", Color(0.75, 0.90, 1.0))
-	ci_m.add_child(_campaign_desc)
-
-	_skirmish_box = VBoxContainer.new()
-	_skirmish_box.add_theme_constant_override("separation", 10)
-	left_vbox.add_child(_skirmish_box)
-
-	_skirmish_box.add_child(_make_section_label("01 // 选择我方阵营"))
+	left_vbox.add_child(_make_section_label("01 // 选择我方阵营"))
 	var p_row := HBoxContainer.new()
 	p_row.add_theme_constant_override("separation", 10)
-	_skirmish_box.add_child(p_row)
+	left_vbox.add_child(p_row)
 	for fac_id in ["allied", "soviet"]:
 		var b := Button.new()
 		b.text = "  " + str(GameData.FACTIONS[fac_id]["name"])
@@ -215,7 +149,7 @@ func _build_ui() -> void:
 		b.toggle_mode = true
 		var fid: String = fac_id
 		b.pressed.connect(func() -> void:
-			_player_faction = fid
+			seats[0].faction = fid
 			AudioSynth.play("click")
 			_refresh_selection_states()
 		)
@@ -224,7 +158,7 @@ func _build_ui() -> void:
 
 	var fac_info_box := PanelContainer.new()
 	fac_info_box.add_theme_stylebox_override("panel", UITheme.make_recessed_box())
-	_skirmish_box.add_child(fac_info_box)
+	left_vbox.add_child(fac_info_box)
 	var fi_m := MarginContainer.new()
 	fi_m.add_theme_constant_override("margin_left", 10)
 	fi_m.add_theme_constant_override("margin_right", 10)
@@ -237,19 +171,19 @@ func _build_ui() -> void:
 	_faction_desc.add_theme_color_override("font_color", Color(0.68, 0.86, 1.0))
 	fi_m.add_child(_faction_desc)
 
-	_skirmish_box.add_child(_make_section_label("02 // 敌军阵营与 AI 强度"))
+	left_vbox.add_child(_make_section_label("02 // 电脑阵营与难度"))
 	var e_row := HBoxContainer.new()
 	e_row.add_theme_constant_override("separation", 8)
-	_skirmish_box.add_child(e_row)
+	left_vbox.add_child(e_row)
 	for fac_id in ["allied", "soviet"]:
 		var b := Button.new()
-		b.text = "敌方: " + str(GameData.FACTIONS[fac_id]["short_name"])
+		b.text = "电脑 1 · " + str(GameData.FACTIONS[fac_id]["short_name"])
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.custom_minimum_size = Vector2(0, 34)
 		b.toggle_mode = true
 		var fid: String = fac_id
 		b.pressed.connect(func() -> void:
-			_enemy_faction = fid
+			seats[1].faction = fid
 			AudioSynth.play("click")
 			_refresh_selection_states()
 		)
@@ -257,17 +191,15 @@ func _build_ui() -> void:
 		_e_fac_btns[fac_id] = b
 
 	var deployment := Button.new()
-	deployment.text = "参战部署 · 2 人 / 国家与分队"
+	deployment.text = "1 名本地 AI  ·  调整数量、国家与队伍"
 	deployment.custom_minimum_size.y = 34
-	_skirmish_box.add_child(deployment)
+	left_vbox.add_child(deployment)
 	deployment.pressed.connect(func():
 		var dialog := preload("res://scripts/ui/deployment.gd").new()
 		dialog.seats = seats.duplicate(true)
 		dialog.configured.connect(func(result):
 			seats = result
-			_player_faction = seats[0].faction
-			_enemy_faction = seats[1].faction
-			deployment.text = "参战部署 · %d 人 / 国家与分队" % seats.size()
+			deployment.text = "%d 名本地 AI  ·  调整数量、国家与队伍" % (seats.size() - 1)
 			_refresh_selection_states()
 		)
 		add_child(dialog)
@@ -291,10 +223,10 @@ func _build_ui() -> void:
 		d_row.add_child(b)
 		_diff_btns[did] = b
 
-	_skirmish_box.add_child(_make_section_label("03 // 初始资金与视野规则"))
+	left_vbox.add_child(_make_section_label("03 // 初始资金与视野规则"))
 	var opt_row := HBoxContainer.new()
 	opt_row.add_theme_constant_override("separation", 8)
-	_skirmish_box.add_child(opt_row)
+	left_vbox.add_child(opt_row)
 	for c_val in [3000, 5000, 10000]:
 		var b := Button.new()
 		b.text = "$" + str(c_val)
@@ -441,30 +373,13 @@ func _build_ui() -> void:
 	UITheme.style_primary_cta(start_btn, Color(0.72, 0.16, 0.14))
 	start_btn.pressed.connect(func() -> void:
 		AudioSynth.play("ready")
-		if _game_mode == "campaign":
-			start_game_requested.emit(Profile.campaign_config(_mission_id, _ai_diff))
-		else:
-			start_game_requested.emit({
-				"mode": "skirmish",
-				"seats": seats,
-				"player_faction": _player_faction,
-				"enemy_faction": _enemy_faction,
-				"map_id": _map_id,
-				"ai_difficulty": _ai_diff,
-				"starting_credits": _credits,
-				"fog_enabled": _fog_enabled,
-				"seed": randi(),
-			})
+		start_game_requested.emit({
+			"seats": seats, "map_id": _map_id, "ai_difficulty": _ai_diff,
+			"starting_credits": _credits, "fog_enabled": _fog_enabled, "seed": randi(),
+		})
 	)
 	cta_row.add_child(start_btn)
 
-	var tutorial := Button.new()
-	tutorial.text = "新手训练"
-	tutorial.custom_minimum_size.x = 150
-	tutorial.pressed.connect(func():
-		start_game_requested.emit({"mode": "tutorial", "map_id": "ore_valley", "ai_difficulty": "easy", "seed": 2026})
-	)
-	cta_row.add_child(tutorial)
 	var settings := Button.new()
 	settings.text = "画面与按键"
 	settings.custom_minimum_size.x = 150
@@ -502,13 +417,12 @@ func _draw_bg_decor() -> void:
 	_bg_decor.draw_line(rc, rc + Vector2.from_angle(_scan_angle) * 90.0, Color(0.25, 0.78, 0.95, 0.25), 2.0)
 
 func _get_map_preview(mid: String) -> Texture2D:
-	var lineup: Array = seats if _game_mode == "skirmish" else [{"spawn":0}, {"spawn":1}]
-	var key := mid + str(lineup.map(func(seat): return seat.spawn))
+	var key := mid + str(seats.map(func(seat): return seat.spawn))
 	if _map_preview_cache.has(key):
 		return _map_preview_cache[key]
 	var bm := BattleMap.new()
 	bm.setup_map(mid, 1337)
-	var spots := bm.prepare_spawns(lineup, 1337)
+	var spots := bm.prepare_spawns(seats, 1337)
 	var w: int = GameData.MAP_WIDTH
 	var h: int = GameData.MAP_HEIGHT
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
@@ -551,41 +465,14 @@ func _make_section_label(txt: String) -> Label:
 	l.add_theme_color_override("font_color", Color(0.98, 0.80, 0.28))
 	return l
 
-func _get_selected_campaign() -> Dictionary:
-	for c in GameData.CAMPAIGNS:
-		if str(c["id"]) == _mission_id:
-			return c
-	return GameData.CAMPAIGNS[0]
-
 func _refresh_selection_states() -> void:
-	seats[0].faction = _player_faction
-	seats[1].faction = _enemy_faction
 	for seat in seats:
 		var countries: Array = GameData.COUNTRIES[seat.faction]
 		if seat.get("country") not in countries: seat.country = countries[0]
-	for k: String in _mode_btns:
-		(_mode_btns[k] as Button).button_pressed = (k == _game_mode)
-	_skirmish_box.visible = (_game_mode == "skirmish")
-	_campaign_box.visible = (_game_mode == "campaign")
-	for i in GameData.CAMPAIGNS.size():
-		var mission: Dictionary = GameData.CAMPAIGNS[i]
-		var btn: Button = _campaign_btns[mission.id]
-		btn.button_pressed = mission.id == _mission_id
-		btn.disabled = i > 0 and not Profile.config.has_section_key("campaign", GameData.CAMPAIGNS[i - 1].id)
-		var records: Dictionary = Profile.config.get_value("campaign", mission.id, {})
-		btn.text = mission.name
-		if btn.disabled:
-			btn.text += "   ·   未解锁"
-		elif records.has(_ai_diff):
-			var t: int = records[_ai_diff]
-			btn.text += "   ·   最快 %02d:%02d" % [t / 60, t % 60]
-		elif not records.is_empty():
-			btn.text += "   ·   已通关"
-
 	for k: String in _p_fac_btns:
-		(_p_fac_btns[k] as Button).button_pressed = (k == _player_faction)
+		(_p_fac_btns[k] as Button).button_pressed = (k == seats[0].faction)
 	for k: String in _e_fac_btns:
-		(_e_fac_btns[k] as Button).button_pressed = (k == _enemy_faction)
+		(_e_fac_btns[k] as Button).button_pressed = (k == seats[1].faction)
 	for k: String in _map_btns:
 		(_map_btns[k] as Button).button_pressed = (k == _map_id)
 	for k: String in _diff_btns:
@@ -596,25 +483,11 @@ func _refresh_selection_states() -> void:
 	_fog_btn.button_pressed = _fog_enabled
 	_fog_btn.text = "战争迷雾: 开启" if _fog_enabled else "战争迷雾: 关闭"
 
-	if _game_mode == "campaign":
-		var c_def := _get_selected_campaign()
-		var p_f: String = str(c_def["faction"])
-		var e_f: String = str(c_def["enemy_faction"])
-		var m_id: String = str(c_def["map_id"])
-		_campaign_desc.text = "%s\n\n初始资金: $%d  |  战区: %s" % [str(c_def["desc"]), int(c_def["credits"]), m_id]
-		_crest_player_rect.texture = SpriteAtlas.get_faction_crest(p_f)
-		_crest_enemy_rect.texture = SpriteAtlas.get_faction_crest(e_f)
-		_map_preview_rect.texture = _get_map_preview(m_id)
-		for m in GameData.MAPS:
-			if str(m["id"]) == m_id:
-				_map_desc.text = str(m["desc"])
-				break
-	else:
-		_faction_desc.text = "%s 对阵 %s · %s" % [seats[0].country, seats[1].country, GameData.FACTIONS[_player_faction].desc]
-		_crest_player_rect.texture = SpriteAtlas.get_faction_crest(_player_faction)
-		_crest_enemy_rect.texture = SpriteAtlas.get_faction_crest(_enemy_faction)
-		_map_preview_rect.texture = _get_map_preview(_map_id)
-		for m in GameData.MAPS:
-			if str(m["id"]) == _map_id:
-				_map_desc.text = str(m["desc"])
-				break
+	_faction_desc.text = "%s · %s" % [seats[0].country, GameData.FACTIONS[seats[0].faction].desc]
+	_crest_player_rect.texture = SpriteAtlas.get_faction_crest(seats[0].faction)
+	_crest_enemy_rect.texture = SpriteAtlas.get_faction_crest(seats[1].faction)
+	_map_preview_rect.texture = _get_map_preview(_map_id)
+	for m in GameData.MAPS:
+		if str(m["id"]) == _map_id:
+			_map_desc.text = str(m["desc"])
+			break

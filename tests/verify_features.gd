@@ -31,7 +31,6 @@ func run() -> void:
 	var lobby := main._lobby_screen
 	await get_tree().process_frame
 	check(controls_fit(lobby), "Lobby fits design viewport")
-	check(lobby._campaign_btns.bridgehead.disabled, "Campaign starts locked")
 	var deploy := preload("res://scripts/ui/deployment.gd").new()
 	deploy.seats = lobby.seats.duplicate(true)
 	lobby.add_child(deploy)
@@ -129,46 +128,17 @@ func run() -> void:
 		if b.team != 2: b.take_damage(99999, "siege", 2 if b.team != 0 else 1)
 	w._check_win_loss()
 	check(w.match_ended and hud._end_title.text.contains("VICTORY"), "Living ally can win")
-	main._start_match(Profile.campaign_config("iron_hold", "brutal"))
-	w.campaign_ctrl._process(181.0)
-	check(not w.match_ended, "Timer alone cannot win first mission")
-	w.capture_building(w.buildings[1], 0)
-	w.campaign_ctrl._process(0.1)
-	check(w.match_ended and hud._next_btn.visible and Profile.config.has_section_key("campaign", "iron_hold"), "Win records progress and enables next mission")
-	hud._next_btn.pressed.emit()
-	check(w.campaign_ctrl.mission_id == "bridgehead" and w.ai_commander.difficulty == "brutal", "Next mission keeps difficulty")
-	main._show_lobby()
-	check(not lobby._campaign_btns.bridgehead.disabled and lobby._campaign_btns.red_storm.disabled, "Unlocks one mission")
-	verify_campaign()
+	verify_skirmish()
 	verify_orders()
 	verify_standard_rules()
 	verify_catalog()
 	verify_country_rosters()
 	verify_producer_capture()
+	verify_placement()
 	verify_producer_loss()
 	verify_legacy_save()
 	verify_controls()
 	verify_timing()
-	main._start_match({"mode":"tutorial", "seed":2026})
-	for id in ["power_plant", "refinery", "barracks"]:
-		w.place_building(0, id, Vector2i(20 + w.buildings.size() * 4, 60), true)
-		w.campaign_ctrl._process(0.1)
-		if id == "refinery":
-			w.add_credits(0, 50)
-			w.campaign_ctrl._process(0.1)
-			check(w.campaign_ctrl.tutorial_step == 2, "Non-mining income cannot skip the tutorial")
-			var miner: Unit = w.units.back()
-			miner.cargo = 50
-			miner.order_return_refinery()
-			miner._physics_process(0.5)
-			w.campaign_ctrl._process(0.1)
-	var trainee := w.spawn_unit(0, "gi", Vector2(850, 1900))
-	w.campaign_ctrl._process(0.1)
-	w._add_to_selection(trainee)
-	w.campaign_ctrl._process(0.1)
-	w.handle_click(Vector2(1100, 1880))
-	w.campaign_ctrl._process(0.1)
-	check(w.match_ended and hud._end_title.text.contains("训练完成"), "Seven tutorial steps")
 	await verify_field()
 	main.queue_free()
 	await get_tree().process_frame
@@ -184,34 +154,46 @@ func controls_fit(root: Control) -> bool:
 			return false
 	return true
 
-func verify_campaign() -> void:
-	main._start_match(Profile.campaign_config("bridgehead", "normal"))
+func verify_skirmish() -> void:
+	main._show_lobby()
+	var lobby := main._lobby_screen
+	var buttons := lobby.find_children("*", "Button", true, false)
+	var setup: Button = buttons.filter(func(b): return b.text.contains("调整数量"))[0]
+	var play: Button = buttons.filter(func(b): return b.text.contains("立即出击"))[0]
+	for n in range(1, 8):
+		setup.pressed.emit()
+		var dialog = lobby.get_child(-1)
+		dialog.count.select(n - 1)
+		dialog.validate()
+		check(not dialog.get_ok_button().disabled and dialog.seats.size() == n + 1, "Configure %d local AI" % n)
+		dialog.confirmed.emit()
+		dialog.hide()
+		play.pressed.emit()
+		check(w.commanders.size() == n and not w.commanders.has(0) and range(1, n + 1).all(func(i): return w.commanders[i].team == i and w.commanders[i].difficulty == w.match_config.ai_difficulty), "Only seat zero is human with %d AI" % n)
+		check(w.save_match() and w.load_match() and w.commanders.size() == n, "Load %d local AI" % n)
+		main._restart_match()
+		check(w.team_state.size() == n + 1 and w.commanders.size() == n, "Restart with %d local AI" % n)
+		hud.return_to_lobby_requested.emit()
+	main._start_match({"map_id":"twin_bridges", "seed":2026})
 	var bridge: Dictionary = w.battle_map.bridges.front()
+	w.battle_map.damage_bridge_near(bridge.center, 100, 2000)
 	var engineer := w.spawn_unit(0, "engineer", bridge.center + Vector2(0, 90))
 	engineer.issue(Unit.OrderMode.REPAIR_BRIDGE, bridge.id)
 	w.elapsed_time = 36
-	w.campaign_ctrl._process(36.0)
 	w.save_match()
 	w.load_match()
 	engineer = w.units.back()
 	engineer._physics_process(0.1)
-	check(w.battle_map.bridges.front().intact and not engineer.is_alive and w.campaign_ctrl._mission_timer == 36, "Bridge repair and mission clock resume after loading")
-	w.campaign_ctrl._process(204.0)
-	check(w.match_ended and hud._end_title.text.contains("DEFEAT") and not Profile.config.has_section_key("campaign", "bridgehead"), "Timeout does not unlock next campaign")
-	main._restart_match()
-	w.capture_building(w.find_first_building(1, "nuclear_silo"), 0)
-	w.campaign_ctrl._process(0.1)
-	check(w.match_ended and hud._next_btn.visible, "Bridgehead victory by capture")
-	hud._next_btn.pressed.emit()
+	check(w.battle_map.bridges.front().intact and not engineer.is_alive and w.elapsed_time == 36, "Bridge repair and battle clock resume after loading")
 	w.place_building(1, "wall", Vector2i(45, 10), true)
 	for b in w.get_team_buildings(1):
 		if b.entity_id != "wall": b.take_damage(99999, "siege", 0)
 	w._check_win_loss()
-	check(w.match_ended and not hud._next_btn.visible and Profile.config.has_section_key("campaign", "red_storm"), "Final campaign ends even if walls remain")
+	check(w.match_ended and hud._end_title.text.contains("VICTORY"), "Walls alone cannot prevent victory")
 	main._restart_match()
 	for b in w.get_team_buildings(0): b.take_damage(99999, "siege", 1)
 	w._check_win_loss()
-	check(w.match_ended and hud._end_title.text.contains("DEFEAT"), "Losing all bases ends campaign")
+	check(w.match_ended and hud._end_title.text.contains("DEFEAT"), "Losing all bases ends battle")
 
 func verify_orders() -> void:
 	main._start_match({"seed": 512})
@@ -259,7 +241,7 @@ func verify_orders() -> void:
 	check(w.buildings[1].iron_curtain_timer > 0 and not w.team_state[1].support_ready, "AI uses available support when threatened")
 
 func verify_field() -> void:
-	main._start_match({"map_id":"tidal_bay", "mode":"skirmish", "seed":2026, "starting_credits":20000, "fog_enabled":false})
+	main._start_match({"map_id":"tidal_bay", "seed":2026, "starting_credits":20000, "fog_enabled":false})
 	await get_tree().process_frame
 	var map := w.battle_map
 	var base := w.buildings[0]
@@ -267,6 +249,8 @@ func verify_field() -> void:
 	check(w.can_place_building(0,"dock",bay) and not w.can_place_building(0,"dock", Vector2i(16,60)), "Shore placement checks water")
 	w.place_building(0, "power_plant", Vector2i(8,60), true)
 	w.place_building(0, "refinery", Vector2i(15,60), true)
+	w.enqueue_item(0, "dock")
+	w._process_queues(60)
 	var dock := w.place_building(0,"dock",bay)
 	check(dock != null and w.enqueue_item(0,"cutter"), "Shipyard accepts patrol boat")
 	w._process_queues(12.0)
@@ -549,9 +533,9 @@ func verify_controls() -> void:
 	cam.jump_to(center)
 	w.enqueue_item(0, "power_plant")
 	w._process_queues(30)
-	w.set_cursor_mode(BattleWorld.CursorMode.PLACE_BUILDING, "power_plant")
+	w.set_cursor_mode(BattleWorld.CursorMode.PLACE_BUILDING)
 	mouse_order(anchor, MOUSE_BUTTON_RIGHT)
-	check(w.get_ready_building(0) == "power_plant" and w.pending_build_id == "" and w.cursor_mode == BattleWorld.CursorMode.NORMAL, "Cancel placement retains fully paid building")
+	check(w.get_ready_building(0) == "power_plant" and w.cursor_mode == BattleWorld.CursorMode.NORMAL, "Cancel placement retains fully paid building")
 	w.cancel_queue(0, "building")
 	var held := InputEventMouseButton.new()
 	held.button_index = MOUSE_BUTTON_LEFT
@@ -576,6 +560,29 @@ func verify_controls() -> void:
 	mouse_order(w.get_canvas_transform().affine_inverse() * point, MOUSE_BUTTON_RIGHT)
 	check(a.order_mode == Unit.OrderMode.MOVE and a.selected, "Minimap right click issues an order")
 	press_key(KEY_S)
+	for button in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE]:
+		held.button_index = button
+		held.pressed = true
+		get_viewport().push_input(held, true)
+		check(w._box_selecting if button == MOUSE_BUTTON_LEFT else cam._middle_dragging, "Drag starts before pause %d" % button)
+		hud._set_paused(true)
+		var tab_before := hud.active_tab
+		press_key(KEY_Q if tab_before != "main" else KEY_R)
+		check(hud.active_tab == tab_before and not w._box_selecting and not cam._middle_dragging, "Pause clears pointer gestures and locks production tabs %d" % button)
+		hud._set_paused(false)
+		held.pressed = false
+		get_viewport().push_input(held, true)
+		check(a.selected and a.order_mode == Unit.OrderMode.IDLE, "Releasing after resume issues no order %d" % button)
+	held.button_index = MOUSE_BUTTON_LEFT
+	held.position = point
+	held.pressed = true
+	get_viewport().push_input(held, true)
+	check(radar._dragging, "Radar drag starts before pause")
+	hud._set_paused(true)
+	check(not radar._dragging, "Pause ends radar drag")
+	hud._set_paused(false)
+	held.pressed = false
+	get_viewport().push_input(held, true)
 	var old_position := cam.position
 	w.sell_building(plant)
 	for button in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]: mouse_order(w.get_canvas_transform().affine_inverse() * point, button)
@@ -691,15 +698,6 @@ func verify_catalog() -> void:
 				if GameData.producer_for(d) != producer: errors.append(id)
 	check(errors.is_empty() and seen.size() == GameData.UNITS.size() + GameData.BUILDINGS.size(), "Exact catalog with one producer per ID %s" % [errors])
 	check(GameData.COUNTRIES == {"allied":["美国", "英国", "法国", "德国", "韩国"], "soviet":["苏联", "伊拉克", "古巴", "利比亚"]}, "Nine countries mapped to their factions")
-	for mission in ["iron_hold", "bridgehead", "red_storm"]:
-		main._start_match(Profile.campaign_config(mission, "normal"))
-		if mission == "iron_hold":
-			var initial := w.units.size()
-			for seconds in [18, 42, 18, 57]: w.campaign_ctrl._process(seconds)
-			check(w.units.size() == initial + 20 and w.campaign_ctrl._wave_idx == 3, "All timed waves and reinforcements arrived")
-		for e in Array(w.units) + Array(w.buildings):
-			if e.team != GameData.Team.NEUTRAL and (e.faction != w.get_team_faction(e.team) or e.def_data.faction not in ["both", e.faction]): errors.append(e.entity_id)
-		check(errors.is_empty(), "Campaign roster %s %s" % [mission, errors])
 
 func verify_country_rosters() -> void:
 	var all_items := GameData.BUILDINGS.values() + GameData.UNITS.values()
@@ -758,7 +756,10 @@ func verify_producer_capture() -> void:
 		w.place_building(0, "refinery", Vector2i(19,60), true)
 		var barracks := w.place_building(1, "barracks", Vector2i(55,21), true)
 		var factory := w.place_building(1, "war_factory", Vector2i(60,21), true)
+		var rally := barracks.rally_point
+		barracks.rally_point = native.position
 		w.capture_building(barracks, 0)
+		check(barracks.rally_point == rally, "Captured barracks drops previous owner's rally point")
 		check(w.enqueue_item(0, foreign_inf) and not w.enqueue_item(0, foreign_vehicle) and not w.production_roster(0, "vehicle").has(foreign_vehicle), "Captured barracks unlocks infantry only for " + faction)
 		w._process_queues(60)
 		var infantry := w.units.back() as Unit
@@ -795,6 +796,24 @@ func verify_producer_capture() -> void:
 		check(w.get_credits(0) == cash and w.get_queue_size(0, "vehicle") == 1 and w.get_active_queue_entry(0, "vehicle").id == native_vehicle and not w.can_queue_item(0, foreign_vehicle), "Recapture refunds foreign order, leaves domestic production intact")
 		w._process_queues(60)
 		check(w.units.back().entity_id == native_vehicle, "Remaining production continues")
+
+func verify_placement() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
+	var base := w.find_first_building(0, "con_yard")
+	var site := base.grid_origin + Vector2i(4, 0)
+	for x in 5:
+		for y in 2: w.battle_map.set_tile(site + Vector2i(x,y), GameData.TileType.DIRT)
+	var next := site + Vector2i(3,0)
+	var cash := w.get_credits(0)
+	check(w.can_place_building(0, "power_plant", site) and w.place_building(0, "power_plant", site) == null, "Valid terrain alone cannot create an unpaid building")
+	w.enqueue_item(0, "power_plant")
+	w._process_queues(60)
+	check(w.place_building(0, "wall", next) == null and w.get_ready_building(0) == "power_plant", "Ready order cannot be exchanged for a different structure")
+	check(w.place_building(0, "power_plant", base.grid_origin) == null and w.get_ready_building(0) == "power_plant", "Blocked placement retains paid order")
+	hud._on_slot_left_click("power_plant", false)
+	mouse_order(w.battle_map.cell_to_world(site + Vector2i.ONE))
+	check(w.count_building_type(0, "power_plant") == 1 and w.get_ready_building(0).is_empty() and w.cursor_mode == BattleWorld.CursorMode.NORMAL, "Sidebar placement consumes one completed order")
+	check(w.can_place_building(0, "power_plant", next) and w.place_building(0, "power_plant", next) == null and w.team_state[0].stats.buildings_built == 1 and w.get_credits(0) == cash - GameData.BUILDINGS.power_plant.cost, "Consumed order cannot be placed twice")
 
 func verify_producer_loss() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "ai_difficulty":"brutal", "starting_credits":20000, "fog_enabled":false})
@@ -835,9 +854,9 @@ func verify_producer_loss() -> void:
 	w._process_queues(60)
 	check(w.team_state[0].ready_faction == "soviet" and w.save_match() and w.load_match(), "Captured yard origin saved with ready building")
 	yard = w.find_primary_building(0, "con_yard", "soviet")
-	w.set_cursor_mode(BattleWorld.CursorMode.PLACE_BUILDING, "power_plant")
+	w.set_cursor_mode(BattleWorld.CursorMode.PLACE_BUILDING)
 	w.capture_building(yard, 1)
-	check(w.get_credits(0) == balance and w.get_ready_building(0).is_empty() and not w.team_state[0].has("ready_faction") and w.pending_build_id.is_empty() and w.cursor_mode == BattleWorld.CursorMode.NORMAL and w.control_groups[2].is_empty(), "Recaptured yard clears ready building, selection mode and group")
+	check(w.get_credits(0) == balance and w.get_ready_building(0).is_empty() and not w.team_state[0].has("ready_faction") and w.cursor_mode == BattleWorld.CursorMode.NORMAL and w.control_groups[2].is_empty(), "Recaptured yard clears ready building, selection mode and group")
 
 func verify_legacy_save() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
@@ -863,6 +882,8 @@ func verify_legacy_save() -> void:
 	snapshot.entities[w.buildings.find(bar)].orig_faction = "soviet"
 	saved.snapshot = Marshalls.variant_to_base64(snapshot)
 	saved.team_state["0"].queues.infantry[0].erase("faction")
+	saved.config.mode = "skirmish"
+	saved.campaign = {"active":false}
 	saved.team_state["0"].research = "old"
 	var original := JSON.stringify(saved)
 	var file := FileAccess.open(w.SAVE_PATH, FileAccess.WRITE)
@@ -877,9 +898,17 @@ func verify_legacy_save() -> void:
 	soldier = w.get_team_units(0)[0]
 	enemy = w.get_team_units(1)[0]
 	check(soldier.orders[0].value == enemy and w.fx._projectiles[0].attacker == soldier and w.fx._projectiles[0].target == enemy, "Queued target and projectile references survive migration twice")
-	for kind in ["captured", "passenger", "queue", "ready"]:
+	var migrated: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(w.SAVE_PATH))
+	check(not migrated.has("campaign") and not migrated.config.has("mode"), "New saves only contain skirmish state")
+	for kind in ["mode", "scripted", "seat_count", "seat_id", "captured", "passenger", "queue", "ready", "wrong_origin", "wrong_country"]:
 		var invalid := saved.duplicate(true)
 		match kind:
+			"mode": invalid.config.mode = "tutorial"
+			"scripted": invalid.campaign.active = true
+			"seat_count": invalid.config.seats = [{}]
+			"seat_id":
+				invalid.team_state["8"] = invalid.team_state["1"]
+				invalid.team_state.erase("1")
 			"captured":
 				for b in invalid.buildings:
 					if b.id == "institute": b.team = 0
@@ -889,6 +918,10 @@ func verify_legacy_save() -> void:
 				invalid.snapshot = Marshalls.variant_to_base64(snapshot)
 			"queue": invalid.team_state["0"].queues.infantry[0].id = "obsolete_unit"
 			"ready": invalid.team_state["0"].ready_building = "outpost"
+			"wrong_origin":
+				invalid.team_state["0"].ready_building = "sentry_gun"
+				invalid.team_state["0"].ready_faction = "allied"
+			"wrong_country": invalid.team_state["0"].country = "古巴"
 		var contents := JSON.stringify(invalid)
 		file = FileAccess.open(w.SAVE_PATH, FileAccess.WRITE)
 		file.store_string(contents)

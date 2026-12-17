@@ -29,7 +29,6 @@ var commanders: Dictionary = {}
 var ai_commander: SkirmishAI:
 	get: return commanders[1]
 var spawn_points: Array[Vector2i] = []
-var campaign_ctrl: CampaignController
 
 var buildings_layer: Node2D
 var units_layer: Node2D
@@ -41,15 +40,13 @@ const BUCKET_SIZE := 96.0
 var _buckets := {}
 var _max_unit_radius := 0.0
 var selected_entities: Array[EntityBase] = []
-var control_groups: Dictionary = {} # int (1..9) -> Array[EntityBase]
+var control_groups: Dictionary = {} # int (0..9) -> Array[EntityBase]
 
 const FORMATIONS := ["方阵", "横队", "纵队", "保持队形"]
 var formation := 0
 var cursor_mode: int = CursorMode.NORMAL
-var pending_build_id: String = ""
 var match_ended: bool = false
 var elapsed_time: float = 0.0
-var is_paused: bool = false
 
 # Team state dictionaries indexed by GameData.Team (0 = Player, 1 = Enemy)
 var team_state: Dictionary = {}
@@ -60,8 +57,8 @@ var _box_start_screen: Vector2 = Vector2.ZERO
 var _box_end_screen: Vector2 = Vector2.ZERO
 var _last_click_time: int = 0
 var _last_clicked_entity: EntityBase = null
-var _last_group_tap_key: int = -1
-var _last_group_tap_time: int = 0
+var _last_select_key: int = -1
+var _last_select_time: int = 0
 var _hq_cycle_idx: int = 0
 var _harv_cycle_idx: int = 0
 
@@ -111,16 +108,11 @@ func _ready() -> void:
 	camera = RTSCamera.new()
 	add_child(camera)
 
-	campaign_ctrl = CampaignController.new()
-	add_child(campaign_ctrl)
-
 func start_match(config: Dictionary) -> void:
 	_clear_world()
 	match_ended = false
 	elapsed_time = 0.0
-	is_paused = false
 	cursor_mode = CursorMode.NORMAL
-	pending_build_id = ""
 	_low_power_warned = false
 	last_alert_pos = Vector2.ZERO
 	alert_ping_timer = 0.0
@@ -153,19 +145,13 @@ func start_match(config: Dictionary) -> void:
 	for t in team_state:
 		_spawn_starting_base(t, get_team_faction(t), spawn_points[t])
 
-	if config.get("mode", "skirmish") == "skirmish":
-		var sites := {"oil":Vector2i(26, 24), "hospital":Vector2i(56, 56), "depot":Vector2i(34, 61), "outpost":Vector2i(24, 57)}
-		for id in sites:
-			for offset in range(10):
-				var c: Vector2i = sites[id] + Vector2i(offset, 0)
-				if battle_map.is_buildable_tile(c) and battle_map.is_buildable_tile(c + Vector2i.ONE) and battle_map.is_buildable_tile(c + Vector2i.DOWN) and battle_map.is_buildable_tile(c + Vector2i.RIGHT):
-					place_building(GameData.Team.NEUTRAL, id, c, true)
-					break
-	campaign_ctrl.reset()
-	if config.get("mode") == "tutorial":
-		campaign_ctrl.start_mission(self, "tutorial")
-	elif config.get("mode") == "campaign":
-		campaign_ctrl.start_mission(self, str(config.get("mission_id", "iron_hold")))
+	var sites := {"oil":Vector2i(26, 24), "hospital":Vector2i(56, 56), "depot":Vector2i(34, 61), "outpost":Vector2i(24, 57)}
+	for id in sites:
+		for offset in range(10):
+			var c: Vector2i = sites[id] + Vector2i(offset, 0)
+			if battle_map.is_buildable_tile(c) and battle_map.is_buildable_tile(c + Vector2i.ONE) and battle_map.is_buildable_tile(c + Vector2i.DOWN) and battle_map.is_buildable_tile(c + Vector2i.RIGHT):
+				place_building(GameData.Team.NEUTRAL, id, c, true)
+				break
 
 	_setup_commanders(ai_diff)
 	for t in team_state:
@@ -257,7 +243,6 @@ func save_match(path: String = SAVE_PATH) -> bool:
 		"bridges": br_list,
 		"buildings": b_list,
 		"units": u_list,
-		"campaign": campaign_ctrl.serialize(),
 	}
 
 	var f := FileAccess.open(path + ".tmp", FileAccess.WRITE)
@@ -279,7 +264,12 @@ func _known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
 	for unit in data.units:
 		if not GameData.UNITS.has(unit.id): return false
 	for state in data.team_state.values():
-		if state.ready_building != "" and GameData.BUILDINGS.get(state.ready_building, {}).get("tab") not in ["main", "defense"]: return false
+		if not GameData.COUNTRIES.has(state.faction): return false
+		if state.has("country") and state.country not in GameData.COUNTRIES[state.faction]: return false
+		if state.ready_building != "":
+			var ready: Dictionary = GameData.BUILDINGS.get(state.ready_building, {})
+			if ready.get("tab") not in ["main", "defense"]: return false
+			if state.has("ready_faction") and (not GameData.COUNTRIES.has(state.ready_faction) or ready.faction not in ["both", state.ready_faction]): return false
 		for item in state.queues.building:
 			if GameData.BUILDINGS.get(item.id, {}).get("tab") not in ["main", "defense"]: return false
 		for track in ["infantry", "vehicle"]:
@@ -288,6 +278,17 @@ func _known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
 	for e in snapshot.get("entities", []):
 		for passenger in e.passengers:
 			if not GameData.UNITS.has(passenger.id): return false
+	return true
+
+static func is_skirmish_save(data: Dictionary) -> bool:
+	# Older saves also carry a mode flag and a separate scripted-session state.
+	var config: Dictionary = data.get("config", {})
+	if config.get("mode", "skirmish") != "skirmish" or data.get("campaign", {}).get("active", false): return false
+	var n: int = data.team_state.size()
+	var seat_count: int = config.seats.size() if config.has("seats") else 2
+	if n < 2 or n > GameData.Team.NEUTRAL or n != seat_count: return false
+	for i in n:
+		if not data.team_state.has(str(i)): return false
 	return true
 
 func load_match(path: String = SAVE_PATH) -> bool:
@@ -302,7 +303,10 @@ func load_match(path: String = SAVE_PATH) -> bool:
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return false
 	var data: Dictionary = parsed
-	if not data.has_all(["version", "map_id", "team_state", "units", "buildings", "seed", "campaign"]) or int(data.version) not in [1, 2]:
+	if not data.has_all(["version", "map_id", "team_state", "units", "buildings", "seed"]) or int(data.version) not in [1, 2]:
+		return false
+	if not is_skirmish_save(data):
+		load_error = "仅支持 1 名玩家与 1～7 名本地 AI 的遭遇战存档。"
 		return false
 	var snapshot: Dictionary = {}
 	if data.version == 2:
@@ -312,21 +316,20 @@ func load_match(path: String = SAVE_PATH) -> bool:
 		snapshot = saved
 	Snapshot.migrate(data, snapshot)
 	if not _known_roster(data, snapshot):
-		load_error = "存档包含已移除的单位或建筑，无法载入。原存档已保留。"
+		load_error = "存档中的单位、建筑或阵营与当前规则不兼容。原存档已保留。"
 		return false
 	load_error = ""
 
 	_clear_world()
 	match_ended = false
 	elapsed_time = float(data.get("elapsed", 0.0))
-	is_paused = false
 	cursor_mode = CursorMode.NORMAL
-	pending_build_id = ""
 	last_alert_pos = Vector2.ZERO
 	alert_ping_timer = 0.0
 	match_config = data.get("config", {"seed": data.seed, "map_id": data.map_id, "player_faction": data.team_state["0"].faction,
-		"enemy_faction": data.team_state["1"].faction, "ai_difficulty": data.ai_diff, "fog_enabled": data.fog_enabled,
-		"mode": "campaign" if data.campaign.active else "skirmish", "mission_id": data.campaign.mission_id})
+		"enemy_faction": data.team_state["1"].faction, "ai_difficulty": data.ai_diff, "fog_enabled": data.fog_enabled})
+	match_config.erase("mode")
+	match_config.erase("mission_id")
 	_next_autosave = (floorf(elapsed_time / AUTOSAVE_INTERVAL) + 1.0) * AUTOSAVE_INTERVAL
 	events.reset(int(data.seed))
 	battle_map.setup_map(data.map_id, int(data.seed))
@@ -406,8 +409,6 @@ func load_match(path: String = SAVE_PATH) -> bool:
 			fog_of_war._sync_image()
 
 	_setup_commanders(data.ai_diff)
-	campaign_ctrl.world_ref = self
-	campaign_ctrl.deserialize(data.campaign)
 	if not snapshot.is_empty():
 		Snapshot.restore(self, snapshot)
 	for t in team_state:
@@ -468,7 +469,7 @@ func _clear_world() -> void:
 	formation = 0
 	_box_selecting = false
 	_last_clicked_entity = null
-	_last_group_tap_key = -1
+	_last_select_key = -1
 	_hq_cycle_idx = 0
 	_harv_cycle_idx = 0
 	_fog_timer = 0.0
@@ -896,12 +897,12 @@ func can_place_building(t: int, b_id: String, origin: Vector2i) -> bool:
 	return false
 
 func place_building(t: int, b_id: String, origin: Vector2i, is_free_spawn: bool = false, origin_faction := "") -> Building:
-	if not is_free_spawn and not can_place_building(t, b_id, origin):
-		return null
-	var b := Building.new()
-	if not is_free_spawn and get_ready_building(t) == b_id:
+	if not is_free_spawn:
+		if get_ready_building(t) != b_id or not can_place_building(t, b_id, origin): return null
 		origin_faction = team_state[t].ready_faction
-	if origin_faction.is_empty(): origin_faction = get_team_faction(t)
+	elif origin_faction.is_empty():
+		origin_faction = get_team_faction(t)
+	var b := Building.new()
 	b.setup(b_id, t, origin_faction, origin, self)
 	b.died.connect(_on_entity_died)
 	buildings_layer.add_child(b)
@@ -910,8 +911,7 @@ func place_building(t: int, b_id: String, origin: Vector2i, is_free_spawn: bool 
 
 	if not is_free_spawn:
 		team_state[t]["stats"]["buildings_built"] = int(team_state[t]["stats"]["buildings_built"]) + 1
-		if get_ready_building(t) == b_id:
-			_clear_ready_building(t)
+		_clear_ready_building(t)
 		if t == GameData.Team.PLAYER:
 			AudioSynth.play("place")
 
@@ -1527,7 +1527,7 @@ func _remove_entity(ent: EntityBase) -> void:
 # Simulation Loop, Fog & Win/Loss
 # -----------------------------------------------------------------------------
 func _process(delta: float) -> void:
-	if match_ended or is_paused or team_state.is_empty():
+	if match_ended or team_state.is_empty():
 		return
 	elapsed_time += delta
 	if elapsed_time >= _next_autosave:
@@ -1536,7 +1536,7 @@ func _process(delta: float) -> void:
 			status_message.emit("自动存档失败", Color.ORANGE_RED)
 	alert_ping_timer = maxf(0.0, alert_ping_timer - delta)
 	_alert_notify_cd = maxf(0.0, _alert_notify_cd - delta)
-	if not campaign_ctrl.active: events.tick(delta)
+	events.tick(delta)
 	_process_queues(delta)
 	_process_superweapons(delta)
 
@@ -1597,7 +1597,7 @@ func _check_win_loss() -> void:
 		if remaining_bases(t) == 0: continue
 		if allied(0, t): p_alive = true
 		else: e_alive = true
-	if p_alive and not e_alive and campaign_ctrl.mission_id not in ["iron_hold", "tutorial"]:
+	if p_alive and not e_alive:
 		match_ended = true
 		AudioSynth.play("ready")
 		match_finished.emit(true, _build_summary(true))
@@ -1629,11 +1629,18 @@ func _build_summary(victory: bool) -> Dictionary:
 # -----------------------------------------------------------------------------
 # Player Input, Selection, Placement & Orders
 # -----------------------------------------------------------------------------
-func set_cursor_mode(mode: int, build_id: String = "") -> void:
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PAUSED:
+		_box_selecting = false
+		_last_clicked_entity = null
+		_last_select_key = -1
+		tactical_overlay.queue_redraw()
+
+func set_cursor_mode(mode: int) -> void:
+	if mode == CursorMode.PLACE_BUILDING and get_ready_building(GameData.Team.PLAYER).is_empty(): return
 	_box_selecting = false
 	_last_clicked_entity = null
 	cursor_mode = mode
-	pending_build_id = build_id
 	tactical_overlay.queue_redraw()
 
 func handle_world_input(event: InputEvent) -> void:
@@ -1663,23 +1670,34 @@ func handle_world_input(event: InputEvent) -> void:
 
 func _handle_hotkey(ev: InputEventKey) -> void:
 	var kc: int = Profile.command(ev.keycode)
-	if kc >= KEY_1 and kc <= KEY_9:
+	if kc >= KEY_0 and kc <= KEY_9:
 		var grp: int = kc - KEY_0
 		if ev.ctrl_pressed:
-			_last_group_tap_key = -1
+			_last_select_key = -1
 			var members := selected_entities.filter(func(e): return e.team == GameData.Team.PLAYER)
 			if members.is_empty(): return
 			control_groups[grp] = members
 			status_message.emit("已编队: 第 %d 战斗群 (%d 个单位)" % [grp, members.size()], Color(0.55, 0.85, 1.0))
 			AudioSynth.play("click")
 		else:
-			_select_control_group(grp)
+			_select_control_group(grp, ev.shift_pressed)
 		return
 
 	command(kc)
 
 func command(kc: int) -> void:
+	if kc != KEY_T: _last_select_key = -1
 	match kc:
+		KEY_K, KEY_L:
+			var mode := CursorMode.REPAIR if kc == KEY_K else CursorMode.SELL
+			set_cursor_mode(CursorMode.NORMAL if cursor_mode == mode else mode)
+			hud_dirty.emit()
+		KEY_T:
+			var now := Time.get_ticks_msec()
+			_select_same_type(_get_selected_units(), _last_select_key == KEY_T and now - _last_select_time < 350)
+			_last_select_key = KEY_T
+			_last_select_time = now
+			hud_dirty.emit()
 		KEY_P: set_cursor_mode(CursorMode.PATROL)
 		KEY_F: set_cursor_mode(CursorMode.FOLLOW)
 		KEY_V:
@@ -1840,7 +1858,7 @@ func dispatch_unit_repair(world_pos: Vector2) -> bool:
 		return true
 	return false
 
-func _select_control_group(grp: int) -> void:
+func _select_control_group(grp: int, additive := false) -> void:
 	if not control_groups.has(grp):
 		return
 	var arr: Array = control_groups[grp]
@@ -1851,25 +1869,43 @@ func _select_control_group(grp: int) -> void:
 	control_groups[grp] = alive_list
 	if alive_list.is_empty():
 		return
-	_clear_selection()
+	if not additive: _clear_selection()
 	for e in alive_list:
 		_add_to_selection(e)
 	AudioSynth.play("select")
 	var now: int = Time.get_ticks_msec()
-	if _last_group_tap_key == grp and (now - _last_group_tap_time) < 350:
+	if not additive and _last_select_key == grp and (now - _last_select_time) < 350:
 		camera.jump_to(alive_list[0].global_position)
-	_last_group_tap_key = grp
-	_last_group_tap_time = now
+	_last_select_key = -1 if additive else grp
+	_last_select_time = now
 	hud_dirty.emit()
 
+func _select_same_type(examples: Array, whole_map: bool) -> void:
+	if examples.is_empty(): return
+	var types := {}
+	for unit in examples:
+		types[[unit.entity_id, unit.faction]] = true
+	var screen := get_viewport_rect()
+	screen.size.x -= RTSCamera.SIDEBAR_WIDTH
+	var transform_to_screen := get_canvas_transform()
+	var matches: Array[Unit] = []
+	for unit in get_team_units(GameData.Team.PLAYER):
+		if not types.has([unit.entity_id, unit.faction]) or not unit.visible: continue
+		if whole_map or screen.has_point(transform_to_screen * unit.global_position):
+			matches.append(unit)
+	if matches.is_empty(): return
+	_clear_selection()
+	for unit in matches: _add_to_selection(unit)
+	AudioSynth.play("select")
+
 func _on_left_press(mb: InputEventMouseButton) -> void:
+	_last_select_key = -1
 	var world_pos := get_canvas_transform().affine_inverse() * mb.position
 	match cursor_mode:
 		CursorMode.PLACE_BUILDING:
-			var cell: Vector2i = _get_placement_origin(world_pos, pending_build_id)
-			if can_place_building(GameData.Team.PLAYER, pending_build_id, cell):
-				var built_id := pending_build_id
-				place_building(GameData.Team.PLAYER, built_id, cell)
+			var built_id := get_ready_building(GameData.Team.PLAYER)
+			var cell := _get_placement_origin(world_pos, built_id)
+			if place_building(GameData.Team.PLAYER, built_id, cell) != null:
 				if mb.shift_pressed and built_id == "wall":
 					enqueue_item(GameData.Team.PLAYER, "wall")
 			else:
@@ -1973,14 +2009,7 @@ func handle_click(world_pos: Vector2, shift_held := false, orders_only := false)
 
 	# Double click unit -> select all visible player units of same type!
 	if not shift_held and clicked.is_unit() and clicked == _last_clicked_entity and (now - _last_click_time) < 380:
-		_clear_selection()
-		var screen := get_viewport_rect()
-		screen.size.x -= RTSCamera.SIDEBAR_WIDTH
-		var transform_to_screen := get_canvas_transform()
-		for u in get_team_units(GameData.Team.PLAYER):
-			if u.entity_id == clicked.entity_id and u.faction == clicked.faction and u.visible and screen.has_point(transform_to_screen * u.global_position):
-				_add_to_selection(u)
-		AudioSynth.play("select")
+		_select_same_type([clicked], false)
 		_last_clicked_entity = null
 		return
 
@@ -2311,7 +2340,8 @@ func _draw_tactical_overlay() -> void:
 
 	# 2. Building footprint placement ghost + build radius circles
 	var mouse_world: Vector2 = get_global_mouse_position()
-	if cursor_mode == CursorMode.PLACE_BUILDING and pending_build_id != "":
+	if cursor_mode == CursorMode.PLACE_BUILDING:
+		var pending_build_id := get_ready_building(GameData.Team.PLAYER)
 		var rad_px: float = float(GameData.BUILD_RADIUS_TILES * GameData.TILE_SIZE)
 		for b in get_team_buildings(GameData.Team.PLAYER):
 			tactical_overlay.draw_arc(b.global_position, rad_px, 0.0, TAU, 36, Color(0.25, 0.78, 1.0, 0.25), 1.5)

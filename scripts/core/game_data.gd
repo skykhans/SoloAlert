@@ -1180,36 +1180,6 @@ const MAPS := [
 	},
 ]
 
-const CAMPAIGNS := [
-	{
-		"id": "iron_hold",
-		"name": "战役01 · 钢铁防线",
-		"faction": "allied",
-		"enemy_faction": "soviet",
-		"map_id": "ore_valley",
-		"credits": 6000,
-		"desc": "守卫盟军前沿矿谷基地，坚守180秒，并摧毁或占领敌方建造厂。",
-	},
-	{
-		"id": "bridgehead",
-		"name": "战役02 · 断桥奇袭",
-		"faction": "allied",
-		"enemy_faction": "soviet",
-		"map_id": "twin_bridges",
-		"credits": 7000,
-		"desc": "跨河大桥已被破坏！派遣工程师抢修大桥或用飞行兵/时空传送摧毁苏军核弹井！",
-	},
-	{
-		"id": "red_storm",
-		"name": "战役03 · 红色风暴",
-		"faction": "soviet",
-		"enemy_faction": "allied",
-		"map_id": "iron_fortress",
-		"credits": 8500,
-		"desc": "统率苏军天启坦克、基洛夫空艇与铁幕装置，踏平盟军光棱要塞！",
-	},
-]
-
 static func faction_item(item: Dictionary, faction: String, country: String) -> Dictionary:
 	var allied := faction == "allied"
 	var d := item.duplicate()

@@ -80,19 +80,19 @@ func _run_all() -> void:
 	_assert(pp_b != null and world.get_power_produced(GameData.Team.PLAYER) >= 140, "Power Plant placed and power increased")
 
 	var ref_spot := _find_valid_spot(world, GameData.Team.PLAYER, "refinery")
-	var ref_b := world.place_building(GameData.Team.PLAYER, "refinery", ref_spot)
+	var ref_b := world.place_building(GameData.Team.PLAYER, "refinery", ref_spot, true)
 	_assert(ref_b != null and world.count_unit_type(GameData.Team.PLAYER, "harvester") == 1, "Refinery spawns complimentary Harvester")
 
 	# 3. Test Low Power & Radar Online/Offline
 	var bar_spot := _find_valid_spot(world, GameData.Team.PLAYER, "barracks")
-	var bar_b := world.place_building(GameData.Team.PLAYER, "barracks", bar_spot)
+	var bar_b := world.place_building(GameData.Team.PLAYER, "barracks", bar_spot, true)
 	var radar_spot := _find_valid_spot(world, GameData.Team.PLAYER, "radar")
-	var radar_b := world.place_building(GameData.Team.PLAYER, "radar", radar_spot)
+	var radar_b := world.place_building(GameData.Team.PLAYER, "radar", radar_spot, true)
 	_assert(bar_b != null and radar_b != null and world.is_radar_online(GameData.Team.PLAYER), "Radar comes online when powered")
 
 	# Overload power temporarily with 2 Prism Towers
-	var pt1 := world.place_building(GameData.Team.PLAYER, "prism_tower", _find_valid_spot(world, GameData.Team.PLAYER, "prism_tower"))
-	var pt2 := world.place_building(GameData.Team.PLAYER, "prism_tower", _find_valid_spot(world, GameData.Team.PLAYER, "prism_tower"))
+	var pt1 := world.place_building(GameData.Team.PLAYER, "prism_tower", _find_valid_spot(world, GameData.Team.PLAYER, "prism_tower"), true)
+	var pt2 := world.place_building(GameData.Team.PLAYER, "prism_tower", _find_valid_spot(world, GameData.Team.PLAYER, "prism_tower"), true)
 	_assert(pt1 != null and pt2 != null, "Placed 2 Prism Towers")
 	_assert(not world.has_sufficient_power(GameData.Team.PLAYER), "Low Power detected when consumption exceeds supply")
 	_assert(not world.is_radar_online(GameData.Team.PLAYER), "Radar goes offline during Low Power")
@@ -154,7 +154,7 @@ func _run_all() -> void:
 
 	# Soviet faction test: Nuclear Reactor death AoE, Apocalypse Tank self-heal, Nuclear Silo
 	var sov_world: BattleWorld = world
-	var nuc_r := sov_world.place_building(GameData.Team.ENEMY, "nuclear_reactor", _find_valid_spot(sov_world, GameData.Team.ENEMY, "nuclear_reactor"))
+	var nuc_r := sov_world.place_building(GameData.Team.ENEMY, "nuclear_reactor", _find_valid_spot(sov_world, GameData.Team.ENEMY, "nuclear_reactor"), true)
 	var near_con: Unit = sov_world.spawn_unit(GameData.Team.ENEMY, "conscript", nuc_r.global_position + Vector2(60, 0))
 	nuc_r.take_damage(99999.0, "siege", GameData.Team.PLAYER)
 	await get_tree().process_frame
@@ -162,7 +162,7 @@ func _run_all() -> void:
 
 	# Engineer capture enemy building
 	var enemy_hq: Building = world.find_first_building(GameData.Team.ENEMY, "con_yard")
-	var enemy_b_for_cap := world.place_building(GameData.Team.ENEMY, "power_plant", _find_valid_spot(world, GameData.Team.ENEMY, "power_plant"))
+	var enemy_b_for_cap := world.place_building(GameData.Team.ENEMY, "power_plant", _find_valid_spot(world, GameData.Team.ENEMY, "power_plant"), true)
 	var eng: Unit = world.spawn_unit(GameData.Team.PLAYER, "engineer", enemy_b_for_cap.global_position + Vector2(12, 0))
 	eng.order_attack(enemy_b_for_cap)
 	eng._physics_process(0.05)
@@ -179,9 +179,9 @@ func _run_all() -> void:
 
 	# 7. Test Superweapon & Victory detection
 	var tc_spot := _find_valid_spot(world, GameData.Team.PLAYER, "tech_center")
-	world.place_building(GameData.Team.PLAYER, "tech_center", tc_spot)
+	world.place_building(GameData.Team.PLAYER, "tech_center", tc_spot, true)
 	var sw_spot := _find_valid_spot(world, GameData.Team.PLAYER, "weather_controller")
-	world.place_building(GameData.Team.PLAYER, "weather_controller", sw_spot)
+	world.place_building(GameData.Team.PLAYER, "weather_controller", sw_spot, true)
 	world.team_state[GameData.Team.PLAYER]["superweapon_ready"] = true
 	_assert(world.fire_superweapon(GameData.Team.PLAYER, enemy_hq.global_position), "Player fires Weather Storm superweapon")
 	for _i in range(45):
@@ -221,7 +221,7 @@ func _run_all() -> void:
 	_assert(kirov_over_water, "Air unit flies freely without ground collision restrictions")
 	var tank_target := world.find_best_target(kirov.global_position, 220.0, GameData.Team.PLAYER, true, vet_tank.get_active_weapon())
 	_assert(tank_target != kirov, "Ground-only tank cannot target high-flying Kirov")
-	var patriot_b := world.place_building(GameData.Team.PLAYER, "patriot", _find_valid_spot(world, GameData.Team.PLAYER, "patriot"))
+	var patriot_b := world.place_building(GameData.Team.PLAYER, "patriot", _find_valid_spot(world, GameData.Team.PLAYER, "patriot"), true)
 	_assert(patriot_b != null, "Placed Patriot AA battery")
 	var aa_target := world.find_best_target(kirov.global_position, 320.0, GameData.Team.PLAYER, true, patriot_b.def_data["weapon"])
 	_assert(aa_target == kirov, "Patriot AA battery locks onto enemy Kirov")
@@ -251,10 +251,10 @@ func _run_all() -> void:
 
 	# 11b. Test Spy Satellite, Chronosphere Teleport, Iron Curtain Shield, Chrono Legion & Terror Drone
 	world.fog_of_war.set_fog_enabled(true)
-	var spy_b := world.place_building(GameData.Team.PLAYER, "spy_satellite", _find_valid_spot(world, GameData.Team.PLAYER, "spy_satellite"))
+	var spy_b := world.place_building(GameData.Team.PLAYER, "spy_satellite", _find_valid_spot(world, GameData.Team.PLAYER, "spy_satellite"), true)
 	_assert(spy_b != null and world.fog_of_war.is_cell_visible(Vector2i(75, 10)), "Spy Satellite reveals entire fogged map when powered")
 
-	var chrono_b := world.place_building(GameData.Team.PLAYER, "chronosphere", _find_valid_spot(world, GameData.Team.PLAYER, "chronosphere"))
+	var chrono_b := world.place_building(GameData.Team.PLAYER, "chronosphere", _find_valid_spot(world, GameData.Team.PLAYER, "chronosphere"), true)
 	world.team_state[GameData.Team.PLAYER]["support_ready"] = true
 	var warp_unit: Unit = world.spawn_unit(GameData.Team.PLAYER, "grizzly_tank", Vector2(700, 700))
 	world._clear_selection()
@@ -294,27 +294,6 @@ func _run_all() -> void:
 	_assert(SpriteAtlas.get_faction_crest("allied") != null and SpriteAtlas.get_faction_crest("soviet") != null, "Faction crests generated cleanly")
 	_assert(main._lobby_screen._map_preview_rect.texture != null, "Lobby tactical map preview texture generated")
 
-	# 13. Test all 3 Campaign Missions launch & configure correctly
-	for camp in GameData.CAMPAIGNS:
-		main._start_match({
-			"mode": "campaign",
-			"mission_id": str(camp["id"]),
-			"player_faction": str(camp["faction"]),
-			"enemy_faction": str(camp["enemy_faction"]),
-			"map_id": str(camp["map_id"]),
-			"ai_difficulty": "normal",
-			"starting_credits": int(camp["credits"]),
-			"fog_enabled": true,
-			"seed": 2026,
-		})
-		await get_tree().process_frame
-		_assert(world.campaign_ctrl.active and world.campaign_ctrl.mission_id == str(camp["id"]), "Campaign mission %s activates cleanly" % str(camp["id"]))
-		_assert(hud._mission_panel.visible and hud._mission_label.text != "", "Campaign HUD displays objective for %s" % str(camp["id"]))
-		if str(camp["id"]) == "bridgehead":
-			_assert(not bool(world.battle_map.bridges[0]["intact"]) and world.has_building_type(GameData.Team.ENEMY, "nuclear_silo"), "Bridgehead starts with broken bridges and enemy Nuclear Silo")
-		elif str(camp["id"]) == "red_storm":
-			_assert(world.has_building_type(GameData.Team.PLAYER, "iron_curtain") and world.count_unit_type(GameData.Team.PLAYER, "kirov") >= 2, "Red Storm starts with Iron Curtain and Kirov fleet")
-
 	# 14. Test Force Fire (Attack Ground / Bridge / Own Wall)
 	main._start_match({
 		"player_faction": "allied",
@@ -339,7 +318,7 @@ func _run_all() -> void:
 	_assert(float(ff_br["hp"]) < ff_br_hp_before or not bool(ff_br["intact"]), "Force Fire damages bridge without enemy target present")
 
 	var wall_spot := _find_valid_spot(world, GameData.Team.PLAYER, "wall")
-	var own_wall := world.place_building(GameData.Team.PLAYER, "wall", wall_spot)
+	var own_wall := world.place_building(GameData.Team.PLAYER, "wall", wall_spot, true)
 	var ff_tank2: Unit = world.spawn_unit(GameData.Team.PLAYER, "grizzly_tank", own_wall.global_position + Vector2(95, 0))
 	world._clear_selection()
 	world._add_to_selection(ff_tank2)
@@ -417,7 +396,7 @@ func _run_all() -> void:
 	var sea_route: PackedVector2Array = world.battle_map.water_route(Vector2(1344, 1344), Vector2(1600, 1344), true)
 	_assert(sea_route.size() >= 1, "Map tidal_bay supports amphibious ferry water routing")
 
-	var outpost_b := world.place_building(GameData.Team.PLAYER, "outpost", _find_valid_spot(world, GameData.Team.PLAYER, "outpost"))
+	var outpost_b := world.place_building(GameData.Team.PLAYER, "outpost", _find_valid_spot(world, GameData.Team.PLAYER, "outpost"), true)
 	var gar_gi: Unit = world.spawn_unit(GameData.Team.PLAYER, "gi", outpost_b.global_position + Vector2(36, 0))
 	_assert(EntityBase.Logistics.board(gar_gi, outpost_b) and outpost_b.passengers.size() == 1, "Infantry boards garrisonable Outpost cleanly")
 	await get_tree().process_frame
@@ -431,7 +410,7 @@ func _run_all() -> void:
 	EntityBase.Logistics.unload(carrier_u)
 	_assert(carrier_u.passengers.is_empty(), "IFV unloads passenger onto adjacent walkable terrain")
 
-	world.place_building(GameData.Team.PLAYER, "power_plant", _find_valid_spot(world, GameData.Team.PLAYER, "power_plant"))
+	world.place_building(GameData.Team.PLAYER, "power_plant", _find_valid_spot(world, GameData.Team.PLAYER, "power_plant"), true)
 	var pre_crate_cred: int = world.get_credits(GameData.Team.PLAYER)
 	world.events.crates = [{"pos": carrier_u.global_position, "kind": 0}]
 	world.events.tick(0.3)
@@ -526,7 +505,7 @@ func _run_all() -> void:
 	await get_tree().process_frame
 	_assert(true, "Tactical overlay draws active unit orders and queued waypoints cleanly")
 
-	var af_b := world.place_building(GameData.Team.PLAYER, "airfield", _find_valid_spot(world, GameData.Team.PLAYER, "airfield"))
+	var af_b := world.place_building(GameData.Team.PLAYER, "airfield", _find_valid_spot(world, GameData.Team.PLAYER, "airfield"), true)
 	world._clear_selection()
 	world._add_to_selection(af_b)
 	var af_rally := Vector2(1300.0, 810.0)
@@ -539,7 +518,7 @@ func _run_all() -> void:
 	_assert(int(world.team_state[GameData.Team.PLAYER]["stats"]["units_killed"]) >= 1, "Player units_killed statistic increments on enemy unit kill")
 
 	# 20. Test Stolen Faction Tech Blueprints via Capture + SkirmishAI Specialist Micro
-	var enemy_sov_bar := world.place_building(GameData.Team.ENEMY, "barracks", _find_valid_spot(world, GameData.Team.ENEMY, "barracks"))
+	var enemy_sov_bar := world.place_building(GameData.Team.ENEMY, "barracks", _find_valid_spot(world, GameData.Team.ENEMY, "barracks"), true)
 	var steal_eng: Unit = world.spawn_unit(GameData.Team.PLAYER, "engineer", enemy_sov_bar.global_position + Vector2(10, 0))
 	steal_eng.order_attack(enemy_sov_bar)
 	steal_eng._physics_process(0.05)

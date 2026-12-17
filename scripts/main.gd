@@ -39,7 +39,6 @@ func _ready() -> void:
 	_battle_hud.visible = false
 	_battle_hud.return_to_lobby_requested.connect(_show_lobby)
 	_battle_hud.restart_match_requested.connect(_restart_match)
-	_battle_hud.next_requested.connect(_start_match)
 	_ui_layer.add_child(_battle_hud)
 
 	_lobby_screen = LobbyScreenScene.instantiate()

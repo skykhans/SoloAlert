@@ -621,8 +621,8 @@ func _process_harvester(delta: float) -> bool:
 
 func _collect_ore(cell: Vector2i, delta: float) -> void:
 	_harvest_tick += delta
-	while _harvest_tick >= 0.42:
-		_harvest_tick -= 0.42
+	while _harvest_tick >= 0.42 - 0.000001:
+		_harvest_tick = maxf(0.0, _harvest_tick - 0.42)
 		var gained: int = world_ref.battle_map.harvest_cell(cell)
 		if gained == 0: break
 		cargo = mini(harvest_capacity, cargo + gained)

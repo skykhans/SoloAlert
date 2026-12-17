@@ -21,10 +21,13 @@ static func open(parent: Control, saving: bool, action: Callable) -> void:
 		var preview := "空位"
 		if exists:
 			var d = JSON.parse_string(FileAccess.get_file_as_string(path))
-			if d is Dictionary and d.has_all(["elapsed", "map_id", "campaign", "team_state"]):
+			if d is Dictionary and d.has("team_state") and not BattleWorld.is_skirmish_save(d):
+				preview = "不兼容的旧战局"
+				exists = false
+			elif d is Dictionary and d.has_all(["elapsed", "map_id", "team_state"]):
 				var title: String = d.map_id
-				for item in GameData.MAPS + GameData.CAMPAIGNS:
-					if item.id == (d.campaign.mission_id if d.campaign.active else d.map_id):
+				for item in GameData.MAPS:
+					if item.id == d.map_id:
 						title = item.name.split(" (")[0]
 				var stamp := Time.get_datetime_string_from_unix_time(FileAccess.get_modified_time(path) + int(Time.get_time_zone_from_system().bias) * 60, true)
 				preview = "%s  %02d:%02d  $%d  ·  %s" % [title, int(d.elapsed) / 60, int(d.elapsed) % 60, d.team_state["0"].credits, stamp]

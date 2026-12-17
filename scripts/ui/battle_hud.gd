@@ -1,12 +1,9 @@
 class_name BattleHUD
 extends Control
-## Red Alert metallic right-side command console, radial cameo progress, LED power meter, and tactical bar.
+## Sidebar with radar, production, power and selected unit commands.
 
 signal return_to_lobby_requested
 signal restart_match_requested
-signal next_requested(config: Dictionary)
-var _next_btn: Button
-var _next_config: Dictionary
 
 var world_ref: BattleWorld = null
 var active_tab: String = "main"
@@ -33,19 +30,18 @@ var _tooltip_label: Label
 var _pow_prod: int = 30
 var _pow_cons: int = 0
 
-# Bottom selection / orders panel
-var _selection_panel: PanelContainer
+# Selection and orders
+var _selection_panel: VBoxContainer
 var _selection_title: Label
 var _selection_detail: Label
 var _cmd_deploy_btn: Button
 var command_buttons := {}
 
-# Top status alert & campaign objective
+# Top status alert
 var _alert_panel: PanelContainer
 var _alert_label: Label
 var _alert_timer: float = 0.0
-var _mission_panel: PanelContainer
-var _mission_label: Label
+var _country_label: Label
 
 # End-game & Pause modals
 var _end_overlay: ColorRect
@@ -86,7 +82,8 @@ func bind_world(w: BattleWorld) -> void:
 		var action: int = {"main":KEY_Q,"defense":KEY_W,"infantry":KEY_E,"vehicle":KEY_R}[tab]
 		_tab_buttons[tab].text = Profile.COMMANDS[action] + " " + Profile.key_name(action)
 	for action in command_buttons:
-		command_buttons[action].text = "%s(%s)" % [Profile.COMMANDS[action], Profile.key_name(action)]
+		var key := Profile.key_name(action)
+		command_buttons[action].text = "%s(%s)" % [Profile.COMMANDS[action], "空格" if key == "Space" else key]
 	w.camera.edge_scroll_enabled = _pause_edge_btn.button_pressed
 	_minimap.set_world(w)
 	_end_overlay.visible = false
@@ -95,8 +92,7 @@ func bind_world(w: BattleWorld) -> void:
 	var fac: String = world_ref.get_team_faction(GameData.Team.PLAYER)
 	if _crest_rect != null:
 		_crest_rect.texture = SpriteAtlas.get_faction_crest(fac)
-	_roster.clear()
-	_refresh_hud()
+	_switch_tab("main", false)
 
 func _process(delta: float) -> void:
 	if _alert_timer > 0.0:
@@ -113,9 +109,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var kc: int = Profile.command(event.keycode)
-		if kc == KEY_ESCAPE and _pause_overlay.visible:
-			_set_paused(false)
-			get_viewport().set_input_as_handled()
+		if get_tree().paused:
+			if kc == KEY_ESCAPE and _pause_overlay.visible:
+				_set_paused(false)
+				get_viewport().set_input_as_handled()
 			return
 		match kc:
 			KEY_Q:
@@ -230,35 +227,25 @@ func _build_ui() -> void:
 	tools_row.add_theme_constant_override("separation", 4)
 	sb_vbox.add_child(tools_row)
 
-	_repair_btn = Button.new()
-	_repair_btn.text = "维修"
-	_repair_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_repair_btn.custom_minimum_size = Vector2(0, 28)
-	_repair_btn.toggle_mode = true
-	_repair_btn.pressed.connect(func() -> void:
-		if world_ref == null:
-			return
-		var on := _repair_btn.button_pressed
-		world_ref.set_cursor_mode(BattleWorld.CursorMode.REPAIR if on else BattleWorld.CursorMode.NORMAL)
-		_sell_btn.button_pressed = false
-		AudioSynth.play("click")
-	)
-	tools_row.add_child(_repair_btn)
-
-	_sell_btn = Button.new()
-	_sell_btn.text = "变卖"
-	_sell_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_sell_btn.custom_minimum_size = Vector2(0, 28)
-	_sell_btn.toggle_mode = true
-	_sell_btn.pressed.connect(func() -> void:
-		if world_ref == null:
-			return
-		var on := _sell_btn.button_pressed
-		world_ref.set_cursor_mode(BattleWorld.CursorMode.SELL if on else BattleWorld.CursorMode.NORMAL)
-		_repair_btn.button_pressed = false
-		AudioSynth.play("click")
-	)
-	tools_row.add_child(_sell_btn)
+	_country_label = Label.new()
+	_country_label.custom_minimum_size.x = 56
+	_country_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_country_label.add_theme_font_size_override("font_size", 13)
+	_country_label.add_theme_color_override("font_color", Color(0.65, 0.92, 1.0))
+	tools_row.add_child(_country_label)
+	for action in [KEY_K, KEY_L]:
+		var tool := Button.new()
+		tool.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tool.custom_minimum_size.y = 28
+		tool.toggle_mode = true
+		tool.pressed.connect(func():
+			world_ref.command(action)
+			AudioSynth.play("click")
+		)
+		tools_row.add_child(tool)
+		command_buttons[action] = tool
+	_repair_btn = command_buttons[KEY_K]
+	_sell_btn = command_buttons[KEY_L]
 
 	# Superweapon + Tactical Support Row
 	var sw_row := HBoxContainer.new()
@@ -360,98 +347,44 @@ func _build_ui() -> void:
 	_grid_container.add_theme_constant_override("v_separation", 5)
 	scroll.add_child(_grid_container)
 
-	# Recessed Tactical Tooltip Terminal
-	var tip_panel := PanelContainer.new()
-	tip_panel.custom_minimum_size = Vector2(0, 62)
-	tip_panel.add_theme_stylebox_override("panel", UITheme.make_recessed_box(Color(0.04, 0.05, 0.068), Color(0.26, 0.32, 0.40)))
-	sb_vbox.add_child(tip_panel)
-	var tip_margin := MarginContainer.new()
-	tip_margin.add_theme_constant_override("margin_left", 7)
-	tip_margin.add_theme_constant_override("margin_right", 7)
-	tip_margin.add_theme_constant_override("margin_top", 5)
-	tip_margin.add_theme_constant_override("margin_bottom", 5)
-	tip_panel.add_child(tip_margin)
-	_tooltip_label = Label.new()
-	_tooltip_label.text = "左/右击生产或取消 (Shift x5) · 左键下令，右键取消。\nCtrl+左键强火，X 散开，P 巡逻，F 跟随。"
-	_tooltip_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_tooltip_label.add_theme_font_size_override("font_size", 11)
-	_tooltip_label.add_theme_color_override("font_color", Color(0.78, 0.86, 0.94))
-	tip_margin.add_child(_tooltip_label)
-
-	# 2. Bottom-Left Selection & Tactical Command Console
-	_selection_panel = PanelContainer.new()
-	_selection_panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	_selection_panel.offset_left = 12.0
-	_selection_panel.offset_bottom = -12.0
-	_selection_panel.offset_top = -129.0
-	_selection_panel.offset_right = 786.0
-	_selection_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	_selection_panel.add_theme_stylebox_override("panel", UITheme.make_bevel_panel(Color(0.075, 0.090, 0.118, 0.95), Color(0.32, 0.38, 0.48), 4))
-	add_child(_selection_panel)
-
-	var sel_margin := MarginContainer.new()
-	sel_margin.add_theme_constant_override("margin_left", 12)
-	sel_margin.add_theme_constant_override("margin_right", 10)
-	sel_margin.add_theme_constant_override("margin_top", 8)
-	sel_margin.add_theme_constant_override("margin_bottom", 8)
-	_selection_panel.add_child(sel_margin)
-
-	var sel_hbox := HBoxContainer.new()
-	sel_hbox.add_theme_constant_override("separation", 12)
-	sel_margin.add_child(sel_hbox)
-
-	var sel_info_box := PanelContainer.new()
-	sel_info_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sel_info_box.add_theme_stylebox_override("panel", UITheme.make_recessed_box(Color(0.04, 0.05, 0.068), Color(0.22, 0.28, 0.36)))
-	sel_hbox.add_child(sel_info_box)
-
-	var si_pad := MarginContainer.new()
-	si_pad.add_theme_constant_override("margin_left", 8)
-	si_pad.add_theme_constant_override("margin_right", 8)
-	si_pad.add_theme_constant_override("margin_top", 5)
-	si_pad.add_theme_constant_override("margin_bottom", 5)
-	sel_info_box.add_child(si_pad)
-
-	var sel_info_vbox := VBoxContainer.new()
-	sel_info_vbox.add_theme_constant_override("separation", 3)
-	si_pad.add_child(sel_info_vbox)
-
+	# Hover details temporarily replace selection information without moving the grid.
+	var info := PanelContainer.new()
+	info.custom_minimum_size.y = 88
+	info.add_theme_stylebox_override("panel", UITheme.make_recessed_box())
+	sb_vbox.add_child(info)
+	var padding := MarginContainer.new()
+	for edge in ["left", "right", "top", "bottom"]:
+		padding.add_theme_constant_override("margin_" + edge, 5)
+	info.add_child(padding)
+	_selection_panel = VBoxContainer.new()
+	padding.add_child(_selection_panel)
 	_selection_title = Label.new()
-	_selection_title.text = "待命中  |  [Ctrl+1~9]编队  [1~9]选队"
-	_selection_title.add_theme_font_size_override("font_size", 14)
 	_selection_title.add_theme_color_override("font_color", Color(0.98, 0.86, 0.34))
-	sel_info_vbox.add_child(_selection_title)
-
+	_selection_panel.add_child(_selection_title)
 	_selection_detail = Label.new()
-	_selection_detail.text = "框选己方部队后左键下令攻击/移动；采矿车会自动往返矿脉与精炼厂。"
-	_selection_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_selection_detail.add_theme_font_size_override("font_size", 12)
-	_selection_detail.add_theme_color_override("font_color", Color(0.78, 0.85, 0.92))
-	sel_info_vbox.add_child(_selection_detail)
+	_selection_panel.add_child(_selection_detail)
+	_tooltip_label = Label.new()
+	padding.add_child(_tooltip_label)
+	for label in [_selection_title, _selection_detail, _tooltip_label]:
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.add_theme_font_size_override("font_size", 12)
+		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_selection_title.max_lines_visible = 2
+	_selection_detail.max_lines_visible = 2
+	_tooltip_label.max_lines_visible = 4
 
 	var cmd_grid := GridContainer.new()
-	cmd_grid.columns = 5
-	cmd_grid.add_theme_constant_override("h_separation", 4)
-	cmd_grid.add_theme_constant_override("v_separation", 4)
-	sel_hbox.add_child(cmd_grid)
-
-	for action in [KEY_A, KEY_S, KEY_D, KEY_G, KEY_H, KEY_P, KEY_F, KEY_V, KEY_C, KEY_X, KEY_B, KEY_N]:
+	cmd_grid.columns = 4
+	sb_vbox.add_child(cmd_grid)
+	for action in [KEY_A, KEY_S, KEY_D, KEY_G, KEY_P, KEY_F, KEY_V, KEY_X, KEY_T, KEY_B, KEY_N, KEY_H]:
 		var button := Button.new()
 		command_buttons[action] = button
-		button.custom_minimum_size = Vector2(68, 28)
-		button.add_theme_font_size_override("font_size", 12)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.custom_minimum_size.y = 26
+		button.add_theme_font_size_override("font_size", 11)
 		button.pressed.connect(func(): world_ref.command(action))
 		cmd_grid.add_child(button)
 	_cmd_deploy_btn = command_buttons[KEY_D]
-
-	var btn_clear := Button.new()
-	btn_clear.text = "取消"
-	btn_clear.custom_minimum_size = Vector2(68, 30)
-	btn_clear.pressed.connect(func() -> void:
-		if world_ref != null:
-			world_ref.set_cursor_mode(BattleWorld.CursorMode.NORMAL)
-	)
-	cmd_grid.add_child(btn_clear)
 
 	# 3. Top Tactical Broadcast Alert Banner
 	_alert_panel = PanelContainer.new()
@@ -470,25 +403,6 @@ func _build_ui() -> void:
 	_alert_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_alert_label.add_theme_font_size_override("font_size", 14)
 	_alert_panel.add_child(_alert_label)
-
-	# 3b. Campaign Mission Objective Panel
-	_mission_panel = PanelContainer.new()
-	_mission_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	_mission_panel.offset_left = 14.0
-	_mission_panel.offset_top = 54.0
-	_mission_panel.offset_right = 480.0
-	_mission_panel.offset_bottom = 86.0
-	_mission_panel.visible = false
-	_mission_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_mission_panel.add_theme_stylebox_override("panel", UITheme.make_bevel_panel(Color(0.05, 0.08, 0.12, 0.90), Color(0.28, 0.62, 0.88), 3))
-	add_child(_mission_panel)
-
-	_mission_label = Label.new()
-	_mission_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_mission_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_mission_label.add_theme_font_size_override("font_size", 13)
-	_mission_label.add_theme_color_override("font_color", Color(0.65, 0.92, 1.0))
-	_mission_panel.add_child(_mission_label)
 
 	# 4. End Match Modal
 	_end_overlay = ColorRect.new()
@@ -537,12 +451,6 @@ func _build_ui() -> void:
 	var end_btns := HBoxContainer.new()
 	end_btns.add_theme_constant_override("separation", 14)
 	end_vbox.add_child(end_btns)
-
-	_next_btn = Button.new()
-	_next_btn.text = "下一关"
-	_next_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_next_btn.pressed.connect(func(): next_requested.emit(_next_config))
-	end_btns.add_child(_next_btn)
 
 	var replay_btn := Button.new()
 	replay_btn.text = "▶ 再来一局"
@@ -751,16 +659,22 @@ func _draw_power_led() -> void:
 	# Demand threshold marker line
 	_power_led.draw_line(Vector2(2.0, cons_y), Vector2(s.x - 2.0, cons_y), Color(1.0, 0.95, 0.95), 2.0)
 
-func _switch_tab(tab_id: String) -> void:
+func _switch_tab(tab_id: String, play_sound := true) -> void:
 	active_tab = tab_id
 	for k: String in _tab_buttons:
 		(_tab_buttons[k] as Button).button_pressed = (k == active_tab)
-	AudioSynth.play("tab")
-	_roster.clear()
-	_refresh_hud()
+	if play_sound: AudioSynth.play("tab")
+	_grid_container.get_parent().scroll_vertical = 0
+	_refresh_hud(true)
+
+func _show_item_info(show_item: bool) -> void:
+	_tooltip_label.visible = show_item
+	_selection_panel.visible = not show_item
 
 func _rebuild_grid_slots() -> void:
+	_show_item_info(false)
 	for ch in _grid_container.get_children():
+		ch.hide()
 		ch.queue_free()
 	_item_slots.clear()
 	if world_ref == null or world_ref.team_state.is_empty():
@@ -871,7 +785,9 @@ func _create_item_slot(item_def: Dictionary, fac: String) -> Dictionary:
 			elif mb.button_index == MOUSE_BUTTON_RIGHT:
 				_on_slot_right_click(item_id, mb.shift_pressed)
 	)
+	btn.mouse_exited.connect(_show_item_info.bind(false))
 	btn.mouse_entered.connect(func() -> void:
+		_show_item_info(true)
 		var p_delta: int = int(item_def.get("power", 0))
 		var p_str: String = ""
 		if p_delta > 0:
@@ -920,7 +836,7 @@ func _on_slot_left_click(item_id: String, shift_held: bool) -> void:
 		return
 	var track: String = world_ref.get_track_for_item(item_id)
 	if track == "building" and world_ref.get_ready_building(GameData.Team.PLAYER) == item_id:
-		world_ref.set_cursor_mode(BattleWorld.CursorMode.PLACE_BUILDING, item_id)
+		world_ref.set_cursor_mode(BattleWorld.CursorMode.PLACE_BUILDING)
 		AudioSynth.play("click")
 		return
 	var repeat: int = 5 if (shift_held and track != "building") else 1
@@ -974,7 +890,7 @@ func _on_match_finished(victory: bool, summary: Dictionary) -> void:
 	var mins: int = secs / 60
 	var rem_s: int = secs % 60
 	var score: int = int(ps.get("units_killed", 0)) * 40 + int(ps.get("buildings_destroyed", 0)) * 250 + int(ps.get("credits_earned", 0)) / 25
-	_end_title.text = "战役胜利 · VICTORY!" if victory else "指挥官阵亡 · DEFEAT"
+	_end_title.text = "对战胜利 · VICTORY!" if victory else "对战失败 · DEFEAT"
 	_end_title.add_theme_color_override("font_color", Color(0.35, 0.96, 0.45) if victory else Color(0.96, 0.25, 0.25))
 	_end_stats.text = (
 		"交战时长: %02d:%02d   |   指挥评分: %d\n\n" % [mins, rem_s, score] +
@@ -982,22 +898,10 @@ func _on_match_finished(victory: bool, summary: Dictionary) -> void:
 		"训练单位: %d   |   歼敌数量: %d   |   战损: %d\n" % [int(ps.get("units_built", 0)), int(ps.get("units_killed", 0)), int(ps.get("units_lost", 0))] +
 		"累计采集资金: $%d   |   敌方产出: $%d" % [int(ps.get("credits_earned", 0)), int(es.get("credits_earned", 0))]
 	)
-	_next_btn.visible = false
-	if victory and world_ref.campaign_ctrl.active:
-		var id := world_ref.campaign_ctrl.mission_id
-		if id == "tutorial":
-			_end_title.text = "新手训练完成"
-		else:
-			var diff := world_ref.ai_commander.difficulty
-			Profile.record(id, diff, secs)
-			for i in range(GameData.CAMPAIGNS.size() - 1):
-				if GameData.CAMPAIGNS[i].id == id:
-					_next_config = Profile.campaign_config(GameData.CAMPAIGNS[i + 1].id, diff)
-					_next_btn.visible = true
 	_end_overlay.visible = true
 	get_tree().paused = true
 
-func _refresh_hud() -> void:
+func _refresh_hud(rebuild := false) -> void:
 	if world_ref == null or world_ref.team_state.is_empty():
 		return
 	var t: int = GameData.Team.PLAYER
@@ -1032,8 +936,7 @@ func _refresh_hud() -> void:
 		_support_btn.text = "%s %02d:%02d" % [str(sup["name"]).substr(0, 2), srem / 60, srem % 60]
 		_support_btn.disabled = true
 
-	_mission_panel.visible = true
-	_mission_label.text = world_ref.campaign_ctrl.get_objective_text() if world_ref.campaign_ctrl.active else world_ref.team_state[0].country
+	_country_label.text = world_ref.team_state[0].country
 
 	_pow_prod = world_ref.get_power_produced(t)
 	_pow_cons = world_ref.get_power_consumed(t)
@@ -1043,7 +946,7 @@ func _refresh_hud() -> void:
 	_power_led.queue_redraw()
 
 	var roster := world_ref.production_roster(t, active_tab)
-	if roster != _roster:
+	if rebuild or roster != _roster:
 		_roster = roster
 		_rebuild_grid_slots()
 
@@ -1086,8 +989,8 @@ func _refresh_selection_panel() -> void:
 		if is_instance_valid(e) and e.is_alive:
 			sel.append(e)
 	if sel.is_empty():
-		_selection_title.text = "待命中  |  [Ctrl+1~9]编队  [1~9]选队"
-		_selection_detail.text = "左键拖拽框选单位，左键移动、攻击或采矿，右键取消。选中生产建筑后左键设集结点。"
+		_selection_title.text = "Ctrl + 数字编队 · 双按数字定位"
+		_selection_detail.text = "左键选择或下令，右键取消。生产图标左键排队，右键暂停或取消，Shift 批量生产。"
 		_cmd_deploy_btn.disabled = true
 		return
 
@@ -1099,7 +1002,7 @@ func _refresh_selection_panel() -> void:
 			vet_tag = " [★ 老兵]"
 		elif e.vet_rank >= 2:
 			vet_tag = " [★★★ 精英]"
-		_selection_title.text = "[%s] %s%s   HP: %d / %d" % [team_tag, e.display_name, vet_tag, int(ceil(e.hp)), int(e.max_hp)]
+		_selection_title.text = "[%s] %s%s  %d/%d" % [team_tag, e.display_name, vet_tag, int(ceil(e.hp)), int(e.max_hp)]
 		if e.is_unit():
 			var u := e as Unit
 			if u.parasite_team >= 0:

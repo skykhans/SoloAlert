@@ -47,7 +47,7 @@ func setup(b_id: String, b_team: int, b_faction: String, origin: Vector2i, world
 
 	var ts: int = GameData.TILE_SIZE
 	position = Vector2(origin.x * ts + grid_size.x * ts * 0.5, origin.y * ts + grid_size.y * ts * 0.5)
-	rally_point = position if entity_id in ["airfield", "dock"] else position + Vector2(0.0, float(grid_size.y * ts) * 0.5 + 38.0)
+	_reset_rally_point()
 
 	_sprite = Sprite2D.new()
 	_sprite.texture = SpriteAtlas.get_building_texture(entity_id, faction)
@@ -60,8 +60,12 @@ func setup(b_id: String, b_team: int, b_faction: String, origin: Vector2i, world
 		_dish_sprite.position = Vector2(0, -2)
 		add_child(_dish_sprite)
 
+func _reset_rally_point() -> void:
+	rally_point = position if entity_id in ["airfield", "dock"] else position + Vector2(0, get_pixel_half_size().y + 38.0)
+
 func capture_by(new_team: int) -> void:
 	team = new_team
+	_reset_rally_point()
 	is_primary = false
 	is_repairing = false
 	_repair_credit = 0.0

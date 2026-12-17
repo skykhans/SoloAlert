@@ -47,6 +47,10 @@ func handle_camera_input(event: InputEvent) -> void:
 		position -= mm.relative / zoom
 		_clamp_position()
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PAUSED:
+		_middle_dragging = false
+
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
