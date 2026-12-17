@@ -833,6 +833,15 @@ func _on_slot_left_click(item_id: String, shift_held: bool) -> void:
 		AudioSynth.play("click")
 		return
 	if not world_ref.enqueue_item(GameData.Team.PLAYER, item_id, shift_held):
+		var track := world_ref.get_track_for_item(item_id)
+		var reason := "生产条件未满足"
+		if track == "building" and not world_ref.get_ready_building(0).is_empty():
+			reason = "请先放置或取消已完成的建筑"
+		elif item_id == "wing" and world_ref.has_building_type(0, "airfield") and world_ref._free_air_slots(0) <= 0:
+			reason = "没有空闲机位"
+		elif world_ref.can_queue_item(0, item_id):
+			reason = "已有建筑正在建造" if track == "building" else "生产队列已满"
+		world_ref.status_message.emit(reason, Color.ORANGE)
 		AudioSynth.play("alert")
 
 func _on_slot_right_click(item_id: String, shift_held: bool = false) -> void:
@@ -1040,10 +1049,10 @@ func _refresh_selection_panel() -> void:
 				var mount: String = "高射炮" if u.passengers[0].id == "flak_trooper" else weapon_names[u.get_active_weapon().proj_type]
 				_selection_detail.text = "%s · %s · 部署键卸客" % [rider_name, mount]
 			elif u.entity_id == "wing":
-				var phase := ("待命" if u.fuel >= Unit.MAX_FUEL else "停机补给") if u.landed else ("返航" if u.returning else "飞行中")
-				_selection_detail.text = "%s · 续航 %d 秒" % [phase, u.fuel]
+				var phase := ("待命" if u.ready_for_orders() else "停机补给") if u.landed else ("返航" if u.returning else "飞行中")
+				_selection_detail.text = "%s · 续航 %d 秒 · %s" % [phase, u.fuel, "导弹就绪" if u._fire_cd <= 0.0 else ("装填 %.1f 秒" % u._fire_cd if u.landed else "已发射")]
 				if not u.has_air_slot(): _selection_detail.text += " · 无可用机位"
-				elif u.landed and u.fuel < Unit.MAX_FUEL and not u.airfield.is_powered(): _selection_detail.text += " · 断电暂停"
+				elif u.landed and not u.ready_for_orders() and not u.airfield.is_powered(): _selection_detail.text += " · 断电暂停"
 				elif not u.landed and not u.returning: _selection_detail.text += " · 部署键返航"
 			elif u.can_harvest:
 				_selection_detail.text = "%s · 载矿 $%d / $%d" % [u.harvest_status(), u.cargo, u.harvest_capacity]
@@ -1087,6 +1096,9 @@ func _refresh_selection_panel() -> void:
 			elif b.entity_id == "airstrip" and b.team == GameData.Team.PLAYER:
 				_cmd_deploy_btn.disabled = b.drop_left > 0
 				_selection_detail.text = "空降准备中 · 还需 %d 秒" % ceili(b.drop_left) if b.drop_left > 0 else "空降就绪 · 按 %s 选择 %d 人落区" % [Profile.key_name(KEY_D), b.def_data.squad_size]
+			elif b.entity_id == "refinery" and b.team == GameData.Team.PLAYER:
+				var trucks := b.unload_queue()
+				_selection_detail.text = "卸矿位空闲" if trucks.is_empty() else "正在卸矿 $%d · 排队 %d 辆" % [trucks[0].cargo, trucks.size() - 1]
 			elif b.entity_id == "airfield" and b.team == 0:
 				var radar := "雷达在线" if world_ref.is_radar_online(0) else "雷达离线"
 				_selection_detail.text = "已分配机位 %d/%d · 排队 %d 架 · %s" % [world_ref.occupied_air_slots(b).size(), GameData.AIR_SLOTS, world_ref.get_item_queue_count(0, "wing"), radar + " · 可补给" if b.is_powered() else "断电暂停"]

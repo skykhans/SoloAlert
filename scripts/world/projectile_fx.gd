@@ -77,10 +77,10 @@ func recall_sortie(carrier: Unit) -> void:
 			p.end = carrier.position
 			return
 
-func _fly_sortie(p: Dictionary, delta: float) -> bool:
+func _sync_sortie_target(p: Dictionary) -> bool:
 	var carrier = p.attacker
 	if not is_instance_valid(carrier) or not carrier.is_alive or carrier.is_queued_for_deletion() or carrier.team != p.team:
-		return true
+		return false
 	if p.type == "air_strike" and not p.force_fire:
 		var target = p.target
 		if not is_instance_valid(target) or not target.is_alive or target.is_queued_for_deletion() or world_ref.allied(p.team, target.team) or not target.can_be_hit_by(p) or (target is Unit and target.hidden_from(p.team)):
@@ -90,6 +90,11 @@ func _fly_sortie(p: Dictionary, delta: float) -> bool:
 	if p.type == "air_return":
 		p.target = carrier
 		p.end = carrier.position
+	return true
+
+func _fly_sortie(p: Dictionary, delta: float) -> bool:
+	if not _sync_sortie_target(p): return true
+	var carrier = p.attacker
 	p.start = p.pos
 	p.pos = p.pos.move_toward(p.end, GameData.UNITS.carrier.weapon.speed * delta)
 	if p.pos != p.end: return false
@@ -103,15 +108,32 @@ func _fly_sortie(p: Dictionary, delta: float) -> bool:
 
 func intercept(defender: EntityBase, weapon: Dictionary) -> bool:
 	if not weapon.get("air_only", false): return false
+	var best := -1
+	var best_eta := INF
+	var best_returning := true
 	for i in _projectiles.size():
 		var p := _projectiles[i]
 		if p.type not in ["air_strike", "air_return", "salvo", "v3_missile"] or world_ref.allied(p.team, defender.team): continue
 		if defender.position.distance_to(p.pos) > weapon.range: continue
-		spawn_beam(defender.position, p.pos, Color("ffd48a"), 2.0)
-		spawn_explosion(p.pos, 12.0)
-		_projectiles.remove_at(i)
-		return true
-	return false
+		var eta: float
+		if p.type in ["air_strike", "air_return"]:
+			if not _sync_sortie_target(p): continue
+			eta = p.pos.distance_to(p.end) / GameData.UNITS.carrier.weapon.speed
+		else:
+			eta = maxf(0.02, p.dur) * (1.0 - p.t)
+		var returning: bool = p.type == "air_return"
+		if returning != best_returning:
+			if returning: continue
+		elif eta >= best_eta: continue
+		best = i
+		best_eta = eta
+		best_returning = returning
+	if best < 0: return false
+	var hit: Vector2 = _projectiles[best].pos
+	_projectiles.remove_at(best)
+	spawn_beam(defender.position, hit, Color("ffd48a"), 2.0)
+	spawn_explosion(hit, 12.0)
+	return true
 
 func spawn_beam(from_pos: Vector2, to_pos: Vector2, color: Color, width: float = 3.0) -> void:
 	_beams.append({

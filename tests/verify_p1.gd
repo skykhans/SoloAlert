@@ -1154,11 +1154,13 @@ func verify_task10_abilities() -> void:
 	w.place_building(0, "prism_tower", Vector2i(18, 62), true) # helper 1
 	w.place_building(0, "prism_tower", Vector2i(22, 62), true) # helper 2
 	w.place_building(0, "prism_tower", Vector2i(20, 60), true) # helper 3
-	w.place_building(0, "prism_tower", Vector2i(20, 64), true) # helper 4 (exceeds cap 3)
+	var spare_tower := w.place_building(0, "prism_tower", Vector2i(20, 65), true)
 	pt_main._fire_cd = 0.0
 	pt_tgt.hp = 10000.0
 	pt_main._process_defense_weapon(0.05) # max 3 helpers = 1 + 1.2 = 2.2x -> 145 * 2.2 * 1.05 = 334.95
 	var dmg_linked := 10000.0 - pt_tgt.hp
+	check(w.get_nearby_prism_towers(pt_main, 230.0) == [spare_tower], "Only the three nearest relays spend their cooldown")
+	check(w.get_nearby_prism_towers(spare_tower, 230.0).is_empty(), "A second shot cannot reuse the same relays")
 	# Far (>230px) helper excluded from Prism synergy
 	var pt_far := w.place_building(0, "prism_tower", Vector2i(32, 62), true) # 12 tiles = 384px > 230
 	check(is_equal_approx(dmg_solo, 145.0 * 1.05) and is_equal_approx(dmg_linked, 145.0 * 2.2 * 1.05) and not (pt_far in w.get_nearby_prism_towers(pt_main, 230.0)),

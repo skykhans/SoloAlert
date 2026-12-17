@@ -155,6 +155,7 @@ static func unload(host: EntityBase, destination := Vector2.ZERO) -> void:
 				if not has_space(world, cell): continue
 				var record: Dictionary = host.passengers.pop_front()
 				if host.entity_id == "ifv":
+					if host.controlled_unit != null: host.release_control()
 					if not host._rider_arms.is_empty() and host._fire_cd > 0.0: record._fire_cd = world.elapsed_time + host._fire_cd
 					host.refresh_ifv_mount()
 				var unit := world.spawn_unit(host.team, record.id, map.cell_to_world(cell), record.get("faction", ""))

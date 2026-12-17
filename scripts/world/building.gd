@@ -20,6 +20,7 @@ var _dish_sprite: Sprite2D
 var _repair_credit := 0.0
 var _turret_angle: float = 0.0
 var _smoke_timer: float = 0.0
+var _relay_frame := -1
 var _build_flash: float = 0.35
 
 func is_building() -> bool:
@@ -63,6 +64,17 @@ func setup(b_id: String, b_team: int, b_faction: String, origin: Vector2i, world
 		_dish_sprite.position = Vector2(0, -33 if entity_id == "airfield" else -2)
 		add_child(_dish_sprite)
 
+func unload_queue() -> Array[Unit]:
+	var waiting: Array[Unit] = []
+	var reach := radius + 32.0
+	for u: Unit in world_ref.nearby_units(position, reach):
+		if u.order_mode != Unit.OrderMode.RETURN_ORE or u.target_refinery != self or u.unload_since < 0.0: continue
+		if u.team != team or not u.is_alive or u.chrono_lock > 0.0 or u.position.distance_to(position) > reach: continue
+		waiting.append(u)
+	waiting.sort_custom(func(a: Unit, b: Unit):
+		return a.unload_since < b.unload_since if a.unload_since != b.unload_since else a.get_index() < b.get_index())
+	return waiting
+
 func supports_rally() -> bool:
 	return entity_id in ["barracks", "war_factory", "dock", "airfield", "cloning_center"]
 
@@ -71,6 +83,7 @@ func _reset_rally_point() -> void:
 
 func capture_by(new_team: int) -> void:
 	team = new_team
+	if not demolition.is_empty() and world_ref.allied(team, demolition.team): disarm()
 	if entity_id == "airstrip": drop_left = GameData.SUPPORT_COOLDOWN
 	servicing_count = 0
 	servicing_unit = null
@@ -133,6 +146,7 @@ func activate() -> void:
 				world_ref.capture_building(self, GameData.Team.NEUTRAL)
 
 func _process(delta: float) -> void:
+	if is_queued_for_deletion(): return
 	super._process(delta)
 	if not is_alive:
 		return
@@ -207,6 +221,7 @@ func _process(delta: float) -> void:
 		queue_redraw()
 
 func _process_defense_weapon(delta: float) -> void:
+	if _relay_frame == Engine.get_process_frames(): return
 	advance_cooldown(delta)
 	if not is_powered():
 		return
@@ -230,12 +245,14 @@ func _process_defense_weapon(delta: float) -> void:
 			dmg += helper.def_data.weapon.damage * helper.get_damage_mult()
 			world_ref.fx.spawn_tesla_arc(helper.position, position, 3.0)
 
-	# Prism Tower synergy boost from nearby powered allied Prism Towers
-	if entity_id == "prism_tower" and world_ref.has_method("get_nearby_prism_towers"):
-		var helpers: Array = world_ref.get_nearby_prism_towers(self, 230.0)
-		var boost: float = 1.0 + minf(3.0, float(helpers.size())) * 0.40
-		dmg *= boost
-		for h_tower: Building in helpers:
+	if entity_id == "prism_tower":
+		var helpers: Array[Building] = world_ref.get_nearby_prism_towers(self, 230.0)
+		dmg *= 1.0 + helpers.size() * 0.40
+		for h_tower in helpers:
+			h_tower._relay_frame = Engine.get_process_frames()
+			h_tower._fire_cd = h_tower.def_data.weapon.cooldown * h_tower.get_cooldown_mult()
+			h_tower._turret_angle = h_tower.global_position.angle_to_point(global_position)
+			h_tower.queue_redraw()
 			world_ref.fx.spawn_beam(h_tower.global_position, global_position, Color(0.55, 0.92, 1.0), 2.5)
 
 	world_ref.fire_weapon(self, target, w, global_position, dmg)

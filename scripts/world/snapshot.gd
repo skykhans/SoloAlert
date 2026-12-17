@@ -3,7 +3,7 @@ extends RefCounted
 const VERSION := 4
 const COMMON := ["passengers", "iron_curtain_timer", "chrono_slow_timer", "_fire_cd", "_turret_angle"]
 const STRUCTURE := ["oil_timer", "_smoke_timer", "_build_flash", "_repair_credit"]
-const MOBILE := ["air_slot", "fuel", "landed", "returning", "is_air", "air_altitude", "z_index", "pace", "patrol_end", "target_ore_cell", "target_bridge_id", "_harvest_tick", "_unload_tick", "path", "path_idx",
+const MOBILE := ["air_slot", "fuel", "landed", "returning", "is_air", "air_altitude", "z_index", "pace", "patrol_end", "target_ore_cell", "target_bridge_id", "_harvest_tick", "_unload_tick", "unload_since", "path", "path_idx",
 	"_path_goal", "_repath_timer", "_blink_cd", "_scan_timer", "_cloak_idle_time", "cloaked", "_hull_angle",
 	"parasite_team", "parasite_faction", "parasite_hp", "parasite_rank", "parasite_xp", "_parasite_tick"]
 const WORLD := ["formation", "last_alert_pos", "alert_ping_timer", "_alert_notify_cd", "_low_power_warned", "_victory_timer", "_fog_timer"]
@@ -122,6 +122,7 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 			if mode == Unit.OrderMode.SERVICE and state.target < count: return false
 			if mode in [Unit.OrderMode.CHARGE, Unit.OrderMode.SEEK_SERVICE, Unit.OrderMode.CAPTURE_OR_REPAIR] and state.target >= count: return false
 		if not _reference(state.get("refinery"), count) or (state.refinery != -1 and data.buildings[state.refinery].id != "refinery"): return false
+		if state.has("unload_since") and (not _finite_number(state.unload_since) or state.unload_since < -1.0): return false
 		if state.has("airfield"):
 			if unit.id != "wing" or not _reference(state.airfield, count): return false
 			if not _finite_number(state.get("fuel")) or state.fuel < 0 or state.fuel > Unit.MAX_FUEL: return false
@@ -144,8 +145,15 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 		if not members is Array: return false
 		for index in members:
 			if not index is int or index < 0 or index >= total: return false
+	var carriers := {}
 	for shot in snapshot.projectiles:
 		if not shot is Dictionary or not _reference(shot.get("target"), total) or not _reference(shot.get("attacker"), total): return false
+		if shot.get("type") in ["air_strike", "air_return"] and shot.attacker != -1:
+			if shot.attacker < count or carriers.has(shot.attacker): return false
+			var carrier: Dictionary = data.units[shot.attacker - count]
+			if carrier.id != "carrier" or carrier.team != shot.get("team"): return false
+			if shot.type == "air_return" and shot.target != shot.attacker: return false
+			carriers[shot.attacker] = true
 	return true
 
 # Upgrade in memory, keeping entity indices stable for orders, groups and projectiles.
@@ -243,8 +251,11 @@ static func capture(world: Node) -> Dictionary:
 	var groups := {}
 	for key in world.control_groups:
 		groups[key] = world.control_groups[key].map(func(e): return ids[e])
-	var projectiles: Array = world.fx._projectiles.duplicate(true)
-	for p in projectiles:
+	var projectiles := []
+	for shot in world.fx._projectiles:
+		if shot.type in ["air_strike", "air_return"] and not ids.has(shot.attacker): continue
+		var p: Dictionary = shot.duplicate()
+		projectiles.append(p)
 		p.target = ids.get(p.target, -1)
 		p.attacker = ids.get(p.attacker, -1)
 	return {"entities": entries, "groups": groups, "selected": world.selected_entities.map(func(e): return ids[e]),

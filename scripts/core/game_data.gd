@@ -736,7 +736,7 @@ const UNITS := {
 		"armor": "medium",
 		"radius": 14,
 		"requires": ["airfield"],
-		"desc": "发射空地导弹。油量不足自动返航，部署键主动返航，补给完成后接续待执行指令。",
+		"desc": "发射空地导弹后返航，机位通电时装填和加油。部署键提前返航，补给完成后继续任务。",
 		"producer": "airfield",
 		"weapon": {"damage": 55, "cooldown": 1.2, "range": 210, "damage_type": "rocket", "proj_type": "rocket", "speed": 410},
 		"is_air": true,

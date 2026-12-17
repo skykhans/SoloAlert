@@ -67,6 +67,7 @@ var cargo: int = 0
 var harvest_capacity: int = 700
 var _harvest_tick: float = 0.0
 var _unload_tick: float = 0.0
+var unload_since := -1.0
 
 var path: PackedVector2Array = PackedVector2Array()
 var path_idx: int = 0
@@ -184,7 +185,6 @@ func is_repair_vehicle() -> bool:
 	return entity_id == "ifv" and not passengers.is_empty() and passengers[0].id == "engineer"
 
 func refresh_ifv_mount() -> void:
-	if controlled_unit != null and passengers.is_empty(): release_control()
 	_rider_arms = {}
 	if not passengers.is_empty() and passengers[0].id not in ["guard_dog", "spy"]:
 		var rider: Dictionary = GameData.UNITS[passengers[0].id]
@@ -257,11 +257,11 @@ func can_be_infested_by(attacker_team: int) -> bool:
 	return is_alive and iron_curtain_timer <= 0.0 and not is_infantry and not def_data.get("is_air", false) and not is_naval() and not bool(def_data.get("is_drone", false)) and parasite_team < 0 and world_ref != null and not world_ref.allied(team, attacker_team)
 
 func infest_with(drone: Unit) -> bool:
-	if not drone.is_alive or drone.entity_id != "terror_drone" or drone.chrono_lock > 0.0 or not can_be_infested_by(drone.team):
+	if not drone.is_alive or drone.entity_id != "terror_drone" or drone.chrono_lock > 0.0 or not drone.demolition.is_empty() or not can_be_infested_by(drone.team):
 		return false
 	parasite_team = drone.team
 	parasite_faction = drone.faction
-	parasite_hp = maxf(40.0, drone.hp)
+	parasite_hp = drone.hp
 	parasite_rank = drone.vet_rank
 	parasite_xp = drone.xp
 	_parasite_tick = 0.55
@@ -291,7 +291,7 @@ func _release_parasite(host_destroyed: bool) -> void:
 	drone.xp = parasite_xp
 	if parasite_rank == 1: drone.max_hp = round(drone.base_max_hp * 1.25)
 	elif parasite_rank >= 2: drone.max_hp = round(drone.base_max_hp * 1.55)
-	drone.hp = clampf(parasite_hp, 40.0, drone.max_hp)
+	drone.hp = parasite_hp
 	_clear_parasite()
 	if host_destroyed: drone.gain_xp(120.0)
 	world_ref.fx.spawn_popup(global_position, "寄生体脱离", Color(1.0, 0.35, 0.25))
@@ -421,7 +421,7 @@ func can_charge(tower: EntityBase) -> bool:
 	return entity_id == "tesla_trooper" and is_instance_valid(tower) and tower.is_alive and not tower.is_queued_for_deletion() and tower.entity_id == "tesla_coil" and tower.team == team
 
 func charging_in_range() -> bool:
-	return order_mode == OrderMode.CHARGE and can_charge(target_entity) and position.distance_to(target_entity.position) <= def_data.weapon.range
+	return is_alive and not is_queued_for_deletion() and chrono_lock <= 0.0 and order_mode == OrderMode.CHARGE and can_charge(target_entity) and position.distance_to(target_entity.position) <= def_data.weapon.range
 
 func _charge(delta: float) -> bool:
 	if not can_charge(target_entity):
@@ -501,6 +501,11 @@ func order_attack_move(dest: Vector2) -> void:
 	order_mode = OrderMode.ATTACK_MOVE
 	_request_path(dest)
 
+func cancel_site_orders(site: Building) -> void:
+	if order_mode == OrderMode.CAPTURE_OR_REPAIR and target_entity == site: _clear_current_order()
+	for i in range(orders.size() - 1, -1, -1):
+		if orders[i].mode == OrderMode.ATTACK_TARGET and orders[i].value == site: orders.remove_at(i)
+
 func can_target(enemy: EntityBase) -> bool:
 	if not is_instance_valid(enemy) or not enemy.is_alive or enemy.is_queued_for_deletion() or controlled_unit != null: return false
 	if can_capture and enemy.is_building():
@@ -573,6 +578,7 @@ func order_return_refinery(ref: Building = null) -> void:
 	order_mode = OrderMode.RETURN_ORE
 	target_entity = null
 	_unload_tick = 0.0
+	unload_since = -1.0
 	var teleport := faction == "allied" and cargo > 0
 	var dock := Vector2.INF
 	if is_instance_valid(ref) and ref.is_alive and not ref.is_queued_for_deletion() and ref.team == team and ref.entity_id == "refinery":
@@ -593,7 +599,9 @@ func waiting_for_ore_route() -> bool:
 func harvest_status() -> String:
 	if waiting_for_ore_route(): return "等待可达的精炼厂" if order_mode == OrderMode.RETURN_ORE else "等待可达的矿点"
 	if order_mode == OrderMode.RETURN_ORE:
-		if position.distance_to(target_refinery.position) <= target_refinery.radius + 32.0: return "正在卸矿"
+		if unload_since >= 0.0:
+			var ahead := target_refinery.unload_queue().find(self)
+			if ahead >= 0: return "正在卸矿" if ahead == 0 else "等待卸矿 · 前方 %d 辆" % ahead
 		return "运矿回厂"
 	if order_mode != OrderMode.HARVEST: return "暂停采矿"
 	if world_ref.battle_map.ore_amounts.has(world_ref.battle_map.world_to_cell(position)): return "正在采矿"
@@ -621,7 +629,7 @@ func order_guard() -> void:
 func deployment_available() -> bool:
 	if is_parachuting() or chrono_lock > 0.0: return false
 	if controlled_unit != null: return true
-	if entity_id == "mcv" and not demolition.is_empty(): return false
+	if entity_id == "mcv" and (parasite_team >= 0 or not demolition.is_empty()): return false
 	if entity_id == "wing": return not landed and not returning
 	if capacity > 0: return not passengers.is_empty()
 	return can_deploy
@@ -702,12 +710,15 @@ func has_air_slot() -> bool:
 	return is_instance_valid(airfield) and airfield.is_alive and not airfield.is_queued_for_deletion() and airfield.team == team
 
 func ready_for_orders() -> bool:
-	return has_air_slot() and not returning and (not landed or fuel >= MAX_FUEL)
+	return has_air_slot() and not returning and _fire_cd <= 0.0 and (not landed or fuel >= MAX_FUEL)
 
 func _begin_return(resume_attack := false) -> void:
 	if returning: return
-	if resume_attack and orders.is_empty() and order_mode == OrderMode.ATTACK_TARGET and is_instance_valid(target_entity) and can_target(target_entity):
-		orders.append({"mode": OrderMode.ATTACK_TARGET, "value": target_entity, "speed": pace})
+	if resume_attack and orders.is_empty():
+		if order_mode == OrderMode.ATTACK_TARGET and is_instance_valid(target_entity) and can_target(target_entity):
+			orders.append({"mode": OrderMode.ATTACK_TARGET, "value": target_entity, "speed": pace})
+		elif order_mode == OrderMode.ATTACK_MOVE:
+			orders.append({"mode": OrderMode.ATTACK_MOVE, "value": target_pos, "speed": pace})
 	_clear_current_order()
 	returning = true
 
@@ -718,8 +729,10 @@ func _flight(delta: float) -> bool:
 	if landed:
 		if returning or position.distance_to(airfield.position) > 40:
 			_begin_return()
-		elif fuel < MAX_FUEL:
-			if airfield.is_powered(): fuel = minf(MAX_FUEL, fuel + 6.0 * delta)
+		elif fuel < MAX_FUEL or _fire_cd > 0.0:
+			if airfield.is_powered():
+				fuel = minf(MAX_FUEL, fuel + 6.0 * delta)
+				_fire_cd = maxf(0.0, _fire_cd - delta)
 			return true
 		elif order_mode == OrderMode.IDLE:
 			return true
@@ -748,7 +761,8 @@ func _physics_process(delta: float) -> void:
 	if not is_alive or world_ref == null:
 		return
 
-	advance_cooldown(delta)
+	if entity_id != "wing": advance_cooldown(delta)
+	elif not landed and _fire_cd > 0.0: _begin_return(true)
 	if controlled_unit != null:
 		if controlled_unit.iron_curtain_timer > 0.0 or position.distance_to(controlled_unit.position) > sight_range * GameData.TILE_SIZE:
 			release_control()
@@ -896,6 +910,8 @@ func _process_harvester(delta: float) -> bool:
 		var dock_pos := target_refinery.position
 		var reach := target_refinery.radius + 32.0
 		if position.distance_to(dock_pos) > reach:
+			unload_since = -1.0
+			_unload_tick = 0.0
 			if faction == "allied" and cargo > 0:
 				var landing := bmap.approach_point(position, dock_pos, reach, true)
 				if landing == Vector2.INF:
@@ -907,9 +923,14 @@ func _process_harvester(delta: float) -> bool:
 					order_return_refinery(target_refinery)
 					if target_refinery == null: return false
 				return _approach_goal(delta)
+		if cargo > 0:
+			if unload_since < 0.0: unload_since = world_ref.elapsed_time
+			if target_refinery.unload_queue().find(self) != 0: return false
 		_unload_tick += delta
-		if _unload_tick >= 0.35:
+		if _unload_tick >= 0.35 - 0.000001:
 			_unload_tick = 0.0
+			unload_since = -1.0
+			target_refinery = null
 			if cargo > 0:
 				var earned: int = world_ref.deliver_ore(team, cargo)
 				if team == GameData.Team.PLAYER or world_ref.fog_of_war.is_world_visible(global_position):
@@ -935,7 +956,7 @@ func _process_harvester(delta: float) -> bool:
 
 	if target_ore_cell.x < 0 and _repath_timer > 0.0 and path.is_empty(): return false
 	if not bmap.ore_amounts.has(target_ore_cell) or not bmap.can_walk_between(cur_cell, target_ore_cell):
-		target_ore_cell = bmap.find_nearest_ore_cell(global_position, 65, true)
+		target_ore_cell = bmap.find_nearest_ore_cell(global_position, ceili(Vector2(BattleMap.W, BattleMap.H).length()), true)
 		if target_ore_cell == Vector2i(-1, -1):
 			path.clear()
 			_repath_timer = 0.5
@@ -1076,9 +1097,9 @@ func _process_combat_and_move(delta: float) -> bool:
 			return _follow_route(target_pos, delta)
 
 	if order_mode == OrderMode.ATTACK_TARGET:
-		if not has_weapon or not is_instance_valid(target_entity) or not can_target(target_entity) or world_ref.allied(target_entity.team, team):
-			target_entity = null
-			order_mode = OrderMode.IDLE
+		if not has_weapon or not is_instance_valid(target_entity) or not can_target(target_entity):
+			_clear_current_order()
+			if not orders.is_empty(): return false
 		else:
 			w = get_active_weapon(target_entity)
 			w_range = w.range
@@ -1127,12 +1148,12 @@ func _process_combat_and_move(delta: float) -> bool:
 			elif d <= eff_r:
 				_aim_and_fire(target_entity, w, delta)
 				return false
-			elif entity_id in ["guard_dog", "squid"] and d <= sight_range * GameData.TILE_SIZE:
-				return _follow_route(target_entity.position, delta, true)
-			elif order_mode in [OrderMode.ATTACK_MOVE, OrderMode.PATROL] or (order_mode == OrderMode.GUARD and global_position.distance_to(target_pos) < 160.0):
-				if d <= eff_r + 120.0:
-					return _follow_route(target_entity.global_position, delta, true)
 			else:
+				var can_pursue := order_mode != OrderMode.GUARD or global_position.distance_to(target_pos) < 160.0
+				var close_attack := entity_id in ["guard_dog", "squid"] and d <= sight_range * GameData.TILE_SIZE
+				var advancing := order_mode in [OrderMode.ATTACK_MOVE, OrderMode.PATROL, OrderMode.GUARD] and d <= eff_r + 120.0
+				if can_pursue and (close_attack or advancing):
+					return _follow_route(target_entity.position, delta, true)
 				target_entity = null
 
 	if order_mode in [OrderMode.ATTACK_MOVE, OrderMode.PATROL]:
@@ -1190,6 +1211,7 @@ func _aim_and_fire_pos(aim_pos: Vector2, w: Dictionary, delta: float, target: En
 				world_ref.fire_weapon(self, target, w, muzzle, dmg)
 			else:
 				world_ref.fire_weapon_at_pos(self, aim_pos, w, muzzle, dmg)
+			if entity_id == "wing": _begin_return(true)
 
 func _step_along_path(delta: float) -> bool:
 	if deployed:
