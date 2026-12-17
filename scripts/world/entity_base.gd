@@ -29,6 +29,12 @@ var iron_curtain_timer: float = 0.0
 var chrono_slow_timer: float = 0.0
 
 var _hit_flash: float = 0.0
+var _fire_cd := 0.0
+
+func advance_cooldown(delta: float) -> void:
+	# Carry only the fraction of the tick in which the cooldown expired.
+	_fire_cd = _fire_cd - delta if _fire_cd > 0.0 else 0.0
+	if absf(_fire_cd) < 0.000001: _fire_cd = 0.0
 
 func is_building() -> bool:
 	return false
@@ -57,8 +63,7 @@ func get_cooldown_mult() -> float:
 	return 1.0
 
 func get_speed_mult() -> float:
-	var base := 1.15 if "march" in world_ref.team_state[team].tech else 1.0
-	return base * (1.25 if vet_rank >= 2 else (1.15 if vet_rank == 1 else 1.0))
+	return 1.25 if vet_rank >= 2 else (1.15 if vet_rank == 1 else 1.0)
 
 func gain_xp(amount: float) -> void:
 	if not is_alive or not can_gain_xp() or amount <= 0.0:
@@ -190,3 +195,12 @@ func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
 		var pulse: float = 0.55 + 0.35 * sin(Time.get_ticks_msec() * 0.015)
 		draw_rect(Rect2(-half_size - Vector2(2, 2), half_size * 2.0 + Vector2(4, 4)), Color(0.75, 0.12, 0.16, pulse * 0.45), true)
 		draw_rect(Rect2(-half_size - Vector2(2, 2), half_size * 2.0 + Vector2(4, 4)), Color(1.0, 0.35, 0.25, pulse), false, 2.0)
+
+	if capacity > 0 and (selected or not passengers.is_empty()):
+		var step: float = minf(6.5, (half_size.x * 1.8) / float(maxi(1, capacity)))
+		var start_x: float = -float(capacity - 1) * step * 0.5
+		var py: float = half_size.y + 4.5
+		for i in range(capacity):
+			var pip_pos := Vector2(start_x + float(i) * step, py)
+			var filled: bool = i < passengers.size()
+			draw_rect(Rect2(pip_pos - Vector2(2.0, 2.0), Vector2(4.0, 4.0)), Color(0.18, 0.96, 0.55) if filled else Color(0.22, 0.30, 0.38, 0.75), filled)

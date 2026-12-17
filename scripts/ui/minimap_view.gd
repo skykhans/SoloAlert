@@ -20,6 +20,7 @@ func _ready() -> void:
 
 func set_world(w: BattleWorld) -> void:
 	world_ref = w
+	_dragging = false
 	_refresh_pixels()
 
 func _process(delta: float) -> void:
@@ -33,7 +34,8 @@ func _process(delta: float) -> void:
 func _gui_input(event: InputEvent) -> void:
 	if world_ref == null or world_ref.battle_map == null:
 		return
-	if not world_ref.is_radar_online(GameData.Team.PLAYER):
+	if world_ref.is_paused or world_ref.match_ended or not world_ref.is_radar_online(GameData.Team.PLAYER):
+		_dragging = false
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
@@ -42,8 +44,11 @@ func _gui_input(event: InputEvent) -> void:
 			if mb.pressed:
 				_pan_camera_to_local(mb.position)
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
+			if world_ref.cursor_mode != BattleWorld.CursorMode.NORMAL:
+				world_ref.cancel_action()
+				return
 			var wp := _local_to_world(mb.position)
-			world_ref.issue_right_click_order(wp, event.shift_pressed)
+			world_ref.handle_click(wp, mb.shift_pressed, true)
 	elif event is InputEventMouseMotion and _dragging:
 		_pan_camera_to_local((event as InputEventMouseMotion).position)
 
@@ -136,11 +141,6 @@ func _draw() -> void:
 
 	for item in world_ref.events.crates:
 		draw_circle(item.pos * Vector2(sx,sy), 2.5, Color.GOLD)
-	var task := world_ref.events.objective
-	if task != "":
-		var site := world_ref.find_first_building(GameData.Team.NEUTRAL, task)
-		if site != null: draw_arc(site.position * Vector2(sx,sy), 6, 0, TAU, 18, Color.GOLD, 2)
-
 	# Subtle rotating radar scan beam
 	var center := size * 0.5
 	var scan_len: float = size.length() * 0.55

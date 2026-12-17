@@ -52,8 +52,8 @@ var _unload_tick: float = 0.0
 
 var path: PackedVector2Array = PackedVector2Array()
 var path_idx: int = 0
+var _path_goal := Vector2.INF
 var _repath_timer: float = 0.0
-var _fire_cd: float = 0.0
 var _scan_timer: float = 0.0
 var _cloak_idle_time: float = 0.0
 var _hull_angle: float = 0.0
@@ -70,6 +70,12 @@ var _hull_sprite: Sprite2D
 var _turret_sprite: Sprite2D
 var _disguise_sprite: Sprite2D
 
+var bucket := Vector2i.MIN
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_LOCAL_TRANSFORM_CHANGED:
+		world_ref.index_unit(self)
+
 func is_unit() -> bool:
 	return true
 
@@ -83,7 +89,7 @@ func setup(u_id: String, u_team: int, u_faction: String, spawn_pos: Vector2, wor
 	world_ref = world
 	position = spawn_pos
 
-	def_data = GameData.get_unit_def(u_id)
+	def_data = GameData.faction_item(GameData.UNITS[u_id], faction, world.team_state[team].country)
 	capacity = def_data.get("capacity", 0)
 	display_name = str(def_data.get("name", u_id))
 	base_max_hp = float(def_data.get("hp", 120))
@@ -106,7 +112,7 @@ func setup(u_id: String, u_team: int, u_faction: String, spawn_pos: Vector2, wor
 	can_crush = bool(def_data.get("can_crush", false))
 	crushable = bool(def_data.get("crushable", false))
 	can_harvest = bool(def_data.get("can_harvest", false))
-	can_deploy = bool(def_data.get("can_deploy", false)) or capacity > 0 or entity_id == "wing"
+	can_deploy = bool(def_data.get("can_deploy", false))
 	can_cloak = bool(def_data.get("can_cloak", false))
 	can_capture = bool(def_data.get("can_capture", false))
 	can_chrono_blink = bool(def_data.get("can_chrono_blink", false))
@@ -132,7 +138,13 @@ func setup(u_id: String, u_team: int, u_faction: String, spawn_pos: Vector2, wor
 	if can_harvest:
 		order_mode = OrderMode.HARVEST
 
+func is_repair_vehicle() -> bool:
+	return entity_id == "ifv" and not passengers.is_empty() and passengers[0].id == "engineer"
+
 func get_active_weapon() -> Dictionary:
+	if entity_id == "ifv" and not passengers.is_empty():
+		var rider: Dictionary = GameData.UNITS[passengers[0].id]
+		return rider.get("deployed_weapon", rider.get("weapon", {}))
 	if landed or returning: return {}
 	if deployed and def_data.has("deployed_weapon"):
 		return def_data["deployed_weapon"]
@@ -233,10 +245,7 @@ func _board(delta: float) -> bool:
 	if position.distance_to(target_entity.position) <= target_entity.radius + 35.0:
 		Logistics.board(self, target_entity)
 		return false
-	if _repath_timer <= 0.0:
-		_repath_timer = 0.6
-		_request_path(target_entity.position)
-	return _step_along_path(delta)
+	return _follow_route(target_entity.position, delta, true)
 
 func _follow(delta: float) -> bool:
 	if not is_instance_valid(leader) or not leader.is_alive or not orders.is_empty():
@@ -244,11 +253,8 @@ func _follow(delta: float) -> bool:
 		return false
 	if global_position.distance_to(leader.global_position) < 65.0:
 		return false
-	if _repath_timer <= 0.0:
-		_repath_timer = 0.4
-		target_pos = leader.global_position
-		_request_path(target_pos)
-	return _step_along_path(delta)
+	target_pos = leader.global_position
+	return _follow_route(target_pos, delta, true)
 
 func order_move(dest: Vector2) -> void:
 	if deployed and entity_id == "gi":
@@ -271,18 +277,26 @@ func order_attack_move(dest: Vector2) -> void:
 func order_attack(enemy: EntityBase) -> void:
 	if enemy == null or not enemy.is_alive:
 		return
-	var w: Dictionary = get_active_weapon()
-	if enemy.is_unit() and (enemy as Unit).is_air and not bool(w.get("can_hit_air", false)):
-		return
 	if can_capture and enemy.is_building():
+		if enemy.entity_id == "outpost": return
+		if world_ref != null and world_ref.allied(enemy.team, team) and enemy.hp >= enemy.max_hp:
+			return
 		if deployed:
 			deployed = false
 		target_entity = enemy
 		order_mode = OrderMode.CAPTURE_OR_REPAIR
 		_request_path(enemy.global_position)
 		return
+	var w: Dictionary = def_data.get("weapon", {}) if entity_id == "wing" else get_active_weapon()
+	if w.is_empty():
+		return
+	if enemy.is_unit() and (enemy as Unit).is_air and not bool(w.get("can_hit_air", false)):
+		return
+	if bool(w.get("air_only", false)) and (not enemy.is_unit() or not (enemy as Unit).is_air):
+		return
 	if deployed and entity_id == "gi":
-		if global_position.distance_to(enemy.global_position) > float(w.get("range", 180.0)):
+		var eff_r: float = float(w.get("range", 180.0)) + (enemy.radius if enemy.is_building() else 0.0)
+		if global_position.distance_to(enemy.global_position) > eff_r:
 			deployed = false
 			queue_redraw()
 	target_entity = enemy
@@ -291,8 +305,9 @@ func order_attack(enemy: EntityBase) -> void:
 
 func order_attack_ground(dest: Vector2) -> void:
 	if deployed and entity_id == "gi":
-		deployed = false
-		queue_redraw()
+		if global_position.distance_to(dest) > float(get_active_weapon().get("range", 195.0)):
+			deployed = false
+			queue_redraw()
 	target_entity = null
 	target_pos = dest
 	path.clear()
@@ -303,7 +318,7 @@ func order_repair_bridge(bridge_id: int) -> void:
 	if not can_capture or world_ref == null:
 		return
 	var br: Dictionary = world_ref.battle_map.get_bridge_by_id(bridge_id)
-	if br.is_empty():
+	if br.is_empty() or bool(br["intact"]):
 		return
 	target_bridge_id = bridge_id
 	target_entity = null
@@ -333,6 +348,7 @@ func order_stop() -> void:
 	path.clear()
 	path_idx = 0
 	target_entity = null
+	target_bridge_id = -1
 	order_mode = OrderMode.IDLE
 
 func order_guard() -> void:
@@ -345,6 +361,8 @@ func trigger_deploy() -> bool:
 		returning = not landed
 		return returning
 	if capacity > 0:
+		if passengers.is_empty():
+			return false
 		Logistics.unload(self)
 		return true
 	if not can_deploy:
@@ -361,8 +379,8 @@ func trigger_deploy() -> bool:
 	return false
 
 func _request_path(dest: Vector2) -> void:
-	if world_ref == null or world_ref.battle_map == null:
-		return
+	_path_goal = dest
+	_repath_timer = 0.5
 	if entity_id in ["cutter", "ferry"]:
 		path = world_ref.battle_map.water_route(position, dest, entity_id == "ferry")
 		path_idx = 0
@@ -375,6 +393,15 @@ func _request_path(dest: Vector2) -> void:
 	path_idx = 0
 	if path.size() > 1 and global_position.distance_to(path[0]) < 14.0:
 		path_idx = 1
+
+# A blocked route waits for a retry. A completed one keeps its final waypoint.
+func _follow_route(dest: Vector2, delta: float, moving_target := false) -> bool:
+	if (_path_goal != dest and not moving_target) or (_repath_timer <= 0.0 and (_path_goal != dest or path.is_empty())):
+		_request_path(dest)
+	return _step_along_path(delta)
+
+func _arrived() -> bool:
+	return not path.is_empty() and path_idx == path.size()
 
 func _flight(delta: float) -> bool:
 	var airport: Building = null
@@ -416,14 +443,13 @@ func _physics_process(delta: float) -> void:
 	if not is_alive or world_ref == null:
 		return
 
-	_fire_cd = maxf(0.0, _fire_cd - delta)
+	advance_cooldown(delta)
 	_repath_timer = maxf(0.0, _repath_timer - delta)
 	_blink_cd = maxf(0.0, _blink_cd - delta)
 	_scan_timer -= delta
 
 	# Self-healing (Tanya / Apocalypse Tank)
 	var self_heal: float = float(def_data.get("self_heal", 0.0))
-	if not is_air and not is_infantry and "recovery" in world_ref.team_state[team].tech: self_heal += 4.0
 	if self_heal > 0.0 and hp < max_hp:
 		heal(self_heal * delta)
 
@@ -449,7 +475,7 @@ func _physics_process(delta: float) -> void:
 		pace = 0.0
 		if not orders.is_empty():
 			_execute(orders.pop_front())
-	Logistics.service(self, delta)
+	if is_repair_vehicle(): Logistics.service(self, delta)
 	if entity_id == "wing" and _flight(delta):
 		queue_redraw()
 	elif order_mode == OrderMode.BOARD:
@@ -519,6 +545,11 @@ func _set_cloaked(val: bool) -> void:
 
 func _process_harvester(delta: float) -> bool:
 	var bmap: BattleMap = world_ref.battle_map
+	if faction == "soviet" and _scan_timer <= 0.0 and _fire_cd <= 0.0:
+		_scan_timer = 0.25
+		var w := get_active_weapon()
+		var foe: EntityBase = world_ref.find_best_target(position, w.range, team, true, w)
+		if foe != null: _aim_and_fire(foe, w, delta)
 	if order_mode == OrderMode.IDLE:
 		order_mode = OrderMode.HARVEST
 
@@ -528,13 +559,30 @@ func _process_harvester(delta: float) -> bool:
 		if target_refinery == null:
 			return false
 		var dock_pos: Vector2 = target_refinery.global_position
+		if faction == "allied" and cargo > 0 and position.distance_to(dock_pos) > target_refinery.radius + 32.0:
+			var best_cell := bmap.find_nearest_walkable(target_refinery.grid_origin + Vector2i(1, target_refinery.grid_size.y))
+			var best_dist := bmap.cell_to_world(best_cell).distance_to(dock_pos) if bmap.is_walkable_tile(best_cell) else INF
+			for dy in range(-1, target_refinery.grid_size.y + 1):
+				for dx in range(-1, target_refinery.grid_size.x + 1):
+					var c := target_refinery.grid_origin + Vector2i(dx, dy)
+					if not bmap.is_walkable_tile(c): continue
+					var d := bmap.cell_to_world(c).distance_to(dock_pos)
+					if d < best_dist:
+						best_dist = d
+						best_cell = c
+			if bmap.is_walkable_tile(best_cell):
+				var dest := bmap.cell_to_world(best_cell)
+				if dest.distance_to(dock_pos) < position.distance_to(dock_pos) - 16.0:
+					position = dest
+					path.clear()
 		var dist: float = global_position.distance_to(dock_pos)
 		if dist <= target_refinery.radius + 32.0:
 			_unload_tick += delta
 			if _unload_tick >= 0.35:
 				_unload_tick = 0.0
 				if cargo > 0:
-					if "ore" in world_ref.team_state[team].tech: cargo = roundi(cargo * 1.25)
+					var stats: Dictionary = world_ref.team_state[team].stats
+					stats.ore_delivered = stats.get("ore_delivered", 0) + cargo
 					world_ref.add_credits(team, cargo)
 					if team == GameData.Team.PLAYER or world_ref.fog_of_war.is_world_visible(global_position):
 						world_ref.fx.spawn_popup(global_position + Vector2(0, -18), "+$" + str(cargo), Color(0.98, 0.85, 0.22))
@@ -545,10 +593,7 @@ func _process_harvester(delta: float) -> bool:
 				order_mode = OrderMode.HARVEST if orders.is_empty() else OrderMode.IDLE
 				target_ore_cell = Vector2i(-1, -1)
 			return false
-		if path.is_empty() or path_idx >= path.size() or _repath_timer <= 0.0:
-			_repath_timer = 1.2
-			_request_path(dock_pos)
-		return _step_along_path(delta)
+		return _follow_route(dock_pos, delta)
 
 	# HARVEST mode
 	if cargo >= harvest_capacity:
@@ -556,17 +601,8 @@ func _process_harvester(delta: float) -> bool:
 		return false
 
 	var cur_cell: Vector2i = bmap.world_to_cell(global_position)
-	var cur_tile: int = bmap.get_tile(cur_cell)
-	if cur_tile == GameData.TileType.ORE or cur_tile == GameData.TileType.GEM:
-		_harvest_tick += delta
-		if _harvest_tick >= 0.42:
-			_harvest_tick = 0.0
-			var gained: int = bmap.harvest_cell(cur_cell)
-			if gained > 0:
-				cargo = mini(harvest_capacity, cargo + gained)
-				queue_redraw()
-				if cargo >= harvest_capacity:
-					order_return_refinery()
+	if bmap.ore_amounts.has(cur_cell):
+		_collect_ore(cur_cell, delta)
 		return false
 
 	if not bmap.ore_amounts.has(target_ore_cell):
@@ -579,27 +615,31 @@ func _process_harvester(delta: float) -> bool:
 
 	var ore_world: Vector2 = bmap.cell_to_world(target_ore_cell)
 	if global_position.distance_to(ore_world) <= 22.0:
-		_harvest_tick += delta
-		if _harvest_tick >= 0.42:
-			_harvest_tick = 0.0
-			var gained: int = bmap.harvest_cell(target_ore_cell)
-			if gained > 0:
-				cargo = mini(harvest_capacity, cargo + gained)
-				queue_redraw()
-				if cargo >= harvest_capacity:
-					order_return_refinery()
+		_collect_ore(target_ore_cell, delta)
 		return false
+	return _follow_route(ore_world, delta)
 
-	if path.is_empty() or path_idx >= path.size() or _repath_timer <= 0.0:
-		_repath_timer = 1.4
-		_request_path(ore_world)
-	return _step_along_path(delta)
+func _collect_ore(cell: Vector2i, delta: float) -> void:
+	_harvest_tick += delta
+	while _harvest_tick >= 0.42:
+		_harvest_tick -= 0.42
+		var gained: int = world_ref.battle_map.harvest_cell(cell)
+		if gained == 0: break
+		cargo = mini(harvest_capacity, cargo + gained)
+		queue_redraw()
+		if cargo >= harvest_capacity:
+			order_return_refinery()
+			break
 
 func _process_engineer(_delta: float) -> bool:
-	if not is_instance_valid(target_entity) or not target_entity.is_alive or not target_entity.is_building():
+	if not is_instance_valid(target_entity) or not target_entity.is_alive or not target_entity.is_building() or target_entity.entity_id == "outpost":
 		order_mode = OrderMode.IDLE
 		return false
 	var b := target_entity as Building
+	if world_ref.allied(b.team, team) and b.hp >= b.max_hp:
+		target_entity = null
+		order_mode = OrderMode.IDLE
+		return false
 	var dist: float = global_position.distance_to(b.global_position)
 	if dist <= b.radius + 26.0:
 		if world_ref.allied(b.team, team):
@@ -607,16 +647,13 @@ func _process_engineer(_delta: float) -> bool:
 			world_ref.fx.spawn_popup(b.global_position, "已完全修复!", Color(0.35, 1.0, 0.45))
 			AudioSynth.play("ready")
 		else:
-			world_ref.capture_building(b, team, faction)
+			world_ref.capture_building(b, team)
 			world_ref.fx.spawn_popup(b.global_position, "占领成功!", Color(1.0, 0.85, 0.25))
 			AudioSynth.play("ready")
 		is_alive = false
 		died.emit(self, team)
 		return false
-	if path.is_empty() or path_idx >= path.size() or _repath_timer <= 0.0:
-		_repath_timer = 0.8
-		_request_path(b.global_position)
-	return _step_along_path(_delta)
+	return _follow_route(b.global_position, _delta)
 
 func _process_engineer_bridge(delta: float) -> bool:
 	var br: Dictionary = world_ref.battle_map.get_bridge_by_id(target_bridge_id)
@@ -632,10 +669,7 @@ func _process_engineer_bridge(delta: float) -> bool:
 			is_alive = false
 			died.emit(self, team)
 			return false
-	if path.is_empty() or path_idx >= path.size() or _repath_timer <= 0.0:
-		_repath_timer = 0.8
-		_request_path(br_center)
-	return _step_along_path(delta)
+	return _follow_route(br_center, delta)
 
 func _process_combat_and_move(delta: float) -> bool:
 	var w: Dictionary = get_active_weapon()
@@ -645,8 +679,8 @@ func _process_combat_and_move(delta: float) -> bool:
 
 	if order_mode == OrderMode.MOVE:
 		# Pure move order: follow path to destination
-		var moved := _step_along_path(delta)
-		if not moved:
+		var moved := _follow_route(target_pos, delta)
+		if _arrived():
 			order_mode = OrderMode.IDLE
 		if has_turret:
 			_turret_angle = rotate_toward(_turret_angle, _hull_angle, delta * 5.0)
@@ -665,25 +699,27 @@ func _process_combat_and_move(delta: float) -> bool:
 			_move_direct(away if away.length_squared() > 0.01 else Vector2.RIGHT, delta)
 			return true
 		else:
-			if _repath_timer <= 0.0 or path.is_empty():
-				_repath_timer = 0.55
-				_request_path(target_pos)
-			return _step_along_path(delta)
+			return _follow_route(target_pos, delta)
 
 	if order_mode == OrderMode.ATTACK_TARGET:
-		if not is_instance_valid(target_entity) or not target_entity.is_alive or world_ref.allied(target_entity.team, team):
+		var invalid_air: bool = is_instance_valid(target_entity) and target_entity.is_unit() and (target_entity as Unit).is_air and not bool(w.get("can_hit_air", false))
+		var invalid_ground: bool = is_instance_valid(target_entity) and bool(w.get("air_only", false)) and (not target_entity.is_unit() or not (target_entity as Unit).is_air)
+		if not is_instance_valid(target_entity) or not target_entity.is_alive or world_ref.allied(target_entity.team, team) or not has_weapon or invalid_air or invalid_ground:
 			target_entity = null
 			order_mode = OrderMode.IDLE
 		else:
 			var dist: float = global_position.distance_to(target_entity.global_position)
-			# Tanya C4 building demolition!
-			if entity_id == "tanya" and target_entity.is_building() and dist <= target_entity.radius + 26.0:
-				var c4_dmg: float = float(def_data.get("c4_building_damage", 1400.0)) * get_damage_mult()
-				world_ref.fx.spawn_explosion(target_entity.global_position, 42.0, true)
-				world_ref.fx.spawn_popup(target_entity.global_position, "C4 爆破!", Color(1.0, 0.55, 0.15))
-				target_entity.take_damage(c4_dmg, "c4", team, self)
-				_fire_cd = 0.8
-				return false
+			# Tanya C4 building demolition: run directly up to enemy buildings to plant C4!
+			if entity_id == "tanya" and target_entity.is_building():
+				if dist <= target_entity.radius + 26.0:
+					if _fire_cd > 0.0: return false
+					var c4_dmg: float = float(def_data.get("c4_building_damage", 1400.0)) * get_damage_mult()
+					world_ref.fx.spawn_explosion(target_entity.global_position, 42.0, true)
+					world_ref.fx.spawn_popup(target_entity.global_position, "C4 爆破!", Color(1.0, 0.55, 0.15))
+					target_entity.take_damage(c4_dmg, "c4", team, self)
+					_fire_cd += 0.8
+					return false
+				return _follow_route(target_entity.global_position, delta, true)
 			if _try_terror_infest(target_entity, dist, w_range):
 				return false
 
@@ -694,17 +730,14 @@ func _process_combat_and_move(delta: float) -> bool:
 			elif has_weapon and dist < min_range:
 				# V3 launcher backs away slightly if enemy too close
 				var away := (global_position - target_entity.global_position).normalized()
-				_move_direct(away, delta)
+				_move_direct(away if away.length_squared() > 0.01 else Vector2.RIGHT, delta)
 				return true
 			else:
-				if _repath_timer <= 0.0 or path.is_empty():
-					_repath_timer = 0.55
-					_request_path(target_entity.global_position)
-				return _step_along_path(delta)
+				return _follow_route(target_entity.global_position, delta, true)
 
 	# Auto-acquire enemies in IDLE, GUARD, or ATTACK_MOVE
 	if has_weapon:
-		if not is_instance_valid(target_entity) or not target_entity.is_alive or world_ref.allied(target_entity.team, team) or not world_ref.spotted(target_entity, team):
+		if not is_instance_valid(target_entity) or not target_entity.is_alive or world_ref.allied(target_entity.team, team) or not world_ref.spotted(target_entity, team) or (target_entity.is_unit() and (target_entity as Unit).is_air and not bool(w.get("can_hit_air", false))):
 			target_entity = null
 		if target_entity == null and _scan_timer <= 0.0:
 			_scan_timer = 0.25
@@ -715,24 +748,20 @@ func _process_combat_and_move(delta: float) -> bool:
 			if _try_terror_infest(target_entity, d, w_range):
 				return false
 			var eff_r: float = w_range + (target_entity.radius if target_entity.is_building() else 0.0)
-			if d <= eff_r and d >= min_range:
+			if d < min_range:
+				target_entity = null
+			elif d <= eff_r:
 				_aim_and_fire(target_entity, w, delta)
 				return false
 			elif order_mode in [OrderMode.ATTACK_MOVE, OrderMode.PATROL] or (order_mode == OrderMode.GUARD and global_position.distance_to(target_pos) < 160.0):
 				if d <= eff_r + 120.0:
-					if _repath_timer <= 0.0 or path.is_empty():
-						_repath_timer = 0.5
-						_request_path(target_entity.global_position)
-					return _step_along_path(delta)
+					return _follow_route(target_entity.global_position, delta, true)
 			else:
 				target_entity = null
 
 	if order_mode in [OrderMode.ATTACK_MOVE, OrderMode.PATROL]:
-		if path.is_empty() and global_position.distance_to(target_pos) > 22.0 and _repath_timer <= 0.0:
-			_repath_timer = 0.8
-			_request_path(target_pos)
-		var moved := _step_along_path(delta)
-		if not moved and global_position.distance_to(target_pos) <= 30.0:
+		var moved := _follow_route(target_pos, delta)
+		if _arrived():
 			if order_mode == OrderMode.PATROL and orders.is_empty():
 				var prev := target_pos
 				target_pos = patrol_end
@@ -745,10 +774,7 @@ func _process_combat_and_move(delta: float) -> bool:
 		return moved
 
 	if order_mode == OrderMode.GUARD and global_position.distance_to(target_pos) > 48.0:
-		if path.is_empty() and _repath_timer <= 0.0:
-			_repath_timer = 0.8
-			_request_path(target_pos)
-		return _step_along_path(delta)
+		return _follow_route(target_pos, delta)
 
 	return false
 
@@ -773,7 +799,7 @@ func _aim_and_fire_pos(aim_pos: Vector2, w: Dictionary, delta: float, target: En
 	if _fire_cd <= 0.0:
 		var angle_diff: float = absf(angle_difference(_turret_angle if has_turret else _hull_angle, aim_ang))
 		if angle_diff <= 0.35:
-			_fire_cd = float(w["cooldown"]) * get_cooldown_mult()
+			_fire_cd += float(w["cooldown"]) * get_cooldown_mult()
 			var muzzle: Vector2 = global_position + Vector2.RIGHT.rotated(_turret_angle if has_turret else _hull_angle) * (radius + 2.0)
 			var dmg: float = float(w["damage"]) * get_damage_mult()
 			if target != null:
@@ -786,24 +812,27 @@ func _step_along_path(delta: float) -> bool:
 		return false
 	if path.is_empty() or path_idx >= path.size():
 		return false
-	var wp: Vector2 = path[path_idx]
-	var to_wp: Vector2 = wp - global_position
-	var dist: float = to_wp.length()
-	if dist < 10.0:
+	while path_idx < path.size() and position.distance_squared_to(path[path_idx]) < 100.0:
 		path_idx += 1
-		if path_idx >= path.size():
-			path.clear()
-			return false
-		wp = path[path_idx]
-		to_wp = wp - global_position
-		dist = to_wp.length()
-	if dist < 1.0:
+	if _arrived(): return false
+	var waypoint := path[path_idx]
+	if not _passable(waypoint) or not _move_direct(position.direction_to(waypoint), delta):
+		# The route changed under this unit (bridge, new building).
+		path.clear()
+		_repath_timer = 0.0
 		return false
-	return _move_direct(to_wp / dist, delta)
+	return true
+
+func _passable(point: Vector2) -> bool:
+	if is_air: return true
+	var map: BattleMap = world_ref.battle_map
+	var cell := map.world_to_cell(point)
+	if entity_id in ["cutter", "ferry"]: return map.water_passable(cell, entity_id == "ferry")
+	return map.is_walkable_tile(cell)
 
 func _move_direct(dir: Vector2, delta: float) -> bool:
 	var sep: Vector2 = world_ref.compute_separation_force(self)
-	var move_dir: Vector2 = (dir + sep * 0.65).normalized()
+	var move_dir: Vector2 = (dir + sep.limit_length() * 0.65).normalized()
 	if move_dir == Vector2.ZERO:
 		return false
 	if can_chrono_blink and _blink_cd <= 0.0 and (order_mode == OrderMode.MOVE or order_mode == OrderMode.ATTACK_MOVE):
@@ -825,30 +854,19 @@ func _move_direct(dir: Vector2, delta: float) -> bool:
 		cur_speed = minf(cur_speed, pace)
 	var next_pos: Vector2 = global_position + move_dir * cur_speed * delta
 	var bmap: BattleMap = world_ref.battle_map
-	if entity_id in ["cutter", "ferry"]:
-		if not bmap.water_passable(bmap.world_to_cell(next_pos), entity_id == "ferry"): return false
-	elif not is_air:
-		var next_cell: Vector2i = bmap.world_to_cell(next_pos)
-		if not bmap.is_walkable_tile(next_cell):
-			# Slide along primary axis if walkable
-			var try_x := Vector2(global_position.x + dir.x * cur_speed * delta, global_position.y)
-			var try_y := Vector2(global_position.x, global_position.y + dir.y * cur_speed * delta)
-			if bmap.is_walkable_tile(bmap.world_to_cell(try_x)):
-				next_pos = try_x
-			elif bmap.is_walkable_tile(bmap.world_to_cell(try_y)):
-				next_pos = try_y
-			else:
-				_request_path(target_pos if target_pos != Vector2.ZERO else global_position)
-				return false
+	if not _passable(next_pos):
+		next_pos = global_position + dir * cur_speed * delta
+		if not _passable(next_pos): return false
 	var world_sz: Vector2 = bmap.get_world_size()
 	next_pos.x = clampf(next_pos.x, 12.0, world_sz.x - 12.0)
 	next_pos.y = clampf(next_pos.y, 12.0, world_sz.y - 12.0)
+	if next_pos == position: return false
 	position = next_pos
 	_hull_angle = rotate_toward(_hull_angle, move_dir.angle(), delta * 9.0)
 	return true
 
 func _check_crush_infantry() -> void:
-	for u: Unit in world_ref.units:
+	for u: Unit in world_ref.nearby_units(position, radius + world_ref._max_unit_radius * 0.5):
 		if u == self or not u.is_alive or world_ref.allied(u.team, team) or not u.crushable:
 			continue
 		if global_position.distance_squared_to(u.global_position) <= (radius + u.radius * 0.5) * (radius + u.radius * 0.5):
@@ -860,15 +878,20 @@ func _on_destroyed(_attacker_team: int) -> void:
 		world_ref.fx.spawn_explosion(global_position, radius * 1.4, not is_infantry)
 	if parasite_team >= 0 and not _killed_by_legion and world_ref != null:
 		var p_team: int = parasite_team
+		var p_fac: String = parasite_faction
 		var p_hp: float = parasite_hp
 		var p_rank: int = parasite_rank
 		var p_xp: float = parasite_xp
 		parasite_team = -1
-		var emerged: Unit = world_ref.spawn_unit(p_team, "terror_drone", global_position)
-		emerged.hp = clampf(p_hp, 40.0, emerged.max_hp)
+		var emerged: Unit = world_ref.spawn_unit(p_team, "terror_drone", global_position, p_fac)
 		emerged.vet_rank = p_rank
-		if p_xp > 0.0:
-			emerged.gain_xp(p_xp + 120.0)
+		emerged.xp = p_xp
+		if p_rank == 1:
+			emerged.max_hp = round(emerged.base_max_hp * 1.25)
+		elif p_rank >= 2:
+			emerged.max_hp = round(emerged.base_max_hp * 1.55)
+		emerged.hp = clampf(p_hp, 40.0, emerged.max_hp)
+		emerged.gain_xp(120.0)
 		if world_ref.fx != null:
 			world_ref.fx.spawn_popup(global_position, "寄生体脱壳而出!", Color(1.0, 0.35, 0.25))
 

@@ -2,8 +2,6 @@ class_name Building
 extends EntityBase
 ## Represents a placed structure: economy, production, radar, superweapon, or active defense turret.
 
-var open := false
-var upgraded := false
 var oil_timer := 5.0
 var grid_origin: Vector2i = Vector2i.ZERO
 var grid_size: Vector2i = Vector2i(2, 2)
@@ -12,12 +10,11 @@ var cost: int = 300
 var is_primary: bool = false
 var is_repairing: bool = false
 var rally_point: Vector2 = Vector2.ZERO
-var orig_faction: String = ""
 var def_data: Dictionary = {}
 
 var _sprite: Sprite2D
 var _dish_sprite: Sprite2D
-var _fire_cd: float = 0.0
+var _repair_credit := 0.0
 var _turret_angle: float = 0.0
 var _smoke_timer: float = 0.0
 var _build_flash: float = 0.35
@@ -32,9 +29,8 @@ func setup(b_id: String, b_team: int, b_faction: String, origin: Vector2i, world
 	entity_id = b_id
 	team = b_team
 	faction = b_faction
-	orig_faction = b_faction
 	world_ref = world
-	def_data = GameData.get_building_def(b_id)
+	def_data = GameData.faction_item(GameData.BUILDINGS[b_id], faction, "")
 	capacity = def_data.get("capacity", 0)
 	display_name = str(def_data.get("name", b_id))
 	grid_origin = origin
@@ -64,12 +60,11 @@ func setup(b_id: String, b_team: int, b_faction: String, origin: Vector2i, world
 		_dish_sprite.position = Vector2(0, -2)
 		add_child(_dish_sprite)
 
-func capture_by(new_team: int, new_faction: String) -> void:
+func capture_by(new_team: int) -> void:
 	team = new_team
-	faction = new_faction
 	is_primary = false
-	if _sprite != null:
-		_sprite.texture = SpriteAtlas.get_building_texture(entity_id, faction)
+	is_repairing = false
+	_repair_credit = 0.0
 	queue_redraw()
 
 func get_pixel_half_size() -> Vector2:
@@ -80,7 +75,7 @@ func get_selection_rect() -> Rect2:
 	return Rect2(global_position - hs, hs * 2.0)
 
 func is_powered() -> bool:
-	if not bool(def_data.get("requires_power", false)) and entity_id != "radar":
+	if not bool(def_data.get("requires_power", false)) and entity_id not in ["radar", "airfield"]:
 		return true
 	if world_ref != null and world_ref.has_method("has_sufficient_power"):
 		return world_ref.has_sufficient_power(team)
@@ -88,28 +83,18 @@ func is_powered() -> bool:
 
 func activate() -> void:
 	match entity_id:
-		"gate":
-			if open and world_ref.units.any(func(u): return not u.is_air and get_selection_rect().has_point(u.position)): return
-			open = not open
-			world_ref.battle_map.set_building_footprint(grid_origin, grid_size, not open)
-			_sprite.modulate.a = 0.3 if open else 1.0
 		"con_yard":
-			var truck: Unit = world_ref.spawn_unit(team, "mcv", position)
+			var truck: Unit = world_ref.spawn_unit(team, "mcv", position, faction)
 			truck.hp = truck.max_hp * get_hp_ratio()
 			world_ref._remove_entity(self)
 			world_ref._recompute_power(team)
 			world_ref._update_fog()
 			world_ref._add_to_selection(truck)
+			world_ref.hud_dirty.emit()
 		_:
 			Logistics.unload(self)
-
-func upgrade() -> bool:
-	if upgraded or not world_ref.spend_credits(team, 400): return false
-	upgraded = true
-	hp += max_hp * 0.4
-	max_hp *= 1.4
-	queue_redraw()
-	return true
+			if entity_id == "outpost" and passengers.is_empty():
+				world_ref.capture_building(self, GameData.Team.NEUTRAL)
 
 func _process(delta: float) -> void:
 	super._process(delta)
@@ -120,18 +105,23 @@ func _process(delta: float) -> void:
 	Logistics.service(self, delta)
 	if entity_id == "oil":
 		oil_timer -= delta
-		if oil_timer <= 0.0:
+		while oil_timer <= 0.0:
 			oil_timer += 5.0
 			world_ref.add_credits(team, 100)
 	if not passengers.is_empty():
-		_fire_cd -= delta
-		if _fire_cd <= 0:
-			_fire_cd = 1.0
+		advance_cooldown(delta)
+		if _fire_cd <= 0.0:
+			var fired := false
 			for person in passengers:
-				var w: Dictionary = GameData.UNITS[person.id].get("weapon", {})
+				var u_def: Dictionary = GameData.UNITS[person.id]
+				var w: Dictionary = u_def.get("deployed_weapon", u_def.get("weapon", {})) if str(person.id) == "gi" else u_def.get("weapon", {})
 				if w.is_empty(): continue
-				var target: EntityBase = world_ref.find_best_target(position, w.range + 50.0, team, true, w)
-				if target != null: world_ref.fire_weapon(self, target, w, position)
+				var target: EntityBase = world_ref.find_best_target(position, float(w["range"]) + 50.0, team, true, w)
+				if target != null:
+					world_ref.fire_weapon(self, target, w, position)
+					fired = true
+			if fired:
+				_fire_cd += 1.0
 	if _build_flash > 0.0:
 		_build_flash = maxf(0.0, _build_flash - delta)
 		if _sprite != null:
@@ -142,19 +132,22 @@ func _process(delta: float) -> void:
 	if _dish_sprite != null and is_powered():
 		_dish_sprite.rotation += delta * 1.6
 
-	# Repair-wrench continuous self-repair
-	if is_repairing and hp < max_hp:
-		var repair_rate: float = 48.0
-		var heal_amt: float = minf(max_hp - hp, repair_rate * delta)
-		var repair_cost: int = int(ceil(heal_amt * 0.25))
-		if world_ref != null and world_ref.spend_credits(team, repair_cost):
-			heal(heal_amt)
-			if hp >= max_hp:
-				is_repairing = false
-		else:
+	if is_repairing:
+		# One credit buys four HP. Keep unused HP across frames and pauses.
+		var requested := minf(max_hp - hp, 48.0 * delta)
+		var cost := maxi(0, ceili((requested - _repair_credit) / 4.0 - 0.000001))
+		var paid := mini(cost, world_ref.get_credits(team))
+		if paid > 0:
+			world_ref.spend_credits(team, paid)
+			_repair_credit += 4.0 * paid
+		var amount := minf(requested, _repair_credit)
+		_repair_credit -= amount
+		heal(amount)
+		if is_equal_approx(hp, max_hp):
+			hp = max_hp
 			is_repairing = false
-	elif is_repairing and hp >= max_hp:
-		is_repairing = false
+		elif paid < cost:
+			is_repairing = false
 
 	# Damage smoke
 	if get_hp_ratio() < 0.55:
@@ -173,7 +166,7 @@ func _process(delta: float) -> void:
 		queue_redraw()
 
 func _process_defense_weapon(delta: float) -> void:
-	_fire_cd = maxf(0.0, _fire_cd - delta)
+	advance_cooldown(delta)
 	if not is_powered():
 		return
 	if _fire_cd > 0.0 or world_ref == null:
@@ -185,7 +178,7 @@ func _process_defense_weapon(delta: float) -> void:
 		return
 
 	_turret_angle = global_position.angle_to_point(target.global_position)
-	_fire_cd = float(w["cooldown"]) * get_cooldown_mult()
+	_fire_cd += float(w["cooldown"]) * get_cooldown_mult()
 	var dmg: float = float(w["damage"]) * get_damage_mult()
 
 	# Prism Tower synergy boost from nearby powered allied Prism Towers
@@ -200,6 +193,11 @@ func _process_defense_weapon(delta: float) -> void:
 	queue_redraw()
 
 func _on_destroyed(attacker_team: int) -> void:
+	if not passengers.is_empty() and world_ref != null:
+		for person in passengers:
+			person["hp"] = maxf(10.0, float(person.get("hp", 50.0)) * 0.45)
+		Logistics.unload(self)
+		passengers.clear()
 	if world_ref != null and world_ref.fx != null:
 		world_ref.fx.spawn_explosion(global_position, radius * 1.45, true)
 		if bool(def_data.get("explode_on_death", false)):

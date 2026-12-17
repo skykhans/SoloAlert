@@ -77,7 +77,7 @@ func _process(delta: float) -> void:
 			_tick_red_storm()
 
 const GUIDE := ["在右栏建筑页点击发电厂，完工后再次点选并放在基地旁", "在建筑页建造矿石精炼厂，放在矿区附近",
-	"等待采矿车采集并运回第一批矿石", "建造并放置兵营", "切换到步兵页，训练一名美国大兵", "左键拖框选择步兵", "右键点击远处空地，指挥步兵移动"]
+	"等待采矿车采集并运回第一批矿石", "建造并放置兵营", "切换到步兵页，训练一名美国大兵", "左键拖框选择步兵", "左键点击远处空地，指挥步兵移动"]
 
 func _tick_tutorial() -> void:
 	var stats: Dictionary = world_ref.team_state[0].stats
@@ -85,7 +85,7 @@ func _tick_tutorial() -> void:
 	match tutorial_step:
 		0: done = world_ref.has_building_type(0, "power_plant")
 		1: done = world_ref.has_building_type(0, "refinery")
-		2: done = stats.credits_earned > 0
+		2: done = stats.get("ore_delivered", 0) > 0
 		3: done = world_ref.has_building_type(0, "barracks")
 		4: done = world_ref.count_unit_type(0, "gi") > 3
 		5: done = world_ref.selected_entities.any(func(e): return e.entity_id == "gi")
@@ -112,7 +112,7 @@ func _setup_iron_hold() -> void:
 	var hq_pos: Vector2 = p_hq.global_position
 	world_ref.spawn_unit(GameData.Team.PLAYER, "grizzly_tank", hq_pos + Vector2(110, -80))
 	world_ref.spawn_unit(GameData.Team.PLAYER, "grizzly_tank", hq_pos + Vector2(145, -45))
-	world_ref.spawn_unit(GameData.Team.PLAYER, "rocketeer", hq_pos + Vector2(85, -100))
+	world_ref.spawn_unit(GameData.Team.PLAYER, "gi", hq_pos + Vector2(85, -100))
 
 	# Enemy forward base
 	var e_hq: Building = world_ref.find_first_building(GameData.Team.ENEMY, "con_yard")

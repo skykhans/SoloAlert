@@ -349,7 +349,7 @@ func _run_all() -> void:
 		world.fx._process(0.1)
 	_assert(not is_instance_valid(own_wall) or not own_wall.is_alive or own_wall.hp < own_wall.max_hp, "Force Fire can demolish own obstruction walls cleanly")
 
-	# 15. Test Terror Drone Parasitic Infestation, Save/Load Preservation, Mechanic Purge, Burst-Out & Chrono Erasure
+	# 15. Test Terror Drone Parasitic Infestation, Save/Load Preservation, repair IFV Purge, Burst-Out & Chrono Erasure
 	var inf_host: Unit = world.spawn_unit(GameData.Team.ENEMY, "rhino_tank", Vector2(1400, 1400))
 	var inf_drone: Unit = world.spawn_unit(GameData.Team.PLAYER, "terror_drone", Vector2(1414, 1400))
 	inf_drone.order_attack(inf_host)
@@ -372,9 +372,10 @@ func _run_all() -> void:
 	_assert(reloaded_host != null, "Reloaded snapshot preserves Terror Drone parasite state")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(para_save_path))
 
-	var enemy_mech: Unit = world.spawn_unit(GameData.Team.ENEMY, "mechanic", reloaded_host.global_position + Vector2(36, 0))
+	var enemy_mech: Unit = world.spawn_unit(GameData.Team.ENEMY, "ifv", reloaded_host.global_position + Vector2(36, 0))
+	EntityBase.Logistics.board(world.spawn_unit(enemy_mech.team, "engineer", enemy_mech.position), enemy_mech)
 	enemy_mech._physics_process(0.1)
-	_assert(reloaded_host.parasite_team == -1, "Friendly Mechanic purges Terror Drone parasite from infested tank")
+	_assert(reloaded_host.parasite_team == -1, "Friendly repair IFV purges Terror Drone parasite from infested tank")
 
 	# Test drone burst-out on conventional kill vs Chrono erasure
 	var burst_host: Unit = world.spawn_unit(GameData.Team.ENEMY, "rhino_tank", Vector2(1620, 1420))
@@ -401,7 +402,7 @@ func _run_all() -> void:
 	await get_tree().process_frame
 	_assert(world.count_unit_type(GameData.Team.PLAYER, "terror_drone") == p_drones_pre_erase, "Chrono Legionnaire erasure vaporizes infested parasite cleanly")
 
-	# 16. Test Tidal Bay Naval Map, Transport/Garrison Logistics, Tech Research & FieldEvents
+	# 16. Test Tidal Bay Naval Map, Transport/Garrison Logistics, FieldEvents
 	main._start_match({
 		"player_faction": "allied",
 		"enemy_faction": "soviet",
@@ -423,19 +424,14 @@ func _run_all() -> void:
 	outpost_b.activate()
 	_assert(outpost_b.passengers.is_empty() and world.count_unit_type(GameData.Team.PLAYER, "gi") >= 1, "Activating Outpost unloads garrisoned infantry cleanly")
 
-	var carrier_u: Unit = world.spawn_unit(GameData.Team.PLAYER, "carrier", outpost_b.global_position + Vector2(90, 0))
+	var carrier_u: Unit = world.spawn_unit(GameData.Team.PLAYER, "ifv", outpost_b.global_position + Vector2(90, 0))
 	var pass_gi: Unit = world.spawn_unit(GameData.Team.PLAYER, "gi", carrier_u.global_position + Vector2(20, 0))
-	_assert(EntityBase.Logistics.board(pass_gi, carrier_u) and carrier_u.passengers.size() == 1, "Infantry boards APC Carrier transport cleanly")
+	_assert(EntityBase.Logistics.board(pass_gi, carrier_u) and carrier_u.passengers.size() == 1, "Infantry boards IFV transport cleanly")
 	await get_tree().process_frame
 	EntityBase.Logistics.unload(carrier_u)
-	_assert(carrier_u.passengers.is_empty(), "APC Carrier unloads passenger onto adjacent walkable terrain")
+	_assert(carrier_u.passengers.is_empty(), "IFV unloads passenger onto adjacent walkable terrain")
 
 	world.place_building(GameData.Team.PLAYER, "power_plant", _find_valid_spot(world, GameData.Team.PLAYER, "power_plant"))
-	var res_bar := world.place_building(GameData.Team.PLAYER, "barracks", _find_valid_spot(world, GameData.Team.PLAYER, "barracks"))
-	_assert(res_bar != null and BattleWorld.Research.start(world, GameData.Team.PLAYER, "march"), "Research tech upgrade queues cleanly")
-	BattleWorld.Research.tick(world, 31.0)
-	_assert("march" in world.team_state[GameData.Team.PLAYER]["tech"] and carrier_u.get_speed_mult() > 1.0, "Research completion permanently unlocks team tech bonus")
-
 	var pre_crate_cred: int = world.get_credits(GameData.Team.PLAYER)
 	world.events.crates = [{"pos": carrier_u.global_position, "kind": 0}]
 	world.events.tick(0.3)
@@ -533,14 +529,102 @@ func _run_all() -> void:
 	var af_b := world.place_building(GameData.Team.PLAYER, "airfield", _find_valid_spot(world, GameData.Team.PLAYER, "airfield"))
 	world._clear_selection()
 	world._add_to_selection(af_b)
-	var af_rally := Vector2(1300.0, 1100.0)
-	world.issue_right_click_order(af_rally, false)
-	_assert(af_b != null and af_b.rally_point == af_rally, "Selecting Airfield and right-clicking sets air rally point cleanly")
+	var af_rally := Vector2(1300.0, 810.0)
+	world.handle_click(af_rally, false)
+	_assert(af_b != null and af_b.rally_point == af_rally, "Selecting Airfield and clicking sets air rally point cleanly")
 
 	var victim_u: Unit = world.spawn_unit(GameData.Team.ENEMY, "conscript", Vector2(1250, 1050))
 	victim_u.take_damage(9999.0, "cannon", GameData.Team.PLAYER, scatter_gis[0])
 	await get_tree().process_frame
 	_assert(int(world.team_state[GameData.Team.PLAYER]["stats"]["units_killed"]) >= 1, "Player units_killed statistic increments on enemy unit kill")
+
+	# 20. Test Stolen Faction Tech Blueprints via Capture + SkirmishAI Specialist Micro
+	var enemy_sov_bar := world.place_building(GameData.Team.ENEMY, "barracks", _find_valid_spot(world, GameData.Team.ENEMY, "barracks"))
+	var steal_eng: Unit = world.spawn_unit(GameData.Team.PLAYER, "engineer", enemy_sov_bar.global_position + Vector2(10, 0))
+	steal_eng.order_attack(enemy_sov_bar)
+	steal_eng._physics_process(0.05)
+	await get_tree().process_frame
+	_assert(world.production_roster(0, "infantry").has("conscript"), "Capturing Soviet Barracks unlocks Soviet blueprint access for Allied player")
+	_assert(world.can_queue_item(GameData.Team.PLAYER, "conscript") and world.enqueue_item(GameData.Team.PLAYER, "conscript"), "Allied commander can train Soviet Conscripts after capturing Soviet Barracks")
+	hud._switch_tab("infantry")
+	hud._refresh_hud()
+	_assert(hud._item_slots.any(func(s): return str(s["id"]) == "conscript"), "BattleHUD dynamically rebuilds sidebar slots with stolen faction units")
+
+	var stolen_save := "user://saves/test_stolen_tech.json"
+	_assert(world.save_match(stolen_save) and world.load_match(stolen_save), "Save/load preserves captured faction blueprint unlock")
+	await get_tree().process_frame
+	_assert(world.production_roster(0, "infantry").has("conscript"), "Reloaded match retains stolen Soviet faction unlock")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(stolen_save))
+
+	var ai_hq := world.find_first_building(GameData.Team.ENEMY, "con_yard")
+	var neut_oil := world.place_building(GameData.Team.NEUTRAL, "oil", _find_valid_spot(world, GameData.Team.ENEMY, "power_plant"), true)
+	var ai_eng: Unit = world.spawn_unit(GameData.Team.ENEMY, "engineer", ai_hq.global_position + Vector2(0, 75))
+	var ai_infested: Unit = world.spawn_unit(GameData.Team.ENEMY, "rhino_tank", ai_hq.global_position + Vector2(-75, 45))
+	ai_infested.parasite_team = GameData.Team.PLAYER
+	var workshop := world.place_building(1, "service", ai_hq.grid_origin + Vector2i(5, 0), true)
+	world.ai_commander._tick_ai()
+	_assert(neut_oil != null and ai_eng.order_mode == Unit.OrderMode.CAPTURE_OR_REPAIR, "SkirmishAI dispatches idle Engineer to capture nearby neutral Oil Derrick")
+	_assert(ai_infested.order_mode == Unit.OrderMode.MOVE and ai_infested.target_pos == workshop.position, "AI returns infested vehicles to service")
+
+	# 21. Test Captured Enemy Superweapons/Support, Garrison Ejection on Collapse & Queue Shift-Cancel
+	for _p in range(3):
+		world.place_building(GameData.Team.PLAYER, "power_plant", _find_valid_spot(world, GameData.Team.PLAYER, "power_plant"), true)
+	var enemy_nuke := world.place_building(GameData.Team.ENEMY, "nuclear_silo", _find_valid_spot(world, GameData.Team.ENEMY, "nuclear_silo"), true)
+	var enemy_ic := world.place_building(GameData.Team.ENEMY, "iron_curtain", _find_valid_spot(world, GameData.Team.ENEMY, "iron_curtain"), true)
+	world.capture_building(enemy_nuke, GameData.Team.PLAYER)
+	world.capture_building(enemy_ic, GameData.Team.PLAYER)
+	var sw_cap := world.get_superweapon_info(GameData.Team.PLAYER)
+	var sup_cap := world.get_support_info(GameData.Team.PLAYER)
+	_assert(bool(sw_cap["exists"]) and str(sw_cap["type"]) == "nuke", "Capturing Soviet Nuclear Silo grants Nuke superweapon capability to Allied commander")
+	_assert(bool(sup_cap["exists"]) and str(sup_cap["type"]) == "iron_curtain", "Capturing Soviet Iron Curtain grants support shield to Allied commander")
+	world._process_superweapons(GameData.SUPERWEAPON_COOLDOWN + 1.0)
+	_assert(world.get_ready_superweapon(GameData.Team.PLAYER) == "nuke" and world.fire_superweapon(GameData.Team.PLAYER, ai_hq.global_position), "Captured enemy Nuclear Silo charges and fires cleanly")
+
+	var col_outpost := world.find_first_building(GameData.Team.NEUTRAL, "outpost")
+	var g1 := world.spawn_unit(GameData.Team.PLAYER, "gi", col_outpost.global_position + Vector2(36, 0))
+	var g2 := world.spawn_unit(GameData.Team.PLAYER, "gi", col_outpost.global_position + Vector2(40, 0))
+	EntityBase.Logistics.board(g1, col_outpost)
+	EntityBase.Logistics.board(g2, col_outpost)
+	await get_tree().process_frame
+	var gi_cnt_before: int = world.count_unit_type(GameData.Team.PLAYER, "gi")
+	col_outpost.take_damage(99999.0, "siege", GameData.Team.ENEMY)
+	_assert(world.count_unit_type(GameData.Team.PLAYER, "gi") >= gi_cnt_before + 1, "Surviving garrisoned infantry eject cleanly when Outpost is destroyed")
+
+	world.place_building(0, "barracks", _find_valid_spot(world, 0, "barracks"), true)
+	for _q in range(6):
+		world.enqueue_item(GameData.Team.PLAYER, "gi")
+	var q_pre: int = world.get_item_queue_count(GameData.Team.PLAYER, "gi")
+	hud._on_slot_right_click("gi", true)
+	_assert(world.get_item_queue_count(GameData.Team.PLAYER, "gi") == q_pre - 5, "Shift+Right-Click bulk cancels up to 5 queued units cleanly")
+
+	var test_wing := world.spawn_unit(GameData.Team.PLAYER, "wing", ai_hq.global_position + Vector2(-120, -120))
+	world._clear_selection()
+	world._add_to_selection(test_wing)
+	hud._refresh_hud()
+	_assert(not hud._cmd_deploy_btn.disabled, "HUD Deploy/Return button enables for Wing aircraft")
+
+	# 22. Test Multi-Base Cycling (KEY_H), Combat Army Select (KEY_B), Idle Harvester Cycle (KEY_N) & Repair Dispatch
+	var second_hq := world.place_building(GameData.Team.PLAYER, "con_yard", _find_valid_spot(world, GameData.Team.PLAYER, "con_yard"), true)
+	world.command(KEY_H)
+	var first_sel_hq: EntityBase = world.selected_entities[0] if not world.selected_entities.is_empty() else null
+	world.command(KEY_H)
+	var second_sel_hq: EntityBase = world.selected_entities[0] if not world.selected_entities.is_empty() else null
+	_assert(second_hq != null and first_sel_hq != null and second_sel_hq != null and first_sel_hq != second_sel_hq, "KEY_H cycles camera and selection across multiple ConYards")
+
+	var test_harv: Unit = world.spawn_unit(GameData.Team.PLAYER, "harvester", first_sel_hq.global_position + Vector2(60, 80))
+	test_harv.order_stop()
+	var test_mcv: Unit = world.spawn_unit(GameData.Team.PLAYER, "mcv", first_sel_hq.global_position + Vector2(90, 80))
+	world.command(KEY_B)
+	_assert(not (test_harv in world.selected_entities) and not (test_mcv in world.selected_entities) and (test_wing in world.selected_entities), "KEY_B selects all combat forces while excluding Harvesters and MCVs")
+
+	world.command(KEY_N)
+	_assert(world.selected_entities.size() == 1 and (world.selected_entities[0] as Unit).can_harvest and world.selected_entities[0] == test_harv, "KEY_N prioritizes and locates idle Harvester cleanly")
+
+	var hurt_tank: Unit = world.spawn_unit(GameData.Team.PLAYER, "grizzly_tank", first_sel_hq.global_position + Vector2(-85, 85))
+	hurt_tank.hp = hurt_tank.max_hp * 0.5
+	var repair_mech: Unit = world.spawn_unit(GameData.Team.PLAYER, "ifv", first_sel_hq.global_position + Vector2(-155, 85))
+	EntityBase.Logistics.board(world.spawn_unit(repair_mech.team, "engineer", repair_mech.position), repair_mech)
+	_assert(world.dispatch_unit_repair(hurt_tank.global_position) and repair_mech.order_mode == Unit.OrderMode.MOVE and repair_mech.target_pos == hurt_tank.global_position, "Repair cursor dispatches nearest repair IFV to damaged friendly vehicle")
 
 	print("=========================================")
 	main.queue_free()

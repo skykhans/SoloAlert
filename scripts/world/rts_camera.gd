@@ -10,7 +10,6 @@ const SIDEBAR_WIDTH: float = 304.0
 
 var world_bounds: Vector2 = Vector2(2688.0, 2688.0)
 var edge_scroll_enabled: bool = true
-var target_zoom: float = 1.0
 var _middle_dragging: bool = false
 var _shake_strength: float = 0.0
 
@@ -20,11 +19,16 @@ func _ready() -> void:
 
 func configure_bounds(size: Vector2) -> void:
 	world_bounds = size
+	zoom = Vector2.ONE
+	_middle_dragging = false
+	_shake_strength = 0.0
+	offset = Vector2.ZERO
 	_clamp_position()
 
 func jump_to(world_pos: Vector2) -> void:
 	position = world_pos
 	_clamp_position()
+	force_update_scroll()
 
 func add_shake(amount: float) -> void:
 	_shake_strength = minf(24.0, _shake_strength + amount)
@@ -35,9 +39,9 @@ func handle_camera_input(event: InputEvent) -> void:
 		if mb.button_index == MOUSE_BUTTON_MIDDLE:
 			_middle_dragging = mb.pressed
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
-			_zoom_at_cursor(1.12)
+			_zoom_at_cursor(1.12, mb.position)
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			_zoom_at_cursor(1.0 / 1.12)
+			_zoom_at_cursor(1.0 / 1.12, mb.position)
 	elif event is InputEventMouseMotion and _middle_dragging:
 		var mm := event as InputEventMouseMotion
 		position -= mm.relative / zoom
@@ -49,16 +53,23 @@ func _input(event: InputEvent) -> void:
 		if mb.button_index == MOUSE_BUTTON_MIDDLE and not mb.pressed:
 			_middle_dragging = false
 
-func _zoom_at_cursor(factor: float) -> void:
-	var old_zoom: float = zoom.x
-	var new_zoom: float = clampf(target_zoom * factor, MIN_ZOOM, MAX_ZOOM)
-	target_zoom = new_zoom
-	var mouse_world_before: Vector2 = get_global_mouse_position()
-	zoom = Vector2(new_zoom, new_zoom)
-	var mouse_world_after: Vector2 = get_global_mouse_position()
-	position += (mouse_world_before - mouse_world_after)
-	if not is_equal_approx(old_zoom, new_zoom):
-		_clamp_position()
+func _zoom_at_cursor(factor: float, cursor: Vector2) -> void:
+	var old_zoom := zoom.x
+	var new_zoom := clampf(old_zoom * factor, MIN_ZOOM, MAX_ZOOM)
+	if is_equal_approx(old_zoom, new_zoom): return
+	position += (cursor - get_viewport_rect().get_center()) * (1.0 / old_zoom - 1.0 / new_zoom)
+	zoom = Vector2.ONE * new_zoom
+	_clamp_position()
+	force_update_scroll()
+
+static func edge_direction(pixel: Vector2, size: Vector2) -> Vector2:
+	if pixel.x < 0 or pixel.y < 0 or pixel.x > size.x or pixel.y > size.y: return Vector2.ZERO
+	var direction := Vector2.ZERO
+	if pixel.x < EDGE_MARGIN: direction.x = -1
+	elif pixel.x > size.x - EDGE_MARGIN: direction.x = 1
+	if pixel.y < EDGE_MARGIN: direction.y = -1
+	elif pixel.y > size.y - EDGE_MARGIN: direction.y = 1
+	return direction
 
 func _process(delta: float) -> void:
 	var move_vec := Vector2.ZERO
@@ -72,20 +83,10 @@ func _process(delta: float) -> void:
 		move_vec.y += 1.0
 
 	if edge_scroll_enabled and not _middle_dragging and DisplayServer.window_is_focused():
-		var vp: Rect2 = get_viewport_rect()
-		var mp: Vector2 = get_viewport().get_mouse_position()
-		if mp.x >= 0.0 and mp.x <= vp.size.x and mp.y >= 0.0 and mp.y <= vp.size.y:
-			if mp.x < EDGE_MARGIN:
-				move_vec.x -= 1.0
-			elif mp.x > vp.size.x - EDGE_MARGIN and mp.x < vp.size.x - 1.0:
-				move_vec.x += 1.0
-			if mp.y < EDGE_MARGIN:
-				move_vec.y -= 1.0
-			elif mp.y > vp.size.y - EDGE_MARGIN:
-				move_vec.y += 1.0
+		move_vec += edge_direction(get_viewport().get_mouse_position(), get_viewport_rect().size)
 
 	if move_vec != Vector2.ZERO:
-		position += move_vec.normalized() * (PAN_SPEED / zoom.x) * delta
+		position += move_vec.normalized() * (PAN_SPEED / zoom.x) * (delta / Engine.time_scale)
 		_clamp_position()
 
 	if _shake_strength > 0.1:
@@ -103,7 +104,7 @@ func _clamp_position() -> void:
 	var min_y: float = vp_size.y * 0.5
 	var max_y: float = world_bounds.y - vp_size.y * 0.5
 	if max_x < min_x:
-		position.x = world_bounds.x * 0.5
+		position.x = (world_bounds.x + extra_right) * 0.5
 	else:
 		position.x = clampf(position.x, min_x, max_x)
 	if max_y < min_y:

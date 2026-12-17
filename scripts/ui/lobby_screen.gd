@@ -257,7 +257,7 @@ func _build_ui() -> void:
 		_e_fac_btns[fac_id] = b
 
 	var deployment := Button.new()
-	deployment.text = "参战部署 · 2 人 / 分队与出生点"
+	deployment.text = "参战部署 · 2 人 / 国家与分队"
 	deployment.custom_minimum_size.y = 34
 	_skirmish_box.add_child(deployment)
 	deployment.pressed.connect(func():
@@ -267,7 +267,7 @@ func _build_ui() -> void:
 			seats = result
 			_player_faction = seats[0].faction
 			_enemy_faction = seats[1].faction
-			deployment.text = "参战部署 · %d 人 / 分队与出生点" % seats.size()
+			deployment.text = "参战部署 · %d 人 / 国家与分队" % seats.size()
 			_refresh_selection_states()
 		)
 		add_child(dialog)
@@ -415,17 +415,16 @@ func _build_ui() -> void:
 		"2. 建 [矿石精炼厂] 自动获赠采矿车，采集金矿与紫宝石。\n" +
 		"3. 建造 [兵营] [战车工厂] [雷达站] [作战实验室] 解锁空军与超武。\n\n" +
 		"【默认按键】\n" +
-		"• 左键拖拽：框选部队 (双击全选同型 / Shift 加选)\n" +
-		"• 右键：移动 / 攻击 / 采矿 / 修断桥 / 设集结点\n" +
+		"• 左键拖拽：框选部队 (双击选屏内同型 / Shift 加选)\n" +
+		"• 左键移动、攻击、采矿或设集结点，右键取消指令或清除选择\n" +
 		"• 方向键 / 贴边 / 中键拖拽：平移视角，滚轮缩放\n" +
-		"• [A] 强攻  [S] 停止  [D] 部署  [H] 回基地  [空格] 跳至受袭点\n" +
-		"• [Ctrl+1~9] 编队  [Q/W/E/R] 切换建造分页  [Esc] 暂停菜单\n\n" +
+		"• [A] 强攻  [S] 停止  [D] 部署  [H] 基地  [B] 全军  [N] 矿车  [空格] 警报点\n" +
+		"• [C/Ctrl+左键] 强行开火  [X] 散开  [Ctrl+1~9] 编队  [Q/W/E/R] 分页\n\n" +
 		"【指挥与后勤】\n" +
-		"• Shift 连续下令，P 巡逻，F 跟随，V 切换队形。\n" +
-		"• 右键上车或驻军，部署键卸载、开闸、收起基地或返航。\n" +
-		"• 盟军 [火箭飞行兵] 无视地形空袭；[光棱塔] 相邻增伤。\n" +
-		"• 苏军 [基洛夫空艇] 重磅轰炸，需建造 [爱国者/防空炮] 拦截。\n" +
-		"• 单位击杀晋升 ★老兵/★★★精英；[工程师] 可修断桥或占领敌基地！"
+		"• Shift 连续下令或队列 x5，P 巡逻，F 跟随，V 队形，Esc 暂停。\n" +
+		"• 左键上车/驻军；工程师占领敌方生产设施，可使用该设施的生产选项。\n" +
+		"• [恐怖机器人] 可寄生敌方载具并脱壳重生，需 [工程师乘坐的多功能步兵车/维修中心] 清除。\n" +
+		"• 单位击杀晋升 ★老兵/★★★精英；[光棱塔] 相邻增伤，[航空/船厂] 立体作战。"
 	)
 	mb_pad.add_child(manual_body)
 
@@ -561,6 +560,9 @@ func _get_selected_campaign() -> Dictionary:
 func _refresh_selection_states() -> void:
 	seats[0].faction = _player_faction
 	seats[1].faction = _enemy_faction
+	for seat in seats:
+		var countries: Array = GameData.COUNTRIES[seat.faction]
+		if seat.get("country") not in countries: seat.country = countries[0]
 	for k: String in _mode_btns:
 		(_mode_btns[k] as Button).button_pressed = (k == _game_mode)
 	_skirmish_box.visible = (_game_mode == "skirmish")
@@ -608,7 +610,7 @@ func _refresh_selection_states() -> void:
 				_map_desc.text = str(m["desc"])
 				break
 	else:
-		_faction_desc.text = str(GameData.FACTIONS[_player_faction]["desc"])
+		_faction_desc.text = "%s 对阵 %s · %s" % [seats[0].country, seats[1].country, GameData.FACTIONS[_player_faction].desc]
 		_crest_player_rect.texture = SpriteAtlas.get_faction_crest(_player_faction)
 		_crest_enemy_rect.texture = SpriteAtlas.get_faction_crest(_enemy_faction)
 		_map_preview_rect.texture = _get_map_preview(_map_id)

@@ -18,7 +18,7 @@ func _options(parent: Control, items: Array, selected: int) -> OptionButton:
 	return box
 
 func _ready() -> void:
-	title = "部署参战方 · 相同队伍共享视野及胜负"
+	title = "选择国家与队伍 · 同队共享视野和胜负"
 	ok_button_text = "确认部署"
 	add_cancel_button("取消")
 	var list := VBoxContainer.new()
@@ -38,7 +38,9 @@ func _ready() -> void:
 		label.text = "玩家" if i == 0 else "电脑 %d" % i
 		label.add_theme_color_override("font_color", GameData.COLORS[i])
 		row.add_child(label)
-		_options(row, ["蓝鹰", "红星"], int(seat.faction == "soviet"))
+		var countries: Array = GameData.COUNTRIES.allied + GameData.COUNTRIES.soviet
+		var names := countries.map(func(c): return ("盟军 · " if c in GameData.COUNTRIES.allied else "苏军 · ") + c)
+		_options(row, names, countries.find(seat.get("country", GameData.COUNTRIES[seat.faction][0])))
 		_options(row, ["队伍 1", "队伍 2", "队伍 3", "队伍 4", "队伍 5", "队伍 6", "队伍 7", "队伍 8"], seat.side)
 		_options(row, SPAWNS, seat.spawn)
 		_options(row, ["均衡", "快攻", "防守"] if i > 0 else ["手动"], seat.style).disabled = i == 0
@@ -62,7 +64,8 @@ func validate() -> void:
 		var side: int = row.get_child(2).selected
 		taken[slot] = true
 		sides[side] = true
-		seats.append({"faction": "allied" if row.get_child(1).selected == 0 else "soviet", "side": side, "spawn": slot, "style": row.get_child(4).selected})
+		var country: String = (GameData.COUNTRIES.allied + GameData.COUNTRIES.soviet)[row.get_child(1).selected]
+		seats.append({"country":country, "faction": "allied" if country in GameData.COUNTRIES.allied else "soviet", "side": side, "spawn": slot, "style": row.get_child(4).selected})
 	warning.text = "各自成队即为自由混战"
 	if taken.size() != seats.size(): warning.text = "出生点有重复，请调整"
 	elif sides.size() < 2: warning.text = "至少需要两个队伍"

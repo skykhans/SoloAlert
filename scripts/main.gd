@@ -84,6 +84,13 @@ func _load_saved_match(path: String) -> void:
 		AudioSynth.start_battle_bgm()
 	else:
 		_show_lobby()
+		var error := AcceptDialog.new()
+		error.dialog_text = _battle_world.load_error
+		_lobby_screen.add_child(error)
+		error.visibility_changed.connect(func():
+			if not error.visible: error.queue_free()
+		)
+		error.popup_centered()
 
 func _show_lobby() -> void:
 	get_tree().paused = false

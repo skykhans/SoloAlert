@@ -20,7 +20,6 @@ enum CursorMode {
 	FORCE_FIRE,
 }
 
-const Research := preload("res://scripts/world/research.gd")
 var events := preload("res://scripts/world/field_events.gd").new()
 var battle_map: BattleMap
 var fog_of_war: FogOfWar
@@ -38,6 +37,9 @@ var tactical_overlay: Node2D
 
 var buildings: Array[Building] = []
 var units: Array[Unit] = []
+const BUCKET_SIZE := 96.0
+var _buckets := {}
+var _max_unit_radius := 0.0
 var selected_entities: Array[EntityBase] = []
 var control_groups: Dictionary = {} # int (1..9) -> Array[EntityBase]
 
@@ -60,6 +62,8 @@ var _last_click_time: int = 0
 var _last_clicked_entity: EntityBase = null
 var _last_group_tap_key: int = -1
 var _last_group_tap_time: int = 0
+var _hq_cycle_idx: int = 0
+var _harv_cycle_idx: int = 0
 
 var _fog_timer: float = 0.0
 var _victory_timer: float = 0.0
@@ -69,6 +73,7 @@ var alert_ping_timer: float = 0.0
 var _alert_notify_cd: float = 0.0
 var match_config: Dictionary
 var _next_autosave: float
+var load_error := ""
 const AUTOSAVE_INTERVAL := 120.0
 
 func _ready() -> void:
@@ -142,13 +147,14 @@ func start_match(config: Dictionary) -> void:
 	team_state.clear()
 	for t in seats.size():
 		team_state[t] = _make_team_state(seats[t].faction, start_credits)
+		team_state[t].country = seats[t].get("country", GameData.COUNTRIES[seats[t].faction][0])
 		team_state[t].side = int(seats[t].side)
 		team_state[t].style = int(seats[t].get("style", 0))
 	for t in team_state:
 		_spawn_starting_base(t, get_team_faction(t), spawn_points[t])
 
 	if config.get("mode", "skirmish") == "skirmish":
-		var sites := {"oil":Vector2i(26, 24), "hospital":Vector2i(56, 56), "depot":Vector2i(34, 61), "institute":Vector2i(50, 21)}
+		var sites := {"oil":Vector2i(26, 24), "hospital":Vector2i(56, 56), "depot":Vector2i(34, 61), "outpost":Vector2i(24, 57)}
 		for id in sites:
 			for offset in range(10):
 				var c: Vector2i = sites[id] + Vector2i(offset, 0)
@@ -267,7 +273,25 @@ func save_match(path: String = SAVE_PATH) -> bool:
 	status_message.emit("战局已保存 · " + str(SLOTS.get(path, path.get_file())), Color(0.35, 0.95, 0.45))
 	return true
 
+func _known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
+	for building in data.buildings:
+		if not GameData.BUILDINGS.has(building.id): return false
+	for unit in data.units:
+		if not GameData.UNITS.has(unit.id): return false
+	for state in data.team_state.values():
+		if state.ready_building != "" and GameData.BUILDINGS.get(state.ready_building, {}).get("tab") not in ["main", "defense"]: return false
+		for item in state.queues.building:
+			if GameData.BUILDINGS.get(item.id, {}).get("tab") not in ["main", "defense"]: return false
+		for track in ["infantry", "vehicle"]:
+			for item in state.queues[track]:
+				if GameData.UNITS.get(item.id, {}).get("tab") != track: return false
+	for e in snapshot.get("entities", []):
+		for passenger in e.passengers:
+			if not GameData.UNITS.has(passenger.id): return false
+	return true
+
 func load_match(path: String = SAVE_PATH) -> bool:
+	load_error = "存档无法读取"
 	if not FileAccess.file_exists(path):
 		return false
 	var f := FileAccess.open(path, FileAccess.READ)
@@ -286,6 +310,11 @@ func load_match(path: String = SAVE_PATH) -> bool:
 		if not saved is Dictionary or not saved.has("entities") or saved.entities.size() != data.units.size() + data.buildings.size():
 			return false
 		snapshot = saved
+	Snapshot.migrate(data, snapshot)
+	if not _known_roster(data, snapshot):
+		load_error = "存档包含已移除的单位或建筑，无法载入。原存档已保留。"
+		return false
+	load_error = ""
 
 	_clear_world()
 	match_ended = false
@@ -333,8 +362,8 @@ func load_match(path: String = SAVE_PATH) -> bool:
 	team_state.clear()
 	for key in ts_raw:
 		team_state[int(key)] = ts_raw[key]
-		if int(data.version) == 1:
-			team_state[int(key)].merge({"tech":[], "research":"", "research_time":0.0})
+		if not ts_raw[key].has("country"):
+			team_state[int(key)].country = GameData.COUNTRIES[ts_raw[key].faction][0]
 
 	# Restore buildings
 	for bd in data.get("buildings", []):
@@ -356,7 +385,7 @@ func load_match(path: String = SAVE_PATH) -> bool:
 	# Restore units
 	for ud in data.get("units", []):
 		var t: int = int(ud["team"])
-		var u := spawn_unit(t, str(ud["id"]), Vector2(float(ud["x"]), float(ud["y"])))
+		var u := spawn_unit(t, str(ud["id"]), Vector2(float(ud["x"]), float(ud["y"])), ud["faction"])
 		u.max_hp = float(ud.get("max_hp", u.max_hp))
 		u.hp = float(ud.get("hp", u.max_hp))
 		u.vet_rank = int(ud.get("vet_rank", 0))
@@ -382,11 +411,13 @@ func load_match(path: String = SAVE_PATH) -> bool:
 	if not snapshot.is_empty():
 		Snapshot.restore(self, snapshot)
 	for t in team_state:
+		if get_ready_building(t) != "" and not team_state[t].has("ready_faction"):
+			team_state[t].ready_faction = production_faction(t, GameData.BUILDINGS[get_ready_building(t)])
+		_recheck_production(t)
 		_recompute_power(t)
 	_update_fog()
 
 	var z: float = clampf(float(data.get("cam_zoom", 1.0)), RTSCamera.MIN_ZOOM, RTSCamera.MAX_ZOOM)
-	camera.target_zoom = z
 	camera.zoom = Vector2(z, z)
 	camera.jump_to(Vector2(float(data.get("cam_x", 500.0)), float(data.get("cam_y", 500.0))))
 	hud_dirty.emit()
@@ -409,7 +440,6 @@ func allied(a: int, b: int) -> bool:
 func _make_team_state(fac: String, start_credits: int) -> Dictionary:
 	return {
 		"faction": fac,
-		"tech": [], "research": "", "research_time": 0.0,
 		"credits": start_credits,
 		"power_produced": 0,
 		"power_consumed": 0,
@@ -437,6 +467,10 @@ func _make_team_state(fac: String, start_credits: int) -> Dictionary:
 func _clear_world() -> void:
 	formation = 0
 	_box_selecting = false
+	_last_clicked_entity = null
+	_last_group_tap_key = -1
+	_hq_cycle_idx = 0
+	_harv_cycle_idx = 0
 	_fog_timer = 0.0
 	_victory_timer = 0.0
 	battle_map._ore_regen_timer = 0.0
@@ -454,6 +488,8 @@ func _clear_world() -> void:
 			u.queue_free()
 	buildings.clear()
 	units.clear()
+	_buckets.clear()
+	_max_unit_radius = 0.0
 	selected_entities.clear()
 	control_groups.clear()
 
@@ -473,20 +509,12 @@ func _spawn_starting_base(t: int, fac: String, spawn_cell: Vector2i) -> void:
 func get_team_faction(t: int) -> String:
 	return "neutral" if t == GameData.Team.NEUTRAL else str(team_state[t]["faction"])
 
-func get_team_factions(t: int) -> Array[String]:
-	var facs: Array[String] = []
-	var native_f := get_team_faction(t)
-	if native_f != "neutral":
-		facs.append(native_f)
-	for b in buildings:
-		if is_instance_valid(b) and b.is_alive and b.team == t and b.entity_id in ["con_yard", "barracks", "war_factory", "tech_center", "airfield", "dock"]:
-			var ofac: String = b.orig_faction if b.orig_faction != "" else b.faction
-			if ofac in ["allied", "soviet"] and not (ofac in facs):
-				facs.append(ofac)
-	return facs
-
 func get_credits(t: int) -> int:
 	return int(team_state[t]["credits"])
+
+func refund_credits(t: int, amount: int) -> void:
+	team_state[t].credits += amount
+	if t == GameData.Team.PLAYER: hud_dirty.emit()
 
 func add_credits(t: int, amount: int) -> void:
 	if amount <= 0:
@@ -539,10 +567,10 @@ func get_team_units(t: int) -> Array[Unit]:
 func has_building_type(t: int, b_id: String) -> bool:
 	return count_building_type(t, b_id) > 0
 
-func count_building_type(t: int, b_id: String) -> int:
+func count_building_type(t: int, b_id: String, faction := "both") -> int:
 	var c: int = 0
 	for b in buildings:
-		if is_instance_valid(b) and b.is_alive and b.team == t and b.entity_id == b_id:
+		if is_instance_valid(b) and b.is_alive and b.team == t and b.entity_id == b_id and (faction == "both" or b.faction == faction):
 			c += 1
 	return c
 
@@ -559,15 +587,14 @@ func find_first_building(t: int, b_id: String) -> Building:
 			return b
 	return null
 
-func find_primary_building(t: int, b_id: String) -> Building:
-	var fallback: Building = null
+func find_primary_building(t: int, b_id: String, faction := "both") -> Building:
+	var first: Building
 	for b in buildings:
-		if is_instance_valid(b) and b.is_alive and b.team == t and b.entity_id == b_id:
-			if b.is_primary:
-				return b
-			if fallback == null:
-				fallback = b
-	return fallback
+		if b.team != t or not b.is_alive or b.entity_id != b_id: continue
+		if faction != "both" and b.faction != faction: continue
+		if b.is_primary: return b
+		if first == null: first = b
+	return first
 
 func find_nearest_refinery(t: int, from_pos: Vector2) -> Building:
 	var best: Building = null
@@ -592,19 +619,67 @@ func has_tech_requirements(t: int, reqs: Array) -> bool:
 			return false
 	return true
 
+func roster_allows(t: int, item: Dictionary) -> bool:
+	if item.tab in ["neutral", "none"]: return false
+	if item.has("country") and item.country != team_state[t].country: return false
+	return item.faction in ["both", get_team_faction(t)] or find_primary_building(t, GameData.producer_for(item), item.faction) != null
+
+func production_faction(t: int, item: Dictionary) -> String:
+	if item.faction != "both": return item.faction
+	# A shared icon represents a single variant until its batch is finished.
+	if get_ready_building(t) == item.id and team_state[t].has("ready_faction"):
+		return team_state[t].ready_faction
+	for entry in get_queue(t, get_track_for_item(item.id)):
+		if entry.id == item.id and entry.has("faction"): return entry.faction
+	var source := find_primary_building(t, GameData.producer_for(item))
+	return source.faction if source != null else get_team_faction(t)
+
+func production_roster(t: int, tab: String) -> Dictionary:
+	var catalog: Dictionary = GameData.BUILDINGS if tab in ["main", "defense"] else GameData.UNITS
+	var roster := {}
+	for item in catalog.values():
+		if item.tab == tab and roster_allows(t, item):
+			roster[item.id] = production_faction(t, item)
+	return roster
+
+func _has_production_access(t: int, item: Dictionary, origin: String) -> bool:
+	if item.faction not in ["both", origin] or not roster_allows(t, item): return false
+	return find_primary_building(t, GameData.producer_for(item), origin) != null and has_tech_requirements(t, item.requires)
+
 func can_queue_item(t: int, item_id: String) -> bool:
-	var facs := get_team_factions(t)
-	if GameData.BUILDINGS.has(item_id):
-		var d: Dictionary = GameData.BUILDINGS[item_id]
-		if d["faction"] != "both" and not (str(d["faction"]) in facs):
-			return false
-		return has_tech_requirements(t, d["requires"])
-	elif GameData.UNITS.has(item_id):
-		var d: Dictionary = GameData.UNITS[item_id]
-		if d["faction"] != "both" and not (str(d["faction"]) in facs):
-			return false
-		return has_tech_requirements(t, d["requires"])
-	return false
+	var d: Dictionary = GameData.BUILDINGS.get(item_id, GameData.UNITS.get(item_id, {}))
+	if d.is_empty() or not _has_production_access(t, d, production_faction(t, d)): return false
+	return item_id != "wing" or count_unit_type(t, item_id) + get_item_queue_count(t, item_id) < GameData.AIR_SLOTS * count_building_type(t, "airfield")
+
+func _clear_ready_building(t: int) -> void:
+	team_state[t].ready_building = ""
+	team_state[t].erase("ready_faction")
+	if t == GameData.Team.PLAYER and cursor_mode == CursorMode.PLACE_BUILDING:
+		set_cursor_mode(CursorMode.NORMAL)
+
+func _recheck_production(t: int) -> void:
+	if t == GameData.Team.NEUTRAL: return
+	var slots := GameData.AIR_SLOTS * count_building_type(t, "airfield") - count_unit_type(t, "wing")
+	var refund := 0
+	for track in ["building", "infantry", "vehicle"]:
+		var q := get_queue(t, track)
+		var catalog: Dictionary = GameData.BUILDINGS if track == "building" else GameData.UNITS
+		var i := 0
+		while i < q.size():
+			var entry: Dictionary = q[i]
+			var item: Dictionary = catalog[entry.id]
+			if not entry.has("faction"): entry.faction = production_faction(t, item)
+			if not _has_production_access(t, item, entry.faction) or (entry.id == "wing" and slots <= 0):
+				refund += int(entry.paid)
+				q.remove_at(i)
+				continue
+			if entry.id == "wing": slots -= 1
+			i += 1
+	var ready := get_ready_building(t)
+	if ready != "" and find_primary_building(t, "con_yard", team_state[t].ready_faction) == null:
+		refund += int(GameData.BUILDINGS[ready].cost)
+		_clear_ready_building(t)
+	if refund > 0: refund_credits(t, refund)
 
 # -----------------------------------------------------------------------------
 # Production Queues
@@ -644,10 +719,14 @@ func get_active_queue_entry(t: int, track: String) -> Dictionary:
 	return q[0]
 
 func enqueue_item(t: int, item_id: String) -> bool:
-	if not can_queue_item(t, item_id):
-		return false
-	var track: String = get_track_for_item(item_id)
-	var q: Array = team_state[t]["queues"][track]
+	var track := get_track_for_item(item_id)
+	if track == "": return false
+	var q := get_queue(t, track)
+	if not q.is_empty() and q[0].id == item_id and q[0].paused:
+		q[0].paused = false
+		if t == GameData.Team.PLAYER: hud_dirty.emit()
+		return true
+	if not can_queue_item(t, item_id): return false
 	if track == "building":
 		if get_ready_building(t) != "" or q.size() >= 1:
 			return false
@@ -657,6 +736,7 @@ func enqueue_item(t: int, item_id: String) -> bool:
 	var d: Dictionary = GameData.BUILDINGS[item_id] if GameData.BUILDINGS.has(item_id) else GameData.UNITS[item_id]
 	q.append({
 		"id": item_id,
+		"faction": production_faction(t, d),
 		"cost": int(d["cost"]),
 		"paid": 0,
 		"progress": 0.0,
@@ -676,12 +756,9 @@ func toggle_pause_or_cancel(t: int, item_id: String) -> void:
 	if track == "building" and get_ready_building(t) == item_id:
 		# Cancel ready building and refund full cost
 		var refund: int = int(GameData.BUILDINGS[item_id]["cost"])
-		team_state[t]["ready_building"] = ""
-		add_credits(t, refund)
+		_clear_ready_building(t)
+		refund_credits(t, refund)
 		if t == GameData.Team.PLAYER:
-			if cursor_mode == CursorMode.PLACE_BUILDING:
-				cursor_mode = CursorMode.NORMAL
-				pending_build_id = ""
 			AudioSynth.play("sell")
 			hud_dirty.emit()
 		return
@@ -693,7 +770,7 @@ func toggle_pause_or_cancel(t: int, item_id: String) -> void:
 			if i == 0 and not bool(entry["paused"]) and float(entry["progress"]) > 0.01:
 				entry["paused"] = true
 			else:
-				add_credits(t, int(entry["paid"]))
+				refund_credits(t, int(entry["paid"]))
 				q.remove_at(i)
 			if t == GameData.Team.PLAYER:
 				AudioSynth.play("click")
@@ -703,12 +780,12 @@ func toggle_pause_or_cancel(t: int, item_id: String) -> void:
 func cancel_queue(t: int, track: String) -> void:
 	var q: Array = team_state[t]["queues"][track]
 	for entry: Dictionary in q:
-		add_credits(t, int(entry["paid"]))
+		refund_credits(t, int(entry["paid"]))
 	q.clear()
 	if track == "building" and get_ready_building(t) != "":
 		var b_id: String = get_ready_building(t)
-		add_credits(t, int(GameData.BUILDINGS[b_id]["cost"]))
-		team_state[t]["ready_building"] = ""
+		refund_credits(t, int(GameData.BUILDINGS[b_id]["cost"]))
+		_clear_ready_building(t)
 	if t == GameData.Team.PLAYER:
 		hud_dirty.emit()
 
@@ -716,40 +793,29 @@ func _process_queues(delta: float) -> void:
 	for t in team_state:
 		var power_mult: float = 1.0 if has_sufficient_power(t) else 0.45
 
-		# Building queue
-		if get_ready_building(t) == "":
-			var bq: Array = team_state[t]["queues"]["building"]
-			if not bq.is_empty():
-				if not has_building_type(t, "con_yard"):
-					cancel_queue(t, "building")
-				else:
-					var entry: Dictionary = bq[0]
-					if _advance_queue_entry(t, entry, delta * power_mult):
-						team_state[t]["ready_building"] = entry["id"]
-						bq.remove_at(0)
-						if t == GameData.Team.PLAYER:
-							AudioSynth.play("ready")
-							status_message.emit("建造完成: %s (点击图标放置在地图上)" % GameData.BUILDINGS[entry["id"]]["name"], Color(0.35, 0.95, 0.45))
-							hud_dirty.emit()
+		var bq := get_queue(t, "building")
+		if not bq.is_empty():
+			var cy_count := maxi(1, count_building_type(t, "con_yard", bq[0].faction))
+			var cy_mult: float = minf(2.0, 1.0 + float(cy_count - 1) * 0.25) * power_mult
+			if _advance_queue_entry(t, bq[0], delta * cy_mult):
+				var built: Dictionary = bq.pop_front()
+				team_state[t].ready_building = built.id
+				team_state[t].ready_faction = built.faction
+				if t == GameData.Team.PLAYER:
+					AudioSynth.play("ready")
+					status_message.emit("建造完成: %s (点击图标放置在地图上)" % GameData.faction_item(GameData.BUILDINGS[built.id], built.faction, team_state[t].country).name, Color(0.35, 0.95, 0.45))
+					hud_dirty.emit()
 
-		# Infantry & Vehicle queues
 		for track in ["infantry", "vehicle"]:
-			var req_b: String = "barracks" if track == "infantry" else "war_factory"
-			var q: Array = team_state[t]["queues"][track]
-			if q.is_empty():
-				continue
-			req_b = GameData.UNITS[q[0].id].get("producer", req_b)
-			var fac_count: int = count_building_type(t, req_b)
-			if fac_count <= 0:
-				var cancelled: Dictionary = q.pop_front()
-				add_credits(t, int(cancelled.paid))
-				continue
-			var speed_mult: float = minf(2.0, 1.0 + float(fac_count - 1) * 0.25) * power_mult
+			var q := get_queue(t, track)
+			if q.is_empty(): continue
 			var entry: Dictionary = q[0]
+			var producer := GameData.producer_for(GameData.UNITS[entry.id])
+			var fac_count := maxi(1, count_building_type(t, producer, entry.faction))
+			var speed_mult: float = minf(2.0, 1.0 + float(fac_count - 1) * 0.25) * power_mult
 			if _advance_queue_entry(t, entry, delta * speed_mult):
-				var u_id: String = str(entry["id"])
 				q.remove_at(0)
-				_spawn_produced_unit(t, u_id, req_b)
+				_spawn_produced_unit(t, entry.id, find_primary_building(t, producer, entry.faction))
 				if t == GameData.Team.PLAYER:
 					AudioSynth.play("ready")
 					hud_dirty.emit()
@@ -769,11 +835,9 @@ func _advance_queue_entry(t: int, entry: Dictionary, eff_delta: float) -> bool:
 		if avail <= 0:
 			return false
 		if avail < owed:
-			# Partial progress proportional to remaining credits
-			var frac_avail: float = float(avail) / float(total_cost)
 			team_state[t]["credits"] = 0
 			entry["paid"] = paid + avail
-			entry["progress"] = minf(0.999, prev_prog + frac_avail)
+			entry["progress"] = float(paid + avail) / total_cost
 			if t == GameData.Team.PLAYER:
 				hud_dirty.emit()
 			return false
@@ -782,24 +846,15 @@ func _advance_queue_entry(t: int, entry: Dictionary, eff_delta: float) -> bool:
 		if t == GameData.Team.PLAYER:
 			hud_dirty.emit()
 	entry["progress"] = next_prog
-	if next_prog >= 1.0:
-		var rem: int = total_cost - int(entry["paid"])
-		if rem > 0:
-			if not spend_credits(t, rem):
-				return false
-			entry["paid"] = total_cost
-		return true
-	return false
+	return next_prog >= 1.0
 
-func _spawn_produced_unit(t: int, u_id: String, prod_b_id: String) -> void:
-	var fac_b: Building = find_primary_building(t, prod_b_id)
-	if fac_b == null:
-		return
+func _spawn_produced_unit(t: int, u_id: String, fac_b: Building) -> void:
+	var prod_b_id := fac_b.entity_id
 	var exit_pos: Vector2 = fac_b.global_position + Vector2(0.0, fac_b.get_pixel_half_size().y + 20.0)
 	var exit_cell: Vector2i = battle_map.find_nearest_walkable(battle_map.world_to_cell(exit_pos), 5)
 	if prod_b_id == "dock": exit_cell = battle_map.water_exit(fac_b.grid_origin)
 	var spawn_world: Vector2 = fac_b.position if prod_b_id == "airfield" else battle_map.cell_to_world(exit_cell)
-	var u: Unit = spawn_unit(t, u_id, spawn_world)
+	var u: Unit = spawn_unit(t, u_id, spawn_world, fac_b.faction)
 	if u != null:
 		team_state[t]["stats"]["units_built"] = int(team_state[t]["stats"]["units_built"]) + 1
 		if u.can_harvest or fac_b.rally_point == fac_b.position: return
@@ -821,11 +876,11 @@ func can_place_building(t: int, b_id: String, origin: Vector2i) -> bool:
 	for dy in range(sz.y):
 		for dx in range(sz.x):
 			var c := origin + Vector2i(dx, dy)
-			if not battle_map.is_buildable_tile(c) or buildings.any(func(existing): return existing.open and existing.grid_origin == c):
+			if not battle_map.is_buildable_tile(c):
 				return false
 			# Avoid overlapping units
 			var cell_center: Vector2 = battle_map.cell_to_world(c)
-			for u in units:
+			for u in nearby_units(cell_center, _max_unit_radius + 14.0):
 				if is_instance_valid(u) and u.is_alive and not u.is_air and u.global_position.distance_to(cell_center) < (u.radius + 14.0):
 					return false
 
@@ -836,16 +891,18 @@ func can_place_building(t: int, b_id: String, origin: Vector2i) -> bool:
 	if team_bs.is_empty():
 		return true
 	for b in team_bs:
-		if b.global_position.distance_to(center_world) <= max_dist:
+		if b.entity_id != "outpost" and b.global_position.distance_to(center_world) <= max_dist:
 			return true
 	return false
 
-func place_building(t: int, b_id: String, origin: Vector2i, is_free_spawn: bool = false) -> Building:
+func place_building(t: int, b_id: String, origin: Vector2i, is_free_spawn: bool = false, origin_faction := "") -> Building:
 	if not is_free_spawn and not can_place_building(t, b_id, origin):
 		return null
 	var b := Building.new()
-	var fac: String = get_team_faction(t)
-	b.setup(b_id, t, fac, origin, self)
+	if not is_free_spawn and get_ready_building(t) == b_id:
+		origin_faction = team_state[t].ready_faction
+	if origin_faction.is_empty(): origin_faction = get_team_faction(t)
+	b.setup(b_id, t, origin_faction, origin, self)
 	b.died.connect(_on_entity_died)
 	buildings_layer.add_child(b)
 	buildings.append(b)
@@ -854,18 +911,18 @@ func place_building(t: int, b_id: String, origin: Vector2i, is_free_spawn: bool 
 	if not is_free_spawn:
 		team_state[t]["stats"]["buildings_built"] = int(team_state[t]["stats"]["buildings_built"]) + 1
 		if get_ready_building(t) == b_id:
-			team_state[t]["ready_building"] = ""
+			_clear_ready_building(t)
 		if t == GameData.Team.PLAYER:
 			AudioSynth.play("place")
 
 	# Auto-set primary if first of its kind
-	if (b_id == "barracks" or b_id == "war_factory") and count_building_type(t, b_id) == 1:
+	if b_id in ["con_yard", "barracks", "war_factory", "dock", "airfield"] and count_building_type(t, b_id) == 1:
 		b.is_primary = true
 
 	# Ore Refinery includes a complimentary Harvester!
 	if bool(b.def_data.get("spawns_harvester", false)):
 		var h_cell: Vector2i = battle_map.find_nearest_walkable(origin + Vector2i(1, b.grid_size.y), 5)
-		spawn_unit(t, "harvester", battle_map.cell_to_world(h_cell))
+		spawn_unit(t, "harvester", battle_map.cell_to_world(h_cell), b.faction)
 
 	_recompute_power(t)
 	_update_fog()
@@ -873,36 +930,41 @@ func place_building(t: int, b_id: String, origin: Vector2i, is_free_spawn: bool 
 		hud_dirty.emit()
 	return b
 
+func can_deploy_at(center_cell: Vector2i, ignore_unit: Unit = null) -> bool:
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			var c := center_cell + Vector2i(dx, dy)
+			if not battle_map.is_buildable_tile(c): return false
+			var cell_center: Vector2 = battle_map.cell_to_world(c)
+			for u in nearby_units(cell_center, _max_unit_radius + 14.0):
+				if is_instance_valid(u) and u.is_alive and u != ignore_unit and not u.is_air and u.global_position.distance_to(cell_center) < (u.radius + 14.0):
+					return false
+	return true
+
 func deploy_mcv(mcv: Unit) -> bool:
 	if mcv == null or not mcv.is_alive or mcv.entity_id != "mcv":
 		return false
-	var center_cell: Vector2i = battle_map.world_to_cell(mcv.global_position)
-	var origin: Vector2i = center_cell - Vector2i(1, 1)
-	# Temporarily move MCV footprint out of unit overlap check by passing free spawn check after verifying terrain
-	var sz := Vector2i(3, 3)
-	for dy in range(sz.y):
-		for dx in range(sz.x):
-			var c := origin + Vector2i(dx, dy)
-			if not battle_map.is_buildable_tile(c) or buildings.any(func(b): return b.open and b.grid_origin == c):
-				if mcv.team == GameData.Team.PLAYER:
-					status_message.emit("无法展开基地车: 周围地形不平坦或被占用!", Color(1.0, 0.45, 0.25))
-				return false
+	var center_cell := battle_map.world_to_cell(mcv.global_position)
+	if not can_deploy_at(center_cell, mcv):
+		if mcv.team == GameData.Team.PLAYER:
+			status_message.emit("无法展开基地车: 周围地形不平坦或被占用!", Color(1.0, 0.45, 0.25))
+		return false
+	var origin := center_cell - Vector2i.ONE
 	var t: int = mcv.team
 	_remove_entity(mcv)
-	var yard := place_building(t, "con_yard", origin, true)
+	var yard := place_building(t, "con_yard", origin, true, mcv.faction)
 	yard.hp = yard.max_hp * mcv.get_hp_ratio()
 	if t == GameData.Team.PLAYER:
 		AudioSynth.play("place")
 	return true
 
 func sell_building(b: Building) -> void:
-	if b == null or not b.is_alive:
-		return
+	if b == null or not b.is_alive or b.def_data.tab == "neutral": return
 	EntityBase.Logistics.unload(b)
 	if not b.passengers.is_empty(): return
 	var refund: int = int(round(float(b.cost) * 0.5 * maxf(0.25, b.get_hp_ratio())))
 	var t: int = b.team
-	add_credits(t, refund)
+	refund_credits(t, refund)
 	fx.spawn_popup(b.global_position, "+$" + str(refund), Color(0.98, 0.85, 0.22))
 	if t == GameData.Team.PLAYER:
 		AudioSynth.play("sell")
@@ -911,26 +973,50 @@ func sell_building(b: Building) -> void:
 	_update_fog()
 	hud_dirty.emit()
 
-func capture_building(b: Building, new_team: int, new_faction: String) -> void:
+func _ensure_primary(t: int, b_id: String, preferred_faction := "") -> void:
+	if t == GameData.Team.NEUTRAL or b_id not in ["con_yard", "barracks", "war_factory", "dock", "airfield"]:
+		return
+	var fallback: Building = null
+	for b in buildings:
+		if not is_instance_valid(b) or not b.is_alive or b.team != t or b.entity_id != b_id:
+			continue
+		if b.is_primary:
+			return
+		if fallback == null or (preferred_faction != "" and b.faction == preferred_faction and fallback.faction != preferred_faction):
+			fallback = b
+	if fallback != null:
+		fallback.is_primary = true
+		fallback.queue_redraw()
+
+func capture_building(b: Building, new_team: int) -> void:
 	var old_team: int = b.team
-	var stolen_tech: bool = b.orig_faction != "" and b.orig_faction != new_faction and b.entity_id in ["con_yard", "barracks", "war_factory", "tech_center", "airfield", "dock"]
+	var stolen_tech: bool = b.faction != get_team_faction(new_team) and b.entity_id in ["con_yard", "barracks", "war_factory", "airfield", "dock"]
 	EntityBase.Logistics.unload(b)
-	b.capture_by(new_team, new_faction)
-	if b in selected_entities and new_team != GameData.Team.PLAYER:
-		selected_entities.erase(b)
+	b.capture_by(new_team)
+	_ensure_primary(old_team, b.entity_id, b.faction)
+	_ensure_primary(new_team, b.entity_id, b.faction)
+	_recheck_production(old_team)
+	if old_team == GameData.Team.PLAYER:
+		_forget_entity(b)
 	_recompute_power(old_team)
 	_recompute_power(new_team)
 	_update_fog()
 	if stolen_tech and new_team == GameData.Team.PLAYER:
-		status_message.emit("破译敌军蓝图! 已解锁对方兵种与科技建造权限!", Color(1.0, 0.85, 0.25))
+		status_message.emit("已接管%s，可使用该设施的生产选项。" % b.display_name, Color(1.0, 0.85, 0.25))
 	hud_dirty.emit()
 
-func spawn_unit(t: int, u_id: String, pos: Vector2) -> Unit:
+func spawn_unit(t: int, u_id: String, pos: Vector2, origin_faction := "") -> Unit:
 	var u := Unit.new()
-	u.setup(u_id, t, get_team_faction(t), pos, self)
+	var faction: String = GameData.UNITS[u_id].faction
+	if faction == "both": faction = get_team_faction(t) if origin_faction.is_empty() else origin_faction
+	u.setup(u_id, t, faction, pos, self)
 	u.died.connect(_on_entity_died)
 	units_layer.add_child(u)
+	u._scan_timer = (units.size() % 8) * 0.03125
 	units.append(u)
+	_max_unit_radius = maxf(_max_unit_radius, u.radius)
+	index_unit(u)
+	u.set_notify_local_transform(true)
 	if u_id == "kirov" and t == GameData.Team.PLAYER:
 		status_message.emit("基洛夫空艇已出厂 · Kirov Reporting!", Color(1.0, 0.45, 0.28))
 	return u
@@ -966,14 +1052,24 @@ func _recompute_power(t: int) -> void:
 # -----------------------------------------------------------------------------
 # Superweapons
 # -----------------------------------------------------------------------------
+func _resolve_special_building(t: int, primary_id: String, alt_id: String) -> String:
+	if has_building_type(t, primary_id):
+		return primary_id
+	if has_building_type(t, alt_id):
+		return alt_id
+	return ""
+
 func get_superweapon_info(t: int) -> Dictionary:
-	var sw_id: String = "weather_controller" if get_team_faction(t) == "allied" else "nuclear_silo"
-	var has_sw: bool = has_building_type(t, sw_id)
+	var native_id: String = "weather_controller" if get_team_faction(t) == "allied" else "nuclear_silo"
+	var alt_id: String = "nuclear_silo" if native_id == "weather_controller" else "weather_controller"
+	var resolved: String = _resolve_special_building(t, native_id, alt_id)
+	var sw_id: String = resolved if resolved != "" else native_id
+	var has_sw: bool = resolved != ""
 	return {
 		"exists": has_sw,
 		"id": sw_id,
-		"type": "weather_storm" if get_team_faction(t) == "allied" else "nuke",
-		"name": "闪电风暴" if get_team_faction(t) == "allied" else "战术核弹",
+		"type": "weather_storm" if sw_id == "weather_controller" else "nuke",
+		"name": "闪电风暴" if sw_id == "weather_controller" else "战术核弹",
 		"ready": has_sw and bool(team_state[t]["superweapon_ready"]),
 		"timer": float(team_state[t]["superweapon_timer"]),
 	}
@@ -1003,13 +1099,16 @@ func fire_superweapon(t: int, target_pos: Vector2) -> bool:
 	return true
 
 func get_support_info(t: int) -> Dictionary:
-	var sup_id: String = "chronosphere" if get_team_faction(t) == "allied" else "iron_curtain"
-	var has_sup: bool = has_building_type(t, sup_id)
+	var native_id: String = "chronosphere" if get_team_faction(t) == "allied" else "iron_curtain"
+	var alt_id: String = "iron_curtain" if native_id == "chronosphere" else "chronosphere"
+	var resolved: String = _resolve_special_building(t, native_id, alt_id)
+	var sup_id: String = resolved if resolved != "" else native_id
+	var has_sup: bool = resolved != ""
 	return {
 		"exists": has_sup,
 		"id": sup_id,
-		"type": "chrono_warp" if get_team_faction(t) == "allied" else "iron_curtain",
-		"name": "时空传送" if get_team_faction(t) == "allied" else "铁幕护盾",
+		"type": "chrono_warp" if sup_id == "chronosphere" else "iron_curtain",
+		"name": "时空传送" if sup_id == "chronosphere" else "铁幕护盾",
 		"ready": has_sup and bool(team_state[t].get("support_ready", false)),
 		"timer": float(team_state[t].get("support_timer", GameData.SUPPORT_COOLDOWN)),
 	}
@@ -1038,14 +1137,38 @@ func fire_support_power(t: int, target_pos: Vector2) -> bool:
 			team_state[t]["support_ready"] = true
 			team_state[t]["support_timer"] = 0.0
 			return false
+		var destinations: Array = []
 		for i in range(max_count):
 			var u: Unit = candidates[i]
 			var angle: float = float(i) * TAU / float(max_count)
 			var desired := target_pos + Vector2.from_angle(angle) * (0.0 if i == 0 else 36.0)
 			var dest: Vector2 = desired
-			if not u.is_air:
+			var valid := true
+			if not u.is_air and u.entity_id != "ferry":
 				var c := battle_map.find_nearest_walkable(battle_map.world_to_cell(desired), 5)
-				dest = battle_map.cell_to_world(c)
+				if not battle_map.is_walkable_tile(c):
+					valid = false
+				else:
+					dest = battle_map.cell_to_world(c)
+			elif u.entity_id == "ferry":
+				var fc := battle_map.world_to_cell(desired)
+				if not battle_map.water_passable(fc, true):
+					var c := battle_map.find_nearest_walkable(fc, 5)
+					if not battle_map.is_walkable_tile(c):
+						valid = false
+					else:
+						dest = battle_map.cell_to_world(c)
+			if valid:
+				destinations.append({"unit": u, "dest": dest})
+		if destinations.is_empty():
+			if t == GameData.Team.PLAYER:
+				status_message.emit("目标区域无法着陆，超时空传送已取消!", Color(1.0, 0.55, 0.25))
+			team_state[t]["support_ready"] = true
+			team_state[t]["support_timer"] = 0.0
+			return false
+		for entry in destinations:
+			var u: Unit = entry.unit
+			var dest: Vector2 = entry.dest
 			fx.spawn_beam(u.global_position, dest, Color(0.40, 0.92, 1.0), 3.2)
 			u.position = dest
 			u.path.clear()
@@ -1073,8 +1196,10 @@ func fire_support_power(t: int, target_pos: Vector2) -> bool:
 
 func _process_superweapons(delta: float) -> void:
 	for t in team_state:
-		var sw_id: String = "weather_controller" if get_team_faction(t) == "allied" else "nuclear_silo"
-		if not has_building_type(t, sw_id):
+		var sw_native: String = "weather_controller" if get_team_faction(t) == "allied" else "nuclear_silo"
+		var sw_alt: String = "nuclear_silo" if sw_native == "weather_controller" else "weather_controller"
+		var sw_id: String = _resolve_special_building(t, sw_native, sw_alt)
+		if sw_id == "":
 			team_state[t]["superweapon_timer"] = GameData.SUPERWEAPON_COOLDOWN
 			team_state[t]["superweapon_ready"] = false
 		elif not bool(team_state[t]["superweapon_ready"]) and has_sufficient_power(t):
@@ -1089,8 +1214,10 @@ func _process_superweapons(delta: float) -> void:
 			else:
 				team_state[t]["superweapon_timer"] = rem
 
-		var sup_id: String = "chronosphere" if get_team_faction(t) == "allied" else "iron_curtain"
-		if not has_building_type(t, sup_id):
+		var sup_native: String = "chronosphere" if get_team_faction(t) == "allied" else "iron_curtain"
+		var sup_alt: String = "iron_curtain" if sup_native == "chronosphere" else "chronosphere"
+		var sup_id: String = _resolve_special_building(t, sup_native, sup_alt)
+		if sup_id == "":
 			team_state[t]["support_timer"] = GameData.SUPPORT_COOLDOWN
 			team_state[t]["support_ready"] = false
 		elif not bool(team_state[t].get("support_ready", false)) and has_sufficient_power(t):
@@ -1119,18 +1246,20 @@ func find_best_target(from_pos: Vector2, max_range: float, my_team: int, prefer_
 	var best: EntityBase = null
 	var best_score: float = INF
 	var r2: float = max_range * max_range
+	var min_range: float = float(weapon.get("min_range", 0.0))
+	var min_r2: float = min_range * min_range
 	var can_hit_air: bool = bool(weapon.get("can_hit_air", false))
 	var air_only: bool = bool(weapon.get("air_only", false))
 
-	for u in units:
-		if not is_instance_valid(u) or not u.is_alive or allied(u.team, my_team):
+	for u in nearby_units(from_pos, max_range):
+		var d2 := from_pos.distance_squared_to(u.global_position)
+		if d2 > r2 or (min_range > 0.0 and d2 < min_r2) or not u.is_alive or allied(u.team, my_team):
 			continue
 		if u.is_air and not can_hit_air:
 			continue
 		if not u.is_air and air_only:
 			continue
-		var d2: float = from_pos.distance_squared_to(u.global_position)
-		if d2 <= r2 and spotted(u, my_team):
+		if spotted(u, my_team):
 			var sc: float = d2 * (0.75 if prefer_units else 0.90)
 			if bool(weapon.get("prefer_vehicles", false)) and u is Unit and (u as Unit).can_be_infested_by(my_team):
 				sc *= 0.25
@@ -1144,8 +1273,9 @@ func find_best_target(from_pos: Vector2, max_range: float, my_team: int, prefer_
 	for b in buildings:
 		if not is_instance_valid(b) or not b.is_alive or b.team == GameData.Team.NEUTRAL or allied(b.team, my_team):
 			continue
-		var dist: float = from_pos.distance_to(b.global_position) - b.radius
-		if dist <= max_range and spotted(b, my_team):
+		var center_dist: float = from_pos.distance_to(b.global_position)
+		var dist: float = center_dist - b.radius
+		if dist <= max_range and (min_range <= 0.0 or center_dist >= min_range) and spotted(b, my_team):
 			var sc: float = dist * dist * (1.25 if prefer_units else 1.0)
 			if sc < best_score:
 				best_score = sc
@@ -1154,7 +1284,7 @@ func find_best_target(from_pos: Vector2, max_range: float, my_team: int, prefer_
 
 func has_nearby_detector(pos: Vector2, observer_team: int, detect_range: float) -> bool:
 	var r2: float = detect_range * detect_range
-	for u in units:
+	for u in nearby_units(pos, detect_range):
 		if is_instance_valid(u) and u.is_alive and allied(u.team, observer_team):
 			if u.global_position.distance_squared_to(pos) <= r2:
 				return true
@@ -1216,6 +1346,8 @@ func fire_weapon(attacker: EntityBase, target: EntityBase, weapon: Dictionary, m
 				if count >= splits:
 					break
 				if is_instance_valid(u) and u.is_alive and not allied(u.team, attacker.team) and u != target:
+					if u.is_air and not bool(weapon.get("can_hit_air", false)):
+						continue
 					if u.global_position.distance_to(target.global_position) <= 110.0:
 						fx.spawn_beam(target.global_position, u.global_position, Color(0.65, 0.96, 1.0), 1.8)
 						u.take_damage(dmg * 0.50, dmg_type, attacker.team, attacker)
@@ -1265,7 +1397,7 @@ func fire_weapon_at_pos(attacker: EntityBase, target_pos: Vector2, weapon: Dicti
 	fx.spawn_projectile(muzzle_pos, null, target_pos, weapon, attacker.team, dmg, attacker, true)
 
 func apply_area_damage(center: Vector2, splash_rad: float, base_dmg: float, dmg_type: String, attacker_team: int, attacker_ref: EntityBase = null, hit_air: bool = false, force_fire: bool = false) -> void:
-	for u in units.duplicate():
+	for u in nearby_units(center, splash_rad + _max_unit_radius):
 		if not is_instance_valid(u) or not u.is_alive or allied(u.team, attacker_team):
 			continue
 		if u.is_air and not hit_air:
@@ -1277,7 +1409,7 @@ func apply_area_damage(center: Vector2, splash_rad: float, base_dmg: float, dmg_
 	for b in buildings.duplicate():
 		if not is_instance_valid(b) or not b.is_alive or b.team == GameData.Team.NEUTRAL:
 			continue
-		var friendly_demolish: bool = force_fire and allied(b.team, attacker_team) and b.entity_id in ["wall", "gate"] and center.distance_to(b.global_position) <= b.radius + maxf(18.0, splash_rad * 0.5)
+		var friendly_demolish: bool = force_fire and allied(b.team, attacker_team) and b.entity_id == "wall" and center.distance_to(b.global_position) <= b.radius + maxf(18.0, splash_rad * 0.5)
 		if allied(b.team, attacker_team) and not friendly_demolish:
 			continue
 		var d: float = maxf(0.0, center.distance_to(b.global_position) - b.radius * 0.65)
@@ -1294,16 +1426,37 @@ func apply_area_damage(center: Vector2, splash_rad: float, base_dmg: float, dmg_
 				var c := cell + Vector2i(x, y)
 				if battle_map.cell_to_world(c).distance_to(center) <= splash_rad: battle_map.destroy_tree(c)
 
+func index_unit(u: Unit) -> void:
+	var cell := Vector2i((u.position / BUCKET_SIZE).floor())
+	if cell == u.bucket: return
+	if _buckets.has(u.bucket): _buckets[u.bucket].erase(u)
+	u.bucket = cell
+	if not _buckets.has(cell): _buckets[cell] = []
+	_buckets[cell].append(u)
+
+# Broad phase only. Callers still check exact distance and movement layer.
+func nearby_units(pos: Vector2, radius: float) -> Array[Unit]:
+	var lo := Vector2i(((pos - Vector2.ONE * radius) / BUCKET_SIZE).floor())
+	var hi := Vector2i(((pos + Vector2.ONE * radius) / BUCKET_SIZE).floor())
+	var nearby: Array[Unit] = []
+	for y in range(lo.y, hi.y + 1):
+		for x in range(lo.x, hi.x + 1):
+			var cell := Vector2i(x, y)
+			if _buckets.has(cell): nearby.append_array(_buckets[cell])
+	return nearby
+
 func compute_separation_force(u: Unit) -> Vector2:
 	var push := Vector2.ZERO
 	var check_r: float = u.radius * 2.2
 	var check_r2: float = check_r * check_r
-	for other in units:
+	for other in nearby_units(u.position, check_r):
 		if other == u or not is_instance_valid(other) or not other.is_alive or other.is_air != u.is_air:
 			continue
 		var diff: Vector2 = u.global_position - other.global_position
 		var d2: float = diff.length_squared()
-		if d2 > 0.01 and d2 < check_r2:
+		if d2 <= 0.01:
+			push.x += 1.0 if u.get_instance_id() < other.get_instance_id() else -1.0
+		elif d2 < check_r2:
 			var d: float = sqrt(d2)
 			push += (diff / d) * ((check_r - d) / check_r)
 	return push
@@ -1347,17 +1500,26 @@ func _on_entity_died(entity: EntityBase, killer_team: int) -> void:
 		_remove_entity(u)
 		hud_dirty.emit()
 
-func _remove_entity(ent: EntityBase) -> void:
+func _forget_entity(ent: EntityBase) -> void:
 	if ent in selected_entities:
+		ent.set_selected(false)
 		selected_entities.erase(ent)
 	for g in control_groups.keys():
 		(control_groups[g] as Array).erase(ent)
+
+func _remove_entity(ent: EntityBase) -> void:
+	_forget_entity(ent)
 	if ent.is_building():
 		var b := ent as Building
 		buildings.erase(b)
+		_ensure_primary(b.team, b.entity_id, b.faction)
+		_recheck_production(b.team)
 		battle_map.set_building_footprint(b.grid_origin, b.grid_size, false)
 	else:
-		units.erase(ent as Unit)
+		var u := ent as Unit
+		u.set_notify_local_transform(false)
+		_buckets[u.bucket].erase(u)
+		units.erase(u)
 	if is_instance_valid(ent):
 		ent.queue_free()
 
@@ -1374,7 +1536,6 @@ func _process(delta: float) -> void:
 			status_message.emit("自动存档失败", Color.ORANGE_RED)
 	alert_ping_timer = maxf(0.0, alert_ping_timer - delta)
 	_alert_notify_cd = maxf(0.0, _alert_notify_cd - delta)
-	Research.tick(self, delta)
 	if not campaign_ctrl.active: events.tick(delta)
 	_process_queues(delta)
 	_process_superweapons(delta)
@@ -1392,10 +1553,6 @@ func _process(delta: float) -> void:
 	if cursor_mode != CursorMode.NORMAL or _box_selecting or not selected_entities.is_empty():
 		tactical_overlay.queue_redraw()
 
-func sight(entity: EntityBase) -> int:
-	var bonus := 2 if "optics" in team_state[entity.team].tech else 0
-	return maxi(2, entity.sight_range + bonus - int(events.night) - (2 if events.weather == 2 else 0))
-
 func _update_fog() -> void:
 	if team_state.keys().any(func(t): return allied(0,t) and has_building_type(t, "spy_satellite") and has_sufficient_power(t)):
 		fog_of_war.reveal_all()
@@ -1407,7 +1564,7 @@ func _update_fog() -> void:
 	for b in buildings:
 		if is_instance_valid(b) and b.is_alive:
 			if allied(b.team, 0):
-				sources.append({"cell": battle_map.world_to_cell(b.global_position), "sight": sight(b)})
+				sources.append({"cell": battle_map.world_to_cell(b.global_position), "sight": b.sight_range})
 			else:
 				# Enemy buildings remain visible once explored in shroud!
 				var explored: bool = false
@@ -1421,13 +1578,13 @@ func _update_fog() -> void:
 				b.visible = explored
 	for u in units:
 		if is_instance_valid(u) and u.is_alive and allied(u.team, 0):
-			sources.append({"cell": battle_map.world_to_cell(u.global_position), "sight": sight(u)})
+			sources.append({"cell": battle_map.world_to_cell(u.global_position), "sight": u.sight_range})
 	fog_of_war.recompute(sources)
 
 func remaining_bases(t: int) -> int:
 	var total := count_unit_type(t, "mcv")
 	for b in get_team_buildings(t):
-		if b.def_data.tab != "neutral" and b.entity_id not in ["wall", "gate"]:
+		if b.def_data.tab != "neutral" and b.entity_id != "wall":
 			total += 1
 	return total
 
@@ -1473,6 +1630,8 @@ func _build_summary(victory: bool) -> Dictionary:
 # Player Input, Selection, Placement & Orders
 # -----------------------------------------------------------------------------
 func set_cursor_mode(mode: int, build_id: String = "") -> void:
+	_box_selecting = false
+	_last_clicked_entity = null
 	cursor_mode = mode
 	pending_build_id = build_id
 	tactical_overlay.queue_redraw()
@@ -1496,10 +1655,10 @@ func handle_world_input(event: InputEvent) -> void:
 			else:
 				_on_left_release(mb)
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
-			_on_right_click(mb.shift_pressed, mb.ctrl_pressed)
+			cancel_action()
 
 	elif event is InputEventMouseMotion and _box_selecting:
-		_box_end_screen = get_viewport().get_mouse_position()
+		_box_end_screen = _battle_pixel(event.position)
 		tactical_overlay.queue_redraw()
 
 func _handle_hotkey(ev: InputEventKey) -> void:
@@ -1507,8 +1666,11 @@ func _handle_hotkey(ev: InputEventKey) -> void:
 	if kc >= KEY_1 and kc <= KEY_9:
 		var grp: int = kc - KEY_0
 		if ev.ctrl_pressed:
-			control_groups[grp] = selected_entities.duplicate()
-			status_message.emit("已编队: 第 %d 战斗群 (%d 个单位)" % [grp, selected_entities.size()], Color(0.55, 0.85, 1.0))
+			_last_group_tap_key = -1
+			var members := selected_entities.filter(func(e): return e.team == GameData.Team.PLAYER)
+			if members.is_empty(): return
+			control_groups[grp] = members
+			status_message.emit("已编队: 第 %d 战斗群 (%d 个单位)" % [grp, members.size()], Color(0.55, 0.85, 1.0))
 			AudioSynth.play("click")
 		else:
 			_select_control_group(grp)
@@ -1530,9 +1692,13 @@ func command(kc: int) -> void:
 		KEY_C:
 			if not _get_selected_units().is_empty():
 				set_cursor_mode(CursorMode.FORCE_FIRE)
-				status_message.emit("强行开火模式: 左键点击地面/桥梁/树木 (或按 Ctrl+右键)", Color(1.0, 0.62, 0.18))
+				status_message.emit("强行开火模式: 左键点击地面/桥梁/树木 (或按 Ctrl+左键)", Color(1.0, 0.62, 0.18))
 		KEY_X:
 			scatter_selected_units()
+		KEY_B:
+			select_combat_army()
+		KEY_N:
+			cycle_harvester()
 		KEY_S:
 			for u in _get_selected_units():
 				u.order_stop()
@@ -1555,11 +1721,7 @@ func command(kc: int) -> void:
 			if deployed_any:
 				hud_dirty.emit()
 		KEY_H:
-			var hq := find_first_building(GameData.Team.PLAYER, "con_yard")
-			if hq != null:
-				camera.jump_to(hq.global_position)
-			elif not get_team_units(GameData.Team.PLAYER).is_empty():
-				camera.jump_to(get_team_units(GameData.Team.PLAYER)[0].global_position)
+			cycle_con_yard()
 		KEY_SPACE:
 			if last_alert_pos != Vector2.ZERO:
 				camera.jump_to(last_alert_pos)
@@ -1571,6 +1733,112 @@ func command(kc: int) -> void:
 				hud_dirty.emit()
 			else:
 				pause_requested.emit()
+
+func cycle_con_yard() -> Building:
+	var hqs: Array[Building] = []
+	for b in get_team_buildings(GameData.Team.PLAYER):
+		if b.entity_id == "con_yard":
+			hqs.append(b)
+	if not hqs.is_empty():
+		var target_hq: Building = hqs[_hq_cycle_idx % hqs.size()]
+		_hq_cycle_idx += 1
+		camera.jump_to(target_hq.global_position)
+		_clear_selection()
+		_add_to_selection(target_hq)
+		AudioSynth.play("select")
+		hud_dirty.emit()
+		return target_hq
+	if not get_team_units(GameData.Team.PLAYER).is_empty():
+		camera.jump_to(get_team_units(GameData.Team.PLAYER)[0].global_position)
+	return null
+
+func select_combat_army() -> int:
+	var combat: Array[Unit] = []
+	var centroid := Vector2.ZERO
+	for u in get_team_units(GameData.Team.PLAYER):
+		if not u.can_harvest and u.entity_id != "mcv":
+			combat.append(u)
+			centroid += u.global_position
+	if combat.is_empty():
+		return 0
+	centroid /= float(combat.size())
+	var already_selected: bool = selected_entities.size() == combat.size() and combat.all(func(u): return u in selected_entities)
+	if already_selected:
+		camera.jump_to(centroid)
+		return combat.size()
+	_clear_selection()
+	for u in combat:
+		_add_to_selection(u)
+	AudioSynth.play("select")
+	status_message.emit("全军集结: %d 个作战单位 (再按聚焦镜头)" % combat.size(), Color(0.55, 0.88, 1.0))
+	hud_dirty.emit()
+	return combat.size()
+
+func cycle_harvester() -> Unit:
+	var idle_h: Array[Unit] = []
+	var busy_h: Array[Unit] = []
+	for u in get_team_units(GameData.Team.PLAYER):
+		if u.can_harvest:
+			if u.order_mode == Unit.OrderMode.IDLE:
+				idle_h.append(u)
+			else:
+				busy_h.append(u)
+	var harvs: Array[Unit] = idle_h + busy_h
+	if harvs.is_empty():
+		for u in get_team_units(GameData.Team.PLAYER):
+			if u.entity_id == "mcv":
+				_clear_selection()
+				_add_to_selection(u)
+				camera.jump_to(u.global_position)
+				hud_dirty.emit()
+				return u
+		return null
+	var target_h: Unit = harvs[_harv_cycle_idx % harvs.size()]
+	_harv_cycle_idx += 1
+	_clear_selection()
+	_add_to_selection(target_h)
+	camera.jump_to(target_h.global_position)
+	AudioSynth.play("select")
+	status_message.emit("采矿车 (%d/%d) · 载矿 $%d" % [(_harv_cycle_idx - 1) % harvs.size() + 1, harvs.size(), target_h.cargo], Color(0.98, 0.82, 0.25))
+	hud_dirty.emit()
+	return target_h
+
+func dispatch_unit_repair(world_pos: Vector2) -> bool:
+	var ent := _pick_entity_at(world_pos)
+	if not (ent is Unit) or ent.team != GameData.Team.PLAYER:
+		return false
+	var target_u := ent as Unit
+	if target_u.hp >= target_u.max_hp and target_u.parasite_team < 0:
+		return false
+	if target_u.def_data.get("is_air", false): return false
+	var facility_ids: Array = ["hospital"] if target_u.is_infantry else ["service", "depot"]
+	var best_helper: Unit = null
+	var best_hd: float = INF
+	for u in get_team_units(GameData.Team.PLAYER):
+		if not target_u.is_infantry and u.is_repair_vehicle() and u != target_u:
+			var d: float = u.global_position.distance_squared_to(target_u.global_position)
+			if d < best_hd:
+				best_hd = d
+				best_helper = u
+	if best_helper != null:
+		best_helper.order_move(target_u.global_position)
+		fx.spawn_move_marker(target_u.global_position, false)
+		status_message.emit("已派遣%s支援 [%s]" % [best_helper.display_name, target_u.display_name], Color(0.35, 0.96, 0.55))
+		return true
+	var best_fac: Building = null
+	var best_fd: float = INF
+	for b in get_team_buildings(GameData.Team.PLAYER):
+		if b.entity_id in facility_ids:
+			var d: float = b.global_position.distance_squared_to(target_u.global_position)
+			if d < best_fd:
+				best_fd = d
+				best_fac = b
+	if best_fac != null and not target_u.is_air:
+		target_u.order_move(best_fac.global_position)
+		fx.spawn_move_marker(best_fac.global_position, false)
+		status_message.emit("[%s] 正在前往 [%s] 维修复原" % [target_u.display_name, best_fac.display_name], Color(0.35, 0.96, 0.55))
+		return true
+	return false
 
 func _select_control_group(grp: int) -> void:
 	if not control_groups.has(grp):
@@ -1595,13 +1863,15 @@ func _select_control_group(grp: int) -> void:
 	hud_dirty.emit()
 
 func _on_left_press(mb: InputEventMouseButton) -> void:
-	var world_pos: Vector2 = get_global_mouse_position()
+	var world_pos := get_canvas_transform().affine_inverse() * mb.position
 	match cursor_mode:
 		CursorMode.PLACE_BUILDING:
 			var cell: Vector2i = _get_placement_origin(world_pos, pending_build_id)
 			if can_place_building(GameData.Team.PLAYER, pending_build_id, cell):
-				place_building(GameData.Team.PLAYER, pending_build_id, cell)
-				set_cursor_mode(CursorMode.NORMAL)
+				var built_id := pending_build_id
+				place_building(GameData.Team.PLAYER, built_id, cell)
+				if mb.shift_pressed and built_id == "wall":
+					enqueue_item(GameData.Team.PLAYER, "wall")
 			else:
 				AudioSynth.play("alert")
 				status_message.emit("无法建造: 必须在己方建筑辐射范围内且地形平坦无障碍!", Color(1.0, 0.38, 0.25))
@@ -1629,7 +1899,10 @@ func _on_left_press(mb: InputEventMouseButton) -> void:
 		CursorMode.REPAIR:
 			var b := _pick_building_at(world_pos, GameData.Team.PLAYER)
 			if b != null:
-				b.is_repairing = not b.is_repairing
+				if b.hp < b.max_hp or b.is_repairing:
+					b.is_repairing = not b.is_repairing
+					AudioSynth.play("click")
+			elif dispatch_unit_repair(world_pos):
 				AudioSynth.play("click")
 			return
 		CursorMode.SELL:
@@ -1652,46 +1925,66 @@ func _on_left_press(mb: InputEventMouseButton) -> void:
 	_box_end_screen = mb.position
 	tactical_overlay.queue_redraw()
 
+func _battle_pixel(pixel: Vector2) -> Vector2:
+	return pixel.clamp(Vector2.ZERO, get_viewport_rect().size - Vector2(RTSCamera.SIDEBAR_WIDTH, 0))
+
 func _on_left_release(mb: InputEventMouseButton) -> void:
 	if not _box_selecting:
 		return
 	_box_selecting = false
-	_box_end_screen = mb.position
+	_hq_cycle_idx = 0
+	_harv_cycle_idx = 0
+	_box_end_screen = _battle_pixel(mb.position)
 	var drag_dist: float = _box_start_screen.distance_to(_box_end_screen)
 
-	if drag_dist < 8.0:
-		_handle_single_click_select(get_global_mouse_position(), mb.shift_pressed)
-	else:
+	if drag_dist < 8.0 and _box_end_screen == mb.position:
+		var world_pos := get_canvas_transform().affine_inverse() * mb.position
+		if mb.ctrl_pressed:
+			_last_clicked_entity = null
+			issue_force_fire_order(world_pos, mb.shift_pressed)
+		else:
+			handle_click(world_pos, mb.shift_pressed)
+	elif drag_dist >= 8.0:
+		_last_clicked_entity = null
 		_handle_box_select(mb.shift_pressed)
 	tactical_overlay.queue_redraw()
 	hud_dirty.emit()
 
-func _handle_single_click_select(world_pos: Vector2, shift_held: bool) -> void:
+func handle_click(world_pos: Vector2, shift_held := false, orders_only := false) -> void:
 	var clicked: EntityBase = _pick_entity_at(world_pos)
 	var now: int = Time.get_ticks_msec()
 
+	if not selected_entities.is_empty() and _try_order(world_pos, clicked, shift_held):
+		_last_clicked_entity = null
+		return
+	if orders_only: return
 	if clicked == null:
+		_last_clicked_entity = null
 		if not shift_held:
 			_clear_selection()
 		return
 
 	if clicked.team != GameData.Team.PLAYER:
+		_last_clicked_entity = null
 		if not shift_held:
 			_clear_selection()
 			_add_to_selection(clicked)
 		return
 
 	# Double click unit -> select all visible player units of same type!
-	if clicked.is_unit() and clicked == _last_clicked_entity and (now - _last_click_time) < 380:
+	if not shift_held and clicked.is_unit() and clicked == _last_clicked_entity and (now - _last_click_time) < 380:
 		_clear_selection()
+		var screen := get_viewport_rect()
+		screen.size.x -= RTSCamera.SIDEBAR_WIDTH
+		var transform_to_screen := get_canvas_transform()
 		for u in get_team_units(GameData.Team.PLAYER):
-			if u.entity_id == clicked.entity_id:
+			if u.entity_id == clicked.entity_id and u.faction == clicked.faction and u.visible and screen.has_point(transform_to_screen * u.global_position):
 				_add_to_selection(u)
 		AudioSynth.play("select")
 		_last_clicked_entity = null
 		return
 
-	_last_clicked_entity = clicked
+	_last_clicked_entity = null if shift_held else clicked
 	_last_click_time = now
 
 	if shift_held:
@@ -1704,7 +1997,7 @@ func _handle_single_click_select(world_pos: Vector2, shift_held: bool) -> void:
 		_clear_selection()
 		_add_to_selection(clicked)
 		# Click a Production facility -> also set Primary building!
-		if clicked.is_building() and clicked.entity_id in ["barracks", "war_factory", "dock", "airfield"]:
+		if clicked.is_building() and clicked.entity_id in ["con_yard", "barracks", "war_factory", "dock", "airfield"]:
 			for b in buildings:
 				if is_instance_valid(b) and b.team == GameData.Team.PLAYER and b.entity_id == clicked.entity_id:
 					b.is_primary = (b == clicked)
@@ -1736,16 +2029,16 @@ func _handle_box_select(shift_held: bool) -> void:
 	if not selected_entities.is_empty():
 		AudioSynth.play("select")
 
-func _on_right_click(append: bool, force_fire: bool = false) -> void:
-	if cursor_mode != CursorMode.NORMAL:
+func cancel_action() -> void:
+	_last_clicked_entity = null
+	if _box_selecting:
+		_box_selecting = false
+		tactical_overlay.queue_redraw()
+	elif cursor_mode != CursorMode.NORMAL:
 		set_cursor_mode(CursorMode.NORMAL)
-		return
-
-	var world_pos: Vector2 = get_global_mouse_position()
-	if force_fire:
-		issue_force_fire_order(world_pos, append)
 	else:
-		issue_right_click_order(world_pos, append)
+		_clear_selection()
+	hud_dirty.emit()
 
 func issue_force_fire_order(world_pos: Vector2, append := false) -> void:
 	var sel_units := _get_selected_units()
@@ -1755,59 +2048,47 @@ func issue_force_fire_order(world_pos: Vector2, append := false) -> void:
 	var fire_pos: Vector2 = clicked_ent.global_position if clicked_ent != null else world_pos
 	var armed := false
 	for u in sel_units:
-		if not u.def_data.get("weapon", {}).is_empty():
+		if not u.get_active_weapon().is_empty():
 			u.issue(Unit.OrderMode.ATTACK_GROUND, fire_pos, append)
 			armed = true
 	if armed:
 		fx.spawn_move_marker(fire_pos, true)
 		AudioSynth.play("attack")
 
-func issue_right_click_order(world_pos: Vector2, append := false) -> void:
+func _try_order(world_pos: Vector2, clicked: EntityBase, append: bool) -> bool:
 	var sel_units := _get_selected_units()
 	if sel_units.is_empty():
-		# Check if a Production facility is selected -> set Rally Point!
+		if clicked != null: return false
+		var assigned := false
 		for e in selected_entities:
-			if is_instance_valid(e) and e.is_building() and e.team == GameData.Team.PLAYER:
-				if e.entity_id in ["barracks", "war_factory", "dock", "airfield"]:
-					(e as Building).rally_point = world_pos
-					e.queue_redraw()
-					fx.spawn_move_marker(world_pos, false)
-					AudioSynth.play("move")
-		return
-
-	# Check if clicked enemy target
-	var clicked_ent: EntityBase = _pick_entity_at(world_pos)
-	if clicked_ent != null and not allied(clicked_ent.team, 0):
-		if clicked_ent.visible:
-			for u in sel_units:
-				if clicked_ent.team == GameData.Team.NEUTRAL and not u.can_capture: continue
-				u.issue(Unit.OrderMode.ATTACK_TARGET, clicked_ent, append)
-			fx.spawn_move_marker(clicked_ent.global_position, true)
-			AudioSynth.play("attack")
-			return
-
-	if clicked_ent != null and clicked_ent.capacity > 0:
-		var boarding := false
-		for u in sel_units:
-			if EntityBase.Logistics.accepts(clicked_ent, u) and not (u.can_capture and clicked_ent.is_building() and clicked_ent.hp < clicked_ent.max_hp):
-				u.issue(Unit.OrderMode.BOARD, clicked_ent, append)
-				boarding = true
-		if boarding: return
-
-	# Engineer repair friendly building
-	if clicked_ent != null and clicked_ent.team == GameData.Team.PLAYER and clicked_ent.is_building():
-		var sent_eng: bool = false
-		for u in sel_units:
-			if u.can_capture and clicked_ent.hp < clicked_ent.max_hp:
-				u.issue(Unit.OrderMode.ATTACK_TARGET, clicked_ent, append)
-				sent_eng = true
-			elif u.can_harvest and clicked_ent.entity_id == "refinery":
-				u.issue(Unit.OrderMode.RETURN_ORE, clicked_ent, append)
-				sent_eng = true
-		if sent_eng:
-			fx.spawn_move_marker(clicked_ent.global_position, false)
+			if e.team == GameData.Team.PLAYER and e.entity_id in ["barracks", "war_factory", "dock", "airfield"]:
+				(e as Building).rally_point = world_pos
+				e.queue_redraw()
+				assigned = true
+		if assigned:
+			fx.spawn_move_marker(world_pos, false)
 			AudioSynth.play("move")
-			return
+		return assigned
+
+	if clicked != null:
+		var issued := false
+		var hostile := clicked.team != GameData.Team.NEUTRAL and not allied(clicked.team, GameData.Team.PLAYER)
+		var serviceable := clicked.is_building() and clicked.entity_id != "outpost" and (
+			clicked.team == GameData.Team.NEUTRAL or (clicked.team == GameData.Team.PLAYER and clicked.hp < clicked.max_hp))
+		for u in sel_units:
+			if hostile or (u.can_capture and serviceable):
+				u.issue(Unit.OrderMode.ATTACK_TARGET, clicked, append)
+			elif u.can_harvest and clicked.team == u.team and clicked.entity_id == "refinery":
+				u.issue(Unit.OrderMode.RETURN_ORE, clicked, append)
+			elif clicked.capacity > 0 and EntityBase.Logistics.accepts(clicked, u):
+				u.issue(Unit.OrderMode.BOARD, clicked, append)
+			else:
+				continue
+			issued = true
+		if issued:
+			fx.spawn_move_marker(clicked.global_position, hostile)
+			AudioSynth.play("attack" if hostile else "move")
+		return issued
 
 	# Engineer repair broken bridge
 	var broken_br_id: int = battle_map.find_broken_bridge_at(world_pos)
@@ -1820,7 +2101,7 @@ func issue_right_click_order(world_pos: Vector2, append := false) -> void:
 		if sent_br:
 			fx.spawn_move_marker(world_pos, false)
 			AudioSynth.play("move")
-			return
+			return true
 
 	# Harvester clicked ore/gem tile
 	var cell: Vector2i = battle_map.world_to_cell(world_pos)
@@ -1833,11 +2114,12 @@ func issue_right_click_order(world_pos: Vector2, append := false) -> void:
 		if ordered_harv:
 			fx.spawn_move_marker(world_pos, false)
 			AudioSynth.play("move")
-			return
+			return true
 
 	_formation_order(sel_units, world_pos, Unit.OrderMode.MOVE, append)
 	fx.spawn_move_marker(world_pos, false)
 	AudioSynth.play("move")
+	return true
 
 func _formation_order(squad: Array[Unit], center: Vector2, mode: int, append: bool) -> void:
 	var n := squad.size()
@@ -1859,10 +2141,18 @@ func _formation_order(squad: Array[Unit], center: Vector2, mode: int, append: bo
 		squad[i].issue(mode, dest, append, speed)
 
 func _pick_entity_at(world_pos: Vector2) -> EntityBase:
-	for u in units:
-		if is_instance_valid(u) and u.is_alive and u.visible:
-			if u.global_position.distance_to(world_pos) <= u.radius + 7.0 and (allied(0, u.team) or spotted(u, 0)):
-				return u
+	var hit: Unit
+	var best := INF
+	var padding := 7.0 / camera.zoom.x
+	for u in nearby_units(world_pos, _max_unit_radius + padding):
+		if not u.is_alive or not u.visible: continue
+		var distance := u.global_position.distance_squared_to(world_pos)
+		if distance > best or distance > (u.radius + padding) ** 2: continue
+		if not allied(0, u.team) and not spotted(u, 0): continue
+		if distance == best and (u.z_index < hit.z_index or (u.z_index == hit.z_index and u.get_index() < hit.get_index())): continue
+		best = distance
+		hit = u
+	if hit != null: return hit
 	for b in buildings:
 		if is_instance_valid(b) and b.is_alive and b.visible:
 			if b.get_selection_rect().has_point(world_pos):

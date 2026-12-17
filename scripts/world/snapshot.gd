@@ -1,13 +1,25 @@
 extends RefCounted
 ## Indices refer to the concatenated building and unit lists in this save only.
 const COMMON := ["passengers", "iron_curtain_timer", "chrono_slow_timer", "_fire_cd", "_turret_angle"]
-const STRUCTURE := ["oil_timer", "upgraded", "open", "orig_faction", "_smoke_timer", "_build_flash"]
+const STRUCTURE := ["oil_timer", "_smoke_timer", "_build_flash", "_repair_credit"]
 const MOBILE := ["fuel", "landed", "returning", "is_air", "air_altitude", "z_index", "pace", "patrol_end", "target_ore_cell", "target_bridge_id", "_harvest_tick", "_unload_tick", "path", "path_idx",
-	"_repath_timer", "_blink_cd", "_scan_timer", "_cloak_idle_time", "cloaked", "_hull_angle",
+	"_path_goal", "_repath_timer", "_blink_cd", "_scan_timer", "_cloak_idle_time", "cloaked", "_hull_angle",
 	"parasite_team", "parasite_faction", "parasite_hp", "parasite_rank", "parasite_xp", "_parasite_tick"]
 const WORLD := ["formation", "last_alert_pos", "alert_ping_timer", "_alert_notify_cd", "_low_power_warned", "_victory_timer", "_fog_timer"]
-const EVENTS := ["crates", "next_drop", "weather", "night", "objective", "deadline"]
+const EVENTS := ["crates", "next_drop", "tick_left"]
 const AI := ["_last_seen", "_memory_time", "_scout_index", "_scout_cd", "_attack_cd", "_think_timer", "_expansion_target"]
+
+# Upgrade in memory, keeping entity indices stable for orders, groups and projectiles.
+static func migrate(data: Dictionary, snapshot: Dictionary) -> void:
+	for i in data.buildings.size():
+		var building: Dictionary = data.buildings[i]
+		if not snapshot.is_empty():
+			building.faction = snapshot.entities[i].get("orig_faction", building.faction)
+		if building.id == "institute" and int(building.team) == GameData.Team.NEUTRAL:
+			building.id = "outpost"
+	for state in data.team_state.values():
+		for field in ["tech", "research", "research_time"]:
+			state.erase(field)
 
 static func fields(node: Node, keys: Array) -> Dictionary:
 	var values := {}
@@ -59,9 +71,6 @@ static func restore(world: Node, data: Dictionary) -> void:
 		var state: Dictionary = data.entities[i]
 		apply_fields(e, COMMON + (MOBILE if e.is_unit() else STRUCTURE), state)
 		e.last_attacker = all[state.last]
-		if e is Building and e.open:
-			world.battle_map.set_building_footprint(e.grid_origin, e.grid_size, false)
-			e._sprite.modulate.a = 0.3
 		if e.is_unit():
 			e.target_entity = all[state.target]
 			e.leader = all[state.leader]

@@ -10,7 +10,7 @@ var _next_config: Dictionary
 
 var world_ref: BattleWorld = null
 var active_tab: String = "main"
-var _cached_factions_key: String = ""
+var _roster := {}
 
 # Sidebar widgets
 var _crest_rect: TextureRect
@@ -37,8 +37,6 @@ var _pow_cons: int = 0
 var _selection_panel: PanelContainer
 var _selection_title: Label
 var _selection_detail: Label
-var tech_button: Button
-var upgrade_button: Button
 var _cmd_deploy_btn: Button
 var command_buttons := {}
 
@@ -97,7 +95,7 @@ func bind_world(w: BattleWorld) -> void:
 	var fac: String = world_ref.get_team_faction(GameData.Team.PLAYER)
 	if _crest_rect != null:
 		_crest_rect.texture = SpriteAtlas.get_faction_crest(fac)
-	_rebuild_grid_slots()
+	_roster.clear()
 	_refresh_hud()
 
 func _process(delta: float) -> void:
@@ -374,7 +372,7 @@ func _build_ui() -> void:
 	tip_margin.add_theme_constant_override("margin_bottom", 5)
 	tip_panel.add_child(tip_margin)
 	_tooltip_label = Label.new()
-	_tooltip_label.text = "左键建造 (Shift+点击 x5) · 右键暂停或取消退费。\n框选部队后右键移动/攻击/采矿。"
+	_tooltip_label.text = "左/右击生产或取消 (Shift x5) · 左键下令，右键取消。\nCtrl+左键强火，X 散开，P 巡逻，F 跟随。"
 	_tooltip_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_tooltip_label.add_theme_font_size_override("font_size", 11)
 	_tooltip_label.add_theme_color_override("font_color", Color(0.78, 0.86, 0.94))
@@ -425,7 +423,7 @@ func _build_ui() -> void:
 	sel_info_vbox.add_child(_selection_title)
 
 	_selection_detail = Label.new()
-	_selection_detail.text = "框选己方部队后右键下令攻击/移动；采矿车会自动往返矿脉与精炼厂。"
+	_selection_detail.text = "框选己方部队后左键下令攻击/移动；采矿车会自动往返矿脉与精炼厂。"
 	_selection_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_selection_detail.add_theme_font_size_override("font_size", 12)
 	_selection_detail.add_theme_color_override("font_color", Color(0.78, 0.85, 0.92))
@@ -437,7 +435,7 @@ func _build_ui() -> void:
 	cmd_grid.add_theme_constant_override("v_separation", 4)
 	sel_hbox.add_child(cmd_grid)
 
-	for action in [KEY_A, KEY_S, KEY_D, KEY_G, KEY_H, KEY_P, KEY_F, KEY_V, KEY_C, KEY_X]:
+	for action in [KEY_A, KEY_S, KEY_D, KEY_G, KEY_H, KEY_P, KEY_F, KEY_V, KEY_C, KEY_X, KEY_B, KEY_N]:
 		var button := Button.new()
 		command_buttons[action] = button
 		button.custom_minimum_size = Vector2(68, 28)
@@ -454,21 +452,6 @@ func _build_ui() -> void:
 			world_ref.set_cursor_mode(BattleWorld.CursorMode.NORMAL)
 	)
 	cmd_grid.add_child(btn_clear)
-	upgrade_button = Button.new()
-	upgrade_button.text = "加固 $400"
-	upgrade_button.tooltip_text = "选中一座建筑，增加40%耐久度"
-	upgrade_button.add_theme_font_size_override("font_size", 12)
-	upgrade_button.pressed.connect(func():
-		if world_ref.selected_entities.size() == 1:
-			var b := world_ref.selected_entities[0] as Building
-			if b != null and b.team == 0: b.upgrade()
-	)
-	cmd_grid.add_child(upgrade_button)
-	tech_button = Button.new()
-	tech_button.text = "研发"
-	tech_button.add_theme_font_size_override("font_size", 13)
-	tech_button.pressed.connect(func(): BattleWorld.Research.menu(self, world_ref))
-	cmd_grid.add_child(tech_button)
 
 	# 3. Top Tactical Broadcast Alert Banner
 	_alert_panel = PanelContainer.new()
@@ -699,7 +682,7 @@ func _build_ui() -> void:
 					_set_paused(false)
 					AudioSynth.play("ready")
 				else:
-					_on_status_message("存档操作失败", Color.ORANGE_RED)
+					_on_status_message("存档操作失败" if saving else world_ref.load_error, Color.ORANGE_RED)
 			)
 		)
 		sl_row.add_child(button)
@@ -773,7 +756,7 @@ func _switch_tab(tab_id: String) -> void:
 	for k: String in _tab_buttons:
 		(_tab_buttons[k] as Button).button_pressed = (k == active_tab)
 	AudioSynth.play("tab")
-	_rebuild_grid_slots()
+	_roster.clear()
 	_refresh_hud()
 
 func _rebuild_grid_slots() -> void:
@@ -783,12 +766,12 @@ func _rebuild_grid_slots() -> void:
 	if world_ref == null or world_ref.team_state.is_empty():
 		return
 
-	var facs: Array[String] = world_ref.get_team_factions(GameData.Team.PLAYER)
-	_cached_factions_key = ",".join(facs)
-	var items: Array[Dictionary] = GameData.get_buildable_items_for_factions(facs, active_tab)
-	for item_def in items:
-		var icon_fac: String = str(item_def["faction"]) if str(item_def["faction"]) != "both" else (facs[0] if not facs.is_empty() else "allied")
-		var slot := _create_item_slot(item_def, icon_fac)
+	var catalog: Dictionary = GameData.BUILDINGS if active_tab in ["main", "defense"] else GameData.UNITS
+	var ids := _roster.keys()
+	ids.sort_custom(func(a, b): return catalog[a].cost < catalog[b].cost)
+	for id in ids:
+		var item_def := GameData.faction_item(catalog[id], _roster[id], world_ref.team_state[0].country)
+		var slot := _create_item_slot(item_def, _roster[id])
 		_grid_container.add_child(slot["btn"])
 		_item_slots.append(slot)
 
@@ -886,7 +869,7 @@ func _create_item_slot(item_def: Dictionary, fac: String) -> Dictionary:
 			if mb.button_index == MOUSE_BUTTON_LEFT:
 				_on_slot_left_click(item_id, mb.shift_pressed)
 			elif mb.button_index == MOUSE_BUTTON_RIGHT:
-				_on_slot_right_click(item_id)
+				_on_slot_right_click(item_id, mb.shift_pressed)
 	)
 	btn.mouse_entered.connect(func() -> void:
 		var p_delta: int = int(item_def.get("power", 0))
@@ -902,6 +885,8 @@ func _create_item_slot(item_def: Dictionary, fac: String) -> Dictionary:
 
 func _draw_cameo_overlay(ov: Control, st: Dictionary) -> void:
 	var s: Vector2 = ov.size
+	if s.x < 4.0 or s.y < 4.0:
+		return
 	if bool(st["ready"]):
 		var pulse: float = 0.22 + 0.16 * sin(Time.get_ticks_msec() * 0.01)
 		ov.draw_rect(Rect2(Vector2.ZERO, s), Color(0.25, 0.98, 0.45, pulse))
@@ -912,19 +897,22 @@ func _draw_cameo_overlay(ov: Control, st: Dictionary) -> void:
 
 	# Classic RA2 clockwise radial sweep mask over remaining angle
 	var prog: float = clampf(float(st["progress"]), 0.0, 1.0)
-	var center := s * 0.5
-	var rad: float = s.length() * 0.62
-	var start_ang: float = -PI * 0.5 + prog * TAU
-	var end_ang: float = PI * 1.5
-	if end_ang > start_ang + 0.02:
-		var pts := PackedVector2Array()
-		pts.append(center)
-		var steps: int = 24
-		for i in range(steps + 1):
-			var a: float = lerpf(start_ang, end_ang, float(i) / float(steps))
-			pts.append(center + Vector2.from_angle(a) * rad)
-		var shade_col := Color(0.90, 0.68, 0.12, 0.38) if bool(st["paused"]) else Color(0.05, 0.10, 0.18, 0.56)
-		ov.draw_polygon(pts, PackedColorArray([shade_col]))
+	var shade_col := Color(0.90, 0.68, 0.12, 0.38) if bool(st["paused"]) else Color(0.05, 0.10, 0.18, 0.56)
+	if prog <= 0.01:
+		ov.draw_rect(Rect2(Vector2.ZERO, s), shade_col)
+	elif prog < 0.99:
+		var center := s * 0.5
+		var rad: float = s.length() * 0.62
+		var start_ang: float = -PI * 0.5 + prog * TAU
+		var end_ang: float = PI * 1.5
+		if end_ang - start_ang > 0.05:
+			var pts := PackedVector2Array()
+			pts.append(center)
+			var steps: int = maxi(3, int(ceil((end_ang - start_ang) / 0.28)))
+			for i in range(steps + 1):
+				var a: float = lerpf(start_ang, end_ang, float(i) / float(steps))
+				pts.append(center + Vector2.from_angle(a) * rad)
+			ov.draw_polygon(pts, PackedColorArray([shade_col]))
 	ov.draw_rect(Rect2(1, 1, s.x - 2, s.y - 2), Color(0.35, 0.80, 1.0, 0.75), false, 1.5)
 
 func _on_slot_left_click(item_id: String, shift_held: bool) -> void:
@@ -944,10 +932,12 @@ func _on_slot_left_click(item_id: String, shift_held: bool) -> void:
 		AudioSynth.play("alert")
 	_refresh_hud()
 
-func _on_slot_right_click(item_id: String) -> void:
+func _on_slot_right_click(item_id: String, shift_held: bool = false) -> void:
 	if world_ref == null:
 		return
-	world_ref.toggle_pause_or_cancel(GameData.Team.PLAYER, item_id)
+	var repeat: int = 5 if (shift_held and world_ref.get_track_for_item(item_id) != "building") else 1
+	for _i in range(repeat):
+		world_ref.toggle_pause_or_cancel(GameData.Team.PLAYER, item_id)
 	_refresh_hud()
 
 func _on_hud_dirty() -> void:
@@ -1043,7 +1033,7 @@ func _refresh_hud() -> void:
 		_support_btn.disabled = true
 
 	_mission_panel.visible = true
-	_mission_label.text = world_ref.campaign_ctrl.get_objective_text() if world_ref.campaign_ctrl.active else world_ref.events.caption()
+	_mission_label.text = world_ref.campaign_ctrl.get_objective_text() if world_ref.campaign_ctrl.active else world_ref.team_state[0].country
 
 	_pow_prod = world_ref.get_power_produced(t)
 	_pow_cons = world_ref.get_power_consumed(t)
@@ -1052,8 +1042,9 @@ func _refresh_hud() -> void:
 	_power_label.add_theme_color_override("font_color", p_col)
 	_power_led.queue_redraw()
 
-	var facs_key: String = ",".join(world_ref.get_team_factions(t))
-	if facs_key != _cached_factions_key:
+	var roster := world_ref.production_roster(t, active_tab)
+	if roster != _roster:
+		_roster = roster
 		_rebuild_grid_slots()
 
 	var ready_b: String = world_ref.get_ready_building(t)
@@ -1087,7 +1078,6 @@ func _refresh_hud() -> void:
 			badge.text = ("x" + str(q_cnt)) if q_cnt > 0 else ""
 		ov.queue_redraw()
 
-	tech_button.text = "研发" if world_ref.team_state[0].research == "" else "研发 %ds" % ceili(world_ref.team_state[0].research_time)
 	_refresh_selection_panel()
 
 func _refresh_selection_panel() -> void:
@@ -1095,10 +1085,9 @@ func _refresh_selection_panel() -> void:
 	for e in world_ref.selected_entities:
 		if is_instance_valid(e) and e.is_alive:
 			sel.append(e)
-	upgrade_button.disabled = not (sel.size() == 1 and sel[0] is Building and sel[0].team == 0 and not sel[0].upgraded and world_ref.get_credits(0) >= 400)
 	if sel.is_empty():
 		_selection_title.text = "待命中  |  [Ctrl+1~9]编队  [1~9]选队"
-		_selection_detail.text = "左键拖拽框选单位，右键移动/攻击/采矿；选中兵营/战车厂右键地面设集结点。"
+		_selection_detail.text = "左键拖拽框选单位，左键移动、攻击或采矿，右键取消。选中生产建筑后左键设集结点。"
 		_cmd_deploy_btn.disabled = true
 		return
 
@@ -1114,33 +1103,48 @@ func _refresh_selection_panel() -> void:
 		if e.is_unit():
 			var u := e as Unit
 			if u.parasite_team >= 0:
-				_selection_detail.text = "⚠ 遭到恐怖机器人寄生! 请派抢修车或前往维修中心清除! | " + str(u.def_data.get("desc", ""))
+				_selection_detail.text = "⚠ 遭到恐怖机器人寄生! 请派搭载工程师的多功能步兵车或前往维修中心清除! | " + str(u.def_data.get("desc", ""))
+			elif u.is_repair_vehicle():
+				_selection_detail.text = "工程维修模式 · 自动修复附近载具，部署键卸客"
+			elif u.entity_id == "ifv" and not u.passengers.is_empty():
+				var rider_name: String = str(GameData.UNITS[u.passengers[0].id].get("name", u.passengers[0].id))
+				_selection_detail.text = "乘员模式: %s  |  按部署键卸客" % rider_name
 			elif u.entity_id == "wing":
 				_selection_detail.text = "%s · 续航 %d 秒 · 部署键返航" % ["停机补给" if u.landed else ("返航" if u.returning else "飞行中"), u.fuel]
 			elif u.can_harvest:
-				_selection_detail.text = "载矿量: $%d / $%d  |  右键矿区采矿或精炼厂卸矿" % [u.cargo, u.harvest_capacity]
+				_selection_detail.text = "载矿量: $%d / $%d  |  左键矿区采矿或精炼厂卸矿" % [u.cargo, u.harvest_capacity]
 			elif u.entity_id == "gi":
 				_selection_detail.text = "状态: %s  |  按部署键部署/收起沙袋阵地" % ("沙袋部署中 (+射程+护甲)" if u.deployed else "机动行军")
 			elif u.entity_id == "mcv":
 				_selection_detail.text = "按部署键在平坦空地展开为建造厂"
+			elif u.can_cloak:
+				_selection_detail.text = "状态: %s  |  %s" % ["已伪装成松树 (静止隐蔽)" if u.cloaked else "未伪装 (静止1.25秒后伪装)", str(u.def_data.get("desc", ""))]
+			elif u.can_chrono_blink:
+				var cd_txt: String = "就绪" if u._blink_cd <= 0.0 else ("冷却 %.1f 秒" % u._blink_cd)
+				_selection_detail.text = "时空闪现: %s  |  %s" % [cd_txt, str(u.def_data.get("desc", ""))]
+			elif u.entity_id == "tanya":
+				var c4_txt: String = "就绪" if u._fire_cd <= 0.0 else ("冷却 %.1f 秒" % u._fire_cd)
+				_selection_detail.text = "C4 爆破: %s  |  %s" % [c4_txt, str(u.def_data.get("desc", ""))]
 			else:
 				_selection_detail.text = str(u.def_data.get("desc", ""))
-			_cmd_deploy_btn.disabled = not (u.team == GameData.Team.PLAYER and u.can_deploy)
+			_cmd_deploy_btn.disabled = not (u.team == GameData.Team.PLAYER and (u.can_deploy or u.entity_id == "wing" or (u.capacity > 0 and not u.passengers.is_empty())))
 		else:
 			var b := e as Building
 			var extra: String = "  (主要集结建筑)" if b.is_primary else ""
 			_selection_detail.text = str(b.def_data.get("desc", "")) + extra
-			_cmd_deploy_btn.disabled = b.team != 0 or (b.capacity == 0 and b.entity_id not in ["con_yard", "gate"])
+			_cmd_deploy_btn.disabled = b.team != 0 or (b.entity_id != "con_yard" and b.passengers.is_empty())
 			if b.entity_id == "con_yard": _selection_detail.text += "  ·  部署键收起基地"
-			if b.upgraded: _selection_title.text += " · 已加固"
+			elif b.capacity > 0 and not b.passengers.is_empty(): _selection_detail.text += "  ·  部署键卸载驻军"
 		if e.capacity > 0: _selection_title.text += "   搭载 %d/%d" % [e.passengers.size(), e.capacity]
 	else:
 		var counts: Dictionary = {}
 		var has_deployable: bool = false
 		for e in sel:
 			counts[e.display_name] = int(counts.get(e.display_name, 0)) + 1
-			if e.is_unit() and (e as Unit).can_deploy:
-				has_deployable = true
+			if e.is_unit():
+				var su := e as Unit
+				if su.can_deploy or su.entity_id == "wing" or (su.capacity > 0 and not su.passengers.is_empty()):
+					has_deployable = true
 		var parts: Array[String] = []
 		for k: String in counts:
 			parts.append("%s x%d" % [k, int(counts[k])])

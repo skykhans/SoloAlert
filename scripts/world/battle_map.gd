@@ -159,11 +159,20 @@ func find_path(from_world: Vector2, to_world: Vector2) -> PackedVector2Array:
 	if not is_walkable_tile(start_cell):
 		start_cell = find_nearest_walkable(start_cell, 4)
 	if not is_walkable_tile(end_cell):
-		var adj := find_nearest_walkable(end_cell, 5)
-		if adj != Vector2i(-1, -1):
-			end_cell = adj
-	var pts: PackedVector2Array = astar.get_point_path(start_cell, end_cell, true)
-	return pts
+		# Approach a blocked target from the closest usable edge.
+		var best := INF
+		var center := end_cell
+		for r in range(1, 6):
+			for y in range(-r, r + 1):
+				for x in range(-r, r + 1):
+					var c := center + Vector2i(x, y)
+					if maxi(absi(x), absi(y)) != r or not is_walkable_tile(c): continue
+					var score := cell_to_world(c).distance_to(to_world) + cell_to_world(c).distance_to(from_world) * 0.1
+					if score < best:
+						best = score
+						end_cell = c
+			if best < INF: break
+	return astar.get_point_path(start_cell, end_cell)
 
 func find_nearest_walkable(origin: Vector2i, max_radius: int = 6) -> Vector2i:
 	if is_walkable_tile(origin):

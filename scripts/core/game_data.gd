@@ -31,6 +31,12 @@ enum TileType {
 	TREE = 8,
 }
 
+const COUNTRIES := {
+	"allied": ["美国", "英国", "法国", "德国", "韩国"],
+	"soviet": ["苏联", "伊拉克", "古巴", "利比亚"]
+}
+const AIR_SLOTS := 4
+
 const FACTIONS := {
 	"allied": {
 		"id": "allied",
@@ -77,35 +83,20 @@ const BUILDINGS := {
 		"requires": ["con_yard"],
 		"desc": "阻挡地面通行，可被破坏。",
 	},
-	"gate": {
-		"id": "gate",
-		"name": "闸门",
+	"outpost": {
+		"id": "outpost",
+		"name": "民用建筑",
 		"faction": "both",
-		"tab": "defense",
-		"size": Vector2i(1, 1),
-		"cost": 150,
-		"build_time": 1.3636363636363635,
-		"hp": 800,
+		"tab": "neutral",
+		"size": Vector2i(2, 2),
+		"cost": 0,
+		"build_time": 3.6363636363636362,
+		"hp": 900,
 		"power": 0,
 		"sight": 6,
 		"armor": "building",
-		"requires": ["power_plant"],
-		"desc": "选中按部署键开关闸门，开启后双方均可通行。",
-	},
-	"outpost": {
-		"id": "outpost",
-		"name": "驻防所",
-		"faction": "both",
-		"tab": "defense",
-		"size": Vector2i(2, 2),
-		"cost": 400,
-		"build_time": 3.6363636363636362,
-		"hp": 900,
-		"power": -10,
-		"sight": 6,
-		"armor": "building",
-		"requires": ["barracks"],
-		"desc": "右键派步兵进入，最多4人，部署键撤离。",
+		"requires": [],
+		"desc": "左键派基础步兵进入，最多4人，部署键撤离。",
 		"capacity": 4,
 	},
 	"service": {
@@ -140,8 +131,8 @@ const BUILDINGS := {
 	},
 	"airfield": {
 		"id": "airfield",
-		"name": "机场",
-		"faction": "both",
+		"name": "空指部",
+		"faction": "allied",
 		"tab": "main",
 		"size": Vector2i(3, 3),
 		"cost": 950,
@@ -151,7 +142,7 @@ const BUILDINGS := {
 		"sight": 6,
 		"armor": "building",
 		"requires": ["radar"],
-		"desc": "生产、停放与补给巡航机。",
+		"desc": "提供4个战机机位，停机补给需要电力。",
 	},
 	"oil": {
 		"id": "oil",
@@ -197,21 +188,6 @@ const BUILDINGS := {
 		"armor": "building",
 		"requires": [],
 		"desc": "占领后自动修理周围己方载具。",
-	},
-	"institute": {
-		"id": "institute",
-		"name": "科技中心",
-		"faction": "both",
-		"tab": "neutral",
-		"size": Vector2i(2, 2),
-		"cost": 0,
-		"build_time": 1,
-		"hp": 900,
-		"power": 0,
-		"sight": 6,
-		"armor": "building",
-		"requires": [],
-		"desc": "占领后研发时间减半。",
 	},
 	"con_yard": {
 		"id": "con_yard",
@@ -281,7 +257,6 @@ const BUILDINGS := {
 	},
 	"barracks": {
 		"id": "barracks",
-		"capacity": 3,
 		"name": "兵营",
 		"faction": "both",
 		"tab": "main",
@@ -294,7 +269,7 @@ const BUILDINGS := {
 		"armor": "building",
 		"provides": "barracks",
 		"requires": ["con_yard", "power_plant"],
-		"desc": "训练各类步兵与工程师。选中后右键地面可设置集结点。",
+		"desc": "训练各类步兵与工程师。选中后左键点击地面可设置集结点。",
 	},
 	"war_factory": {
 		"id": "war_factory",
@@ -310,7 +285,7 @@ const BUILDINGS := {
 		"armor": "building",
 		"provides": "war_factory",
 		"requires": ["con_yard", "refinery"],
-		"desc": "制造坦克、火箭车、采矿车与基地车。选中后右键地面可设置集结点。",
+		"desc": "制造坦克、火箭车、采矿车与基地车。选中后左键点击地面可设置集结点。",
 	},
 	"radar": {
 		"id": "radar",
@@ -584,52 +559,6 @@ const BUILDINGS := {
 }
 
 const UNITS := {
-	"medic": {
-		"id": "medic",
-		"name": "医护兵",
-		"faction": "both",
-		"tab": "infantry",
-		"cost": 350,
-		"build_time": 3.6842105263157894,
-		"hp": 120,
-		"speed": 80,
-		"sight": 8,
-		"armor": "light",
-		"radius": 9,
-		"requires": ["barracks"],
-		"desc": "自动治疗周围的己方步兵。",
-	},
-	"mechanic": {
-		"id": "mechanic",
-		"name": "抢修车",
-		"faction": "both",
-		"tab": "vehicle",
-		"cost": 550,
-		"build_time": 5.7894736842105265,
-		"hp": 370,
-		"speed": 95,
-		"sight": 8,
-		"armor": "medium",
-		"radius": 14,
-		"requires": ["war_factory"],
-		"desc": "自动维修附近己方车辆。",
-	},
-	"carrier": {
-		"id": "carrier",
-		"name": "装甲运输车",
-		"faction": "both",
-		"tab": "vehicle",
-		"cost": 550,
-		"build_time": 5.7894736842105265,
-		"hp": 500,
-		"speed": 100,
-		"sight": 8,
-		"armor": "medium",
-		"radius": 14,
-		"requires": ["war_factory"],
-		"desc": "可搭载6名步兵，部署键卸载。",
-		"capacity": 6,
-	},
 	"ferry": {
 		"id": "ferry",
 		"name": "两栖运输艇",
@@ -649,7 +578,7 @@ const UNITS := {
 	},
 	"cutter": {
 		"id": "cutter",
-		"name": "巡逻艇",
+		"name": "驱逐舰",
 		"faction": "both",
 		"tab": "vehicle",
 		"cost": 650,
@@ -666,8 +595,8 @@ const UNITS := {
 	},
 	"wing": {
 		"id": "wing",
-		"name": "巡航机",
-		"faction": "both",
+		"name": "入侵者战机",
+		"faction": "allied",
 		"tab": "vehicle",
 		"cost": 900,
 		"build_time": 9.473684210526315,
@@ -719,32 +648,6 @@ const UNITS := {
 			"can_hit_air": true,
 		},
 		"desc": "全能基础步兵。按 D 键可部署沙袋阵地大幅提升射程、射速与护甲。",
-	},
-	"rocketeer": {
-		"id": "rocketeer",
-		"name": "反坦克兵",
-		"faction": "allied",
-		"tab": "infantry",
-		"cost": 280,
-		"build_time": 3.8,
-		"hp": 130,
-		"speed": 64.0,
-		"sight": 7,
-		"armor": "light",
-		"radius": 9.0,
-		"crushable": true,
-		"requires": ["barracks"],
-		"weapon": {
-			"damage": 52,
-			"cooldown": 1.35,
-			"range": 185.0,
-			"damage_type": "rocket",
-			"proj_type": "rocket",
-			"speed": 340.0,
-			"splash": 16.0,
-			"can_hit_air": true,
-		},
-		"desc": "配备单兵反坦克导弹，可打击装甲坦克、防御建筑与空中目标。",
 	},
 	"sky_trooper": {
 		"id": "sky_trooper",
@@ -825,7 +728,7 @@ const UNITS := {
 			"splash": 0.0,
 			"can_hit_air": true,
 		},
-		"desc": "盟军时空特种兵：长距离移动自动瞬移闪现，时空射线冻结并抹除目标！",
+		"desc": "盟军时空特种兵：长距离移动自动瞬移闪现，时空射线减速目标！",
 	},
 	# --- Soviet Infantry ---
 	"conscript": {
@@ -856,7 +759,7 @@ const UNITS := {
 	},
 	"flak_trooper": {
 		"id": "flak_trooper",
-		"name": "防空火箭兵",
+		"name": "防空步兵",
 		"faction": "soviet",
 		"tab": "infantry",
 		"cost": 280,
@@ -987,7 +890,7 @@ const UNITS := {
 			"splash": 14.0,
 			"can_hit_air": true,
 		},
-		"desc": "高速机动导弹战车，兼具防空、侦察与反装甲能力。",
+		"desc": "搭载工程师后自动维修附近车辆，搭载其他步兵切换到乘员模式。",
 	},
 	"grizzly_tank": {
 		"id": "grizzly_tank",
@@ -1093,10 +996,11 @@ const UNITS := {
 			"splash": 0.0,
 			"prefer_vehicles": true,
 		},
-		"desc": "极速机械蜘蛛：高速突进钻入敌方载具内部寄生拆解，宿主摧毁后脱壳而出（抢修车或维修中心可清除）！",
+		"desc": "极速机械蜘蛛：高速突进钻入敌方载具内部寄生拆解，宿主摧毁后脱壳而出（工程维修模式的步兵车或维修中心可清除）！",
 	},
 	"flak_track": {
 		"id": "flak_track",
+		"capacity": 5,
 		"name": "防空履带车",
 		"faction": "soviet",
 		"tab": "vehicle",
@@ -1119,7 +1023,7 @@ const UNITS := {
 			"splash": 22.0,
 			"can_hit_air": true,
 		},
-		"desc": "苏军高速防空高射车，兼具对空溅射与反步兵掩护能力。",
+		"desc": "可搭载5名步兵，部署键卸载。",
 	},
 	"rhino_tank": {
 		"id": "rhino_tank",
@@ -1175,6 +1079,7 @@ const UNITS := {
 	},
 	"tesla_tank": {
 		"id": "tesla_tank",
+		"country": "苏联",
 		"name": "磁暴坦克",
 		"faction": "soviet",
 		"tab": "vehicle",
@@ -1257,7 +1162,7 @@ const UNITS := {
 }
 
 const MAPS := [
-	{"id": "tidal_bay", "name": "潮汐湾 (Tidal Bay)", "desc": "南北两岸隔海相望，岸边船厂可生产巡逻艇和两栖运输艇。西侧陆桥连接两岸。"},
+	{"id": "tidal_bay", "name": "潮汐湾 (Tidal Bay)", "desc": "南北两岸隔海相望，岸边船厂可生产舰船和两栖运输艇。西侧陆桥连接两岸。"},
 	{
 		"id": "twin_bridges",
 		"name": "双桥对峙 (Twin Bridges)",
@@ -1305,31 +1210,40 @@ const CAMPAIGNS := [
 	},
 ]
 
+static func faction_item(item: Dictionary, faction: String, country: String) -> Dictionary:
+	var allied := faction == "allied"
+	var d := item.duplicate()
+	match item.id:
+		"harvester":
+			d.name = "超时空采矿车" if allied else "武装采矿车"
+			d.desc = "采满后传送回精炼厂卸矿。" if allied else "运矿时自动防卫，沿地面路线返回精炼厂。"
+			if not allied: d.weapon = UNITS.conscript.weapon
+		"mcv": d.name = "盟军基地车" if allied else "苏军基地车"
+		"power_plant": d.name = "发电厂" if allied else "磁能反应炉"
+		"dock": d.name = "盟军船厂" if allied else "苏军船厂"
+		"ferry": d.name = "盟军两栖运输艇" if allied else "苏军两栖运输艇"
+		"cutter":
+			d.name = "驱逐舰" if allied else "海蝎"
+			if not allied:
+				d.weapon = UNITS.flak_track.weapon
+				d.desc = "沿水域巡逻，兼顾防空。"
+		"wing":
+			if country == "韩国":
+				d.name = "黑鹰战机"
+	return d
+
 static func get_building_def(id: String) -> Dictionary:
 	return BUILDINGS.get(id, {})
 
 static func get_unit_def(id: String) -> Dictionary:
 	return UNITS.get(id, {})
 
-static func get_buildable_items(faction: String, tab: String) -> Array[Dictionary]:
-	return get_buildable_items_for_factions([faction], tab)
-
-static func get_buildable_items_for_factions(factions: Array, tab: String) -> Array[Dictionary]:
-	var result: Array[Dictionary] = []
-	if tab == "main" or tab == "defense":
-		for b_id: String in BUILDINGS:
-			var d: Dictionary = BUILDINGS[b_id]
-			if d["tab"] == tab and (d["faction"] == "both" or d["faction"] in factions):
-				result.append(d)
-	elif tab == "infantry" or tab == "vehicle":
-		for u_id: String in UNITS:
-			var d: Dictionary = UNITS[u_id]
-			if d["tab"] == tab and (d["faction"] == "both" or d["faction"] in factions):
-				result.append(d)
-	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		return int(a["cost"]) < int(b["cost"])
-	)
-	return result
+static func producer_for(item: Dictionary) -> String:
+	if item.has("producer"): return item.producer
+	match item.tab:
+		"infantry": return "barracks"
+		"vehicle": return "war_factory"
+		_: return "con_yard"
 
 static func get_damage_multiplier(damage_type: String, armor_type: String) -> float:
 	if ARMOR_MULTIPLIERS.has(damage_type):
