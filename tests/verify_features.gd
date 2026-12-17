@@ -2148,6 +2148,24 @@ func verify_ai_economy() -> void:
 	w.elapsed_time = 180.0
 	w.battle_map.ore_spawners.clear()
 	check(not ai._should_build_expansion_mcv(), "No expansion vehicle is ordered when no mining fields remain")
+	w.place_building(1, "refinery", Vector2i(50, 22), true)
+	w.place_building(1, "barracks", Vector2i(46, 22), true)
+	for truck in w.get_team_units(1):
+		if truck.can_harvest: w._remove_entity(truck)
+	ai._restore_mining()
+	ai._restore_mining()
+	check(w.get_item_queue_count(1, "harvester") == 1 and w.get_queue_size(1, "infantry") == 0, "Replacing the last miner takes priority without duplicate orders")
+	w.team_state[1].credits = 0
+	check(not ai._restore_mining() and w.has_building_type(1, "tech_center"), "Insufficient salvage leaves facilities intact")
+	var order := w.get_active_queue_entry(1, "vehicle")
+	order.paid = 250
+	order.progress = 0.25
+	check(ai._restore_mining() and w.get_credits(1) == 800 and not w.has_building_type(1, "tech_center"), "Salvage covers only the unpaid miner balance")
+	w._process_queues(30)
+	check(w.count_unit_type(1, "harvester") == 1 and w.get_credits(1) == 50, "Miner completes with actual sale proceeds")
+	var aircraft := w.spawn_unit(0, "kirov", w.battle_map.cell_to_world(Vector2i(48, 25)))
+	ai._contacts.assign([aircraft])
+	check(ai._pick_infantry() == "flak_trooper", "Soviet barracks respond to an uncovered air threat")
 
 func verify_refinery_queue() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})

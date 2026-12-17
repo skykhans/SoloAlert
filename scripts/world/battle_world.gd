@@ -31,8 +31,7 @@ var ai_commander: SkirmishAI:
 	get: return commanders[1]
 var spawn_points: Array[Vector2i] = []
 
-var buildings_layer: Node2D
-var units_layer: Node2D
+var ground_entities: Node2D
 var tactical_overlay: Node2D
 var _sensor_warnings := {}
 
@@ -87,13 +86,10 @@ func _ready() -> void:
 	events.z_index = 35
 	add_child(events)
 
-	buildings_layer = Node2D.new()
-	buildings_layer.z_index = 10
-	add_child(buildings_layer)
-
-	units_layer = Node2D.new()
-	units_layer.z_index = 20
-	add_child(units_layer)
+	ground_entities = Node2D.new()
+	ground_entities.z_index = 10
+	ground_entities.y_sort_enabled = true
+	add_child(ground_entities)
 
 	fx = ProjectileFX.new()
 	fx.z_index = 30
@@ -138,6 +134,7 @@ func start_match(config: Dictionary) -> void:
 	battle_map.setup_map(map_id, seed_val)
 	fog_of_war.set_fog_enabled(fog_on)
 	camera.configure_bounds(battle_map.get_world_size())
+	camera.zoom = RTSCamera.FIELD_ZOOM
 
 	var seats: Array = config.get("seats", [{"faction":p_fac, "side":0, "spawn":0}, {"faction":e_fac, "side":1, "spawn":1}])
 	spawn_points = battle_map.prepare_spawns(seats, seed_val)
@@ -447,7 +444,7 @@ func load_match(path: String = SAVE_PATH) -> bool:
 		b.is_repairing = bool(bd.get("is_repairing", false))
 		b.rally_point = Vector2(float(bd.get("rx", b.position.x)), float(bd.get("ry", b.position.y)))
 		b.died.connect(_on_entity_died)
-		buildings_layer.add_child(b)
+		ground_entities.add_child(b)
 		buildings.append(b)
 		battle_map.set_building_footprint(b.grid_origin, b.grid_size, true)
 
@@ -485,7 +482,7 @@ func load_match(path: String = SAVE_PATH) -> bool:
 	_update_fog()
 
 	var z: float = clampf(float(data.get("cam_zoom", 1.0)), RTSCamera.MIN_ZOOM, RTSCamera.MAX_ZOOM)
-	camera.zoom = Vector2(z, z)
+	camera.zoom = Vector2(z, z * RTSCamera.DEPTH)
 	camera.jump_to(Vector2(float(data.get("cam_x", 500.0)), float(data.get("cam_y", 500.0))))
 	hud_dirty.emit()
 	var message := "已读取存档 · 旧雷达站订单退回 $%d" % returned if returned > 0 else "已读取存档，欢迎回到指挥部!"
@@ -1126,7 +1123,7 @@ func place_building(t: int, b_id: String, origin: Vector2i, is_free_spawn: bool 
 	var b := Building.new()
 	b.setup(b_id, t, origin_faction, origin, self)
 	b.died.connect(_on_entity_died)
-	buildings_layer.add_child(b)
+	ground_entities.add_child(b)
 	buildings.append(b)
 	battle_map.set_building_footprint(origin, b.grid_size, true)
 
@@ -1181,11 +1178,14 @@ func deploy_mcv(mcv: Unit) -> bool:
 		AudioSynth.play("place")
 	return true
 
+func sale_value(b: Building) -> int:
+	return roundi(float(b.cost) * 0.5 * maxf(0.25, b.get_hp_ratio()))
+
 func sell_building(b: Building) -> void:
 	if not is_instance_valid(b) or not b.is_alive or b.is_queued_for_deletion() or b.def_data.tab == "neutral": return
 	EntityBase.Logistics.unload(b)
 	if not b.passengers.is_empty(): return
-	var refund: int = int(round(float(b.cost) * 0.5 * maxf(0.25, b.get_hp_ratio())))
+	var refund := sale_value(b)
 	var t: int = b.team
 	refund_credits(t, refund)
 	fx.spawn_popup(b.global_position, "+$" + str(refund), Color(0.98, 0.85, 0.22))
@@ -1250,7 +1250,7 @@ func spawn_unit(t: int, u_id: String, pos: Vector2, origin_faction := "") -> Uni
 	if faction == "both": faction = get_team_faction(t) if origin_faction.is_empty() else origin_faction
 	u.setup(u_id, t, faction, pos, self)
 	u.died.connect(_on_entity_died)
-	units_layer.add_child(u)
+	ground_entities.add_child(u)
 	u._scan_timer = (units.size() % 8) * 0.03125
 	units.append(u)
 	if u_id == "wing": reserve_air_slot(u)
@@ -2688,14 +2688,14 @@ func _pick_entity_at(world_pos: Vector2) -> EntityBase:
 	if hit != null: return hit
 	for b in buildings:
 		if is_instance_valid(b) and b.is_alive and b.visible:
-			if b.get_selection_rect().has_point(world_pos):
+			if b.hit_test(world_pos):
 				return b
 	return null
 
 func _pick_building_at(world_pos: Vector2, filter_team: int) -> Building:
 	for b in buildings:
 		if is_instance_valid(b) and b.is_alive and b.team == filter_team:
-			if b.get_selection_rect().has_point(world_pos):
+			if b.hit_test(world_pos):
 				return b
 	return null
 

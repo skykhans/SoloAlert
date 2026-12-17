@@ -16,7 +16,7 @@ var rally_point: Vector2 = Vector2.ZERO
 var def_data: Dictionary = {}
 
 var _sprite: Sprite2D
-var _dish_sprite: Sprite2D
+var _visual_size: Vector2
 var _repair_credit := 0.0
 var _turret_angle: float = 0.0
 var _smoke_timer: float = 0.0
@@ -55,14 +55,12 @@ func setup(b_id: String, b_team: int, b_faction: String, origin: Vector2i, world
 
 	_sprite = Sprite2D.new()
 	_sprite.texture = SpriteAtlas.get_building_texture(entity_id, faction)
-	_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	var base := Vector2(grid_size) * ts
+	_visual_size = base if entity_id == "wall" else Vector2(base.x, base.x / RTSCamera.DEPTH)
+	_sprite.scale = _visual_size / _sprite.texture.get_size()
+	_sprite.position.y = (base.y - _visual_size.y) * 0.5
 	add_child(_sprite)
-
-	if def_data.get("provides") == "radar":
-		_dish_sprite = Sprite2D.new()
-		_dish_sprite.texture = SpriteAtlas.get_misc("radar_dish")
-		_dish_sprite.position = Vector2(0, -33 if entity_id == "airfield" else -2)
-		add_child(_dish_sprite)
 
 func unload_queue() -> Array[Unit]:
 	var waiting: Array[Unit] = []
@@ -98,7 +96,11 @@ func get_pixel_half_size() -> Vector2:
 
 func get_selection_rect() -> Rect2:
 	var hs: Vector2 = get_pixel_half_size()
-	return Rect2(global_position - hs, hs * 2.0)
+	return Rect2(global_position + Vector2(-hs.x, hs.y - _visual_size.y), _visual_size)
+
+func hit_test(point: Vector2) -> bool:
+	var hs := get_pixel_half_size()
+	return Rect2(global_position - hs, hs * 2).has_point(point) or (get_selection_rect().has_point(point) and _sprite.is_pixel_opaque(_sprite.to_local(point)))
 
 func is_powered() -> bool:
 	if not bool(def_data.get("requires_power", false)) and entity_id not in ["radar", "airfield"]:
@@ -181,11 +183,8 @@ func _process(delta: float) -> void:
 		_build_flash = maxf(0.0, _build_flash - delta)
 		if _sprite != null:
 			var s: float = lerpf(1.0, 0.88, _build_flash / 0.35)
-			_sprite.scale = Vector2(s, s)
-
-	# Radar dish animation when powered
-	if _dish_sprite != null and is_powered():
-		_dish_sprite.rotation += delta * 1.6
+			_sprite.scale = _visual_size * s / _sprite.texture.get_size()
+			_sprite.position.y = (get_pixel_half_size().y * 2.0 - _visual_size.y * s) * 0.5
 
 	if is_repairing:
 		# One credit buys four HP. Keep unused HP across frames and pauses.
@@ -217,7 +216,7 @@ func _process(delta: float) -> void:
 	if def_data.has("weapon"):
 		_process_defense_weapon(delta)
 
-	if selected or is_repairing:
+	if selected or is_repairing or not is_powered():
 		queue_redraw()
 
 func _process_defense_weapon(delta: float) -> void:
@@ -253,10 +252,16 @@ func _process_defense_weapon(delta: float) -> void:
 			h_tower._fire_cd = h_tower.def_data.weapon.cooldown * h_tower.get_cooldown_mult()
 			h_tower._turret_angle = h_tower.global_position.angle_to_point(global_position)
 			h_tower.queue_redraw()
-			world_ref.fx.spawn_beam(h_tower.global_position, global_position, Color(0.55, 0.92, 1.0), 2.5)
+			world_ref.fx.spawn_beam(h_tower._emitter(), _emitter(), Color(0.55, 0.92, 1.0), 2.5)
 
-	world_ref.fire_weapon(self, target, w, global_position, dmg)
+	var muzzle := _emitter()
+	if entity_id not in ["prism_tower", "tesla_coil"]:
+		muzzle += Vector2.from_angle(_turret_angle) * radius * 0.65
+	world_ref.fire_weapon(self, target, w, muzzle, dmg)
 	queue_redraw()
+
+func _emitter() -> Vector2:
+	return global_position + Vector2(0, get_pixel_half_size().y - _visual_size.y * (0.8 if entity_id in ["prism_tower", "tesla_coil"] else 0.55))
 
 func _on_destroyed(attacker_team: int) -> void:
 	if not passengers.is_empty() and world_ref != null:
@@ -273,44 +278,34 @@ func _on_destroyed(attacker_team: int) -> void:
 
 func _draw() -> void:
 	var hs: Vector2 = get_pixel_half_size()
-	# Grounded 2.5D contact shadow under building footprint
-	draw_rect(Rect2(-hs.x + 4, hs.y - 1, hs.x * 2.0 - 2, 6), Color(0.0, 0.0, 0.0, 0.42))
-	draw_rect(Rect2(hs.x - 1, -hs.y + 4, 6, hs.y * 2.0 - 2), Color(0.0, 0.0, 0.0, 0.35))
-	# Turret barrel overlay for pillbox / sentry gun / flak cannon / patriot
-	if entity_id in ["pillbox", "sentry_gun", "flak_cannon", "patriot", "grand_cannon"]:
-		var dir := Vector2.RIGHT.rotated(_turret_angle)
-		if entity_id == "grand_cannon":
-			draw_line(Vector2.ZERO, dir * 37, Color("242b32"), 10)
-			draw_line(Vector2.ZERO, dir * 37, Color("a9b6c2"), 6)
-			draw_line(dir * 31, dir * 37, Color("374553"), 9)
-		elif entity_id == "flak_cannon":
-			var perp := dir.orthogonal() * 3.0
-			draw_line(perp, perp + dir * 13.0, Color(0.18, 0.20, 0.24), 3.0)
-			draw_line(-perp, -perp + dir * 13.0, Color(0.18, 0.20, 0.24), 3.0)
-		elif entity_id == "patriot":
-			draw_line(-dir * 3.0, dir * 11.0, Color(0.75, 0.80, 0.88), 5.0)
-			draw_circle(dir * 10.0, 2.2, Color(0.95, 0.28, 0.22))
-		else:
-			draw_line(Vector2.ZERO, dir * 13.0, Color(0.18, 0.20, 0.24), 4.0)
-			draw_line(Vector2.ZERO, dir * 13.0, Color(0.65, 0.68, 0.72), 2.0)
-
+	# Project the actual silhouette from the foundation towards the right.
+	var ground := Transform2D(Vector2.RIGHT, Vector2(-0.48, 0.38), Vector2(0, hs.y))
+	draw_set_transform_matrix(ground)
+	draw_texture_rect(_sprite.texture, Rect2(Vector2(-hs.x, -_visual_size.y), _visual_size), false, Color(0.03, 0.05, 0.09, 0.47))
+	draw_set_transform(Vector2.ZERO)
+	var roof := hs.y - _visual_size.y
 	# Low power warning badge
 	if not is_powered():
-		draw_circle(Vector2(0, -hs.y + 8), 7.0, Color(0.1, 0.1, 0.1, 0.85))
+		draw_circle(Vector2(0, roof + 8), 7.0, Color(0.1, 0.1, 0.1, 0.85))
 		var pulse: float = 0.6 + 0.4 * sin(Time.get_ticks_msec() * 0.01)
-		draw_line(Vector2(2, -hs.y + 2), Vector2(-3, -hs.y + 8), Color(1.0, 0.85, 0.1, pulse), 2.0)
-		draw_line(Vector2(-3, -hs.y + 8), Vector2(2, -hs.y + 8), Color(1.0, 0.85, 0.1, pulse), 2.0)
-		draw_line(Vector2(2, -hs.y + 8), Vector2(-2, -hs.y + 14), Color(1.0, 0.85, 0.1, pulse), 2.0)
+		draw_line(Vector2(2, roof + 2), Vector2(-3, roof + 8), Color(1.0, 0.85, 0.1, pulse), 2.0)
+		draw_line(Vector2(-3, roof + 8), Vector2(2, roof + 8), Color(1.0, 0.85, 0.1, pulse), 2.0)
+		draw_line(Vector2(2, roof + 8), Vector2(-2, roof + 14), Color(1.0, 0.85, 0.1, pulse), 2.0)
 
 	# Repair icon badge
 	if is_repairing:
-		draw_circle(Vector2(hs.x - 9, -hs.y + 9), 7.0, Color(0.1, 0.4, 0.15, 0.9))
-		draw_line(Vector2(hs.x - 13, -hs.y + 9), Vector2(hs.x - 5, -hs.y + 9), Color(0.4, 1.0, 0.5), 2.5)
-		draw_line(Vector2(hs.x - 9, -hs.y + 5), Vector2(hs.x - 9, -hs.y + 13), Color(0.4, 1.0, 0.5), 2.5)
+		draw_circle(Vector2(hs.x - 9, roof + 9), 7.0, Color(0.1, 0.4, 0.15, 0.9))
+		draw_line(Vector2(hs.x - 13, roof + 9), Vector2(hs.x - 5, roof + 9), Color(0.4, 1.0, 0.5), 2.5)
+		draw_line(Vector2(hs.x - 9, roof + 5), Vector2(hs.x - 9, roof + 13), Color(0.4, 1.0, 0.5), 2.5)
 
 	# Primary building star badge
 	if is_primary:
-		draw_circle(Vector2(-hs.x + 8, -hs.y + 8), 5.0, Color(0.98, 0.78, 0.18))
+		var badge := Vector2(-hs.x * 0.66, roof + 11)
+		draw_circle(badge, 6.0, Color("121d28ce"))
+		var star := PackedVector2Array()
+		for i in 10:
+			star.append(badge + Vector2.from_angle(i * PI / 5 - PI / 2) * (5.0 if i % 2 == 0 else 2.3))
+		draw_colored_polygon(star, Color("ffcf48"))
 
 	# Rally point line when selected
 	if selected and team == GameData.Team.PLAYER and rally_point != position and supports_rally():
@@ -318,4 +313,5 @@ func _draw() -> void:
 		draw_dashed_line(Vector2.ZERO, local_rally, Color(0.35, 0.95, 0.45, 0.85), 1.5, 6.0)
 		draw_circle(local_rally, 4.0, Color(0.35, 0.95, 0.45))
 
-	_draw_selection_and_hp(hs, float(grid_size.x * GameData.TILE_SIZE) - 6.0)
+	draw_set_transform(Vector2(0, hs.y - _visual_size.y * 0.5))
+	_draw_selection_and_hp(_visual_size * 0.5, _visual_size.x - 6.0)

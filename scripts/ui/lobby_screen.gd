@@ -25,46 +25,62 @@ var _map_preview_cache: Dictionary = {}
 var _crest_player_rect: TextureRect
 var _crest_enemy_rect: TextureRect
 var _load_save_btn: Button
-var _scan_angle: float = 0.0
-var _bg_decor: Control
+var _backdrop := TextureRect.new()
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	_build_ui()
 	_refresh_selection_states()
 
-func _process(delta: float) -> void:
-	_scan_angle = fmod(_scan_angle + delta * 0.45, TAU)
-	if _bg_decor != null:
-		_bg_decor.queue_redraw()
-
 func _build_ui() -> void:
-	var bg := ColorRect.new()
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bg.color = Color(0.042, 0.052, 0.070)
-	add_child(bg)
-
-	# Atmospheric command console background with subtle tactical rings & grid
-	_bg_decor = Control.new()
-	_bg_decor.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_bg_decor.draw.connect(_draw_bg_decor)
-	add_child(_bg_decor)
+	_backdrop.texture = preload("res://art/armored_dawn.png")
+	_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_backdrop.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(_backdrop)
 
 	_menu.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_menu.anchor_left = 0.5
+	_menu.anchor_left = 0.55
 	add_child(_menu)
 	var actions := VBoxContainer.new()
-	actions.custom_minimum_size.x = 360
+	actions.custom_minimum_size.x = 376
 	actions.add_theme_constant_override("separation", 14)
 	_menu.add_child(actions)
 	var title := Label.new()
-	title.text = "SOLO ALERT  ·  孤军警戒"
+	var bold := UITheme.get_system_font()
+	bold.font_weight = 900
+	var display := FontVariation.new()
+	display.base_font = bold
+	display.variation_embolden = 0.18
+	display.spacing_glyph = 6
+	title.text = "孤军警戒"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 30)
-	title.custom_minimum_size.y = 76
+	title.add_theme_font_override("font", display)
+	title.add_theme_font_size_override("font_size", 82)
+	title.add_theme_color_override("font_color", Color("fff2d8"))
+	title.add_theme_color_override("font_shadow_color", Color("080d10c0"))
+	title.add_theme_constant_override("shadow_offset_y", 5)
 	actions.add_child(title)
+	var subtitle := Label.new()
+	subtitle.text = "S O L O   A L E R T"
+	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	subtitle.add_theme_font_override("font", bold)
+	subtitle.add_theme_font_size_override("font_size", 23)
+	subtitle.add_theme_color_override("font_color", Color("ffb45f"))
+	subtitle.draw.connect(func():
+		var mid := subtitle.size * 0.5
+		for side in [-1, 1]:
+			var dir := Vector2(side, 0)
+			subtitle.draw_line(mid + dir * 112, mid + dir * (mid.x - 30), Color("ffae58"), 2)
+			for i in 3:
+				var pos := mid + dir * (mid.x - 22 + i * 8)
+				subtitle.draw_line(pos - Vector2(3, -7), pos + Vector2(3, -7), Color("f45432"), 4, true)
+	)
+	actions.add_child(subtitle)
+	actions.add_spacer(false).custom_minimum_size.y = 20
 	var skirmish := _menu_button(actions, "单人遭遇战", _show_setup.bind(true))
-	UITheme.style_primary_cta(skirmish, Color(0.72, 0.16, 0.14))
+	UITheme.style_primary_cta(skirmish)
 	_load_save_btn = _menu_button(actions, "读取战局", func():
 		preload("res://scripts/ui/save_slots.gd").open(self, false, load_save_requested.emit)
 	)
@@ -89,7 +105,7 @@ func _build_ui() -> void:
 
 	# Top Hazard & Command Banner Strip
 	var banner := PanelContainer.new()
-	banner.add_theme_stylebox_override("panel", UITheme.make_bevel_panel(Color(0.115, 0.055, 0.058), Color(0.75, 0.20, 0.18), 0))
+	banner.add_theme_stylebox_override("panel", UITheme.make_bevel_panel(Color(0.115, 0.135, 0.155), Color(0.36, 0.42, 0.46), 0))
 	outer_vbox.add_child(banner)
 
 	var banner_pad := MarginContainer.new()
@@ -122,7 +138,7 @@ func _build_ui() -> void:
 	var sub_lbl := Label.new()
 	sub_lbl.text = "1 名玩家对战 1～7 名本地 AI"
 	sub_lbl.add_theme_font_size_override("font_size", 13)
-	sub_lbl.add_theme_color_override("font_color", Color(0.85, 0.62, 0.52))
+	sub_lbl.add_theme_color_override("font_color", Color(0.72, 0.78, 0.82))
 	title_vbox.add_child(sub_lbl)
 
 	var vs_lbl := Label.new()
@@ -157,7 +173,7 @@ func _build_ui() -> void:
 	# Local skirmish settings
 	var left_vbox := VBoxContainer.new()
 	left_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	left_vbox.add_theme_constant_override("separation", 10)
+	left_vbox.add_theme_constant_override("separation", 16)
 	body_hbox.add_child(left_vbox)
 
 	left_vbox.add_child(_make_section_label("01 // 玩家国家"))
@@ -174,10 +190,11 @@ func _build_ui() -> void:
 	fac_info_box.add_child(fi_m)
 	_faction_desc = Label.new()
 	_faction_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_faction_desc.add_theme_font_size_override("font_size", 13)
+	_faction_desc.add_theme_font_size_override("font_size", 15)
 	_faction_desc.add_theme_color_override("font_color", Color(0.68, 0.86, 1.0))
 	fi_m.add_child(_faction_desc)
 
+	left_vbox.add_spacer(false)
 	left_vbox.add_child(_make_section_label("02 // 电脑 1 国家与全局难度"))
 	_add_country(left_vbox, 1)
 
@@ -214,6 +231,7 @@ func _build_ui() -> void:
 		d_row.add_child(b)
 		_diff_btns[did] = b
 
+	left_vbox.add_spacer(false)
 	left_vbox.add_child(_make_section_label("03 // 初始资金与视野规则"))
 	var opt_row := HBoxContainer.new()
 	opt_row.add_theme_constant_override("separation", 8)
@@ -273,6 +291,7 @@ func _build_ui() -> void:
 
 	_map_preview_rect = TextureRect.new()
 	_map_preview_rect.custom_minimum_size = Vector2(286, 286)
+	_map_preview_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_map_preview_rect.stretch_mode = TextureRect.STRETCH_SCALE
 	_map_preview_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	preview_center.add_child(_map_preview_rect)
@@ -297,7 +316,7 @@ func _build_ui() -> void:
 
 	_map_desc = Label.new()
 	_map_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_map_desc.add_theme_font_size_override("font_size", 12)
+	_map_desc.add_theme_font_size_override("font_size", 14)
 	_map_desc.add_theme_color_override("font_color", Color(0.75, 0.82, 0.88))
 	mid_vbox.add_child(_map_desc)
 
@@ -338,7 +357,7 @@ func _build_ui() -> void:
 	start_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	start_btn.custom_minimum_size = Vector2(0, 54)
 	start_btn.add_theme_font_size_override("font_size", 20)
-	UITheme.style_primary_cta(start_btn, Color(0.72, 0.16, 0.14))
+	UITheme.style_primary_cta(start_btn)
 	start_btn.pressed.connect(func() -> void:
 		AudioSynth.play("ready")
 		start_game_requested.emit({
@@ -353,13 +372,25 @@ func _build_ui() -> void:
 func _menu_button(parent: Container, caption: String, action: Callable) -> Button:
 	var button := Button.new()
 	button.text = caption
-	button.custom_minimum_size.y = 50
-	button.add_theme_font_size_override("font_size", 18)
+	button.custom_minimum_size.y = 58
+	button.add_theme_font_size_override("font_size", 21)
+	if parent is VBoxContainer:
+		button.add_theme_stylebox_override("normal", UITheme.make_button_style(Color("14212be6"), Color("65737d")))
+		button.add_theme_stylebox_override("disabled", UITheme.make_button_style(Color("10191fcb"), Color("44505b")))
+		button.add_theme_color_override("font_disabled_color", Color("86909a"))
+		button.draw.connect(func():
+			var tint := Color("89949d") if button.disabled else Color("fff0d8")
+			var center := Vector2(button.size.x - 29, button.size.y / 2)
+			for i in 2:
+				var v := center + Vector2(i * 8, 0)
+				button.draw_polyline([v - Vector2(6, 7), v, v - Vector2(6, -7)], tint, 2, true)
+		)
 	button.pressed.connect(action)
 	parent.add_child(button)
 	return button
 
 func _show_setup(open: bool) -> void:
+	_backdrop.self_modulate = Color("474952") if open else Color.WHITE
 	_menu.visible = not open
 	_setup.visible = open
 
@@ -389,18 +420,6 @@ func refresh_save_button() -> void:
 	if _load_save_btn != null:
 		_load_save_btn.disabled = not BattleWorld.SLOTS.keys().any(func(path): return FileAccess.file_exists(path))
 
-func _draw_bg_decor() -> void:
-	var s: Vector2 = _bg_decor.size
-	for x in range(0, int(s.x), 64):
-		_bg_decor.draw_line(Vector2(x, 0), Vector2(x, s.y), Color(0.11, 0.15, 0.21, 0.35), 1.0)
-	for y in range(0, int(s.y), 64):
-		_bg_decor.draw_line(Vector2(0, y), Vector2(s.x, y), Color(0.11, 0.15, 0.21, 0.35), 1.0)
-	# Subtle radar sweep rings in corners
-	var rc := Vector2(140.0, 140.0)
-	_bg_decor.draw_arc(rc, 90.0, 0.0, TAU, 36, Color(0.18, 0.45, 0.65, 0.18), 1.5)
-	_bg_decor.draw_arc(rc, 50.0, 0.0, TAU, 24, Color(0.18, 0.45, 0.65, 0.14), 1.0)
-	_bg_decor.draw_line(rc, rc + Vector2.from_angle(_scan_angle) * 90.0, Color(0.25, 0.78, 0.95, 0.25), 2.0)
-
 func _get_map_preview(mid: String) -> Texture2D:
 	var key := mid + str(seats.map(func(seat): return seat.spawn))
 	if _map_preview_cache.has(key):
@@ -414,30 +433,20 @@ func _get_map_preview(mid: String) -> Texture2D:
 	for y in range(h):
 		for x in range(w):
 			var t: int = bm.get_tile(Vector2i(x, y))
-			var c := Color(0.15, 0.27, 0.13)
-			match t:
-				GameData.TileType.DIRT:
-					c = Color(0.30, 0.25, 0.17)
-				GameData.TileType.ROAD:
-					c = Color(0.25, 0.27, 0.30)
-				GameData.TileType.WATER:
-					c = Color(0.08, 0.24, 0.44)
-				GameData.TileType.BRIDGE:
-					c = Color(0.55, 0.56, 0.60)
-				GameData.TileType.CLIFF:
-					c = Color(0.42, 0.38, 0.34)
-				GameData.TileType.ORE:
-					c = Color(0.95, 0.76, 0.16)
-				GameData.TileType.GEM:
-					c = Color(0.88, 0.34, 0.98)
-				GameData.TileType.TREE:
-					c = Color(0.08, 0.19, 0.08)
-			img.set_pixel(x, y, c)
+			img.set_pixel(x, y, MinimapView.TERRAIN_COLORS[t])
+	img.resize(w * 4, h * 4, Image.INTERPOLATE_NEAREST)
+	for i in range(0, w * 4, 48):
+		for j in range(h * 4):
+			img.set_pixel(i, j, img.get_pixel(i, j).lightened(0.11))
+			img.set_pixel(j, i, img.get_pixel(j, i).lightened(0.11))
 	for t in spots.size():
-		for y in range(-2, 3):
-			for x in range(-2, 3):
-				var cell := spots[t] + Vector2i(x,y)
-				img.set_pixel(cell.x,cell.y,GameData.COLORS[t])
+		var center := spots[t] * 4 + Vector2i(2, 2)
+		for y in range(-10, 11):
+			for x in range(-10, 11):
+				var d := absi(x) + absi(y)
+				if d > 10: continue
+				var ink: Color = Color("111a25") if d > 8 else Color.WHITE if d > 6 else GameData.COLORS[t]
+				img.set_pixel(center.x + x, center.y + y, ink)
 	bm.free()
 	var tex := ImageTexture.create_from_image(img)
 	_map_preview_cache[key] = tex
@@ -446,7 +455,7 @@ func _get_map_preview(mid: String) -> Texture2D:
 func _make_section_label(txt: String) -> Label:
 	var l := Label.new()
 	l.text = txt
-	l.add_theme_font_size_override("font_size", 14)
+	l.add_theme_font_size_override("font_size", 16)
 	l.add_theme_color_override("font_color", Color(0.98, 0.80, 0.28))
 	return l
 

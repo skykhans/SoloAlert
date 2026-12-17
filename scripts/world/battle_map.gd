@@ -10,6 +10,11 @@ const W: int = GameData.MAP_WIDTH
 const H: int = GameData.MAP_HEIGHT
 const TS: int = GameData.TILE_SIZE
 
+# RGB encodes soil, road and water. Zero alpha marks cliff cells.
+const SURFACE := [Color.BLACK, Color.RED, Color.GREEN, Color.BLUE, Color.BLUE,
+	Color.TRANSPARENT, Color.RED, Color.RED, Color.BLACK]
+var _surface: Image
+var _ground: ImageTexture
 var tile_layer: TileMapLayer
 var _shore_overlay: Node2D
 var grid: PackedInt32Array = PackedInt32Array()
@@ -29,9 +34,19 @@ var map_id: String = "twin_bridges"
 var _ore_regen_timer: float = 0.0
 
 func _ready() -> void:
+	_surface = Image.create(W, H, false, Image.FORMAT_RGBA8)
+	_ground = ImageTexture.create_from_image(_surface)
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	var noise := FastNoiseLite.new()
+	noise.frequency = 0.05
+	var terrain := ShaderMaterial.new()
+	terrain.shader = preload("res://art/terrain.gdshader")
+	terrain.set_shader_parameter("grain", ImageTexture.create_from_image(noise.get_seamless_image(256, 256)))
+	terrain.set_shader_parameter("cell_size", float(TS))
+	material = terrain
+
 	tile_layer = TileMapLayer.new()
 	tile_layer.tile_set = SpriteAtlas.tileset
-	tile_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	add_child(tile_layer)
 
 	_shore_overlay = Node2D.new()
@@ -120,7 +135,8 @@ func set_tile(c: Vector2i, t: int) -> void:
 	grid[_idx(c.x, c.y)] = t
 	_update_path_cell(c)
 	if tile_layer != null:
-		tile_layer.set_cell(c, 0, Vector2i(t, 0))
+		_paint_cell(c, t)
+		queue_redraw()
 	if t == GameData.TileType.ORE:
 		ore_amounts[c] = 14
 	elif t == GameData.TileType.GEM:
@@ -441,38 +457,29 @@ func _rebuild_astar() -> void:
 				var weight: float = 0.85 if t == GameData.TileType.ROAD or t == GameData.TileType.BRIDGE else 1.0
 				astar.set_point_weight_scale(c, weight)
 
+func _paint_cell(c: Vector2i, t: int) -> void:
+	_surface.set_pixelv(c, SURFACE[t])
+	var column := SpriteAtlas.TERRAIN_OBJECTS.find(t)
+	if column >= 0:
+		var variant := absi(hash(c)) % SpriteAtlas.VARIANTS
+		tile_layer.set_cell(c, 0, Vector2i(column, variant))
+	else:
+		tile_layer.erase_cell(c)
+
 func _sync_all_tiles() -> void:
 	if tile_layer == null:
 		return
-	tile_layer.clear()
-	for y in range(H):
-		for x in range(W):
-			tile_layer.set_cell(Vector2i(x, y), 0, Vector2i(grid[_idx(x, y)], 0))
+	for y in H:
+		for x in W:
+			_paint_cell(Vector2i(x, y), grid[_idx(x, y)])
+	queue_redraw()
+
+func _draw() -> void:
+	# Collapse all cell changes this frame into a single upload, including bridge repairs.
+	_ground.update(_surface)
+	draw_texture_rect(_ground, Rect2(Vector2.ZERO, get_world_size()), false)
 
 func _draw_shore_overlay() -> void:
-	if grid.size() < W * H:
-		return
-	var shore_col := Color(0.55, 0.50, 0.36, 0.55)
-	var foam_col := Color(0.72, 0.88, 0.96, 0.42)
-	for y in range(H):
-		for x in range(W):
-			if grid[_idx(x, y)] != GameData.TileType.WATER:
-				continue
-			var px: float = float(x * TS)
-			var py: float = float(y * TS)
-			if y > 0 and _is_land(x, y - 1):
-				_shore_overlay.draw_rect(Rect2(px, py - 3, TS, 5), shore_col)
-				_shore_overlay.draw_rect(Rect2(px, py + 2, TS, 2), foam_col)
-			if y < H - 1 and _is_land(x, y + 1):
-				_shore_overlay.draw_rect(Rect2(px, py + TS - 2, TS, 5), shore_col)
-				_shore_overlay.draw_rect(Rect2(px, py + TS - 4, TS, 2), foam_col)
-			if x > 0 and _is_land(x - 1, y):
-				_shore_overlay.draw_rect(Rect2(px - 3, py, 5, TS), shore_col)
-				_shore_overlay.draw_rect(Rect2(px + 2, py, 2, TS), foam_col)
-			if x < W - 1 and _is_land(x + 1, y):
-				_shore_overlay.draw_rect(Rect2(px + TS - 2, py, 5, TS), shore_col)
-				_shore_overlay.draw_rect(Rect2(px + TS - 4, py, 2, TS), foam_col)
-
 	# Bridge damage cracks or broken steel pilings
 	for br in bridges:
 		if not bool(br["intact"]):
@@ -480,13 +487,19 @@ func _draw_shore_overlay() -> void:
 				var wp := Vector2(c.x * TS + 16, c.y * TS + 16)
 				_shore_overlay.draw_circle(wp, 5.0, Color(0.22, 0.24, 0.28, 0.80))
 				_shore_overlay.draw_line(wp - Vector2(7, 5), wp + Vector2(7, 5), Color(0.68, 0.42, 0.18, 0.85), 2.0)
-		elif float(br["hp"]) < float(br["max_hp"]) * 0.75:
+			continue
+		# Keep hazard markings on the edges of the deck, clear of the lanes.
+		for c: Vector2i in br.cells:
+			for side in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+				if get_tile(c + side) != GameData.TileType.WATER: continue
+				var edge := cell_to_world(c) + Vector2(side) * (TS / 2 - 2)
+				var along := Vector2(side).orthogonal()
+				_shore_overlay.draw_line(edge - along * 16, edge + along * 16, Color("242b31"), 5)
+				for i in range(-16, 16, 8):
+					_shore_overlay.draw_line(edge + along * i, edge + along * (i + 4), Color("ffc44e"), 4)
+		if float(br["hp"]) < float(br["max_hp"]) * 0.75:
 			var cp: Vector2 = br["center"]
 			_shore_overlay.draw_line(cp - Vector2(22, 8), cp + Vector2(18, 12), Color(0.10, 0.08, 0.08, 0.75), 3.0)
-
-func _is_land(x: int, y: int) -> bool:
-	var t: int = grid[_idx(x, y)]
-	return t != GameData.TileType.WATER and t != GameData.TileType.BRIDGE
 
 # -----------------------------------------------------------------------------
 # Map Generators (Symmetric, Tactical & Balanced)

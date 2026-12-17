@@ -90,6 +90,7 @@ var parasite_xp: float = 0.0
 var _parasite_tick: float = 0.0
 
 var _hull_sprite: Sprite2D
+var _sprite_lift := 0.0
 var _turret_sprite: Sprite2D
 var _disguise_sprite: Sprite2D
 var _rider_arms: Dictionary = {}
@@ -169,17 +170,39 @@ func setup(u_id: String, u_team: int, u_faction: String, spawn_pos: Vector2, wor
 	_hull_sprite = Sprite2D.new()
 	_hull_sprite.texture = SpriteAtlas.get_unit_hull(entity_id, faction, entity_id == "wing" and world.team_state[team].country == "韩国")
 	_hull_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	if entity_id in SpriteAtlas.TRUCKS:
+		_hull_sprite.hframes = 4
+		_set_upright_sprite(47.0 if entity_id == "mcv" else 39.0)
+	elif entity_id in SpriteAtlas.TANKS:
+		_hull_sprite.hframes = 4
+		_set_upright_sprite(56.0 if entity_id == "apocalypse_tank" else 48.0, 0.12)
+	elif is_infantry:
+		_set_upright_sprite(19.0 if entity_id == "guard_dog" else 24.0, 0.34)
+	elif entity_id in ["ifv", "flak_track"]:
+		_set_upright_sprite(36.0)
+	elif entity_id in SpriteAtlas.SUPPORT or entity_id == "cutter":
+		_hull_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		_hull_sprite.material = SpriteAtlas.armor_material
 	add_child(_hull_sprite)
 
 	if has_turret:
 		_turret_sprite = Sprite2D.new()
 		_turret_sprite.texture = SpriteAtlas.get_unit_turret(entity_id, faction)
-		_turret_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		if entity_id in SpriteAtlas.MAIN_TANKS:
+			_turret_sprite.hframes = 4
+			_turret_sprite.texture_filter = _hull_sprite.texture_filter
+			_turret_sprite.scale = _hull_sprite.scale
+			_turret_sprite.offset = _hull_sprite.offset
+		else:
+			_turret_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+			_turret_sprite.position.y = -14.0 if _sprite_lift > 0 else -7.0
+			_turret_sprite.material = SpriteAtlas.armor_material
 		add_child(_turret_sprite)
 
 	if can_cloak:
 		_disguise_sprite = Sprite2D.new()
 		_disguise_sprite.texture = SpriteAtlas.get_misc("mirage_tree")
+		_disguise_sprite.position.y = -SpriteAtlas.TREE_LIFT
 		_disguise_sprite.visible = false
 		add_child(_disguise_sprite)
 
@@ -723,8 +746,21 @@ func _arrived() -> bool:
 func is_parachuting() -> bool:
 	return is_air and entity_id in ["gi", "conscript"]
 
+func _set_upright_sprite(width: float, lift := 0.18) -> void:
+	var height := width / RTSCamera.DEPTH
+	_sprite_lift = height * lift
+	_hull_sprite.offset.y = -_hull_sprite.texture.get_height() * lift
+	_hull_sprite.scale = Vector2(width, height) / _hull_sprite.texture.get_height()
+	_hull_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+
+func _face_sprite(sprite: Sprite2D, angle: float) -> void:
+	sprite.flip_h = cos(angle) < 0
+	if sprite.hframes == 4:
+		var pitch := sin(angle)
+		sprite.frame = 3 if pitch < -0.38 else 2 if pitch > 0.92 else 1 if pitch > 0.38 else 0
+
 func selection_position() -> Vector2:
-	return global_position + _hull_sprite.position
+	return global_position + _hull_sprite.position - Vector2(0, _sprite_lift)
 
 func begin_descent(height := DROP_HEIGHT) -> void:
 	is_air = true
@@ -883,11 +919,15 @@ func _physics_process(delta: float) -> void:
 	if can_crush and moved:
 		_check_crush_infantry()
 
-	# Smoothly apply visuals
-	if _hull_sprite != null:
+	if _sprite_lift > 0:
+		_face_sprite(_hull_sprite, _hull_angle)
+	else:
 		_hull_sprite.rotation = _hull_angle
 	if _turret_sprite != null:
-		_turret_sprite.rotation = _turret_angle
+		if _turret_sprite.hframes == 4:
+			_face_sprite(_turret_sprite, _turret_angle)
+		else:
+			_turret_sprite.rotation = _turret_angle
 
 	# Fog visibility for enemy units
 	if not world_ref.allied(team, 0):
@@ -1394,6 +1434,13 @@ func _draw() -> void:
 		else:
 			draw_circle(sh_off, radius * 0.65, Color(0.0, 0.0, 0.0, 0.34))
 
+	elif not cloaked:
+		var size := radius * 0.72 if is_infantry else radius
+		draw_set_transform(Vector2(size * 0.28, size * 0.18), 0.0, Vector2(1.25, 0.64))
+		draw_circle(Vector2.ZERO, size, Color("08101966"), true, -1.0, true)
+		draw_circle(Vector2.ZERO, size * 0.8, Color("08101966"), true, -1.0, true)
+		draw_set_transform(Vector2.ZERO)
+
 	if deployed and entity_id == "desolator":
 		draw_circle(Vector2.ZERO, def_data.weapon.splash, Color(0.52, 1.0, 0.16, 0.16))
 		draw_arc(Vector2.ZERO, def_data.weapon.splash, 0, TAU, 48, Color("94e84e"), 1.5)
@@ -1431,5 +1478,5 @@ func _draw() -> void:
 		if world_ref.team_state.size() > 2:
 			draw_rect(Rect2(-5, -radius - 15, 10, 4), GameData.COLORS[disguise.team])
 		return
-	if is_parachuting(): draw_set_transform(_hull_sprite.position)
-	_draw_selection_and_hp(Vector2(radius + 2.0, radius + 2.0), radius * 2.1)
+	draw_set_transform(_hull_sprite.position - Vector2(0, _sprite_lift))
+	_draw_selection_and_hp(Vector2(radius + 2.0, radius + 2.0 + _sprite_lift * 0.8), radius * 2.1)

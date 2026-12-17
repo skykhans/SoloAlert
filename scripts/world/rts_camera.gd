@@ -3,7 +3,9 @@ extends Camera2D
 ## Smooth RTS camera supporting Arrow panning, middle-drag, edge scroll, zoom, and screen shake.
 
 const MIN_ZOOM: float = 0.55
-const MAX_ZOOM: float = 1.75
+const MAX_ZOOM: float = 2.6
+const DEPTH := 0.72
+const FIELD_ZOOM := Vector2(1.12, 1.12 * DEPTH)
 const PAN_SPEED: float = 820.0
 const EDGE_MARGIN: float = 14.0
 const SIDEBAR_WIDTH: float = 304.0
@@ -77,8 +79,9 @@ func _zoom_at_cursor(factor: float, cursor: Vector2) -> void:
 	var old_zoom := zoom.x
 	var new_zoom := clampf(old_zoom * factor, MIN_ZOOM, MAX_ZOOM)
 	if is_equal_approx(old_zoom, new_zoom): return
-	position += (cursor - get_viewport_rect().get_center()) * (1.0 / old_zoom - 1.0 / new_zoom)
-	zoom = Vector2.ONE * new_zoom
+	var target := zoom * (new_zoom / old_zoom)
+	position += (cursor - get_viewport_rect().get_center()) * (Vector2.ONE / zoom - Vector2.ONE / target)
+	zoom = target
 	_clamp_position()
 	force_update_scroll()
 
@@ -106,7 +109,7 @@ func _process(delta: float) -> void:
 		move_vec += edge_direction(get_viewport().get_mouse_position(), get_viewport_rect().size)
 
 	if move_vec != Vector2.ZERO:
-		position += move_vec.normalized() * (PAN_SPEED / zoom.x) * (delta / Engine.time_scale)
+		position += move_vec.normalized() * PAN_SPEED / zoom * (delta / Engine.time_scale)
 		_clamp_position()
 
 	if _shake_strength > 0.1:

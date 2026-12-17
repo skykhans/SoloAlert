@@ -1,5 +1,13 @@
 extends Node
 
+class ObserverWorld extends BattleWorld:
+	func _check_win_loss() -> void:
+		var survivors := 0
+		for t in team_state:
+			if remaining_bases(t) > 0: survivors += 1
+			if survivors > 1: return
+		match_ended = true
+
 var world: BattleWorld
 var failures := 0
 
@@ -11,10 +19,10 @@ func run() -> void:
 		get_tree().quit(2)
 		return
 	AudioSynth.set_muted(true)
-	world = BattleWorld.new()
+	var args := OS.get_cmdline_user_args()
+	world = ObserverWorld.new() if not args.is_empty() and args[0] == "ffa" else BattleWorld.new()
 	add_child(world)
 	world.process_mode = Node.PROCESS_MODE_DISABLED
-	var args := OS.get_cmdline_user_args()
 	if args.is_empty() or args[0] == "bench":
 		for size in [500, 1000]:
 			benchmark(size)
@@ -87,6 +95,12 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 	var clock := 0.0
 	var maps := GameData.MAPS
 	var games := 0
+	var args := OS.get_cmdline_user_args()
+	if free_for_all and args.size() > 2:
+		games = maps.find_custom(func(m): return m.id == args[2])
+		if games < 0:
+			printerr("Unknown map ", args[2])
+			return false
 	while (games < maps.size() if per_map else clock < seconds):
 		var map_id: String = maps[games % maps.size()].id
 		if realtime:
@@ -149,6 +163,15 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 				print("PROGRESS seconds=%d map=%s game=%.1f units=%d bases=%s kills=%d" % [clock, map_id, world.elapsed_time, world.units.size(), bases, world._sum_alliance_stats(true).units_killed + world._sum_alliance_stats(false).units_killed])
 				next_report += 60
 		if not index_valid(): return false
+		if free_for_all and not world.match_ended:
+			for t in 8:
+				if world.remaining_bases(t) == 0: continue
+				var ai: SkirmishAI = player if t == 0 else world.commanders[t]
+				var forces := {}
+				for u in world.get_team_units(t):
+					var key := "%s/%s" % [u.entity_id, Unit.OrderMode.keys()[u.order_mode]]
+					forces[key] = forces.get(key, 0) + 1
+				print("SURVIVOR seat=", t, " funds=", world.get_credits(t), " income=", world.team_state[t].stats.credits_earned, " intel=", ai._known_bases.size(), " crossing=", ai._crossing, " forces=", forces)
 		if per_map:
 			print("MAP id=%s seed=%d time=%.1f resumed=%s ended=%s" % [map_id, 3025 + games, world.elapsed_time, loaded, world.match_ended])
 			if world.elapsed_time >= 90 and not loaded: return false
@@ -158,8 +181,8 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 		simulated += world.elapsed_time
 		if world.match_ended:
 			rounds += 1
-			var winner: int = world.team_state.keys().filter(func(t): return world.remaining_bases(t) > 0).front()
-			print("RESULT map=%s time=%.1f side=%d allies=%s enemies=%s" % [map_id,world.elapsed_time,world.team_state[winner].side,world._sum_alliance_stats(true),world._sum_alliance_stats(false)])
+			var survivors := world.team_state.keys().filter(func(t): return world.remaining_bases(t) > 0)
+			print("RESULT map=%s time=%.1f survivors=%s allies=%s enemies=%s" % [map_id,world.elapsed_time,survivors,world._sum_alliance_stats(true),world._sum_alliance_stats(false)])
 	print("OBSERVED ", observed, " reloads=", reloads, " countries=", countries.keys())
 	if realtime and seconds >= 3600 and countries.size() != GameData.COUNTRIES.allied.size() + GameData.COUNTRIES.soviet.size(): return false
 	print("RUN mode=%s elapsed=%.1f simulated=%.1f rounds=%d resumed=%d peak_units=%d ticks=%d" % ["realtime" if realtime else "accelerated",clock,simulated,rounds,resumed,peak,ticks])
@@ -274,7 +297,10 @@ func verify_crossing() -> void:
 	if dock_cell.x < 0: return
 	world.place_building(1, "dock", dock_cell, true)
 	world.place_building(1, "refinery", Vector2i(67, 24), true)
+	var target := world.place_building(0, "power_plant", Vector2i(45, 55), true)
+	ai._contacts.assign([target])
 	ai._manage_ferry()
+	check(ai._crossing.goal.distance_to(target.position) <= target.radius + GameData.TILE_SIZE, "Landing force pursues a sighted building beyond the spawn")
 	ai._plan_units()
 	check(world.get_item_queue_count(1, "ferry") == 1, "AI queues ferry without a land factory")
 	world._process_queues(30)
@@ -294,6 +320,12 @@ func verify_crossing() -> void:
 			ai = world.ai_commander
 		if returned: break
 	check(saved and delivered and returned and index_valid(), "Board, reload in transit, land, advance and return")
+	for u in world.get_team_units(1):
+		if u.entity_id != "ferry": world._remove_entity(u)
+	var rider := world.spawn_unit(1, "conscript", ai._crossing.pickup)
+	world.elapsed_time = 180.0
+	ai._manage_ferry()
+	check(rider.order_mode == Unit.OrderMode.BOARD, "Last available reinforcement boards when home is safe")
 	world.start_match({"map_id":"twin_bridges", "seed":2026})
 	var bridge: Dictionary = map.bridges[0]
 	map.damage_bridge_near(bridge.center, 100, 2000)

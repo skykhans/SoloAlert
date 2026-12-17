@@ -1,10 +1,12 @@
 extends Node
-## Generates crisp procedural top-down pixel/tactical textures for terrain, buildings, units, and sidebar icons.
+## Cached battlefield sprites and production icons share the same faction artwork.
 
+const VARIANTS := 8
+const TERRAIN_OBJECTS := [GameData.TileType.BRIDGE, GameData.TileType.ORE, GameData.TileType.GEM, GameData.TileType.TREE]
 const TILE_PX: int = GameData.TILE_SIZE
 
+var armor_material := ShaderMaterial.new()
 var tileset: TileSet
-var terrain_atlas_tex: Texture2D
 var _building_cache: Dictionary = {}
 var _unit_hull_cache: Dictionary = {}
 var _unit_turret_cache: Dictionary = {}
@@ -13,8 +15,8 @@ var _misc_cache: Dictionary = {}
 var _crest_cache: Dictionary = {}
 
 func _ready() -> void:
+	armor_material.shader = preload("res://art/armor.gdshader")
 	_build_terrain_tileset()
-	_build_misc_sprites()
 	_build_crests()
 
 func _exit_tree() -> void:
@@ -24,7 +26,6 @@ func _exit_tree() -> void:
 	_icon_cache.clear()
 	_misc_cache.clear()
 	_crest_cache.clear()
-	terrain_atlas_tex = null
 	tileset = null
 
 func get_faction_crest(faction: String) -> Texture2D:
@@ -61,6 +62,9 @@ func get_icon(item_id: String, faction: String, country := "") -> Texture2D:
 	elif GameData.UNITS.has(item_id):
 		var hull := get_unit_hull(item_id, faction, black_eagle)
 		var turret := get_unit_turret(item_id, faction)
+		if item_id in TRUCKS or item_id in TANKS:
+			hull = _portrait_frame(hull)
+			if item_id in MAIN_TANKS: turret = _portrait_frame(turret)
 		tex = _make_cameo_icon(hull, turret, bg_top, bg_bot, _faction_accent(faction))
 	else:
 		tex = _make_solid_tex(92, 54, Color(0.2, 0.2, 0.2))
@@ -79,478 +83,137 @@ func _faction_accent(faction: String) -> Color:
 # -----------------------------------------------------------------------------
 # Terrain TileSet Builder
 # -----------------------------------------------------------------------------
+const REGION := Vector2i(64, 64)
+const TREE_LIFT := 16
+
 func _build_terrain_tileset() -> void:
-	var tile_count: int = 9
-	var atlas_img := Image.create(tile_count * TILE_PX, TILE_PX, false, Image.FORMAT_RGBA8)
+	var count := TERRAIN_OBJECTS.size()
+	var atlas := Image.create(count * REGION.x, VARIANTS * REGION.y, false, Image.FORMAT_RGBA8)
+	var field := ARMOR_FIELD.get_image()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261216
+	for col in count:
+		for row in VARIANTS:
+			var kind: int = TERRAIN_OBJECTS[col]
+			var tile := _terrain_object(field, kind, row, rng)
+			var offset := Vector2i(col, row) * REGION + (REGION - tile.get_size()) / 2
+			atlas.blit_rect(tile, Rect2i(Vector2i.ZERO, tile.get_size()), offset)
+			if kind == GameData.TileType.TREE and row == 0:
+				_misc_cache["mirage_tree"] = ImageTexture.create_from_image(tile)
 
-	for t_idx in range(tile_count):
-		var tile := Image.create(TILE_PX, TILE_PX, false, Image.FORMAT_RGBA8)
-		_paint_terrain_tile(tile, t_idx, rng)
-		atlas_img.blit_rect(tile, Rect2i(0, 0, TILE_PX, TILE_PX), Vector2i(t_idx * TILE_PX, 0))
-
-	terrain_atlas_tex = ImageTexture.create_from_image(atlas_img)
 	var source := TileSetAtlasSource.new()
-	source.texture = terrain_atlas_tex
-	source.texture_region_size = Vector2i(TILE_PX, TILE_PX)
-	for t_idx in range(tile_count):
-		source.create_tile(Vector2i(t_idx, 0))
-
+	source.texture = ImageTexture.create_from_image(atlas)
+	source.texture_region_size = REGION
+	for col in count:
+		for row in VARIANTS:
+			var coord := Vector2i(col, row)
+			source.create_tile(coord)
+			if TERRAIN_OBJECTS[col] == GameData.TileType.TREE:
+				source.get_tile_data(coord, 0).texture_origin = Vector2i(0, TREE_LIFT)
 	tileset = TileSet.new()
 	tileset.tile_size = Vector2i(TILE_PX, TILE_PX)
 	tileset.add_source(source, 0)
 
-func _paint_terrain_tile(img: Image, tile_type: int, rng: RandomNumberGenerator) -> void:
-	match tile_type:
-		GameData.TileType.GRASS:
-			img.fill(Color(0.17, 0.28, 0.14))
-			for _i in range(42):
-				var x: int = rng.randi_range(0, 31)
-				var y: int = rng.randi_range(0, 31)
-				var c := Color(0.21, 0.34, 0.16) if rng.randf() > 0.45 else Color(0.13, 0.22, 0.11)
-				img.set_pixel(x, y, c)
-		GameData.TileType.DIRT:
-			img.fill(Color(0.32, 0.27, 0.19))
-			for _i in range(45):
-				var x: int = rng.randi_range(0, 31)
-				var y: int = rng.randi_range(0, 31)
-				var c := Color(0.38, 0.32, 0.22) if rng.randf() > 0.5 else Color(0.25, 0.21, 0.15)
-				img.set_pixel(x, y, c)
-		GameData.TileType.ROAD:
-			img.fill(Color(0.22, 0.24, 0.27))
-			_fill_rect(img, 0, 0, 32, 2, Color(0.31, 0.33, 0.36))
-			_fill_rect(img, 0, 30, 32, 2, Color(0.15, 0.16, 0.19))
-			for _i in range(28):
-				img.set_pixel(rng.randi_range(0, 31), rng.randi_range(2, 29), Color(0.26, 0.28, 0.31))
-			_fill_rect(img, 4, 15, 8, 2, Color(0.55, 0.54, 0.42, 0.7))
-			_fill_rect(img, 20, 15, 8, 2, Color(0.55, 0.54, 0.42, 0.7))
-		GameData.TileType.WATER:
-			img.fill(Color(0.08, 0.22, 0.39))
-			for y in range(0, 32, 6):
-				for x in range(32):
-					if ((x + y) % 11) < 5:
-						img.set_pixel(x, y, Color(0.14, 0.34, 0.55))
-					if ((x * 3 + y) % 17) == 0:
-						img.set_pixel(x, y, Color(0.28, 0.54, 0.75))
-		GameData.TileType.BRIDGE:
-			img.fill(Color(0.29, 0.31, 0.35))
-			for x in range(0, 32, 8):
-				_fill_rect(img, x, 2, 1, 28, Color(0.19, 0.21, 0.24))
-				_fill_rect(img, x + 1, 2, 1, 28, Color(0.38, 0.41, 0.46))
-			_fill_rect(img, 0, 0, 32, 3, Color(0.45, 0.38, 0.16))
-			_fill_rect(img, 0, 29, 32, 3, Color(0.45, 0.38, 0.16))
-			for x in range(0, 32, 6):
-				_fill_rect(img, x, 0, 3, 2, Color(0.85, 0.68, 0.18))
-				_fill_rect(img, x, 30, 3, 2, Color(0.85, 0.68, 0.18))
-		GameData.TileType.CLIFF:
-			img.fill(Color(0.25, 0.24, 0.23))
-			_fill_rect(img, 1, 1, 30, 26, Color(0.38, 0.36, 0.34))
-			_fill_rect(img, 3, 3, 26, 20, Color(0.47, 0.44, 0.41))
-			_fill_rect(img, 0, 26, 32, 6, Color(0.16, 0.15, 0.14))
-			for _i in range(36):
-				var x: int = rng.randi_range(2, 29)
-				var y: int = rng.randi_range(2, 26)
-				img.set_pixel(x, y, Color(0.56, 0.52, 0.47) if rng.randf() > 0.5 else Color(0.28, 0.26, 0.24))
-		GameData.TileType.ORE:
-			_paint_terrain_tile(img, GameData.TileType.DIRT, rng)
-			for _c in range(9):
-				var cx: int = rng.randi_range(5, 26)
-				var cy: int = rng.randi_range(5, 26)
-				_fill_circle(img, cx, cy, 3, Color(0.74, 0.52, 0.08))
-				_fill_circle(img, cx - 1, cy - 1, 2, Color(0.98, 0.80, 0.20))
-				img.set_pixel(cx - 1, cy - 1, Color(1.0, 0.96, 0.65))
-		GameData.TileType.GEM:
-			_paint_terrain_tile(img, GameData.TileType.DIRT, rng)
-			for _c in range(8):
-				var cx: int = rng.randi_range(5, 26)
-				var cy: int = rng.randi_range(5, 26)
-				_fill_circle(img, cx, cy, 3, Color(0.45, 0.12, 0.62))
-				_fill_circle(img, cx - 1, cy - 1, 2, Color(0.86, 0.32, 0.98))
-				img.set_pixel(cx - 1, cy - 1, Color(0.95, 0.82, 1.0))
-		GameData.TileType.TREE:
-			_paint_terrain_tile(img, GameData.TileType.GRASS, rng)
-			_fill_circle(img, 18, 19, 10, Color(0.06, 0.10, 0.05, 0.75))
-			_fill_circle(img, 16, 15, 10, Color(0.09, 0.24, 0.10))
-			_fill_circle(img, 15, 13, 7, Color(0.13, 0.34, 0.13))
-			_fill_circle(img, 14, 11, 4, Color(0.21, 0.45, 0.18))
+func _terrain_object(field: Image, kind: int, variant: int, rng: RandomNumberGenerator) -> Image:
+	if kind == GameData.TileType.BRIDGE:
+		var deck := Image.create(TILE_PX, TILE_PX, false, Image.FORMAT_RGBA8)
+		deck.fill(Color("424d54"))
+		for x in range(0, 32, 8):
+			_draw_bevel_rect(deck, x, 1, 8, 30, Color("616c70").darkened(rng.randf_range(0.0, 0.1)))
+			for y in [4, 26]: _fill_rect(deck, x + 3, y, 2, 2, Color("273039"))
+		return deck
 
-func _build_misc_sprites() -> void:
-	# Pine disguise for Mirage Tank
-	var tree_img := Image.create(32, 32, false, Image.FORMAT_RGBA8)
-	_fill_circle(tree_img, 18, 19, 10, Color(0.04, 0.08, 0.04, 0.55))
-	_fill_circle(tree_img, 16, 15, 10, Color(0.09, 0.25, 0.10))
-	_fill_circle(tree_img, 15, 13, 7, Color(0.14, 0.36, 0.14))
-	_fill_circle(tree_img, 14, 11, 4, Color(0.22, 0.48, 0.20))
-	_misc_cache["mirage_tree"] = ImageTexture.create_from_image(tree_img)
+	var tree := kind == GameData.TileType.TREE
+	var index := 8 + variant % 4 if tree else (14 if kind == GameData.TileType.GEM else 12) + variant % 2
+	var width := rng.randi_range(35, 43) if tree else rng.randi_range(22, 34)
+	var height := roundi(width / RTSCamera.DEPTH) if tree else width
+	var obj := _cell(field, index, "", width)
+	if tree: obj.resize(width, height)
+	if variant >= 4: obj.flip_x()
+	var tile := Image.create(REGION.x, REGION.y, false, Image.FORMAT_RGBA8)
+	var center := Vector2i(32 + rng.randi_range(-3, 3), 32 + rng.randi_range(-3, 3))
+	var foot := center + Vector2i(4, int(height * (0.38 if tree else 0.21)))
+	for y in range(-7, 8):
+		for x in range(-18, 19):
+			var density := 1.0 - Vector2(x / 18.0, y / 7.0).length_squared()
+			if density > 0: tile.set_pixelv(foot + Vector2i(x,y), Color(0.03, 0.05, 0.06, density * 0.8))
+	tile.blend_rect(obj, Rect2i(Vector2i.ZERO, obj.get_size()), center - obj.get_size() / 2)
+	return tile
 
-	# Radar rotating dish overlay
-	var dish := Image.create(36, 36, false, Image.FORMAT_RGBA8)
-	_fill_circle(dish, 18, 18, 12, Color(0.65, 0.70, 0.76, 0.0))
-	_fill_rect(dish, 8, 12, 20, 12, Color(0.72, 0.76, 0.82))
-	_fill_rect(dish, 10, 14, 16, 8, Color(0.45, 0.52, 0.60))
-	_fill_rect(dish, 17, 6, 2, 12, Color(0.95, 0.96, 0.98))
-	_fill_circle(dish, 18, 6, 2, Color(1.0, 0.35, 0.25))
-	_misc_cache["radar_dish"] = ImageTexture.create_from_image(dish)
+# Each atlas is a four-by-four sheet, ordered left to right.
+const INDUSTRY := ["con_yard", "power_plant", "barracks", "refinery",
+	"war_factory", "tech_center", "airfield", "radar", "dock", "service", "nuclear_reactor",
+	"weather_controller", "nuclear_silo", "ore_purifier", "pillbox", "tesla_coil"]
+const FACILITIES := ["outpost", "oil", "hospital", "depot", "airstrip", "spy_satellite",
+	"shroud_generator", "sensor", "cloning_center", "sentry_gun", "patriot", "flak_cannon",
+	"grand_cannon", "prism_tower", "chronosphere", "iron_curtain"]
+const CREW := {"gi":8, "conscript":8, "engineer":9, "tesla_trooper":10, "sky_trooper":11,
+	"tanya":12, "sniper":13, "spy":14, "guard_dog":15}
+const TRUCKS := ["mcv", "harvester"]
+const SPECIALISTS := preload("res://art/specialists.png")
+const SUPPORT := ["chrono_legion", "flak_trooper", "desolator", "terrorist", "demolition", "psion",
+	"ifv", "flak_track", "tank_destroyer", "demo_truck", "v3_launcher", "terror_drone"]
+const SPECIAL_TURRETS := ["apocalypse_tank", "prism_tank", "tesla_tank", "mirage_tank"]
+const MAIN_TANKS := ["grizzly_tank", "rhino_tank"]
+const TANKS := MAIN_TANKS + SPECIAL_TURRETS
+const ARMOR_FIELD := preload("res://art/armor_field.png")
+const FIELD_UNITS := preload("res://art/field_units.png")
 
-# -----------------------------------------------------------------------------
-# Building Sprite Generator
-# -----------------------------------------------------------------------------
+func _cell(sheet: Image, index: int, faction: String, pixels: int) -> Image:
+	var size := Vector2(sheet.get_size()) / 4.0
+	var origin := (Vector2(index % 4, index / 4) * size).round()
+	var img := sheet.get_region(Rect2i(origin, size.floor()).grow(-2))
+	img.convert(Image.FORMAT_RGBA8)
+	img.resize(pixels, pixels, Image.INTERPOLATE_LANCZOS)
+	# Shift the blue enamel only. Keep the luminance, windows, steel and warning lights.
+	if faction == "soviet":
+		for y in pixels:
+			for x in pixels:
+				var c := img.get_pixel(x, y)
+				if c.b > c.g * 1.18 and c.b > c.r * 1.35 and c.g < 0.63:
+					img.set_pixel(x, y, Color(c.b, c.r, c.r * 0.9, c.a))
+	img.fix_alpha_edges()
+	return img
+
 func _generate_building_texture(building_id: String, faction: String) -> Texture2D:
-	var def: Dictionary = GameData.get_building_def(building_id)
-	var grid_size: Vector2i = def.get("size", Vector2i(2, 2))
-	var w: int = grid_size.x * TILE_PX
-	var h: int = grid_size.y * TILE_PX
-	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
-	var tc: Color = Color("82949b") if faction == "neutral" else _faction_color(faction)
-	var ac: Color = _faction_accent(faction)
-
-	# Concrete base pad
-	_fill_rect(img, 1, 1, w - 2, h - 2, Color(0.22, 0.24, 0.27))
-	_draw_rect_outline(img, 1, 1, w - 2, h - 2, Color(0.12, 0.13, 0.15))
-	_draw_rect_outline(img, 3, 3, w - 6, h - 6, Color(0.30, 0.33, 0.38))
-
-	match building_id:
-		"wall":
-			for y in [3,12,21]:
-				_draw_bevel_rect(img, 2, y, 28, 8, Color("717a84"))
-		"ore_purifier":
-			_draw_bevel_rect(img, 6, 8, 52, 48, Color("576369"))
-			for x in [19, 45]:
-				_fill_circle(img, x, 26, 12, Color("26333d"))
-				_fill_circle(img, x, 26, 9, Color("bb712f"))
-				_fill_circle(img, x - 2, 24, 5, Color("ffd35c"))
-				_draw_bevel_rect(img, x - 4, 37, 8, 15, tc)
-			_draw_hazard_strip(img, 8, 50, 48, 6)
-		"shroud_generator":
-			_draw_bevel_rect(img, 9, 9, 46, 46, Color("314c64"))
-			for x in [12, 52]:
-				for y in [12, 52]:
-					_fill_circle(img, x, y, 8, Color("728e9d"))
-					_fill_circle(img, x, y, 5, tc)
-			for r in [19, 15, 10, 6]:
-				_fill_circle(img, 32, 32, r, Color("243148") if r in [19, 10] else Color("73dce2"))
-		"sensor":
-			_draw_bevel_rect(img, 6, 12, 52, 40, tc.darkened(0.32))
-			_fill_circle(img, 32, 32, 23, Color("414653"))
-			for r in [19, 13, 7]:
-				_fill_circle(img, 32, 32, r, Color("d783e9"))
-				_fill_circle(img, 32, 32, r - 2, Color("332645"))
-			_fill_rect(img, 31, 10, 3, 44, Color("ede6fc"))
-			_fill_circle(img, 32, 32, 5, tc)
-		"cloning_center":
-			_draw_bevel_rect(img, 6, 6, 52, 52, Color("44525a"))
-			for x in [10, 35]:
-				_draw_bevel_rect(img, x, 9, 19, 45, tc)
-				_draw_bevel_rect(img, x + 2, 15, 15, 32, Color("2bbd93"))
-				_fill_circle(img, x + 9, 24, 4, Color("123d43"))
-				_fill_rect(img, x + 5, 29, 9, 12, Color("123d43"))
-				_fill_rect(img, x + 3, 17, 2, 25, Color("9eefd2"))
-		"airstrip":
-			_draw_bevel_rect(img, 5, 5, 54, 54, Color("3a4652"))
-			for x in [9, 53]:
-				_fill_rect(img, x, 9, 2, 46, Color("eeeacb"))
-				for y in [10, 26, 42]: _fill_rect(img, x - 2, y, 5, 3, Color("ffb64a"))
-			for y in [9, 45]:
-				for x in range(18, 48, 6): _fill_rect(img, x, y, 3, 10, Color("d7e3e7"))
-			_fill_circle(img, 32, 32, 10, Color("32868f"))
-			_fill_rect(img, 23, 31, 18, 3, Color.WHITE)
-			_fill_rect(img, 30, 24, 4, 16, Color.WHITE)
-			_fill_rect(img, 27, 37, 10, 2, Color.WHITE)
-		"dock":
-			_draw_bevel_rect(img, 4, 5, 56, 51, Color("164964"))
-			for y in range(22, 56, 9): _fill_rect(img, 18, y, 28, 2, Color("30738b"))
-			for x in [5, 45]:
-				_draw_bevel_rect(img, x, 9, 14, 49, Color("586b7b"))
-				_draw_hazard_strip(img, x, 51, 14, 6)
-				for y in [20, 33, 44]: _fill_circle(img, x + 7, y, 3, Color("223642"))
-			if faction == "soviet":
-				_draw_bevel_rect(img, 7, 5, 50, 13, tc)
-				for x in [11, 49]:
-					_draw_bevel_rect(img, x, 12, 5, 30, Color("d49038"))
-					_fill_circle(img, x + 2, 31, 5, Color("323d4a"))
-			else:
-				_draw_bevel_rect(img, 5, 5, 26, 15, tc)
-				_fill_rect(img, 9, 8, 18, 5, Color("ace8ec"))
-				_draw_bevel_rect(img, 30, 9, 24, 6, Color("b3c1c6"))
-				_fill_rect(img, 35, 14, 3, 16, Color("d4a439"))
-				_fill_rect(img, 32, 27, 8, 4, Color("ffe38f"))
-		"airfield":
-			_draw_bevel_rect(img, 5, 5, w - 10, h - 10, Color("43494f"))
-			for x in [7, w - 18]:
-				_draw_bevel_rect(img, x, 7, 11, h - 14, tc)
-				_draw_hazard_strip(img, x, h - 14, 11, 6)
-			for x in [28, 68]:
-				for y in [28, 68]:
-					_fill_circle(img, x, y, 13, Color("b9b5a0"))
-					_fill_circle(img, x, y, 11, Color("505d65"))
-					_fill_rect(img, x - 5, y - 1, 11, 3, Color("f5c875"))
-					_fill_rect(img, x - 1, y - 5, 3, 11, Color("f5c875"))
-			for y in range(9, h - 9, 14):
-				_fill_rect(img, w/2 - 2, y, 4, 7, Color.WHITE)
-			_draw_bevel_rect(img, 37, 5, 22, 18, Color("7c9199"))
-			_fill_rect(img, 40, 8, 16, 5, Color("ace8ec"))
-		"outpost", "oil", "hospital", "depot", "service":
-			_draw_bevel_rect(img, 5, 8, 54, 48, Color("58636c"))
-			_draw_bevel_rect(img, 9, 5, 46, 39, tc)
-			for x in [12, 24, 36, 48]: _fill_rect(img,x,47,6,5,Color("1b2735"))
-			match building_id:
-				"hospital":
-					_fill_rect(img, 27, 10, 10, 29, Color.WHITE)
-					_fill_rect(img, 17, 20, 30, 9, Color.WHITE)
-				"service", "depot":
-					_draw_bevel_rect(img, 17, 16, 30, 36, Color("323942"))
-					_draw_hazard_strip(img, 17, 12, 30, 6)
-					for y in [25,35,45]: _fill_rect(img,20,y,24,2,Color("687e92"))
-					if building_id == "depot":
-						_fill_circle(img, 32, 27, 12, Color("162f44"))
-						for y in [22, 29]:
-							_draw_bevel_rect(img, 22, y, 19, 5, Color("d7e5e7"))
-							_fill_rect(img, 38, y, 4, 5, Color("e96e41"))
-					elif faction == "soviet":
-						for x in [11, 46]:
-							_draw_bevel_rect(img, x, 12, 7, 31, Color("b67b31"))
-							for y in [20, 33]: _fill_rect(img, x, y, 7, 3, Color("333743"))
-						_draw_bevel_rect(img, 12, 25, 40, 7, Color("d89c3e"))
-						_draw_bevel_rect(img, 27, 23, 10, 11, Color("54413a"))
-					else:
-						for x in [11, 43]:
-							for y in [19, 32]: _draw_bevel_rect(img, x, y, 10, 6, Color("c5d7e4"))
-						_fill_rect(img, 29, 20, 6, 18, Color("6dcfe6"))
-						_fill_rect(img, 23, 26, 18, 6, Color("6dcfe6"))
-				"oil":
-					for x in [21, 43]:
-						_fill_circle(img, x, 26, 10, Color("2b313b"))
-						_fill_circle(img, x, 22, 9, Color("d89734"))
-				"outpost":
-					for x in [15, 36]: _fill_rect(img,x,18,13,10,Color("202932"))
-		"con_yard":
-			_draw_bevel_rect(img, 8, 8, w - 16, h - 16, Color(0.36, 0.39, 0.43))
-			_draw_bevel_rect(img, 14, 14, 38, 36, Color(0.44, 0.47, 0.52))
-			_fill_rect(img, 16, 16, 34, 8, tc)
-			# Workshop bay & crane gantry
-			_fill_rect(img, 54, 16, 28, 32, Color(0.20, 0.22, 0.26))
-			_draw_hazard_strip(img, 54, 48, 28, 5)
-			_fill_rect(img, 18, 58, 58, 20, Color(0.28, 0.31, 0.35))
-			_fill_rect(img, 24, 62, 46, 12, Color(0.15, 0.18, 0.22))
-			_fill_rect(img, 48, 10, 8, 66, Color(0.68, 0.56, 0.16))
-			_fill_circle(img, 52, 28, 6, ac)
-		"power_plant":
-			_draw_bevel_rect(img, 7, 7, w - 14, h - 14, Color(0.33, 0.36, 0.40))
-			_fill_rect(img, 9, 9, w - 18, 6, tc)
-			if faction == "soviet":
-				_fill_circle(img, 32, 32, 17, Color("282b3a"))
-				_fill_circle(img, 32, 32, 14, Color("ae5334"))
-				_fill_circle(img, 32, 32, 10, Color("3c4e67"))
-				for y in [21, 27, 33, 39]:
-					_draw_bevel_rect(img, 20, y, 24, 4, Color("de8b46"))
-					_fill_rect(img, 25, y, 14, 2, Color("98f5ff"))
-				for x in [10, 48]: _draw_bevel_rect(img, x, 19, 6, 25, tc)
-			else:
-				for x in [21, 43]:
-					_fill_circle(img, x, 34, 11, Color(0.24, 0.27, 0.31))
-					_fill_circle(img, x, 34, 7, Color(0.12, 0.72, 0.85))
-			_fill_rect(img, 14, 48, 36, 6, Color(0.55, 0.60, 0.65))
-		"nuclear_reactor":
-			_draw_bevel_rect(img, 7, 7, w - 14, h - 14, Color(0.31, 0.34, 0.37))
-			_fill_rect(img, 9, 9, w - 18, 7, tc)
-			_fill_circle(img, 34, 34, 17, Color(0.24, 0.26, 0.29))
-			_fill_circle(img, 34, 34, 11, Color(0.15, 0.88, 0.45))
-			_fill_circle(img, 34, 34, 4, Color(0.75, 1.0, 0.80))
-			_fill_circle(img, 70, 26, 11, Color(0.22, 0.24, 0.28))
-			_fill_circle(img, 70, 26, 6, Color(0.15, 0.88, 0.45))
-			_fill_circle(img, 70, 44, 9, Color(0.22, 0.24, 0.28))
-			_draw_hazard_strip(img, 10, 50, 76, 4)
-		"refinery":
-			_draw_bevel_rect(img, 7, 7, w - 14, h - 14, Color(0.35, 0.36, 0.39))
-			_fill_rect(img, 9, 9, w - 18, 7, tc)
-			# Ore unloading bay
-			_fill_rect(img, 12, 22, 34, 32, Color(0.14, 0.15, 0.18))
-			_draw_hazard_strip(img, 10, 52, 38, 6)
-			# Refining silos & chute
-			_fill_circle(img, 60, 28, 10, Color(0.48, 0.50, 0.54))
-			_fill_circle(img, 78, 28, 9, Color(0.48, 0.50, 0.54))
-			_fill_rect(img, 48, 38, 38, 14, Color(0.56, 0.44, 0.14))
-			_fill_circle(img, 60, 28, 4, Color(0.95, 0.78, 0.20))
-		"barracks":
-			_draw_bevel_rect(img, 7, 7, w - 14, h - 14, Color(0.34, 0.37, 0.42))
-			_fill_rect(img, 10, 12, w - 20, 16, tc)
-			_fill_rect(img, 12, 30, w - 24, 18, Color(0.26, 0.29, 0.33))
-			_fill_rect(img, 24, 46, 16, 12, Color(0.14, 0.16, 0.19))
-			_draw_rect_outline(img, 18, 16, 28, 8, ac)
-		"war_factory":
-			_draw_bevel_rect(img, 7, 7, w - 14, h - 14, Color(0.35, 0.38, 0.42))
-			_fill_rect(img, 10, 10, 44, 42, Color(0.42, 0.45, 0.50))
-			_fill_rect(img, 12, 12, 40, 8, tc)
-			# Vehicle exit ramp
-			_fill_rect(img, 54, 14, 32, 38, Color(0.18, 0.20, 0.24))
-			_draw_hazard_strip(img, 54, 49, 32, 6)
-			_fill_rect(img, 58, 18, 24, 24, Color(0.26, 0.29, 0.34))
-			_fill_rect(img, 20, 28, 24, 16, tc.darkened(0.2))
-		"radar":
-			_draw_bevel_rect(img, 8, 8, w - 16, h - 16, Color(0.31, 0.35, 0.40))
-			_fill_rect(img, 10, 10, w - 20, 6, tc)
-			_fill_circle(img, 32, 34, 16, Color(0.22, 0.25, 0.29))
-			_fill_circle(img, 32, 34, 10, Color(0.15, 0.52, 0.35))
-			_fill_circle(img, 32, 34, 4, ac)
-		"tech_center":
-			_draw_bevel_rect(img, 7, 7, w - 14, h - 14, Color(0.32, 0.36, 0.44))
-			_fill_rect(img, 10, 10, w - 20, 8, tc)
-			_fill_rect(img, 14, 22, 68, 28, Color(0.18, 0.38, 0.54))
-			_fill_circle(img, 48, 36, 13, Color(0.34, 0.78, 0.96))
-			_fill_circle(img, 48, 36, 6, Color(0.86, 0.98, 1.0))
-			_fill_rect(img, 16, 26, 12, 20, ac)
-			_fill_rect(img, 68, 26, 12, 20, ac)
-		"pillbox", "sentry_gun":
-			_fill_circle(img, 16, 16, 12, Color(0.38, 0.36, 0.28) if building_id == "pillbox" else Color(0.30, 0.33, 0.38))
-			_fill_circle(img, 16, 16, 8, tc)
-			_fill_circle(img, 16, 16, 4, Color(0.18, 0.20, 0.24))
-		"grand_cannon":
-			_draw_bevel_rect(img, 4, 4, 56, 56, Color("465363"))
-			_fill_circle(img, 32, 32, 25, tc)
-			_fill_circle(img, 32, 32, 19, Color("263340"))
-			_draw_bevel_rect(img, 18, 20, 28, 24, Color("889baa"))
-			for y in [8, 52]: _draw_hazard_strip(img, 22, y, 20, 4)
-		"prism_tower":
-			_fill_circle(img, 16, 16, 11, Color(0.30, 0.34, 0.42))
-			_fill_circle(img, 16, 16, 8, tc)
-			_fill_circle(img, 16, 16, 5, Color(0.55, 0.92, 1.0))
-			_fill_circle(img, 16, 16, 2, Color(1.0, 1.0, 1.0))
-		"tesla_coil":
-			_fill_circle(img, 16, 16, 12, Color(0.28, 0.30, 0.35))
-			_fill_circle(img, 16, 16, 9, Color(0.55, 0.58, 0.64))
-			_fill_circle(img, 16, 16, 6, tc)
-			_fill_circle(img, 16, 16, 3, Color(0.65, 0.95, 1.0))
-		"patriot":
-			_fill_circle(img, 16, 16, 12, Color(0.28, 0.32, 0.38))
-			_fill_rect(img, 8, 9, 16, 14, tc)
-			_fill_rect(img, 10, 11, 5, 4, Color(0.88, 0.92, 0.98))
-			_fill_rect(img, 17, 11, 5, 4, Color(0.88, 0.92, 0.98))
-			_fill_rect(img, 10, 17, 5, 4, Color(0.95, 0.35, 0.25))
-			_fill_rect(img, 17, 17, 5, 4, Color(0.95, 0.35, 0.25))
-		"flak_cannon":
-			_fill_circle(img, 16, 16, 12, Color(0.32, 0.30, 0.30))
-			_fill_circle(img, 16, 16, 8, tc)
-			_fill_circle(img, 16, 16, 4, Color(0.18, 0.19, 0.22))
-		"weather_controller":
-			_draw_bevel_rect(img, 6, 6, w - 12, h - 12, Color(0.28, 0.33, 0.42))
-			_fill_circle(img, 32, 32, 18, tc.darkened(0.2))
-			_fill_circle(img, 32, 32, 11, Color(0.35, 0.80, 1.0))
-			_fill_circle(img, 14, 14, 4, ac)
-			_fill_circle(img, 50, 14, 4, ac)
-			_fill_circle(img, 14, 50, 4, ac)
-			_fill_circle(img, 50, 50, 4, ac)
-		"nuclear_silo":
-			_draw_bevel_rect(img, 6, 6, w - 12, h - 12, Color(0.32, 0.31, 0.33))
-			_draw_hazard_strip(img, 8, 8, w - 16, 5)
-			_fill_circle(img, 32, 34, 18, Color(0.18, 0.20, 0.23))
-			_fill_circle(img, 32, 34, 12, tc)
-			_fill_circle(img, 32, 34, 6, Color(0.98, 0.82, 0.22))
-		"spy_satellite":
-			_draw_bevel_rect(img, 6, 6, w - 12, h - 12, Color(0.28, 0.33, 0.40))
-			_fill_rect(img, 8, 8, w - 16, 6, tc)
-			_fill_circle(img, 32, 34, 16, Color(0.16, 0.28, 0.44))
-			_fill_circle(img, 32, 34, 9, Color(0.45, 0.88, 1.0))
-			_fill_rect(img, 14, 32, 36, 4, Color(0.85, 0.90, 0.96))
-		"chronosphere":
-			_draw_bevel_rect(img, 6, 6, w - 12, h - 12, Color(0.24, 0.30, 0.40))
-			_fill_circle(img, 32, 32, 20, tc.darkened(0.15))
-			_fill_circle(img, 32, 32, 13, Color(0.25, 0.82, 1.0))
-			_fill_circle(img, 32, 32, 6, Color(0.90, 0.98, 1.0))
-			_draw_rect_outline(img, 10, 10, 44, 44, Color(0.45, 0.92, 1.0))
-		"iron_curtain":
-			_draw_bevel_rect(img, 6, 6, w - 12, h - 12, Color(0.25, 0.23, 0.26))
-			_fill_circle(img, 32, 32, 19, Color(0.42, 0.12, 0.14))
-			_fill_circle(img, 32, 32, 12, tc)
-			_fill_circle(img, 32, 32, 5, Color(1.0, 0.38, 0.28))
-			_draw_hazard_strip(img, 8, 52, w - 16, 4)
-
+	var img: Image
+	if building_id == "wall":
+		img = Image.create(32, 32, false, Image.FORMAT_RGBA8)
+		for y in [3, 12, 21]: _draw_bevel_rect(img, 2, y, 28, 8, Color("717a84"))
+	elif building_id in INDUSTRY:
+		img = _cell(preload("res://art/industry.png").get_image(), INDUSTRY.find(building_id), faction, 192)
+	else:
+		img = _cell(preload("res://art/facilities.png").get_image(), FACILITIES.find(building_id), faction, 192)
+	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
-# -----------------------------------------------------------------------------
-# Unit Hull & Turret Sprite Generators (facing +X / right by default!)
-# -----------------------------------------------------------------------------
+func _portrait_frame(strip: Texture2D) -> ImageTexture:
+	return ImageTexture.create_from_image(strip.get_image().get_region(Rect2i(80, 0, 80, 80)))
+
+func _direction_strip(sheet: Image, row: int, faction: String) -> ImageTexture:
+	var strip := Image.create(320, 80, false, Image.FORMAT_RGBA8)
+	for i in 4:
+		var img := _cell(sheet, row * 4 + i, faction, 80)
+		strip.blit_rect(img, Rect2i(0, 0, 80, 80), Vector2i(i * 80, 0))
+	strip.generate_mipmaps()
+	return ImageTexture.create_from_image(strip)
+
 func _generate_unit_hull(unit_id: String, faction: String, black_eagle: bool) -> Texture2D:
 	var tc: Color = _faction_color(faction)
-	var ac: Color = _faction_accent(faction)
-	var def: Dictionary = GameData.get_unit_def(unit_id)
-	var tab: String = def.get("tab", "vehicle")
-
-	if unit_id == "guard_dog":
-		var dog := Image.create(24, 24, false, Image.FORMAT_RGBA8)
-		_fill_rect(dog, 1, 10, 6, 2, Color("362522"))
-		for x in [6, 13]:
-			_fill_rect(dog, x, 7, 3, 11, Color("ac7744"))
-		_fill_rect(dog, 5, 9, 12, 7, Color("493630"))
-		_fill_rect(dog, 12, 8, 3, 9, tc)
-		_fill_circle(dog, 17, 12, 4, Color("ba8855"))
-		_fill_rect(dog, 18, 11, 5, 3, Color("2c2120"))
-		for y in [7, 15]: _fill_rect(dog, 15, y, 3, 3, Color("271e1c"))
-		return ImageTexture.create_from_image(dog)
-	if tab == "infantry":
-		var img := Image.create(24, 24, false, Image.FORMAT_RGBA8)
-		# Shadow
-		_fill_circle(img, 12, 13, 6, Color(0.0, 0.0, 0.0, 0.38))
-		# Shoulders/armor
-		var body_col: Color = tc
-		if unit_id == "spy":
-			body_col = Color("293344")
-		elif unit_id == "engineer":
-			body_col = Color(0.90, 0.85, 0.72)
-		elif unit_id == "tanya":
-			body_col = Color(0.22, 0.45, 0.78)
-		elif unit_id == "tesla_trooper":
-			body_col = Color(0.45, 0.48, 0.54)
-		_fill_circle(img, 11, 12, 5, body_col)
-		# Helmet/head
-		_fill_circle(img, 12, 12, 3, tc.lightened(0.28) if unit_id != "tanya" else Color(0.85, 0.62, 0.35))
-		# Weapon barrel facing +X
-		if unit_id == "spy":
-			_fill_rect(img, 9, 6, 5, 12, Color("111d2b"))
-			_fill_rect(img, 14, 9, 2, 6, Color("85cee4"))
-			_draw_bevel_rect(img, 8, 17, 8, 4, Color("966744"))
-		elif unit_id == "sniper":
-			_fill_circle(img, 9, 11, 5, Color("596744"))
-			_fill_rect(img, 11, 13, 13, 2, Color("1c2426"))
-			_fill_rect(img, 13, 11, 5, 2, Color("87b4c5"))
-		elif unit_id == "desolator":
-			for y in [5, 15]: _draw_bevel_rect(img, 4, y, 6, 5, Color("8cc839"))
-			_fill_rect(img, 12, 10, 10, 4, Color("394330"))
-			_fill_rect(img, 19, 10, 3, 4, Color("bcff5b"))
-		elif unit_id == "terrorist":
-			_draw_bevel_rect(img, 6, 6, 5, 12, Color("ad3f31"))
-			_draw_hazard_strip(img, 6, 10, 5, 4)
-		elif unit_id == "demolition":
-			_draw_bevel_rect(img, 4, 6, 5, 13, Color("c68a36"))
-			for y in [7, 11, 15]: _fill_rect(img, 4, y, 5, 2, Color("32333a"))
-			_fill_rect(img, 13, 9, 3, 7, Color("394458"))
-			_draw_bevel_rect(img, 15, 14, 6, 5, Color("ffb340"))
-			_fill_rect(img, 17, 15, 2, 2, Color("ff463b"))
-		elif unit_id == "psion":
-			_fill_circle(img, 11, 12, 5, Color("35385b"))
-			_fill_circle(img, 11, 12, 3, tc)
-			_fill_rect(img, 13, 9, 2, 7, Color("d5a9fe"))
-			for y in [5, 17]:
-				_fill_rect(img, 6, y, 12, 2, Color("484674"))
-				_fill_rect(img, 15, y, 4, 2, Color("dbb5ff"))
-		elif unit_id == "engineer":
-			_fill_rect(img, 14, 10, 5, 4, Color(0.88, 0.72, 0.22)) # toolkit
-		elif unit_id == "flak_trooper":
-			_fill_rect(img, 8, 7, 13, 3, Color(0.25, 0.28, 0.22))
-		elif unit_id == "tesla_trooper":
-			_fill_rect(img, 13, 9, 8, 5, Color(0.40, 0.88, 1.0))
-		elif unit_id == "sky_trooper":
-			# Jetpack wings + thruster glow
-			_fill_rect(img, 5, 5, 4, 14, Color(0.65, 0.78, 0.95))
-			_fill_circle(img, 5, 8, 2, Color(0.40, 0.92, 1.0))
-			_fill_circle(img, 5, 16, 2, Color(0.40, 0.92, 1.0))
-			_fill_rect(img, 14, 11, 8, 2, Color(0.22, 0.24, 0.28))
-		elif unit_id == "chrono_legion":
-			# Chrono backpack + cyan phase cannon
-			_fill_rect(img, 6, 7, 4, 10, Color(0.35, 0.86, 1.0))
-			_fill_rect(img, 14, 10, 8, 4, Color(0.55, 0.96, 1.0))
+	if unit_id in TRUCKS:
+		return _direction_strip(FIELD_UNITS.get_image(), TRUCKS.find(unit_id), faction)
+	if unit_id in TANKS:
+		return _direction_strip(ARMOR_FIELD.get_image(), 0, faction)
+	if unit_id in CREW or unit_id in SUPPORT:
+		var img: Image
+		if unit_id in CREW:
+			img = _cell(FIELD_UNITS.get_image(), CREW[unit_id], faction, 64)
 		else:
-			_fill_rect(img, 14, 11, 7, 2, Color(0.18, 0.19, 0.21))
+			var size := 64 if GameData.UNITS[unit_id].tab == "infantry" else 36
+			if unit_id in ["ifv", "flak_track"]: size = 64
+			if unit_id == "terror_drone": size = 25
+			img = _cell(SPECIALISTS.get_image(), SUPPORT.find(unit_id), faction, size)
+		img.generate_mipmaps()
 		return ImageTexture.create_from_image(img)
 
 	if unit_id == "kirov":
@@ -639,26 +302,13 @@ func _generate_unit_hull(unit_id: String, faction: String, black_eagle: bool) ->
 		return ImageTexture.create_from_image(ship)
 
 	# Vehicles
-	var size: int = 44 if unit_id == "apocalypse_tank" else 36
+	var size := 36
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
-	var cx: int = size / 2
-	var cy: int = size / 2
 
 	# Drop shadow
 	_fill_rect(img, 5, 7, size - 10, size - 12, Color(0.0, 0.0, 0.0, 0.35))
 
 	match unit_id:
-		"tank_destroyer":
-			for y in [6, 24]: _draw_bevel_rect(img, 4, y, 24, 6, Color("30383b"))
-			_draw_bevel_rect(img, 5, 10, 22, 16, tc)
-			_draw_bevel_rect(img, 11, 12, 13, 12, Color("596c73"))
-			_fill_rect(img, 21, 16, 15, 4, Color("c4cdd2"))
-		"demo_truck":
-			for y in [7, 24]: _fill_rect(img, 5, y, 24, 5, Color("22282e"))
-			_draw_bevel_rect(img, 4, 10, 18, 16, Color("99503a"))
-			_draw_hazard_strip(img, 5, 15, 16, 6)
-			_draw_bevel_rect(img, 22, 11, 10, 14, tc)
-			_fill_rect(img, 27, 13, 3, 10, Color("35424e"))
 		"wing":
 			for i in 13:
 				_fill_rect(img, 5 + i, 3 + i, 5, 30 - 2*i, tc)
@@ -687,75 +337,24 @@ func _generate_unit_hull(unit_id: String, faction: String, black_eagle: bool) ->
 				_fill_rect(img, 4, 13, 5, 10, Color("304051"))
 				for y in [14, 19]: _fill_rect(img, 4, y, 4, 3, Color("c4ccd0"))
 				_fill_circle(img, 13, 18, 4, Color("d8e5ee"))
-		"apocalypse_tank":
-			# Dual wide treads
-			_fill_rect(img, 4, 5, 36, 8, Color(0.16, 0.17, 0.19))
-			_fill_rect(img, 4, 31, 36, 8, Color(0.16, 0.17, 0.19))
-			# Heavy armored chassis
-			_draw_bevel_rect(img, 6, 10, 32, 24, Color(0.32, 0.34, 0.37))
-			_fill_rect(img, 8, 12, 8, 20, tc)
-			_fill_rect(img, 28, 13, 8, 18, Color(0.24, 0.26, 0.29))
-		"harvester":
-			_fill_rect(img, 5, 6, 26, 6, Color(0.16, 0.17, 0.19))
-			_fill_rect(img, 5, 24, 26, 6, Color(0.16, 0.17, 0.19))
-			_draw_bevel_rect(img, 6, 9, 22, 18, Color(0.68, 0.56, 0.22))
-			_fill_rect(img, 8, 12, 10, 12, tc)
-			# Front ore scoop
-			_fill_rect(img, 27, 8, 6, 20, Color(0.75, 0.78, 0.82))
-			_fill_rect(img, 31, 10, 3, 16, Color(0.95, 0.75, 0.20))
-		"mcv":
-			_fill_rect(img, 4, 5, 28, 6, Color(0.16, 0.17, 0.19))
-			_fill_rect(img, 4, 25, 28, 6, Color(0.16, 0.17, 0.19))
-			_draw_bevel_rect(img, 5, 8, 26, 20, Color(0.42, 0.45, 0.50))
-			_fill_rect(img, 7, 10, 12, 16, tc)
-			_fill_rect(img, 22, 11, 7, 14, Color(0.20, 0.35, 0.45))
-			if faction == "soviet":
-				for y in [9, 20]: _draw_bevel_rect(img, 5, y, 16, 4, Color("ad6549"))
-				_fill_rect(img, 11, 13, 5, 7, Color("c9c0b4"))
-			else:
-				_fill_circle(img, 12, 16, 6, Color("4f5e6c"))
-				_fill_circle(img, 12, 16, 4, Color("c1eaff"))
-			_draw_hazard_strip(img, 6, 24, 24, 3)
-		"v3_launcher":
-			_fill_rect(img, 5, 6, 26, 6, Color(0.16, 0.17, 0.19))
-			_fill_rect(img, 5, 24, 26, 6, Color(0.16, 0.17, 0.19))
-			_draw_bevel_rect(img, 6, 9, 24, 18, Color(0.32, 0.35, 0.38))
-			_fill_rect(img, 22, 11, 7, 14, tc)
-			# Giant V3 missile pointing forward (+X)
-			_fill_rect(img, 5, 14, 22, 8, Color(0.84, 0.86, 0.88))
-			_fill_rect(img, 24, 15, 6, 6, Color(0.90, 0.22, 0.20))
-			_fill_rect(img, 5, 12, 5, 12, tc)
-		"ifv", "flak_track":
-			_fill_rect(img, 6, 7, 24, 5, Color(0.16, 0.17, 0.19))
-			_fill_rect(img, 6, 24, 24, 5, Color(0.16, 0.17, 0.19))
-			_draw_bevel_rect(img, 7, 10, 22, 16, tc.darkened(0.18))
-			_fill_rect(img, 22, 12, 6, 12, ac)
-		"terror_drone":
-			# Spider legs + metallic chassis + glowing red optic
-			_fill_rect(img, 8, 6, 20, 3, Color(0.26, 0.28, 0.32))
-			_fill_rect(img, 8, 27, 20, 3, Color(0.26, 0.28, 0.32))
-			_fill_rect(img, 15, 4, 6, 28, Color(0.32, 0.34, 0.38))
-			_fill_circle(img, 18, 18, 7, Color(0.24, 0.26, 0.30))
-			_fill_circle(img, 18, 18, 4, tc)
-			_fill_circle(img, 21, 18, 2, Color(1.0, 0.22, 0.18))
-		_:
-			# Grizzly / Rhino / Mirage / Prism / Tesla tank hulls
-			_fill_rect(img, 5, 6, 26, 6, Color(0.16, 0.17, 0.19))
-			_fill_rect(img, 5, 24, 26, 6, Color(0.16, 0.17, 0.19))
-			var base_col := Color(0.36, 0.39, 0.43) if faction == "allied" else Color(0.34, 0.33, 0.32)
-			_draw_bevel_rect(img, 6, 9, 24, 18, base_col)
-			_fill_rect(img, 8, 11, 7, 14, tc)
-			_fill_rect(img, 23, 12, 5, 12, tc.darkened(0.25))
 
 	return ImageTexture.create_from_image(img)
 
 func _generate_unit_turret(unit_id: String, faction: String, mount: String) -> Texture2D:
 	var def := GameData.faction_item(GameData.UNITS[unit_id], faction, "")
+	if unit_id in MAIN_TANKS:
+		return _direction_strip(ARMOR_FIELD.get_image(), 1, faction)
 	if not bool(def.get("has_turret", false)):
 		return null
 	var tc: Color = _faction_color(faction)
-	var ac: Color = _faction_accent(faction)
-	var size: int = 44 if unit_id == "apocalypse_tank" else 36
+	if unit_id == "flak_track" or (unit_id == "ifv" and mount == ""):
+		var turret := _cell(SPECIALISTS.get_image(), 12 if unit_id == "flak_track" else 15, faction, 32)
+		return ImageTexture.create_from_image(turret)
+	if unit_id in SPECIAL_TURRETS:
+		var pixels := 46 if unit_id == "apocalypse_tank" else 38
+		var turret := _cell(SPECIALISTS.get_image(), 12 + SPECIAL_TURRETS.find(unit_id), faction, pixels)
+		return ImageTexture.create_from_image(turret)
+	var size := 36
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
 	var cx: int = size / 2
 	var cy: int = size / 2
@@ -773,28 +372,6 @@ func _generate_unit_turret(unit_id: String, faction: String, mount: String) -> T
 			_fill_circle(img, cx, cy, 3, tc)
 			_fill_rect(img, cx + 2, cy - 1, 13, 2, Color("293440"))
 			_fill_rect(img, cx + 11, cy - 2, 3, 4, Color("a4afb5"))
-		"apocalypse_tank":
-			_fill_circle(img, cx, cy, 9, Color(0.38, 0.40, 0.43))
-			_fill_circle(img, cx, cy, 6, tc)
-			# Twin thick heavy barrels
-			_fill_rect(img, cx + 2, cy - 5, 18, 3, Color(0.24, 0.25, 0.28))
-			_fill_rect(img, cx + 2, cy + 2, 18, 3, Color(0.24, 0.25, 0.28))
-			_fill_rect(img, cx + 18, cy - 5, 3, 3, Color(0.55, 0.57, 0.60))
-			_fill_rect(img, cx + 18, cy + 2, 3, 3, Color(0.55, 0.57, 0.60))
-		"prism_tank":
-			_fill_circle(img, cx, cy, 7, Color(0.38, 0.42, 0.48))
-			_fill_circle(img, cx + 3, cy, 5, Color(0.45, 0.90, 1.0))
-			_fill_circle(img, cx + 4, cy, 2, Color(1.0, 1.0, 1.0))
-			_fill_rect(img, cx + 6, cy - 2, 10, 4, Color(0.65, 0.88, 0.98))
-		"tesla_tank":
-			_fill_circle(img, cx, cy, 7, Color(0.36, 0.38, 0.44))
-			_fill_circle(img, cx, cy, 4, Color(0.35, 0.85, 1.0))
-			_fill_rect(img, cx + 3, cy - 4, 12, 2, Color(0.60, 0.92, 1.0))
-			_fill_rect(img, cx + 3, cy + 2, 12, 2, Color(0.60, 0.92, 1.0))
-		"mirage_tank":
-			_fill_circle(img, cx, cy, 6, Color(0.26, 0.36, 0.32))
-			_fill_rect(img, cx + 2, cy - 2, 14, 4, Color(0.22, 0.48, 0.42))
-			_fill_circle(img, cx + 14, cy, 2, Color(1.0, 0.65, 0.25))
 		"ifv":
 			_fill_rect(img, cx - 5, cy - 5, 10, 10, Color(0.38, 0.42, 0.48))
 			match mount:
@@ -836,20 +413,6 @@ func _generate_unit_turret(unit_id: String, faction: String, mount: String) -> T
 					_fill_circle(img, cx, cy, 4, glow)
 					for dy in [-4, 2]: _fill_rect(img, cx + 2, cy + dy, 10, 2, glow)
 					_fill_circle(img, cx + 12, cy, 2, Color.WHITE)
-				_:
-					_fill_rect(img, cx + 2, cy - 3, 10, 6, tc)
-					_fill_rect(img, cx + 10, cy - 2, 3, 4, Color(0.90, 0.35, 0.20))
-		"flak_track":
-			_fill_circle(img, cx, cy, 6, Color(0.34, 0.36, 0.40))
-			_fill_rect(img, cx + 2, cy - 4, 13, 3, Color(0.22, 0.24, 0.26))
-			_fill_rect(img, cx + 2, cy + 1, 13, 3, Color(0.22, 0.24, 0.26))
-			_fill_circle(img, cx, cy, 3, tc)
-		_:
-			# Standard tank turret (Grizzly / Rhino)
-			_fill_circle(img, cx, cy, 7, Color(0.42, 0.45, 0.49))
-			_fill_circle(img, cx, cy, 4, tc)
-			_fill_rect(img, cx + 2, cy - 2, 15, 4, Color(0.24, 0.26, 0.29))
-			_fill_rect(img, cx + 15, cy - 2, 3, 4, ac)
 
 	return ImageTexture.create_from_image(img)
 
@@ -888,11 +451,16 @@ func _make_cameo_icon(base_tex: Texture2D, overlay_tex: Texture2D, bg_top: Color
 		var src := base_tex.get_image()
 		if overlay_tex != null:
 			var ov := overlay_tex.get_image()
-			src.blend_rect(ov, Rect2i(0, 0, ov.get_width(), ov.get_height()), Vector2i(0, 0))
+			var offset := (src.get_size() - ov.get_size()) / 2
+			if src.get_width() >= 64 and ov.get_width() != 80:
+				ov.resize(ov.get_width() * 2, ov.get_height() * 2, Image.INTERPOLATE_LANCZOS)
+				offset = (src.get_size() - ov.get_size()) / 2 - Vector2i(0, 8)
+			src.blend_rect(ov, Rect2i(Vector2i.ZERO, ov.get_size()), offset)
+		src = src.get_region(src.get_used_rect())
 		var scale: float = minf(float(iw - 14) / float(src.get_width()), float(ih - 10) / float(src.get_height()))
 		var tw: int = maxi(10, int(round(src.get_width() * scale)))
 		var th: int = maxi(10, int(round(src.get_height() * scale)))
-		src.resize(tw, th, Image.INTERPOLATE_NEAREST)
+		src.resize(tw, th, Image.INTERPOLATE_LANCZOS)
 		var dx: int = (iw - tw) / 2
 		var dy: int = (ih - th) / 2
 		# Drop shadow

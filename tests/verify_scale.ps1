@@ -1,7 +1,8 @@
 param(
     [string]$Godot = 'C:\Test\Godot_v4.7.2-stable_win64.exe',
     [ValidateSet('bench','checks','simulate','maps','soak','ffa')][string]$Mode = 'bench',
-    [ValidateRange(1,86400)][int]$Seconds = 3600
+    [ValidateRange(1,86400)][int]$Seconds = 3600,
+    [ValidatePattern('^[a-z_]+$')][string]$StartMap
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -12,6 +13,10 @@ try {
     $env:APPDATA = $runDir
     $log = Join-Path $runDir 'scale.log'
     $argsList = @('--headless','--audio-driver','Dummy','--path',"`"$root`"",'--max-fps','30','res://tests/verify_scale.tscn','--',$Mode,$Seconds)
+    if ($StartMap) {
+        if ($Mode -ne 'ffa') { throw 'StartMap requires ffa mode' }
+        $argsList += $StartMap
+    }
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $proc = Start-Process -FilePath $Godot -ArgumentList $argsList -WindowStyle Hidden -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
     $proc.PriorityClass = 'Idle'

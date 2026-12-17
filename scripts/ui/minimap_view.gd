@@ -2,6 +2,12 @@ class_name MinimapView
 extends Control
 ## Interactive Red Alert radar minimap with animated sweep, fog masking, unit/building dots, and click panning.
 
+# Shared with the deployment map. Indexed by GameData.TileType.
+const TERRAIN_COLORS := [
+	Color("415b41"), Color("756443"), Color("888b83"), Color("185476"), Color("c7bd98"),
+	Color("534f4d"), Color("ffd244"), Color("ee80ff"), Color("1a372e"),
+]
+
 var world_ref: BattleWorld = null
 var _map_img: Image
 var _map_tex: ImageTexture
@@ -83,24 +89,7 @@ func _refresh_pixels() -> void:
 				_map_img.set_pixel(x, y, Color(0.025, 0.035, 0.048))
 				continue
 			var t: int = bmap.get_tile(Vector2i(x, y))
-			var col := Color(0.14, 0.25, 0.12)
-			match t:
-				GameData.TileType.DIRT:
-					col = Color(0.28, 0.23, 0.16)
-				GameData.TileType.ROAD:
-					col = Color(0.24, 0.25, 0.28)
-				GameData.TileType.WATER:
-					col = Color(0.09, 0.25, 0.45)
-				GameData.TileType.BRIDGE:
-					col = Color(0.48, 0.48, 0.52)
-				GameData.TileType.CLIFF:
-					col = Color(0.38, 0.35, 0.32)
-				GameData.TileType.ORE:
-					col = Color(0.92, 0.74, 0.16)
-				GameData.TileType.GEM:
-					col = Color(0.86, 0.32, 0.96)
-				GameData.TileType.TREE:
-					col = Color(0.08, 0.18, 0.08)
+			var col: Color = TERRAIN_COLORS[t]
 			if vis == FogOfWar.Vis.SHROUD:
 				col = col.darkened(0.48)
 			_map_img.set_pixel(x, y, col)
