@@ -10,6 +10,10 @@ const ORE_UNIT_VALUE: int = 28
 const GEM_UNIT_VALUE: int = 58
 const SUPERWEAPON_COOLDOWN: float = 135.0
 const SUPPORT_COOLDOWN: float = 75.0
+const POWER_COOLDOWNS := {
+	"weather_controller": SUPERWEAPON_COOLDOWN, "nuclear_silo": SUPERWEAPON_COOLDOWN,
+	"chronosphere": SUPPORT_COOLDOWN, "iron_curtain": SUPPORT_COOLDOWN,
+}
 
 const COLORS := [Color("61b6ff"), Color("ff6658"), Color("7bde76"), Color("ffd055"), Color("dc90ff"), Color("62edd8"), Color("ff984c"), Color("ff9dc1"), Color("c0c6ce")]
 
@@ -36,6 +40,10 @@ const COUNTRIES := {
 	"soviet": ["苏联", "伊拉克", "古巴", "利比亚"]
 }
 const AIR_SLOTS := 4
+const LAB_BLUEPRINTS := {"allied": "chrono_legion", "soviet": "psion"}
+const TRAINING_SITES := {"barracks": "步兵", "war_factory": "战车"}
+const SABOTAGE_DURATION := 14.0
+const VETERAN_XP := 350.0
 
 const FACTIONS := {
 	"allied": {
@@ -101,7 +109,7 @@ const BUILDINGS := {
 	},
 	"service": {
 		"id": "service",
-		"name": "维修站",
+		"name": "维修厂",
 		"faction": "both",
 		"tab": "main",
 		"size": Vector2i(2, 2),
@@ -112,7 +120,7 @@ const BUILDINGS := {
 		"sight": 6,
 		"armor": "building",
 		"requires": ["war_factory"],
-		"desc": "自动修理附近己方地面载具。",
+		"desc": "选中受损车辆后点击维修厂，抵达入口后逐辆维修并清除寄生。",
 	},
 	"dock": {
 		"id": "dock",
@@ -127,7 +135,7 @@ const BUILDINGS := {
 		"sight": 6,
 		"armor": "building",
 		"requires": ["refinery"],
-		"desc": "在岸边建造，从载具页生产船只。",
+		"desc": "在岸边建造，从载具页生产船只。选中受损舰艇后点击船厂，可回港维修。",
 	},
 	"airfield": {
 		"id": "airfield",
@@ -141,8 +149,9 @@ const BUILDINGS := {
 		"power": -30,
 		"sight": 6,
 		"armor": "building",
-		"requires": ["radar"],
-		"desc": "提供4个战机机位，停机补给需要电力。",
+		"provides": "radar",
+		"requires": ["con_yard", "refinery", "barracks"],
+		"desc": "提供雷达和4个战机机位，停电时雷达与补给暂停。",
 	},
 	"airstrip": {
 		"id": "airstrip",
@@ -177,7 +186,7 @@ const BUILDINGS := {
 	},
 	"hospital": {
 		"id": "hospital",
-		"name": "医院",
+		"name": "科技医院",
 		"faction": "both",
 		"tab": "neutral",
 		"size": Vector2i(2, 2),
@@ -188,11 +197,11 @@ const BUILDINGS := {
 		"sight": 6,
 		"armor": "building",
 		"requires": [],
-		"desc": "占领后自动治疗周围己方步兵。",
+		"desc": "占领后可派受伤步兵到入口，逐人治疗并接续后续指令。",
 	},
 	"depot": {
 		"id": "depot",
-		"name": "维修中心",
+		"name": "科技前哨站",
 		"faction": "both",
 		"tab": "neutral",
 		"size": Vector2i(2, 2),
@@ -203,7 +212,8 @@ const BUILDINGS := {
 		"sight": 6,
 		"armor": "building",
 		"requires": [],
-		"desc": "占领后自动修理周围己方载具。",
+		"weapon": {"damage": 48, "cooldown": 0.95, "range": 195.0, "damage_type": "rocket", "proj_type": "rocket", "speed": 380.0, "splash": 14.0, "can_hit_air": true},
+		"desc": "工程师占领后启用对空对地导弹，自动修理周围己方载具。",
 	},
 	"con_yard": {
 		"id": "con_yard",
@@ -306,7 +316,7 @@ const BUILDINGS := {
 	"radar": {
 		"id": "radar",
 		"name": "雷达站",
-		"faction": "both",
+		"faction": "soviet",
 		"tab": "main",
 		"size": Vector2i(2, 2),
 		"cost": 800,
@@ -350,6 +360,34 @@ const BUILDINGS := {
 		"requires": ["con_yard", "radar"],
 		"requires_power": true,
 		"desc": "盟军全球卫星上行链路：供电正常时实时揭开全图所有战争迷雾！",
+	},
+	"ore_purifier": {
+		"id": "ore_purifier", "name": "矿石精炼器", "faction": "allied", "tab": "main",
+		"size": Vector2i(2, 2), "cost": 1600, "build_time": 11.0, "hp": 1100,
+		"power": -45, "sight": 6, "armor": "building", "requires_power": true,
+		"requires": ["con_yard", "tech_center", "refinery"], "ore_bonus": 0.25,
+		"desc": "供电时矿车卸货收入增加25%，多座不叠加。油井、补给和退款不受影响。",
+	},
+	"shroud_generator": {
+		"id": "shroud_generator", "name": "裂缝产生器", "faction": "allied", "tab": "defense",
+		"size": Vector2i(2, 2), "cost": 950, "build_time": 8.0, "hp": 900,
+		"power": -45, "sight": 8, "armor": "building", "requires_power": true,
+		"requires": ["con_yard", "tech_center"],
+		"desc": "供电时遮蔽周围8格，阻断敌方卫星和地图记忆。前线直接视野仍然有效。",
+	},
+	"sensor": {
+		"id": "sensor", "name": "心灵探测器", "faction": "soviet", "tab": "defense",
+		"size": Vector2i(2, 2), "cost": 800, "build_time": 7.0, "hp": 950,
+		"power": -45, "sight": 12, "armor": "building", "requires_power": true,
+		"requires": ["con_yard", "radar"],
+		"desc": "供电时标记敌军瞄准或前往探测区域的位置，提示来袭方向。",
+	},
+	"cloning_center": {
+		"id": "cloning_center", "name": "复制中心", "faction": "soviet", "tab": "main",
+		"size": Vector2i(2, 2), "cost": 1600, "build_time": 11.0, "hp": 1100,
+		"power": -65, "sight": 6, "armor": "building", "requires_power": true,
+		"requires": ["con_yard", "tech_center", "barracks"],
+		"desc": "供电时每笔兵营训练订单额外产生一名同型步兵，多座不重复复制。需保留出口。",
 	},
 	"pillbox": {
 		"id": "pillbox",
@@ -445,13 +483,20 @@ const BUILDINGS := {
 			"cooldown": 0.72,
 			"range": 300.0,
 			"damage_type": "rocket",
-			"proj_type": "shell",
+			"proj_type": "flak",
 			"speed": 580.0,
 			"splash": 30.0,
 			"can_hit_air": true,
 			"air_only": true,
 		},
 		"desc": "苏军高射防空炮，高爆溅射有效清剿成群飞行兵与空袭部队。",
+	},
+	"grand_cannon": {
+		"id": "grand_cannon", "name": "巨炮", "country": "法国", "faction": "allied", "tab": "defense",
+		"size": Vector2i(2, 2), "cost": 1100, "build_time": 7.5, "hp": 850, "power": -55,
+		"sight": 10, "armor": "building", "requires": ["con_yard", "radar"], "requires_power": true,
+		"weapon": {"damage": 195, "cooldown": 3.4, "range": 355.0, "min_range": 95.0, "damage_type": "siege", "proj_type": "shell", "speed": 265.0, "splash": 54.0},
+		"desc": "远程对地重炮，有近距盲区，断电停火。",
 	},
 	"prism_tower": {
 		"id": "prism_tower",
@@ -502,7 +547,7 @@ const BUILDINGS := {
 			"splash": 18.0,
 			"can_hit_air": true,
 		},
-		"desc": "需要电力，停电时可由磁暴步兵单独供电。",
+		"desc": "有电时可接入一名磁暴步兵加强火力，停电时改由步兵为本塔单独供电。",
 	},
 	"weather_controller": {
 		"id": "weather_controller",
@@ -575,6 +620,72 @@ const BUILDINGS := {
 }
 
 const UNITS := {
+	"guard_dog": {
+		"id": "guard_dog", "name": "警犬", "faction": "both", "tab": "infantry",
+		"cost": 150, "build_time": 2.8, "hp": 90, "speed": 145.0, "sight": 8,
+		"armor": "light", "radius": 8.0, "crushable": true, "detect_spy": true, "requires": ["barracks"],
+		"weapon": {"damage": 90, "cooldown": 0.55, "range": 26.0, "damage_type": "bullet", "proj_type": "bite", "infantry_only": true},
+		"desc": "识破视野内的伪装间谍，近身扑咬地面步兵。",
+	},
+	"spy": {
+		"id": "spy", "name": "间谍", "faction": "allied", "tab": "infantry",
+		"cost": 800, "build_time": 7.5, "hp": 90, "speed": 88.0, "sight": 8,
+		"armor": "light", "radius": 8.0, "crushable": true, "requires": ["barracks", "radar"],
+		"desc": "点选敌军步兵伪装。渗透可中断供电、清除雷达记录、重置超武充能，或窃取资金、实验室蓝图及训练资料。",
+	},
+	"transport_heli": {
+		"id": "transport_heli", "name": "运输直升机", "faction": "allied", "tab": "vehicle",
+		"cost": 900, "build_time": 9.5, "hp": 340, "speed": 145.0, "sight": 8,
+		"armor": "medium", "radius": 14.0, "is_air": true, "capacity": 5,
+		"requires": ["war_factory", "radar"],
+		"weapon": {"damage": 18, "cooldown": 0.42, "range": 145.0, "damage_type": "bullet", "proj_type": "bullet", "speed": 580.0},
+		"desc": "跨越水域搭载5名地面步兵，在空地上按部署键卸客。机枪仅能对地。",
+	},
+	"aa_cruiser": {
+		"id": "aa_cruiser", "name": "神盾巡洋舰", "faction": "allied", "tab": "vehicle",
+		"cost": 1100, "build_time": 8.0, "hp": 850, "speed": 88.0, "sight": 10,
+		"armor": "heavy", "radius": 16.0, "producer": "dock", "requires": ["dock", "radar"],
+		"weapon": {"damage": 95, "cooldown": 1.05, "range": 330.0, "damage_type": "rocket", "proj_type": "rocket", "speed": 540.0, "can_hit_air": true, "air_only": true},
+		"desc": "舰载防空导弹拦截飞行目标，掩护登陆和远程舰队。",
+	},
+	"submarine": {
+		"id": "submarine", "name": "攻击潜艇", "faction": "soviet", "tab": "vehicle",
+		"cost": 1000, "build_time": 7.8, "hp": 580, "speed": 86.0, "sight": 8,
+		"armor": "heavy", "radius": 14.0, "producer": "dock", "requires": ["dock"],
+		"submerged": true, "sonar": true,
+		"weapon": {"damage": 115, "cooldown": 1.4, "range": 215.0, "damage_type": "cannon", "proj_type": "torpedo", "speed": 265.0, "naval_only": true, "anti_sub": true},
+		"desc": "潜航时需要声呐探测，发射鱼雷攻击水中舰船和船厂，开火后短暂暴露。",
+	},
+	"dolphin": {
+		"id": "dolphin", "name": "海豚", "faction": "allied", "tab": "vehicle",
+		"cost": 550, "build_time": 5.2, "hp": 185, "speed": 145.0, "sight": 10,
+		"armor": "light", "radius": 10.0, "producer": "dock", "requires": ["dock", "radar"],
+		"submerged": true, "sonar": true, "marine_animal": true,
+		"weapon": {"damage": 55, "cooldown": 1.2, "range": 185.0, "damage_type": "chrono", "proj_type": "echo", "naval_only": true, "anti_sub": true, "reveal_time": 2.4},
+		"desc": "高速侦察水下目标。声波可标定潜艇，命中乌贼时可打断缠绕。",
+	},
+	"squid": {
+		"id": "squid", "name": "巨型乌贼", "faction": "soviet", "tab": "vehicle",
+		"cost": 650, "build_time": 7.0, "hp": 340, "speed": 115.0, "sight": 8,
+		"armor": "medium", "radius": 13.0, "producer": "dock", "requires": ["dock", "radar"],
+		"submerged": true, "sonar": true, "marine_animal": true,
+		"weapon": {"damage": 75, "cooldown": 1.25, "range": 34.0, "damage_type": "cannon", "proj_type": "grip", "naval_only": true, "anti_sub": true},
+		"desc": "水下伏击，贴近舰船后用触手减慢其航速。脱离接触后恢复。",
+	},
+	"carrier": {
+		"id": "carrier", "name": "航空母舰", "faction": "allied", "tab": "vehicle",
+		"cost": 1800, "build_time": 12.5, "hp": 1400, "speed": 52.0, "sight": 10,
+		"armor": "heavy", "radius": 20.0, "producer": "dock", "requires": ["dock", "tech_center"],
+		"weapon": {"damage": 195, "cooldown": 3.4, "range": 355.0, "min_range": 95.0, "damage_type": "siege", "proj_type": "air_strike", "speed": 195.0, "splash": 30.0},
+		"desc": "从甲板放飞舰载机投弹，回收后才能再次出击。需要护航舰保护近程盲区。",
+	},
+	"missile_ship": {
+		"id": "missile_ship", "name": "导弹战舰", "faction": "soviet", "tab": "vehicle",
+		"cost": 1650, "build_time": 11.5, "hp": 1150, "speed": 58.0, "sight": 10,
+		"armor": "heavy", "radius": 20.0, "producer": "dock", "requires": ["dock", "tech_center"],
+		"weapon": {"damage": 195, "cooldown": 3.4, "range": 355.0, "min_range": 95.0, "damage_type": "siege", "proj_type": "salvo", "speed": 265.0, "splash": 30.0},
+		"desc": "双联发射架向岸上及水面目标齐射远程导弹，有最小射程。",
+	},
 	"ferry": {
 		"id": "ferry",
 		"name": "两栖运输艇",
@@ -604,9 +715,12 @@ const UNITS := {
 		"sight": 8,
 		"armor": "medium",
 		"radius": 14,
+		"has_turret": true,
 		"requires": ["dock"],
-		"desc": "沿水路巡逻，无法驶入陆地。",
+		"desc": "以舰炮攻击水面与岸上目标，声呐发现水下目标后改用深水炸弹。",
 		"producer": "dock",
+		"sonar": true,
+		"depth_charge": {"damage": 92, "cooldown": 1.45, "range": 200.0, "damage_type": "cannon", "proj_type": "depth_charge", "speed": 340.0, "naval_only": true, "anti_sub": true},
 		"weapon": {"damage": 55, "cooldown": 1.2, "range": 210, "damage_type": "cannon", "proj_type": "shell", "speed": 410},
 	},
 	"wing": {
@@ -622,9 +736,9 @@ const UNITS := {
 		"armor": "medium",
 		"radius": 14,
 		"requires": ["airfield"],
-		"desc": "接到命令后起飞，补给耗尽自动返航，部署键主动返航。",
+		"desc": "发射空地导弹。油量不足自动返航，部署键主动返航，补给完成后接续待执行指令。",
 		"producer": "airfield",
-		"weapon": {"damage": 55, "cooldown": 1.2, "range": 210, "damage_type": "cannon", "proj_type": "shell", "speed": 410},
+		"weapon": {"damage": 55, "cooldown": 1.2, "range": 210, "damage_type": "rocket", "proj_type": "rocket", "speed": 410},
 		"is_air": true,
 	},
 	# --- Allied Infantry ---
@@ -744,7 +858,7 @@ const UNITS := {
 			"splash": 0.0,
 			"can_hit_air": true,
 		},
-		"desc": "盟军时空特种兵：长距离移动自动瞬移闪现，时空射线减速目标！",
+		"desc": "远距离移动时闪现。射线首次命中减速，在减速期间再次命中会短暂冻结单位的行动。",
 	},
 	# --- Soviet Infantry ---
 	"conscript": {
@@ -795,9 +909,8 @@ const UNITS := {
 			"proj_type": "rocket",
 			"speed": 340.0,
 			"splash": 22.0,
-			"can_hit_air": true,
 		},
-		"desc": "重型破甲火箭步兵，具备防空溅射火力并有效打击装甲集群。",
+		"desc": "对地发射破甲火箭，对空发射高射弹。高射弹的破片只伤害空中目标。",
 	},
 	"tesla_trooper": {
 		"id": "tesla_trooper",
@@ -822,7 +935,56 @@ const UNITS := {
 			"speed": 0.0,
 			"splash": 10.0,
 		},
-		"desc": "重甲步兵，无法被碾压。停电时左键点击己方磁暴线圈，停止攻击并为其供电。",
+		"desc": "重甲步兵，无法被碾压。点选己方线圈后停止独立射击，平时加强塔的火力，停电时供电。",
+	},
+	"sniper": {
+		"id": "sniper", "name": "狙击手", "country": "英国", "faction": "allied", "tab": "infantry",
+		"cost": 480, "build_time": 5.2, "hp": 145, "speed": 88.0, "sight": 10,
+		"armor": "light", "radius": 9.0, "crushable": true, "requires": ["barracks", "radar"],
+		"weapon": {"damage": 145, "cooldown": 2.0, "range": 310.0, "damage_type": "bullet", "proj_type": "bullet", "speed": 460.0, "infantry_only": true},
+		"desc": "远距离精确射击，仅攻击地面步兵。",
+	},
+	"tank_destroyer": {
+		"id": "tank_destroyer", "name": "坦克杀手", "country": "德国", "faction": "allied", "tab": "vehicle",
+		"cost": 700, "build_time": 5.8, "hp": 460, "speed": 88.0, "sight": 8,
+		"armor": "heavy", "radius": 13.0, "has_turret": false, "requires": ["war_factory", "radar"],
+		"weapon": {"damage": 72, "cooldown": 1.28, "range": 195.0, "damage_type": "cannon", "proj_type": "shell", "speed": 460.0, "vehicle_only": true},
+		"desc": "固定式反装甲炮，转动车身瞄准地面车辆。",
+	},
+	"desolator": {
+		"id": "desolator", "name": "辐射工兵", "country": "伊拉克", "faction": "soviet", "tab": "infantry",
+		"cost": 480, "build_time": 5.2, "hp": 220, "speed": 56.0, "sight": 7, "can_deploy": true,
+		"armor": "medium", "radius": 10.0, "crushable": false, "requires": ["barracks", "radar"],
+		"weapon": {"damage": 75, "cooldown": 1.25, "range": 165.0, "damage_type": "tesla", "proj_type": "radiation", "splash": 54.0},
+		"desc": "移动时使用射线。部署后周期性灼伤周围敌方地面部队。",
+	},
+	"terrorist": {
+		"id": "terrorist", "name": "恐怖分子", "country": "古巴", "faction": "soviet", "tab": "infantry",
+		"cost": 480, "build_time": 5.2, "hp": 145, "speed": 88.0, "sight": 7,
+		"armor": "light", "radius": 9.0, "crushable": true, "requires": ["barracks", "radar"],
+		"weapon": {"damage": 340, "cooldown": 3.4, "range": 34.0, "damage_type": "siege", "proj_type": "detonate", "splash": 54.0},
+		"desc": "接近攻击目标后自爆，造成范围伤害。",
+	},
+	"demo_truck": {
+		"id": "demo_truck", "name": "自爆卡车", "country": "利比亚", "faction": "soviet", "tab": "vehicle",
+		"cost": 900, "build_time": 7.5, "hp": 320, "speed": 64.0, "sight": 9,
+		"armor": "medium", "radius": 13.0, "has_turret": false, "requires": ["war_factory", "radar"],
+		"weapon": {"damage": 340, "cooldown": 3.4, "range": 34.0, "damage_type": "siege", "proj_type": "detonate", "splash": 54.0},
+		"desc": "接近目标或被击毁时引爆车载装药。",
+	},
+	"demolition": {
+		"id": "demolition", "name": "爆破兵", "faction": "soviet", "tab": "infantry",
+		"cost": 480, "build_time": 5.2, "hp": 145, "speed": 88.0, "sight": 7,
+		"armor": "light", "radius": 9.0, "crushable": true, "requires": ["barracks", "radar"],
+		"weapon": {"damage": 340, "cooldown": 3.4, "range": 34.0, "damage_type": "siege", "proj_type": "charge", "fuse": 3.4, "splash": 54.0},
+		"desc": "靠近敌方建筑或地面车辆安放定时爆破装置。维修车辆或派工程师进入建筑可在倒计时内解除。",
+	},
+	"psion": {
+		"id": "psion", "name": "心灵控制兵", "faction": "soviet", "tab": "infantry",
+		"cost": 950, "build_time": 8.0, "hp": 150, "speed": 68.0, "sight": 8,
+		"armor": "light", "radius": 9.0, "crushable": true, "requires": ["barracks", "tech_center"],
+		"weapon": {"damage": 0, "cooldown": 2.4, "range": 195.0, "proj_type": "control"},
+		"desc": "一次接管一个地面战斗单位。超出视野距离、控制者阵亡或按部署键时解除，目标归还原队伍。",
 	},
 	# --- Shared Infantry ---
 	"engineer": {
@@ -906,7 +1068,7 @@ const UNITS := {
 			"splash": 14.0,
 			"can_hit_air": true,
 		},
-		"desc": "搭载工程师后自动维修附近车辆，搭载其他步兵切换到乘员模式。",
+		"desc": "搭载工程师后改为维修车，搭载作战步兵切换武器。警犬和间谍乘车时保留导弹。",
 	},
 	"grizzly_tank": {
 		"id": "grizzly_tank",
@@ -1012,7 +1174,7 @@ const UNITS := {
 			"splash": 0.0,
 			"prefer_vehicles": true,
 		},
-		"desc": "极速机械蜘蛛：高速突进钻入敌方载具内部寄生拆解，宿主摧毁后脱壳而出（工程维修模式的步兵车或维修中心可清除）！",
+		"desc": "近身寄生地面载具，宿主摧毁后脱壳。维修厂、科技前哨站和工程师步兵车可清除寄生。",
 	},
 	"flak_track": {
 		"id": "flak_track",
@@ -1037,9 +1199,8 @@ const UNITS := {
 			"proj_type": "shell",
 			"speed": 520.0,
 			"splash": 22.0,
-			"can_hit_air": true,
 		},
-		"desc": "可搭载5名步兵，部署键卸载。",
+		"desc": "对地使用炮弹，对空切换高射弹。可搭载5名步兵，部署键卸载。",
 	},
 	"rhino_tank": {
 		"id": "rhino_tank",
@@ -1136,6 +1297,7 @@ const UNITS := {
 		"can_crush": true,
 		"self_heal": 6.0,
 		"requires": ["war_factory", "tech_center"],
+		"anti_air_weapon": {"damage": 95, "cooldown": 1.05, "range": 225.0, "damage_type": "rocket", "proj_type": "rocket", "speed": 540.0, "can_hit_air": true, "air_only": true},
 		"weapon": {
 			"damage": 148,
 			"cooldown": 1.35,
@@ -1144,9 +1306,8 @@ const UNITS := {
 			"proj_type": "dual_shell",
 			"speed": 480.0,
 			"splash": 24.0,
-			"can_hit_air": true,
 		},
-		"desc": "陆战终极巨兽！双管重炮 + 自动缓慢修复 + 碾压敌军，正面无人能敌。",
+		"desc": "双管重炮攻击地面与水面目标，防空导弹攻击飞机。可自动修复并碾压步兵。",
 	},
 	"kirov": {
 		"id": "kirov",
@@ -1199,9 +1360,12 @@ const MAPS := [
 ]
 
 static func country_description(country: String) -> String:
-	if country == UNITS.tesla_tank.country: return "苏军 · 作战实验室解锁磁暴坦克"
-	if country == "韩国": return "盟军 · 黑鹰战机与入侵者战机属性相同"
-	return "盟军 · 通用生产列表" if country in COUNTRIES.allied else "苏军 · 通用生产列表"
+	var side := "盟军" if country in COUNTRIES.allied else "苏军"
+	if country == "美国": return "盟军 · 空指部提供空降部队"
+	if country == "韩国": return "盟军 · 黑鹰战机"
+	for item in UNITS.values() + BUILDINGS.values():
+		if item.get("country") == country: return side + " · " + item.name
+	return side
 
 static func faction_item(item: Dictionary, faction: String, country: String) -> Dictionary:
 	var allied := faction == "allied"
@@ -1210,7 +1374,10 @@ static func faction_item(item: Dictionary, faction: String, country: String) -> 
 		"harvester":
 			d.name = "超时空采矿车" if allied else "武装采矿车"
 			d.desc = "采满后传送回精炼厂卸矿。" if allied else "运矿时自动防卫，沿地面路线返回精炼厂。"
-			if not allied: d.weapon = UNITS.conscript.weapon
+			if not allied:
+				d.has_turret = true
+				d.weapon = UNITS.conscript.weapon.duplicate()
+				d.weapon.erase("can_hit_air")
 		"mcv": d.name = "盟军基地车" if allied else "苏军基地车"
 		"power_plant": d.name = "发电厂" if allied else "磁能反应炉"
 		"service": d.name = "盟军维修厂" if allied else "苏军维修厂"
@@ -1219,11 +1386,15 @@ static func faction_item(item: Dictionary, faction: String, country: String) -> 
 		"cutter":
 			d.name = "驱逐舰" if allied else "海蝎"
 			if not allied:
+				d.erase("sonar")
+				d.erase("depth_charge")
 				d.weapon = UNITS.flak_track.weapon
 				d.desc = "沿水域巡逻，兼顾防空。"
 		"wing":
 			if country == "韩国":
 				d.name = "黑鹰战机"
+	if item.id in ["flak_track", "flak_trooper"] or (item.id == "cutter" and not allied):
+		d.anti_air_weapon = d.weapon.merged({"proj_type": "flak", "can_hit_air": true, "air_only": true}, true)
 	return d
 
 static func get_building_def(id: String) -> Dictionary:
@@ -1238,6 +1409,12 @@ static func producer_for(item: Dictionary) -> String:
 		"infantry": return "barracks"
 		"vehicle": return "war_factory"
 		_: return "con_yard"
+
+static func can_force_fire(weapon: Dictionary) -> bool:
+	return not weapon.is_empty() and not weapon.get("air_only", false) and not weapon.get("infantry_only", false) and not weapon.get("vehicle_only", false) and not weapon.get("naval_only", false) and weapon.proj_type not in ["charge", "control", "detonate", "radiation"]
+
+static func can_control(item: Dictionary) -> bool:
+	return item.has("weapon") and not item.get("is_air", false) and not item.has("capacity") and producer_for(item) != "dock" and item.id not in ["psion", "guard_dog", "terror_drone", "harvester"]
 
 static func get_damage_multiplier(damage_type: String, armor_type: String) -> float:
 	if ARMOR_MULTIPLIERS.has(damage_type):

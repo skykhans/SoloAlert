@@ -18,8 +18,7 @@ var _mute_btn: Button
 var _minimap: MinimapView
 var _repair_btn: Button
 var _sell_btn: Button
-var _sw_btn: Button
-var _support_btn: Button
+var _power_buttons := {}
 var _power_led: Control
 var _power_label: Label
 var _tab_buttons: Dictionary = {}
@@ -254,31 +253,15 @@ func _build_ui() -> void:
 	sw_row.add_theme_constant_override("separation", 4)
 	sb_vbox.add_child(sw_row)
 
-	_sw_btn = Button.new()
-	_sw_btn.text = "超武: 未建"
-	_sw_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_sw_btn.custom_minimum_size = Vector2(0, 26)
-	_sw_btn.add_theme_font_size_override("font_size", 11)
-	_sw_btn.disabled = true
-	_sw_btn.pressed.connect(func() -> void:
-		if world_ref != null and world_ref.get_ready_superweapon(GameData.Team.PLAYER) != "":
-			world_ref.set_cursor_mode(BattleWorld.CursorMode.SUPERWEAPON)
-			AudioSynth.play("click")
-	)
-	sw_row.add_child(_sw_btn)
-
-	_support_btn = Button.new()
-	_support_btn.text = "支援: 未建"
-	_support_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_support_btn.custom_minimum_size = Vector2(0, 26)
-	_support_btn.add_theme_font_size_override("font_size", 11)
-	_support_btn.disabled = true
-	_support_btn.pressed.connect(func() -> void:
-		if world_ref != null and bool(world_ref.get_support_info(GameData.Team.PLAYER)["ready"]):
-			world_ref.set_cursor_mode(BattleWorld.CursorMode.SUPPORT)
-			AudioSynth.play("click")
-	)
-	sw_row.add_child(_support_btn)
+	for id in GameData.POWER_COOLDOWNS:
+		var button := Button.new()
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.custom_minimum_size = Vector2(0, 26)
+		button.add_theme_font_size_override("font_size", 11)
+		button.visible = false
+		button.pressed.connect(func() -> void: world_ref.select_power(id))
+		sw_row.add_child(button)
+		_power_buttons[id] = button
 
 	# 4 Classic Production Tabs
 	var tab_row := HBoxContainer.new()
@@ -714,7 +697,7 @@ func _create_item_slot(item_def: Dictionary, fac: String) -> Dictionary:
 	tex_rect.offset_right = -3.0
 	tex_rect.offset_top = 3.0
 	tex_rect.offset_bottom = 59.0
-	tex_rect.texture = SpriteAtlas.get_icon(item_id, fac)
+	tex_rect.texture = SpriteAtlas.get_icon(item_id, fac, world_ref.team_state[0].country)
 	tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	tex_rect.stretch_mode = TextureRect.STRETCH_SCALE
 	tex_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -804,6 +787,8 @@ func _create_item_slot(item_def: Dictionary, fac: String) -> Dictionary:
 		elif p_delta < 0:
 			p_str = " | 耗电%d" % (-p_delta)
 		_tooltip_label.text = "%s ($%d%s): %s" % [str(item_def["name"]), int(item_def["cost"]), p_str, str(item_def["desc"])]
+		if item_id in world_ref.team_state[0].stolen_plans:
+			_tooltip_label.text += "\n实验室蓝图 · 任意己方兵营均可训练"
 	)
 
 	return slot_state
@@ -893,7 +878,7 @@ func _on_match_finished(victory: bool, summary: Dictionary) -> void:
 		"交战时长: %02d:%02d   |   指挥评分: %d\n\n" % [mins, rem_s, score] +
 		"建造建筑: %d   |   摧毁敌军建筑: %d\n" % [int(ps.get("buildings_built", 0)), int(ps.get("buildings_destroyed", 0))] +
 		"训练单位: %d   |   歼敌数量: %d   |   战损: %d\n" % [int(ps.get("units_built", 0)), int(ps.get("units_killed", 0)), int(ps.get("units_lost", 0))] +
-		"累计采集资金: $%d   |   敌方产出: $%d" % [int(ps.get("credits_earned", 0)), int(es.get("credits_earned", 0))]
+		"累计收入 $%d   |   敌方收入 $%d" % [int(ps.get("credits_earned", 0)), int(es.get("credits_earned", 0))]
 	)
 	_end_overlay.visible = true
 	get_tree().paused = true
@@ -909,29 +894,18 @@ func _refresh_hud() -> void:
 	_repair_btn.button_pressed = (world_ref.cursor_mode == BattleWorld.CursorMode.REPAIR)
 	_sell_btn.button_pressed = (world_ref.cursor_mode == BattleWorld.CursorMode.SELL)
 
-	var sw := world_ref.get_superweapon_info(t)
-	if not bool(sw["exists"]):
-		_sw_btn.text = "超武: 未建"
-		_sw_btn.disabled = true
-	elif bool(sw["ready"]):
-		_sw_btn.text = "发射" + str(sw["name"]) + "!"
-		_sw_btn.disabled = false
-	else:
-		var rem: int = int(ceil(float(sw["timer"])))
-		_sw_btn.text = "%s %02d:%02d" % [str(sw["name"]).substr(0, 2), rem / 60, rem % 60]
-		_sw_btn.disabled = true
-
-	var sup := world_ref.get_support_info(t)
-	if not bool(sup["exists"]):
-		_support_btn.text = "支援: 未建"
-		_support_btn.disabled = true
-	elif bool(sup["ready"]):
-		_support_btn.text = str(sup["name"]) + "!"
-		_support_btn.disabled = false
-	else:
-		var srem: int = int(ceil(float(sup["timer"])))
-		_support_btn.text = "%s %02d:%02d" % [str(sup["name"]).substr(0, 2), srem / 60, srem % 60]
-		_support_btn.disabled = true
+	var timers: Dictionary = world_ref.team_state[t].power_timers
+	for id in _power_buttons:
+		var button: Button = _power_buttons[id]
+		button.visible = id in timers
+		if not button.visible: continue
+		var rem := ceili(timers[id])
+		var label: String = GameData.BUILDINGS[id].name
+		button.disabled = not world_ref.power_ready(t, id)
+		var state := "%02d:%02d" % [rem / 60, rem % 60] if rem > 0 else "就绪"
+		if not world_ref.has_sufficient_power(t): state = "断电"
+		button.tooltip_text = label + " · " + state
+		button.text = label.left(2) + ("\n" if timers.size() > 2 else " ") + state
 
 	_country_label.text = world_ref.team_state[0].country
 	_country_label.tooltip_text = GameData.country_description(_country_label.text)
@@ -971,6 +945,7 @@ func _refresh_hud() -> void:
 			slot["progress"] = frac
 			slot["paused"] = bool(active_entry["paused"])
 			if slot.paused: badge.text = "暂停"
+			elif frac >= 1.0: badge.text = "待出港"
 			elif world_ref.get_credits(t) == 0: badge.text = "缺资金"
 			elif _pow_prod < _pow_cons: badge.text = "低电力"
 			else: badge.text = "x" + str(q_cnt) if q_cnt > 1 else "%d%%" % int(frac * 100.0)
@@ -979,6 +954,10 @@ func _refresh_hud() -> void:
 			slot["active"] = false
 			slot["progress"] = 0.0
 			badge.text = ("x" + str(q_cnt)) if q_cnt > 0 else ""
+			if q_cnt == 0 and item_id in world_ref.team_state[t].stolen_plans:
+				badge.text = "蓝图"
+			elif q_cnt == 0 and GameData.producer_for(slot.def) in world_ref.team_state[t].training_sites and slot.def.has("weapon"):
+				badge.text = "老兵"
 			if item_id == "wing" and q_cnt == 0 and world_ref.has_building_type(t, "airfield") and world_ref._free_air_slots(t) <= 0:
 				badge.text = "满机位"
 		ov.queue_redraw()
@@ -1005,35 +984,71 @@ func _refresh_selection_panel() -> void:
 		elif e.vet_rank >= 2:
 			vet_tag = " [★★★ 精英]"
 		_selection_title.text = "[%s] %s%s  %d/%d" % [team_tag, e.display_name, vet_tag, int(ceil(e.hp)), int(e.max_hp)]
-		if e.is_unit():
+		if not e.demolition.is_empty():
+			var action := "派工程师拆除" if e.is_building() else "立即维修拆除"
+			_selection_detail.text = "定时装置 %.1f 秒 · %s" % [e.demolition.left, action]
+			_cmd_deploy_btn.disabled = true
+		elif e.is_unit():
 			var u := e as Unit
-			if u.order_mode == Unit.OrderMode.SERVICE and is_instance_valid(u.target_entity):
+			if u.controlled_unit != null:
+				_selection_detail.text = "已接管%s · 部署键解除控制" % u.controlled_unit.display_name
+			elif u.chrono_lock > 0.0:
+				_selection_detail.text = "时空冻结 · 解除后继续执行指令"
+			elif u.controller != null:
+				_selection_detail.text = "受心灵控制 · 离开控制者的视野距离后解除"
+			elif u.is_parachuting():
+				_selection_detail.text = "正在空降 · 着陆后执行指令"
+			elif u.order_mode == Unit.OrderMode.SERVICE and is_instance_valid(u.target_entity):
 				var working := u.position.distance_to(u.target_entity.position) <= EntityBase.Logistics.VEHICLE_RANGE
 				_selection_detail.text = "%s%s · 目标耐久 %d%%" % ["正在维修" if working else "正在跟随", u.target_entity.display_name, ceili(u.target_entity.get_hp_ratio() * 100)]
 			elif u.order_mode == Unit.OrderMode.SEEK_SERVICE and is_instance_valid(u.target_entity):
-				var arrived := u.position.distance_to(u.target_entity.position) <= EntityBase.Logistics.FACILITY_RANGE
+				var arrived := EntityBase.Logistics.at_facility(u.target_entity, u)
 				var activity := "治疗中" if u.is_infantry else "维修中"
+				if arrived and u.target_entity.entity_id != "depot" and u.target_entity.servicing_unit != u: activity = "入口排队中"
 				_selection_detail.text = "%s%s · %s" % ["寄生待清除 · " if u.parasite_team >= 0 else "", u.target_entity.display_name, activity if arrived else "前往途中"]
 			elif u.parasite_team >= 0:
 				_selection_detail.text = "遭到恐怖机器人寄生 · 按 %s 后点击载具安排维修" % Profile.key_name(KEY_K)
 			elif u.order_mode == Unit.OrderMode.CAPTURE_OR_REPAIR and is_instance_valid(u.target_entity):
 				var action := "修复" if world_ref.allied(u.team, u.target_entity.team) else "占领"
+				if u.entity_id == "spy": action = "渗透"
 				_selection_detail.text = "前往%s%s" % [action, u.target_entity.display_name]
+				if u.entity_id == "spy" and u.target_entity.entity_id == "tech_center":
+					var blueprint: String = GameData.LAB_BLUEPRINTS[u.target_entity.faction]
+					_selection_detail.text += " · 可解锁%s" % GameData.UNITS[blueprint].name
+			elif u.entity_id == "spy":
+				_selection_detail.text = "点选敌方地面步兵伪装" if u.disguise.is_empty() else "伪装为%s · 点选敌方电厂、雷达或生产设施渗透" % GameData.UNITS[u.disguise.id].name
+			elif u.grip_left > 0.0:
+				_selection_detail.text = "触手缠绕 · 航速下降"
+			elif u.def_data.get("submerged", false):
+				var exposed := u._fire_cd > 0.0 or u.sonar_mark > 0.0
+				_selection_detail.text = ("暂时暴露" if exposed else "潜航中") + " · " + u.def_data.desc
+			elif u.entity_id == "carrier":
+				match world_ref.fx.sortie_phase(u):
+					"air_strike": _selection_detail.text = "舰载机出击中 · 停止可召回"
+					"air_return": _selection_detail.text = "舰载机正在返航 · 等待回收"
+					_: _selection_detail.text = u.def_data.desc
 			elif u.order_mode == Unit.OrderMode.REPAIR_BRIDGE:
 				_selection_detail.text = "正在前往断桥维修点"
 			elif u.order_mode == Unit.OrderMode.CHARGE:
-				_selection_detail.text = "正在为线圈供电 · 停止或移动可中断" if u.charging_in_range() else "正在前往线圈"
+				var action := "协同射击" if world_ref.has_sufficient_power(u.team) else "供电"
+				_selection_detail.text = "正在为线圈%s · 停止或移动可中断" % action if u.charging_in_range() else "正在前往线圈"
 			elif u.is_repair_vehicle():
 				_selection_detail.text = "左键指定受损载具 · Shift 追加维修 · 部署键卸客"
 			elif u.entity_id == "ifv" and not u.passengers.is_empty():
 				var rider_name: String = str(GameData.UNITS[u.passengers[0].id].get("name", u.passengers[0].id))
-				_selection_detail.text = "乘员模式: %s  |  按部署键卸客" % rider_name
+				var weapon_names := {"bullet":"狙击枪" if u.passengers[0].id == "sniper" else "机枪", "rocket":"导弹", "tesla":"电弧", "chrono_beam":"减速光束", "charge":"定时爆破", "detonate":"近身自爆", "control":"心灵控制", "radiation":"辐射射线"}
+				var mount: String = "高射炮" if u.passengers[0].id == "flak_trooper" else weapon_names[u.get_active_weapon().proj_type]
+				_selection_detail.text = "%s · %s · 部署键卸客" % [rider_name, mount]
 			elif u.entity_id == "wing":
-				_selection_detail.text = "%s · 续航 %d 秒 · 部署键返航" % ["停机补给" if u.landed else ("返航" if u.returning else "飞行中"), u.fuel]
-				if not is_instance_valid(u.airfield) or u.airfield.team != u.team: _selection_detail.text += " · 无可用机位"
-				elif u.landed and u.fuel < 30 and not u.airfield.is_powered(): _selection_detail.text += " · 断电暂停"
+				var phase := ("待命" if u.fuel >= Unit.MAX_FUEL else "停机补给") if u.landed else ("返航" if u.returning else "飞行中")
+				_selection_detail.text = "%s · 续航 %d 秒" % [phase, u.fuel]
+				if not u.has_air_slot(): _selection_detail.text += " · 无可用机位"
+				elif u.landed and u.fuel < Unit.MAX_FUEL and not u.airfield.is_powered(): _selection_detail.text += " · 断电暂停"
+				elif not u.landed and not u.returning: _selection_detail.text += " · 部署键返航"
 			elif u.can_harvest:
 				_selection_detail.text = "%s · 载矿 $%d / $%d" % [u.harvest_status(), u.cargo, u.harvest_capacity]
+			elif u.entity_id == "desolator":
+				_selection_detail.text = "辐射区已展开 · 移动收起" if u.deployed else "辐射射线 · 按部署键展开辐射区"
 			elif u.entity_id == "gi":
 				_selection_detail.text = "状态: %s  |  按部署键部署/收起沙袋阵地" % ("沙袋部署中 (+射程+护甲)" if u.deployed else "机动行军")
 			elif u.entity_id == "mcv":
@@ -1048,21 +1063,48 @@ func _refresh_selection_panel() -> void:
 				_selection_detail.text = "C4 爆破: %s  |  %s" % [c4_txt, str(u.def_data.get("desc", ""))]
 			else:
 				_selection_detail.text = str(u.def_data.get("desc", ""))
-			_cmd_deploy_btn.disabled = not (u.team == GameData.Team.PLAYER and (u.can_deploy or u.entity_id == "wing" or (u.capacity > 0 and not u.passengers.is_empty())))
+			_cmd_deploy_btn.disabled = u.team != GameData.Team.PLAYER or not u.deployment_available()
 		else:
 			var b := e as Building
 			var extra: String = "  (主要集结建筑)" if b.is_primary else ""
 			_selection_detail.text = str(b.def_data.get("desc", "")) + extra
 			_cmd_deploy_btn.disabled = b.team != 0 or (b.entity_id != "con_yard" and b.passengers.is_empty())
-			if b.entity_id in EntityBase.Logistics.FACILITIES and b.team == 0:
+			if b.entity_id == "barracks" and b.team == 0 and not world_ref.team_state[0].stolen_plans.is_empty():
+				var specialists := PackedStringArray()
+				for id in world_ref.team_state[0].stolen_plans: specialists.append(GameData.UNITS[id].name)
+				_selection_detail.text = "已获取蓝图 · " + "、".join(specialists) + extra
+			elif b.entity_id in EntityBase.Logistics.FACILITIES and b.team == 0:
 				var operation := "治疗步兵" if b.entity_id == "hospital" else "维修载具并清除寄生"
-				var status := "范围内无伤员" if b.entity_id == "hospital" else "范围内无受损载具"
+				var status := "空闲 · 派伤员到入口" if b.entity_id == "hospital" else "空闲 · 派车辆到入口"
+				if b.entity_id == "depot":
+					operation = "防空对地导弹 · 范围维修"
+					status = "范围内无受损载具"
+				elif b.entity_id == "dock":
+					operation = "舰船生产与维修"
+					status = "空闲 · 派舰艇回港"
 				if b.servicing_count > 0: status = "服务中 %d" % b.servicing_count
 				_selection_detail.text = "%s · %s" % [operation, status]
+			elif b.entity_id == "airstrip" and b.team == GameData.Team.PLAYER:
+				_cmd_deploy_btn.disabled = b.drop_left > 0
+				_selection_detail.text = "空降准备中 · 还需 %d 秒" % ceili(b.drop_left) if b.drop_left > 0 else "空降就绪 · 按 %s 选择 %d 人落区" % [Profile.key_name(KEY_D), b.def_data.squad_size]
 			elif b.entity_id == "airfield" and b.team == 0:
-				_selection_detail.text = "已分配机位 %d/%d · 排队 %d 架 · %s" % [world_ref.occupied_air_slots(b).size(), GameData.AIR_SLOTS, world_ref.get_item_queue_count(0, "wing"), "可补给" if b.is_powered() else "断电暂停"]
-			elif b.entity_id == "tesla_coil" and b.team == 0 and not world_ref.has_sufficient_power(0):
-				_selection_detail.text = "磁暴步兵正在供电" if b.is_powered() else "停电 · 选中磁暴步兵后点击线圈供电"
+				var radar := "雷达在线" if world_ref.is_radar_online(0) else "雷达离线"
+				_selection_detail.text = "已分配机位 %d/%d · 排队 %d 架 · %s" % [world_ref.occupied_air_slots(b).size(), GameData.AIR_SLOTS, world_ref.get_item_queue_count(0, "wing"), radar + " · 可补给" if b.is_powered() else "断电暂停"]
+				if b.offers_drop():
+					_cmd_deploy_btn.disabled = not b.drop_ready()
+					if b.is_powered():
+						_selection_detail.text += " · %s 空降" % Profile.key_name(KEY_D) if b.drop_ready() else " · 空降 %d 秒" % ceili(b.drop_remaining())
+			elif b.team == GameData.Team.PLAYER and b.entity_id in ["sensor", "shroud_generator", "cloning_center", "ore_purifier"]:
+				_selection_detail.text = b.def_data.desc if b.is_powered() else "供电不足 · 功能暂停"
+				if b.entity_id == "ore_purifier" and b.is_powered():
+					_selection_detail.text = "卸矿增收 %d%% · 本队累计精炼加成 $%d" % [roundi(b.def_data.ore_bonus * 100), world_ref.team_state[0].stats.get("ore_bonus", 0)]
+				if b.entity_id == "cloning_center" and b.is_powered(): _selection_detail.text = "每笔兵营订单额外复制一人 · 点击空地设置独立集结点"
+				if b.entity_id == "sensor" and b.is_powered(): _selection_detail.text = "来袭目标点 %d · 橙色箭头指向目标位置" % world_ref.incoming_orders(b).size()
+			elif b.entity_id == "tesla_coil" and b.team == 0:
+				if not world_ref.has_sufficient_power(0):
+					_selection_detail.text = "磁暴步兵正在供电" if b.is_powered() else "停电 · 选中磁暴步兵后点击线圈供电"
+				elif b.charging_trooper() != null:
+					_selection_detail.text = "已接入磁暴步兵 · 协同射击"
 			elif b.entity_id == "con_yard": _selection_detail.text += "  ·  部署键收起基地"
 
 		if e is Unit and e.team == GameData.Team.PLAYER:
@@ -1100,8 +1142,7 @@ func _refresh_selection_panel() -> void:
 					Unit.OrderMode.PATROL: patrols += 1
 					Unit.OrderMode.FOLLOW: followers += 1
 					Unit.OrderMode.BOARD: boarding += 1
-				if su.can_deploy or su.entity_id == "wing" or (su.capacity > 0 and not su.passengers.is_empty()):
-					has_deployable = true
+				if su.team == GameData.Team.PLAYER and su.deployment_available(): has_deployable = true
 		var parts: Array[String] = []
 		for k: String in counts:
 			parts.append("%s x%d" % [k, int(counts[k])])

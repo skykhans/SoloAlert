@@ -404,6 +404,14 @@ func water_route(start: Vector2, dest: Vector2, amphibious: bool) -> PackedVecto
 func water_passable(cell: Vector2i, amphibious: bool) -> bool:
 	return get_tile(cell) == GameData.TileType.WATER or (amphibious and is_walkable_tile(cell))
 
+func clear_water_line(start: Vector2, end: Vector2, target: EntityBase) -> bool:
+	for cell in Geometry2D.bresenham_line(world_to_cell(start), world_to_cell(end)):
+		if get_tile(cell) == GameData.TileType.WATER: continue
+		# A coastal shipyard is hit at the edge of its footprint.
+		if target is Building and target.entity_id == "dock" and Rect2i(target.grid_origin, target.grid_size).has_point(cell): return true
+		return false
+	return true
+
 func _update_path_cell(c: Vector2i) -> void:
 	astar.set_point_solid(c, not is_walkable_tile(c))
 	if water_paths.region.size != Vector2i.ZERO:

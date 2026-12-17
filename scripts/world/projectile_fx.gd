@@ -50,11 +50,68 @@ func spawn_projectile(from_pos: Vector2, target: EntityBase, target_pos: Vector2
 		"damage_type": str(weapon.get("damage_type", "cannon")),
 		"splash": float(weapon.get("splash", 0.0)),
 		"can_hit_air": bool(weapon.get("can_hit_air", false)),
+		"air_only": bool(weapon.get("air_only", false)),
+		"anti_sub": bool(weapon.get("anti_sub", false)),
+		"infantry_only": bool(weapon.get("infantry_only", false)),
+		"vehicle_only": bool(weapon.get("vehicle_only", false)),
+		"naval_only": bool(weapon.get("naval_only", false)),
 		"force_fire": force_fire,
 		"team": attacker_team,
 		"attacker": attacker_ref,
 		"trail_timer": 0.0,
 	})
+
+func sortie_phase(carrier: Unit) -> String:
+	for p in _projectiles:
+		if p.type in ["air_strike", "air_return"] and p.attacker == carrier: return p.type
+	return ""
+
+func has_sortie(carrier: Unit) -> bool:
+	return not sortie_phase(carrier).is_empty()
+
+func recall_sortie(carrier: Unit) -> void:
+	for p in _projectiles:
+		if p.type == "air_strike" and p.attacker == carrier:
+			p.type = "air_return"
+			p.target = carrier
+			p.end = carrier.position
+			return
+
+func _fly_sortie(p: Dictionary, delta: float) -> bool:
+	var carrier = p.attacker
+	if not is_instance_valid(carrier) or not carrier.is_alive or carrier.is_queued_for_deletion() or carrier.team != p.team:
+		return true
+	if p.type == "air_strike" and not p.force_fire:
+		var target = p.target
+		if not is_instance_valid(target) or not target.is_alive or target.is_queued_for_deletion() or world_ref.allied(p.team, target.team) or not target.can_be_hit_by(p) or (target is Unit and target.hidden_from(p.team)):
+			p.type = "air_return"
+		else:
+			p.end = target.position
+	if p.type == "air_return":
+		p.target = carrier
+		p.end = carrier.position
+	p.start = p.pos
+	p.pos = p.pos.move_toward(p.end, GameData.UNITS.carrier.weapon.speed * delta)
+	if p.pos != p.end: return false
+	if p.type == "air_return": return true
+	_detonate_projectile(p)
+	p.type = "air_return"
+	p.start = p.pos
+	p.target = carrier
+	p.end = carrier.position
+	return false
+
+func intercept(defender: EntityBase, weapon: Dictionary) -> bool:
+	if not weapon.get("air_only", false): return false
+	for i in _projectiles.size():
+		var p := _projectiles[i]
+		if p.type not in ["air_strike", "air_return", "salvo", "v3_missile"] or world_ref.allied(p.team, defender.team): continue
+		if defender.position.distance_to(p.pos) > weapon.range: continue
+		spawn_beam(defender.position, p.pos, Color("ffd48a"), 2.0)
+		spawn_explosion(p.pos, 12.0)
+		_projectiles.remove_at(i)
+		return true
+	return false
 
 func spawn_beam(from_pos: Vector2, to_pos: Vector2, color: Color, width: float = 3.0) -> void:
 	_beams.append({
@@ -181,12 +238,31 @@ func _update_projectiles(delta: float) -> void:
 	for i in range(_projectiles.size() - 1, -1, -1):
 		var p: Dictionary = _projectiles[i]
 		var target_ref = p["target"]
-		if is_instance_valid(target_ref) and target_ref.is_alive and str(p["type"]) != "v3_missile":
+		if p.type in ["air_strike", "air_return"]:
+			if _fly_sortie(p, delta): _projectiles.remove_at(i)
+			continue
+		if p.type == "torpedo":
+			if not is_instance_valid(target_ref) or not target_ref.is_alive or world_ref.allied(p.team, target_ref.team) or not target_ref.can_be_hit_by(p):
+				_projectiles.remove_at(i)
+				continue
+			p.end = target_ref.position
+			var next: Vector2 = p.pos.move_toward(p.end, GameData.UNITS.submarine.weapon.speed * delta)
+			if not world_ref.battle_map.clear_water_line(p.pos, next, target_ref):
+				spawn_explosion(p.pos, 10.0)
+				_projectiles.remove_at(i)
+				continue
+			p.start = p.pos
+			p.pos = next
+			if next == p.end:
+				_detonate_projectile(p)
+				_projectiles.remove_at(i)
+			continue
+		if is_instance_valid(target_ref) and target_ref.is_alive and p.type not in ["v3_missile", "salvo"]:
 			p["end"] = target_ref.global_position
 		p["t"] += delta / maxf(0.02, float(p["dur"]))
 		var frac: float = clampf(float(p["t"]), 0.0, 1.0)
 		var base_pos: Vector2 = (p["start"] as Vector2).lerp(p["end"] as Vector2, frac)
-		if str(p["type"]) == "v3_missile":
+		if p.type in ["v3_missile", "salvo"]:
 			var arc_height: float = sin(frac * PI) * 85.0
 			p["pos"] = base_pos - Vector2(0.0, arc_height)
 			p["trail_timer"] += delta
@@ -198,6 +274,8 @@ func _update_projectiles(delta: float) -> void:
 			p["pos"] = base_pos - Vector2(0.0, drop_h)
 		else:
 			p["pos"] = base_pos
+			if is_instance_valid(target_ref) and target_ref is Unit and target_ref.is_parachuting():
+				p.pos.y -= target_ref.air_altitude * frac
 
 		if frac >= 1.0:
 			_detonate_projectile(p)
@@ -214,21 +292,20 @@ func _detonate_projectile(p: Dictionary) -> void:
 	if world_ref != null:
 		var atk_raw = p.get("attacker", null)
 		var atk_ref: EntityBase = (atk_raw as EntityBase) if is_instance_valid(atk_raw) else null
-		if splash > 1.0:
-			world_ref.apply_area_damage(hit_pos, splash, dmg, dmg_type, atk_team, atk_ref, bool(p.get("can_hit_air", false)), bool(p.get("force_fire", false)))
-		else:
-			var target_ref = p["target"]
-			if is_instance_valid(target_ref) and target_ref.is_alive:
-				target_ref.take_damage(dmg, dmg_type, atk_team, atk_ref)
-			elif bool(p.get("force_fire", false)):
-				world_ref.apply_area_damage(hit_pos, 18.0, dmg, dmg_type, atk_team, atk_ref, bool(p.get("can_hit_air", false)), true)
+		var target = p.target
+		var forced: bool = p.get("force_fire", false)
+		if splash > 1.0 or forced:
+			var radius := splash if splash > 1.0 else 18.0
+			world_ref.apply_area_damage(hit_pos, radius, dmg, dmg_type, atk_team, atk_ref, p.can_hit_air, forced, p.get("air_only", false))
+		elif is_instance_valid(target) and target.is_alive and not world_ref.allied(atk_team, target.team) and target.can_be_hit_by(p):
+			target.take_damage(dmg, dmg_type, atk_team, atk_ref)
 
-	if proj_type == "v3_missile" or proj_type == "bomb":
+	if proj_type in ["v3_missile", "bomb", "salvo", "air_strike"]:
 		spawn_explosion(hit_pos, 52.0 if proj_type == "bomb" else 48.0, true)
-	elif proj_type == "rocket":
-		spawn_explosion(hit_pos, 20.0, false)
+	elif proj_type in ["rocket", "torpedo", "depth_charge", "flak"]:
+		spawn_explosion(p.pos, 20.0, false)
 	elif proj_type == "shell" or proj_type == "dual_shell":
-		spawn_explosion(hit_pos, 18.0, false)
+		spawn_explosion(p.pos, 18.0, false)
 	else:
 		_explosions.append({
 			"pos": hit_pos,
@@ -322,7 +399,21 @@ func _draw() -> void:
 		var pt: String = str(p["type"])
 		var pos: Vector2 = p["pos"]
 		var dir: Vector2 = ((p["end"] as Vector2) - (p["start"] as Vector2)).normalized()
-		if pt == "v3_missile":
+		if pt in ["air_strike", "air_return"]:
+			if dir == Vector2.ZERO: continue
+			var wing := dir.orthogonal() * 8.0
+			draw_colored_polygon(PackedVector2Array([pos - dir * 5.0 - wing, pos + dir * 8.0, pos - dir * 5.0 + wing, pos - dir * 2.0]), Color("dae6e8"))
+			draw_line(pos - dir * 6.0, pos + dir * 4.0, GameData.COLORS[p.team], 3.0)
+		elif pt == "torpedo":
+			draw_line(pos - dir * 15.0, pos, Color("83c6d8"), 2.0)
+			draw_line(pos - dir * 4.0, pos + dir * 3.0, Color("e7faff"), 3.0)
+		elif pt == "depth_charge":
+			draw_circle(pos, 4.0, Color("172c3d"))
+			draw_arc(pos, 6.0, 0, TAU, 12, Color("8ccce5"))
+		elif pt == "flak":
+			draw_line(pos - dir * 8.0, pos, Color("ffc465"), 2.0)
+			draw_circle(pos, 2.0, Color("fffad4"))
+		elif pt in ["v3_missile", "salvo"]:
 			draw_line(pos - dir * 10.0, pos + dir * 10.0, Color(0.92, 0.94, 0.96), 4.0)
 			draw_circle(pos + dir * 10.0, 3.0, Color(0.95, 0.22, 0.18))
 			draw_circle(pos - dir * 11.0, 3.5, Color(1.0, 0.72, 0.22))

@@ -86,8 +86,8 @@ func _run_all() -> void:
 	# 3. Test Low Power & Radar Online/Offline
 	var bar_spot := _find_valid_spot(world, GameData.Team.PLAYER, "barracks")
 	var bar_b := world.place_building(GameData.Team.PLAYER, "barracks", bar_spot, true)
-	var radar_spot := _find_valid_spot(world, GameData.Team.PLAYER, "radar")
-	var radar_b := world.place_building(GameData.Team.PLAYER, "radar", radar_spot, true)
+	var radar_spot := _find_valid_spot(world, GameData.Team.PLAYER, "airfield")
+	var radar_b := world.place_building(GameData.Team.PLAYER, "airfield", radar_spot, true)
 	_assert(bar_b != null and radar_b != null and world.is_radar_online(GameData.Team.PLAYER), "Radar comes online when powered")
 
 	# Overload power temporarily with 2 Prism Towers
@@ -178,12 +178,14 @@ func _run_all() -> void:
 	_assert(world.get_team_buildings(GameData.Team.ENEMY).size() > ai_initial_bs, "SkirmishAI autonomously builds structures (%d -> %d)" % [ai_initial_bs, world.get_team_buildings(GameData.Team.ENEMY).size()])
 
 	# 7. Test Superweapon & Victory detection
+	for i in 3:
+		world.place_building(0, "power_plant", _find_valid_spot(world, 0, "power_plant"), true)
 	var tc_spot := _find_valid_spot(world, GameData.Team.PLAYER, "tech_center")
 	world.place_building(GameData.Team.PLAYER, "tech_center", tc_spot, true)
 	var sw_spot := _find_valid_spot(world, GameData.Team.PLAYER, "weather_controller")
 	world.place_building(GameData.Team.PLAYER, "weather_controller", sw_spot, true)
-	world.team_state[GameData.Team.PLAYER]["superweapon_ready"] = true
-	_assert(world.fire_superweapon(GameData.Team.PLAYER, enemy_hq.global_position), "Player fires Weather Storm superweapon")
+	world.team_state[GameData.Team.PLAYER].power_timers.weather_controller = 0.0
+	_assert(world.fire_power(GameData.Team.PLAYER, "weather_controller", enemy_hq.global_position), "Player fires Weather Storm superweapon")
 	for _i in range(45):
 		world.fx._process(0.1)
 	_assert(enemy_hq.hp < enemy_hq.max_hp, "Weather Storm damages target enemy ConYard")
@@ -255,12 +257,12 @@ func _run_all() -> void:
 	_assert(spy_b != null and world.fog_of_war.is_cell_visible(Vector2i(75, 10)), "Spy Satellite reveals entire fogged map when powered")
 
 	var chrono_b := world.place_building(GameData.Team.PLAYER, "chronosphere", _find_valid_spot(world, GameData.Team.PLAYER, "chronosphere"), true)
-	world.team_state[GameData.Team.PLAYER]["support_ready"] = true
+	world.team_state[GameData.Team.PLAYER].power_timers.chronosphere = 0.0
 	var warp_unit: Unit = world.spawn_unit(GameData.Team.PLAYER, "grizzly_tank", Vector2(700, 700))
 	world._clear_selection()
 	world._add_to_selection(warp_unit)
 	var warp_dest := Vector2(1800.0, 1800.0)
-	_assert(chrono_b != null and world.fire_support_power(GameData.Team.PLAYER, warp_dest), "Chronosphere support power fires")
+	_assert(chrono_b != null and world.fire_power(GameData.Team.PLAYER, "chronosphere", warp_dest), "Chronosphere support power fires")
 	_assert(warp_unit.global_position.distance_to(warp_dest) < 80.0, "Chronosphere teleports selected unit to destination")
 
 	var apoc := world.spawn_unit(GameData.Team.ENEMY, "apocalypse_tank", Vector2(1900, 1900))
@@ -552,12 +554,10 @@ func _run_all() -> void:
 	var enemy_ic := world.place_building(GameData.Team.ENEMY, "iron_curtain", _find_valid_spot(world, GameData.Team.ENEMY, "iron_curtain"), true)
 	world.capture_building(enemy_nuke, GameData.Team.PLAYER)
 	world.capture_building(enemy_ic, GameData.Team.PLAYER)
-	var sw_cap := world.get_superweapon_info(GameData.Team.PLAYER)
-	var sup_cap := world.get_support_info(GameData.Team.PLAYER)
-	_assert(bool(sw_cap["exists"]) and str(sw_cap["type"]) == "nuke", "Capturing Soviet Nuclear Silo grants Nuke superweapon capability to Allied commander")
-	_assert(bool(sup_cap["exists"]) and str(sup_cap["type"]) == "iron_curtain", "Capturing Soviet Iron Curtain grants support shield to Allied commander")
+	var captured_timers: Dictionary = world.team_state[GameData.Team.PLAYER].power_timers
+	_assert(captured_timers.has_all(["nuclear_silo", "iron_curtain"]), "Captured strike and support charge independently")
 	world._process_superweapons(GameData.SUPERWEAPON_COOLDOWN + 1.0)
-	_assert(world.get_ready_superweapon(GameData.Team.PLAYER) == "nuke" and world.fire_superweapon(GameData.Team.PLAYER, ai_hq.global_position), "Captured enemy Nuclear Silo charges and fires cleanly")
+	_assert(world.fire_power(GameData.Team.PLAYER, "nuclear_silo", ai_hq.global_position), "Captured enemy Nuclear Silo charges and fires cleanly")
 
 	var col_outpost := world.find_first_building(GameData.Team.NEUTRAL, "outpost")
 	var g1 := world.spawn_unit(GameData.Team.PLAYER, "gi", col_outpost.global_position + Vector2(36, 0))

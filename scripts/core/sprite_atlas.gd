@@ -36,20 +36,21 @@ func get_building_texture(building_id: String, faction: String) -> Texture2D:
 		_building_cache[key] = _generate_building_texture(building_id, faction)
 	return _building_cache[key]
 
-func get_unit_hull(unit_id: String, faction: String) -> Texture2D:
-	var key := unit_id + "_" + faction
+func get_unit_hull(unit_id: String, faction: String, black_eagle := false) -> Texture2D:
+	var key := unit_id + "_" + faction + ("_black_eagle" if black_eagle else "")
 	if not _unit_hull_cache.has(key):
-		_unit_hull_cache[key] = _generate_unit_hull(unit_id, faction)
+		_unit_hull_cache[key] = _generate_unit_hull(unit_id, faction, black_eagle)
 	return _unit_hull_cache[key]
 
-func get_unit_turret(unit_id: String, faction: String) -> Texture2D:
-	var key := unit_id + "_" + faction
+func get_unit_turret(unit_id: String, faction: String, mount := "") -> Texture2D:
+	var key := unit_id + "_" + faction + "_" + mount
 	if not _unit_turret_cache.has(key):
-		_unit_turret_cache[key] = _generate_unit_turret(unit_id, faction)
+		_unit_turret_cache[key] = _generate_unit_turret(unit_id, faction, mount)
 	return _unit_turret_cache[key]
 
-func get_icon(item_id: String, faction: String) -> Texture2D:
-	var key := item_id + "_" + faction
+func get_icon(item_id: String, faction: String, country := "") -> Texture2D:
+	var black_eagle := item_id == "wing" and country == "韩国"
+	var key := item_id + "_" + faction + ("_black_eagle" if black_eagle else "")
 	if _icon_cache.has(key):
 		return _icon_cache[key]
 	var tex: Texture2D
@@ -58,7 +59,7 @@ func get_icon(item_id: String, faction: String) -> Texture2D:
 	if GameData.BUILDINGS.has(item_id):
 		tex = _make_cameo_icon(get_building_texture(item_id, faction), null, bg_top, bg_bot, _faction_accent(faction))
 	elif GameData.UNITS.has(item_id):
-		var hull := get_unit_hull(item_id, faction)
+		var hull := get_unit_hull(item_id, faction, black_eagle)
 		var turret := get_unit_turret(item_id, faction)
 		tex = _make_cameo_icon(hull, turret, bg_top, bg_bot, _faction_accent(faction))
 	else:
@@ -213,6 +214,38 @@ func _generate_building_texture(building_id: String, faction: String) -> Texture
 		"wall":
 			for y in [3,12,21]:
 				_draw_bevel_rect(img, 2, y, 28, 8, Color("717a84"))
+		"ore_purifier":
+			_draw_bevel_rect(img, 6, 8, 52, 48, Color("576369"))
+			for x in [19, 45]:
+				_fill_circle(img, x, 26, 12, Color("26333d"))
+				_fill_circle(img, x, 26, 9, Color("bb712f"))
+				_fill_circle(img, x - 2, 24, 5, Color("ffd35c"))
+				_draw_bevel_rect(img, x - 4, 37, 8, 15, tc)
+			_draw_hazard_strip(img, 8, 50, 48, 6)
+		"shroud_generator":
+			_draw_bevel_rect(img, 9, 9, 46, 46, Color("314c64"))
+			for x in [12, 52]:
+				for y in [12, 52]:
+					_fill_circle(img, x, y, 8, Color("728e9d"))
+					_fill_circle(img, x, y, 5, tc)
+			for r in [19, 15, 10, 6]:
+				_fill_circle(img, 32, 32, r, Color("243148") if r in [19, 10] else Color("73dce2"))
+		"sensor":
+			_draw_bevel_rect(img, 6, 12, 52, 40, tc.darkened(0.32))
+			_fill_circle(img, 32, 32, 23, Color("414653"))
+			for r in [19, 13, 7]:
+				_fill_circle(img, 32, 32, r, Color("d783e9"))
+				_fill_circle(img, 32, 32, r - 2, Color("332645"))
+			_fill_rect(img, 31, 10, 3, 44, Color("ede6fc"))
+			_fill_circle(img, 32, 32, 5, tc)
+		"cloning_center":
+			_draw_bevel_rect(img, 6, 6, 52, 52, Color("44525a"))
+			for x in [10, 35]:
+				_draw_bevel_rect(img, x, 9, 19, 45, tc)
+				_draw_bevel_rect(img, x + 2, 15, 15, 32, Color("2bbd93"))
+				_fill_circle(img, x + 9, 24, 4, Color("123d43"))
+				_fill_rect(img, x + 5, 29, 9, 12, Color("123d43"))
+				_fill_rect(img, x + 3, 17, 2, 25, Color("9eefd2"))
 		"airstrip":
 			_draw_bevel_rect(img, 5, 5, 54, 54, Color("3a4652"))
 			for x in [9, 53]:
@@ -224,15 +257,39 @@ func _generate_building_texture(building_id: String, faction: String) -> Texture
 			_fill_rect(img, 23, 31, 18, 3, Color.WHITE)
 			_fill_rect(img, 30, 24, 4, 16, Color.WHITE)
 			_fill_rect(img, 27, 37, 10, 2, Color.WHITE)
-		"dock", "airfield":
-			_draw_bevel_rect(img, 5, 5, w - 10, h - 10, Color("245576") if building_id == "dock" else Color("43494f"))
+		"dock":
+			_draw_bevel_rect(img, 4, 5, 56, 51, Color("164964"))
+			for y in range(22, 56, 9): _fill_rect(img, 18, y, 28, 2, Color("30738b"))
+			for x in [5, 45]:
+				_draw_bevel_rect(img, x, 9, 14, 49, Color("586b7b"))
+				_draw_hazard_strip(img, x, 51, 14, 6)
+				for y in [20, 33, 44]: _fill_circle(img, x + 7, y, 3, Color("223642"))
+			if faction == "soviet":
+				_draw_bevel_rect(img, 7, 5, 50, 13, tc)
+				for x in [11, 49]:
+					_draw_bevel_rect(img, x, 12, 5, 30, Color("d49038"))
+					_fill_circle(img, x + 2, 31, 5, Color("323d4a"))
+			else:
+				_draw_bevel_rect(img, 5, 5, 26, 15, tc)
+				_fill_rect(img, 9, 8, 18, 5, Color("ace8ec"))
+				_draw_bevel_rect(img, 30, 9, 24, 6, Color("b3c1c6"))
+				_fill_rect(img, 35, 14, 3, 16, Color("d4a439"))
+				_fill_rect(img, 32, 27, 8, 4, Color("ffe38f"))
+		"airfield":
+			_draw_bevel_rect(img, 5, 5, w - 10, h - 10, Color("43494f"))
 			for x in [7, w - 18]:
 				_draw_bevel_rect(img, x, 7, 11, h - 14, tc)
 				_draw_hazard_strip(img, x, h - 14, 11, 6)
+			for x in [28, 68]:
+				for y in [28, 68]:
+					_fill_circle(img, x, y, 13, Color("b9b5a0"))
+					_fill_circle(img, x, y, 11, Color("505d65"))
+					_fill_rect(img, x - 5, y - 1, 11, 3, Color("f5c875"))
+					_fill_rect(img, x - 1, y - 5, 3, 11, Color("f5c875"))
 			for y in range(9, h - 9, 14):
 				_fill_rect(img, w/2 - 2, y, 4, 7, Color.WHITE)
-			_draw_bevel_rect(img, 5, 5, 22, 18, Color("7c9199"))
-			_fill_rect(img, 8, 8, 16, 5, Color("ace8ec"))
+			_draw_bevel_rect(img, 37, 5, 22, 18, Color("7c9199"))
+			_fill_rect(img, 40, 8, 16, 5, Color("ace8ec"))
 		"outpost", "oil", "hospital", "depot", "service":
 			_draw_bevel_rect(img, 5, 8, 54, 48, Color("58636c"))
 			_draw_bevel_rect(img, 9, 5, 46, 39, tc)
@@ -245,6 +302,22 @@ func _generate_building_texture(building_id: String, faction: String) -> Texture
 					_draw_bevel_rect(img, 17, 16, 30, 36, Color("323942"))
 					_draw_hazard_strip(img, 17, 12, 30, 6)
 					for y in [25,35,45]: _fill_rect(img,20,y,24,2,Color("687e92"))
+					if building_id == "depot":
+						_fill_circle(img, 32, 27, 12, Color("162f44"))
+						for y in [22, 29]:
+							_draw_bevel_rect(img, 22, y, 19, 5, Color("d7e5e7"))
+							_fill_rect(img, 38, y, 4, 5, Color("e96e41"))
+					elif faction == "soviet":
+						for x in [11, 46]:
+							_draw_bevel_rect(img, x, 12, 7, 31, Color("b67b31"))
+							for y in [20, 33]: _fill_rect(img, x, y, 7, 3, Color("333743"))
+						_draw_bevel_rect(img, 12, 25, 40, 7, Color("d89c3e"))
+						_draw_bevel_rect(img, 27, 23, 10, 11, Color("54413a"))
+					else:
+						for x in [11, 43]:
+							for y in [19, 32]: _draw_bevel_rect(img, x, y, 10, 6, Color("c5d7e4"))
+						_fill_rect(img, 29, 20, 6, 18, Color("6dcfe6"))
+						_fill_rect(img, 23, 26, 18, 6, Color("6dcfe6"))
 				"oil":
 					for x in [21, 43]:
 						_fill_circle(img, x, 26, 10, Color("2b313b"))
@@ -265,10 +338,18 @@ func _generate_building_texture(building_id: String, faction: String) -> Texture
 		"power_plant":
 			_draw_bevel_rect(img, 7, 7, w - 14, h - 14, Color(0.33, 0.36, 0.40))
 			_fill_rect(img, 9, 9, w - 18, 6, tc)
-			_fill_circle(img, 21, 34, 11, Color(0.24, 0.27, 0.31))
-			_fill_circle(img, 21, 34, 7, Color(0.12, 0.72, 0.85))
-			_fill_circle(img, 43, 34, 11, Color(0.24, 0.27, 0.31))
-			_fill_circle(img, 43, 34, 7, Color(0.12, 0.72, 0.85))
+			if faction == "soviet":
+				_fill_circle(img, 32, 32, 17, Color("282b3a"))
+				_fill_circle(img, 32, 32, 14, Color("ae5334"))
+				_fill_circle(img, 32, 32, 10, Color("3c4e67"))
+				for y in [21, 27, 33, 39]:
+					_draw_bevel_rect(img, 20, y, 24, 4, Color("de8b46"))
+					_fill_rect(img, 25, y, 14, 2, Color("98f5ff"))
+				for x in [10, 48]: _draw_bevel_rect(img, x, 19, 6, 25, tc)
+			else:
+				for x in [21, 43]:
+					_fill_circle(img, x, 34, 11, Color(0.24, 0.27, 0.31))
+					_fill_circle(img, x, 34, 7, Color(0.12, 0.72, 0.85))
 			_fill_rect(img, 14, 48, 36, 6, Color(0.55, 0.60, 0.65))
 		"nuclear_reactor":
 			_draw_bevel_rect(img, 7, 7, w - 14, h - 14, Color(0.31, 0.34, 0.37))
@@ -324,6 +405,12 @@ func _generate_building_texture(building_id: String, faction: String) -> Texture
 			_fill_circle(img, 16, 16, 12, Color(0.38, 0.36, 0.28) if building_id == "pillbox" else Color(0.30, 0.33, 0.38))
 			_fill_circle(img, 16, 16, 8, tc)
 			_fill_circle(img, 16, 16, 4, Color(0.18, 0.20, 0.24))
+		"grand_cannon":
+			_draw_bevel_rect(img, 4, 4, 56, 56, Color("465363"))
+			_fill_circle(img, 32, 32, 25, tc)
+			_fill_circle(img, 32, 32, 19, Color("263340"))
+			_draw_bevel_rect(img, 18, 20, 28, 24, Color("889baa"))
+			for y in [8, 52]: _draw_hazard_strip(img, 22, y, 20, 4)
 		"prism_tower":
 			_fill_circle(img, 16, 16, 11, Color(0.30, 0.34, 0.42))
 			_fill_circle(img, 16, 16, 8, tc)
@@ -383,19 +470,32 @@ func _generate_building_texture(building_id: String, faction: String) -> Texture
 # -----------------------------------------------------------------------------
 # Unit Hull & Turret Sprite Generators (facing +X / right by default!)
 # -----------------------------------------------------------------------------
-func _generate_unit_hull(unit_id: String, faction: String) -> Texture2D:
+func _generate_unit_hull(unit_id: String, faction: String, black_eagle: bool) -> Texture2D:
 	var tc: Color = _faction_color(faction)
 	var ac: Color = _faction_accent(faction)
 	var def: Dictionary = GameData.get_unit_def(unit_id)
 	var tab: String = def.get("tab", "vehicle")
 
+	if unit_id == "guard_dog":
+		var dog := Image.create(24, 24, false, Image.FORMAT_RGBA8)
+		_fill_rect(dog, 1, 10, 6, 2, Color("362522"))
+		for x in [6, 13]:
+			_fill_rect(dog, x, 7, 3, 11, Color("ac7744"))
+		_fill_rect(dog, 5, 9, 12, 7, Color("493630"))
+		_fill_rect(dog, 12, 8, 3, 9, tc)
+		_fill_circle(dog, 17, 12, 4, Color("ba8855"))
+		_fill_rect(dog, 18, 11, 5, 3, Color("2c2120"))
+		for y in [7, 15]: _fill_rect(dog, 15, y, 3, 3, Color("271e1c"))
+		return ImageTexture.create_from_image(dog)
 	if tab == "infantry":
 		var img := Image.create(24, 24, false, Image.FORMAT_RGBA8)
 		# Shadow
 		_fill_circle(img, 12, 13, 6, Color(0.0, 0.0, 0.0, 0.38))
 		# Shoulders/armor
 		var body_col: Color = tc
-		if unit_id == "engineer":
+		if unit_id == "spy":
+			body_col = Color("293344")
+		elif unit_id == "engineer":
 			body_col = Color(0.90, 0.85, 0.72)
 		elif unit_id == "tanya":
 			body_col = Color(0.22, 0.45, 0.78)
@@ -405,7 +505,35 @@ func _generate_unit_hull(unit_id: String, faction: String) -> Texture2D:
 		# Helmet/head
 		_fill_circle(img, 12, 12, 3, tc.lightened(0.28) if unit_id != "tanya" else Color(0.85, 0.62, 0.35))
 		# Weapon barrel facing +X
-		if unit_id == "engineer":
+		if unit_id == "spy":
+			_fill_rect(img, 9, 6, 5, 12, Color("111d2b"))
+			_fill_rect(img, 14, 9, 2, 6, Color("85cee4"))
+			_draw_bevel_rect(img, 8, 17, 8, 4, Color("966744"))
+		elif unit_id == "sniper":
+			_fill_circle(img, 9, 11, 5, Color("596744"))
+			_fill_rect(img, 11, 13, 13, 2, Color("1c2426"))
+			_fill_rect(img, 13, 11, 5, 2, Color("87b4c5"))
+		elif unit_id == "desolator":
+			for y in [5, 15]: _draw_bevel_rect(img, 4, y, 6, 5, Color("8cc839"))
+			_fill_rect(img, 12, 10, 10, 4, Color("394330"))
+			_fill_rect(img, 19, 10, 3, 4, Color("bcff5b"))
+		elif unit_id == "terrorist":
+			_draw_bevel_rect(img, 6, 6, 5, 12, Color("ad3f31"))
+			_draw_hazard_strip(img, 6, 10, 5, 4)
+		elif unit_id == "demolition":
+			_draw_bevel_rect(img, 4, 6, 5, 13, Color("c68a36"))
+			for y in [7, 11, 15]: _fill_rect(img, 4, y, 5, 2, Color("32333a"))
+			_fill_rect(img, 13, 9, 3, 7, Color("394458"))
+			_draw_bevel_rect(img, 15, 14, 6, 5, Color("ffb340"))
+			_fill_rect(img, 17, 15, 2, 2, Color("ff463b"))
+		elif unit_id == "psion":
+			_fill_circle(img, 11, 12, 5, Color("35385b"))
+			_fill_circle(img, 11, 12, 3, tc)
+			_fill_rect(img, 13, 9, 2, 7, Color("d5a9fe"))
+			for y in [5, 17]:
+				_fill_rect(img, 6, y, 12, 2, Color("484674"))
+				_fill_rect(img, 15, y, 4, 2, Color("dbb5ff"))
+		elif unit_id == "engineer":
 			_fill_rect(img, 14, 10, 5, 4, Color(0.88, 0.72, 0.22)) # toolkit
 		elif unit_id == "flak_trooper":
 			_fill_rect(img, 8, 7, 13, 3, Color(0.25, 0.28, 0.22))
@@ -449,6 +577,67 @@ func _generate_unit_hull(unit_id: String, faction: String) -> Texture2D:
 		_fill_rect(k_img, 20, 15, 14, 4, Color(0.20, 0.22, 0.26))
 		return ImageTexture.create_from_image(k_img)
 
+	if unit_id == "transport_heli":
+		var heli := Image.create(48, 48, false, Image.FORMAT_RGBA8)
+		_draw_bevel_rect(heli, 3, 22, 26, 5, tc)
+		_fill_rect(heli, 5, 17, 4, 15, Color("bbc9d0"))
+		_fill_circle(heli, 33, 24, 9, Color("6c868d"))
+		_draw_bevel_rect(heli, 18, 15, 17, 19, tc)
+		_fill_rect(heli, 35, 19, 5, 11, Color("213a51"))
+		for y in [13, 33]: _draw_bevel_rect(heli, 19, y, 17, 3, Color("4c5964"))
+		_fill_rect(heli, 25, 3, 2, 42, Color("d4e7eb"))
+		_fill_rect(heli, 5, 23, 42, 2, Color("d4e7eb"))
+		_fill_circle(heli, 26, 24, 3, Color("222d35"))
+		return ImageTexture.create_from_image(heli)
+	if unit_id in ["dolphin", "squid"]:
+		var body := Image.create(36, 26, false, Image.FORMAT_RGBA8)
+		if unit_id == "dolphin":
+			for i in 6:
+				_fill_rect(body, 2 + i, 5 + i, 2, 16 - i * 2, Color("589cb5"))
+				_fill_rect(body, 16 + i, 3 + i, 2, 20 - i * 2, Color("66bfd0"))
+			for i in 5: _fill_rect(body, 6 + i * 3, 12 - i, 22 - i * 3, 2 + i * 2, Color("78bcd1"))
+			_fill_rect(body, 22, 11, 12, 4, Color("aedbea"))
+			_fill_rect(body, 16, 9, 4, 8, tc)
+			_fill_circle(body, 25, 10, 1, Color("142e40"))
+		else:
+			for y in [4, 10, 16, 22]:
+				for x in range(0, 21):
+					var offset := roundi(sin(x * 0.4) * 2.0)
+					_fill_rect(body, x, roundi(lerpf(y, 12, x / 21.0)) + offset, 2, 2, Color("c78bba"))
+			for i in 7: _fill_rect(body, 16 + i * 2, 5 + i, 7, 16 - i * 2, Color("934579"))
+			_fill_circle(body, 23, 13, 5, tc)
+			for y in [9, 17]: _fill_circle(body, 16, y, 2, Color("f9e5a4"))
+		return ImageTexture.create_from_image(body)
+	if unit_id in ["aa_cruiser", "submarine", "carrier", "missile_ship"]:
+		var ship := Image.create(52, 32, false, Image.FORMAT_RGBA8)
+		var width := 6 if unit_id == "submarine" else 10
+		for i in width:
+			_fill_rect(ship, 3, 16 - i, 47 - i, 2 * i + 1, Color("263f53") if unit_id == "submarine" else Color("637988"))
+		_draw_bevel_rect(ship, 11, 12, 15, 9, tc)
+		match unit_id:
+			"aa_cruiser":
+				for x in [27, 34]:
+					for y in [10, 16]:
+						_draw_bevel_rect(ship, x, y, 6, 5, Color("b8dce8"))
+				_fill_circle(ship, 16, 16, 4, Color("dcebed"))
+			"submarine":
+				_fill_rect(ship, 6, 7, 4, 19, Color("344d5f"))
+				_draw_bevel_rect(ship, 17, 14, 14, 5, Color("648798"))
+				_fill_rect(ship, 32, 15, 10, 3, Color("87b4c3"))
+			"carrier":
+				_draw_bevel_rect(ship, 2, 6, 45, 21, Color("424e5e"))
+				for x in range(4, 44, 7): _fill_rect(ship, x, 16, 4, 1, Color.WHITE)
+				for y in [8, 24]: _fill_rect(ship, 5, y, 39, 1, Color("e8cc76"))
+				_draw_bevel_rect(ship, 15, 4, 13, 7, tc)
+				_fill_rect(ship, 30, 12, 3, 10, Color("c7e1e8"))
+				_fill_rect(ship, 27, 16, 11, 2, Color("c7e1e8"))
+			"missile_ship":
+				for y in [8, 19]:
+					_draw_bevel_rect(ship, 22, y, 19, 6, Color("343f50"))
+					_fill_rect(ship, 25, y + 1, 14, 4, Color("ced9db"))
+					_fill_rect(ship, 37, y + 1, 4, 4, tc)
+		return ImageTexture.create_from_image(ship)
+
 	# Vehicles
 	var size: int = 44 if unit_id == "apocalypse_tank" else 36
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
@@ -459,18 +648,45 @@ func _generate_unit_hull(unit_id: String, faction: String) -> Texture2D:
 	_fill_rect(img, 5, 7, size - 10, size - 12, Color(0.0, 0.0, 0.0, 0.35))
 
 	match unit_id:
+		"tank_destroyer":
+			for y in [6, 24]: _draw_bevel_rect(img, 4, y, 24, 6, Color("30383b"))
+			_draw_bevel_rect(img, 5, 10, 22, 16, tc)
+			_draw_bevel_rect(img, 11, 12, 13, 12, Color("596c73"))
+			_fill_rect(img, 21, 16, 15, 4, Color("c4cdd2"))
+		"demo_truck":
+			for y in [7, 24]: _fill_rect(img, 5, y, 24, 5, Color("22282e"))
+			_draw_bevel_rect(img, 4, 10, 18, 16, Color("99503a"))
+			_draw_hazard_strip(img, 5, 15, 16, 6)
+			_draw_bevel_rect(img, 22, 11, 10, 14, tc)
+			_fill_rect(img, 27, 13, 3, 10, Color("35424e"))
 		"wing":
 			for i in 13:
 				_fill_rect(img, 5 + i, 3 + i, 5, 30 - 2*i, tc)
 			_fill_rect(img, 4, 10, 4, 16, Color("93a5ac"))
 			_draw_bevel_rect(img, 5, 15, 27, 6, Color("bdcbd0"))
 			_fill_rect(img, 22, 16, 6, 4, Color("344a60"))
+			if black_eagle:
+				for i in 13: _fill_rect(img, 6 + i, 4 + i, 7, 28 - 2*i, Color("263340"))
+				_draw_bevel_rect(img, 4, 15, 28, 6, Color("384451"))
+				_fill_rect(img, 21, 16, 6, 4, Color("8edaf0"))
+				for y in [9, 23]: _fill_rect(img, 4, y, 7, 4, tc)
 		"ferry", "cutter":
 			for i in 7:
 				_fill_rect(img, 2, 10+i, 24+i, 16-2*i, Color("506575"))
 			_draw_bevel_rect(img, 5, 12, 18, 12, tc)
-			if unit_id == "ferry": _draw_hazard_strip(img, 5, 16, 17, 4)
-			else: _fill_circle(img,23,18,5,Color("c8d5da"))
+			if unit_id == "ferry":
+				_draw_hazard_strip(img, 5, 16, 17, 4)
+				if faction == "soviet":
+					for y in [10, 23]: _draw_bevel_rect(img, 3, y, 24, 4, Color("774641"))
+				else:
+					for y in [11, 24]: _fill_circle(img, 6, y, 4, Color("a4b6c7"))
+			elif faction == "soviet":
+				for y in [9, 24]: _draw_bevel_rect(img, 3, y, 16, 4, Color("444352"))
+				_fill_circle(img, 9, 18, 4, Color("3a444e"))
+			else:
+				_fill_rect(img, 4, 13, 5, 10, Color("304051"))
+				for y in [14, 19]: _fill_rect(img, 4, y, 4, 3, Color("c4ccd0"))
+				_fill_circle(img, 13, 18, 4, Color("d8e5ee"))
 		"apocalypse_tank":
 			# Dual wide treads
 			_fill_rect(img, 4, 5, 36, 8, Color(0.16, 0.17, 0.19))
@@ -493,6 +709,12 @@ func _generate_unit_hull(unit_id: String, faction: String) -> Texture2D:
 			_draw_bevel_rect(img, 5, 8, 26, 20, Color(0.42, 0.45, 0.50))
 			_fill_rect(img, 7, 10, 12, 16, tc)
 			_fill_rect(img, 22, 11, 7, 14, Color(0.20, 0.35, 0.45))
+			if faction == "soviet":
+				for y in [9, 20]: _draw_bevel_rect(img, 5, y, 16, 4, Color("ad6549"))
+				_fill_rect(img, 11, 13, 5, 7, Color("c9c0b4"))
+			else:
+				_fill_circle(img, 12, 16, 6, Color("4f5e6c"))
+				_fill_circle(img, 12, 16, 4, Color("c1eaff"))
 			_draw_hazard_strip(img, 6, 24, 24, 3)
 		"v3_launcher":
 			_fill_rect(img, 5, 6, 26, 6, Color(0.16, 0.17, 0.19))
@@ -527,8 +749,8 @@ func _generate_unit_hull(unit_id: String, faction: String) -> Texture2D:
 
 	return ImageTexture.create_from_image(img)
 
-func _generate_unit_turret(unit_id: String, faction: String) -> Texture2D:
-	var def: Dictionary = GameData.get_unit_def(unit_id)
+func _generate_unit_turret(unit_id: String, faction: String, mount: String) -> Texture2D:
+	var def := GameData.faction_item(GameData.UNITS[unit_id], faction, "")
 	if not bool(def.get("has_turret", false)):
 		return null
 	var tc: Color = _faction_color(faction)
@@ -539,6 +761,18 @@ func _generate_unit_turret(unit_id: String, faction: String) -> Texture2D:
 	var cy: int = size / 2
 
 	match unit_id:
+		"cutter":
+			_fill_circle(img, cx, cy, 5, Color("aabcc5"))
+			_fill_circle(img, cx, cy, 3, tc)
+			if faction == "soviet":
+				for dy in [-3, 2]: _fill_rect(img, cx + 2, cy + dy, 11, 2, Color("212c36"))
+			else:
+				_fill_rect(img, cx + 2, cy - 1, 14, 3, Color("263b47"))
+		"harvester":
+			_fill_circle(img, cx, cy, 5, Color("323c48"))
+			_fill_circle(img, cx, cy, 3, tc)
+			_fill_rect(img, cx + 2, cy - 1, 13, 2, Color("293440"))
+			_fill_rect(img, cx + 11, cy - 2, 3, 4, Color("a4afb5"))
 		"apocalypse_tank":
 			_fill_circle(img, cx, cy, 9, Color(0.38, 0.40, 0.43))
 			_fill_circle(img, cx, cy, 6, tc)
@@ -563,8 +797,43 @@ func _generate_unit_turret(unit_id: String, faction: String) -> Texture2D:
 			_fill_circle(img, cx + 14, cy, 2, Color(1.0, 0.65, 0.25))
 		"ifv":
 			_fill_rect(img, cx - 5, cy - 5, 10, 10, Color(0.38, 0.42, 0.48))
-			_fill_rect(img, cx + 2, cy - 3, 10, 6, tc)
-			_fill_rect(img, cx + 10, cy - 2, 3, 4, Color(0.90, 0.35, 0.20))
+			match mount:
+				"detonate":
+					_draw_bevel_rect(img, cx - 5, cy - 5, 11, 11, Color("a93726"))
+					for dy in [-3, 0, 3]: _fill_rect(img, cx - 3, cy + dy, 7, 1, Color("ffdb69"))
+				"charge":
+					_draw_bevel_rect(img, cx - 5, cy - 5, 11, 11, Color("b67f2f"))
+					for dy in [-3, 2]:
+						_fill_rect(img, cx + 1, cy + dy, 12, 3, Color("353747"))
+						_fill_rect(img, cx + 10, cy + dy, 3, 3, Color("ffb340"))
+				"control":
+					_fill_circle(img, cx, cy, 5, Color("855bc5"))
+					for dy in [-5, 3]: _fill_rect(img, cx, cy + dy, 12, 2, Color("d5a9fe"))
+					_fill_circle(img, cx + 6, cy, 2, Color.WHITE)
+				"repair":
+					_fill_rect(img, cx - 4, cy - 4, 8, 8, Color("ffbd43"))
+					_fill_rect(img, cx + 3, cy - 1, 9, 3, Color("dee5e9"))
+					for dy in [-3, 2]: _fill_rect(img, cx + 10, cy + dy, 5, 2, Color("ffbd43"))
+				"bullet":
+					_fill_circle(img, cx, cy, 4, tc)
+					_fill_rect(img, cx + 2, cy - 1, 14, 2, Color("253947"))
+					_fill_rect(img, cx + 12, cy - 2, 3, 4, Color("bac7cd"))
+				"sniper":
+					_draw_bevel_rect(img, cx - 6, cy - 4, 12, 8, Color("576a49"))
+					_fill_rect(img, cx + 3, cy - 1, 15, 2, Color("253947"))
+					_fill_rect(img, cx + 2, cy - 4, 6, 2, Color("87b4c5"))
+				"flak_trooper":
+					_fill_circle(img, cx, cy, 6, Color("404956"))
+					for dy in [-4, 2]: _draw_bevel_rect(img, cx, cy + dy, 14, 3, tc)
+				"tesla", "chrono_beam", "radiation":
+					var glow := Color("62baff") if mount == "tesla" else Color("66ffcd")
+					if mount == "radiation": glow = Color("bcff5b")
+					_fill_circle(img, cx, cy, 4, glow)
+					for dy in [-4, 2]: _fill_rect(img, cx + 2, cy + dy, 10, 2, glow)
+					_fill_circle(img, cx + 12, cy, 2, Color.WHITE)
+				_:
+					_fill_rect(img, cx + 2, cy - 3, 10, 6, tc)
+					_fill_rect(img, cx + 10, cy - 2, 3, 4, Color(0.90, 0.35, 0.20))
 		"flak_track":
 			_fill_circle(img, cx, cy, 6, Color(0.34, 0.36, 0.40))
 			_fill_rect(img, cx + 2, cy - 4, 13, 3, Color(0.22, 0.24, 0.26))

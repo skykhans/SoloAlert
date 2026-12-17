@@ -1,7 +1,8 @@
 extends RefCounted
 ## Indices refer to the concatenated building and unit lists in this save only.
+const VERSION := 4
 const COMMON := ["passengers", "iron_curtain_timer", "chrono_slow_timer", "_fire_cd", "_turret_angle"]
-const STRUCTURE := ["oil_timer", "drop_left", "_smoke_timer", "_build_flash", "_repair_credit"]
+const STRUCTURE := ["oil_timer", "_smoke_timer", "_build_flash", "_repair_credit"]
 const MOBILE := ["air_slot", "fuel", "landed", "returning", "is_air", "air_altitude", "z_index", "pace", "patrol_end", "target_ore_cell", "target_bridge_id", "_harvest_tick", "_unload_tick", "path", "path_idx",
 	"_path_goal", "_repath_timer", "_blink_cd", "_scan_timer", "_cloak_idle_time", "cloaked", "_hull_angle",
 	"parasite_team", "parasite_faction", "parasite_hp", "parasite_rank", "parasite_xp", "_parasite_tick"]
@@ -15,6 +16,13 @@ static func _reference(index: Variant, total: int, start := 0) -> bool:
 
 static func _finite_number(value: Variant) -> bool:
 	return (value is float or value is int) and is_finite(value)
+
+static func _valid_disguise(id: String, mask: Variant, teams: int) -> bool:
+	if not mask is Dictionary or id != "spy": return false
+	var model: Dictionary = GameData.UNITS.get(mask.get("id"), {})
+	if model.get("tab") != "infantry" or model.get("is_air", false) or model.id in ["spy", "guard_dog"]: return false
+	if not GameData.COUNTRIES.has(mask.get("faction")) or model.faction not in ["both", mask.faction]: return false
+	return mask.get("team") is int and mask.team >= 0 and mask.team < teams
 
 static func _valid_order(cmd: Dictionary, buildings: Array, total: int) -> bool:
 	if not cmd.get("mode") is int or not _finite_number(cmd.get("speed")) or cmd.speed < 0: return false
@@ -61,14 +69,49 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 		for key in ["pickup", "landing", "goal"]:
 			if not route[key] is Vector2 or not Rect2(Vector2.ZERO, Vector2(BattleMap.W, BattleMap.H) * BattleMap.TS).has_point(route[key]): return false
 	var slots := {}
+	var controllers := {}
 	for i in total:
 		var state = snapshot.entities[i]
 		if not state is Dictionary or not state.get("passengers") is Array or not _reference(state.get("last"), total): return false
+		if state.has("demolition"):
+			var charge = state.demolition
+			if not charge is Dictionary or not _reference(charge.get("attacker"), total, count): return false
+			if not charge.get("team") is int or charge.team < 0 or charge.team >= data.team_state.size(): return false
+			if not _finite_number(charge.get("damage")) or charge.damage <= 0.0: return false
+			if not _finite_number(charge.get("left")) or charge.left <= 0.0 or charge.left > GameData.UNITS.demolition.weapon.fuse: return false
+		if state.has("controller") != state.has("original_team"): return false
+		if state.has("controller"):
+			var index = state.controller
+			if i < count or not _reference(index, total, count) or index == -1 or index == i or controllers.has(index): return false
+			if not state.original_team is int or state.original_team < 0 or state.original_team >= data.team_state.size(): return false
+			var owner: Dictionary = data.units[index - count]
+			var subject: Dictionary = data.units[i - count]
+			if owner.team != subject.team or owner.team == state.original_team or not GameData.can_control(GameData.UNITS.get(subject.id, {})): return false
+			if owner.id == "ifv":
+				var host = snapshot.entities[index]
+				if not host is Dictionary or not host.get("passengers") is Array or host.passengers.size() != 1: return false
+				if not host.passengers[0] is Dictionary or host.passengers[0].get("id") != "psion": return false
+			elif owner.id != "psion": return false
+			controllers[index] = true
+		for passenger in state.passengers:
+			if not passenger is Dictionary or not passenger.get("id") is String: return false
+			if passenger.has("disguise") and not _valid_disguise(passenger.id, passenger.disguise, data.team_state.size()): return false
 		if i < count:
 			if data.buildings[i].id == "airstrip" and (not _finite_number(state.get("drop_left")) or state.drop_left < 0 or state.drop_left > GameData.SUPPORT_COOLDOWN): return false
 			continue
 		var unit: Dictionary = data.units[i - count]
+		if state.has("disguise") and not _valid_disguise(unit.id, state.disguise, data.team_state.size()): return false
+		if state.has("chrono_lock") and (not _finite_number(state.chrono_lock) or state.chrono_lock < 0 or state.chrono_lock > GameData.UNITS.chrono_legion.weapon.cooldown): return false
+		for field in ["sonar_mark", "grip_left"]:
+			if state.has(field) and (GameData.UNITS.get(unit.id, {}).get("producer") != "dock" or not _finite_number(state[field]) or state[field] < 0): return false
+		if state.has("grip_left") != state.has("gripped_by"): return false
+		if state.has("gripped_by"):
+			var squid = state.gripped_by
+			if not _reference(squid, total, count) or squid == -1 or squid == i or data.units[squid - count].id != "squid": return false
+		if state.get("is_air", false) and unit.id in ["gi", "conscript"]:
+			if not _finite_number(state.get("air_altitude")) or state.air_altitude <= 0 or state.air_altitude > Unit.DROP_HEIGHT: return false
 		var mode = unit.get("order_mode", Unit.OrderMode.IDLE)
+		if state.has("service_since") and (mode != Unit.OrderMode.SEEK_SERVICE or not _finite_number(state.service_since) or state.service_since < 0): return false
 		if not _finite_number(mode) or mode < Unit.OrderMode.IDLE or mode > Unit.OrderMode.SEEK_SERVICE or mode != int(mode): return false
 		if not state.get("path") is PackedVector2Array or not state.get("path_idx") is int: return false
 		if state.path_idx < 0 or (not state.path.is_empty() and state.path_idx > state.path.size()): return false
@@ -81,8 +124,12 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 		if not _reference(state.get("refinery"), count) or (state.refinery != -1 and data.buildings[state.refinery].id != "refinery"): return false
 		if state.has("airfield"):
 			if unit.id != "wing" or not _reference(state.airfield, count): return false
+			if not _finite_number(state.get("fuel")) or state.fuel < 0 or state.fuel > Unit.MAX_FUEL: return false
+			if not state.get("landed") is bool or not state.get("is_air") is bool or not state.get("returning") is bool: return false
+			if state.landed == state.is_air or (state.landed and state.returning): return false
 			if state.airfield != -1:
-				if data.buildings[state.airfield].id != "airfield" or not state.get("air_slot") is int: return false
+				var airfield: Dictionary = data.buildings[state.airfield]
+				if airfield.id != "airfield" or airfield.team != unit.team or not state.get("air_slot") is int: return false
 				if state.air_slot < 0 or state.air_slot >= GameData.AIR_SLOTS: return false
 				var slot := Vector2i(state.airfield, state.air_slot)
 				if slots.has(slot): return false
@@ -102,16 +149,49 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 	return true
 
 # Upgrade in memory, keeping entity indices stable for orders, groups and projectiles.
-static func migrate(data: Dictionary, snapshot: Dictionary) -> void:
+static func migrate(data: Dictionary, snapshot: Dictionary) -> int:
 	for i in data.buildings.size():
 		var building: Dictionary = data.buildings[i]
 		if not snapshot.is_empty():
 			building.faction = snapshot.entities[i].get("orig_faction", building.faction)
 		if building.id == "institute" and int(building.team) == GameData.Team.NEUTRAL:
 			building.id = "outpost"
-	for state in data.team_state.values():
+	var returned := 0
+	for key in data.team_state:
+		var state: Dictionary = data.team_state[key]
 		for field in ["tech", "research", "research_time"]:
 			state.erase(field)
+		if not state.has("training_sites"): state.training_sites = []
+		for timer in ["blackout", "radar_jam"]:
+			if not state.has(timer): state[timer] = 0.0
+		if data.version < 4:
+			state.power_timers = {}
+			var active := {}
+			for b in data.buildings:
+				if int(b.team) != int(key) or b.id not in GameData.POWER_COOLDOWNS: continue
+				var slot := "superweapon" if GameData.BUILDINGS[b.id].has("superweapon") else "support"
+				if slot not in active or GameData.BUILDINGS[b.id].faction == state.faction: active[slot] = b.id
+			for slot in ["superweapon", "support"]:
+				if slot in active:
+					var id: String = active[slot]
+					state.power_timers[id] = 0.0 if state.get(slot + "_ready", false) else state.get(slot + "_timer", GameData.POWER_COOLDOWNS[id])
+				state.erase(slot + "_ready")
+				state.erase(slot + "_timer")
+		if data.version >= 3: continue
+		state.stolen_plans = []
+		# Keep existing two-tile stations in place. The new airfield needs a larger footprint.
+		var refund := 0
+		if state.ready_building == "radar" and state.get("ready_faction", state.faction) == "allied":
+			refund = GameData.BUILDINGS.radar.cost
+			state.ready_building = ""
+			state.erase("ready_faction")
+		var queue: Array = state.queues.building
+		if not queue.is_empty() and queue[0].id == "radar" and queue[0].get("faction", state.faction) == "allied":
+			if queue[0].paid >= 0 and queue[0].paid <= GameData.BUILDINGS.radar.cost:
+				refund += int(queue.pop_front().paid)
+		state.credits += refund
+		if int(key) == GameData.Team.PLAYER: returned = refund
+	return returned
 
 static func fields(node: Node, keys: Array) -> Dictionary:
 	var values := {}
@@ -133,7 +213,21 @@ static func capture(world: Node) -> Dictionary:
 	for e in all:
 		var state := fields(e, COMMON + (MOBILE if e.is_unit() else STRUCTURE))
 		state.last = ids.get(e.last_attacker, -1)
+		if not e.demolition.is_empty():
+			state.demolition = e.demolition.duplicate()
+			state.demolition.attacker = ids.get(e.demolition.attacker, -1)
+		if e.entity_id == "airstrip": state.drop_left = e.drop_left
 		if e.is_unit():
+			if e.order_mode == Unit.OrderMode.SEEK_SERVICE and e.service_since >= 0.0: state.service_since = e.service_since
+			if e.controller != null:
+				state.controller = ids[e.controller]
+				state.original_team = e.original_team
+			if not e.disguise.is_empty(): state.disguise = e.disguise
+			if e.sonar_mark > 0.0: state.sonar_mark = e.sonar_mark
+			if e.chrono_lock > 0.0: state.chrono_lock = e.chrono_lock
+			if e.grip_left > 0.0 and ids.has(e.gripped_by):
+				state.grip_left = e.grip_left
+				state.gripped_by = ids[e.gripped_by]
 			if e.entity_id == "wing":
 				state.airfield = ids.get(e.airfield, -1) if is_instance_valid(e.airfield) and e.airfield.team == e.team else -1
 				if state.airfield == -1: state.air_slot = -1
@@ -166,7 +260,23 @@ static func restore(world: Node, data: Dictionary) -> void:
 		var state: Dictionary = data.entities[i]
 		apply_fields(e, COMMON + (MOBILE if e.is_unit() else STRUCTURE), state)
 		e.last_attacker = all[state.last]
+		if state.has("demolition"):
+			e.demolition = state.demolition
+			e.demolition.attacker = all[state.demolition.attacker]
+		if e.entity_id == "airstrip": e.drop_left = state.drop_left
 		if e.is_unit():
+			if state.has("service_since"): e.service_since = state.service_since
+			if state.has("controller"):
+				e.controller = all[state.controller]
+				e.controller.controlled_unit = e
+				e.original_team = state.original_team
+			if state.has("disguise"): e.disguise = state.disguise
+			if state.has("sonar_mark"): e.sonar_mark = state.sonar_mark
+			if state.has("chrono_lock"): e.chrono_lock = state.chrono_lock
+			if state.has("grip_left"):
+				e.grip_left = state.grip_left
+				e.gripped_by = all[state.gripped_by]
+			if e.is_parachuting(): e.begin_descent(e.air_altitude)
 			if state.has("airfield"): e.airfield = all[state.airfield]
 			e.target_entity = all[state.target]
 			e.leader = all[state.leader]
@@ -176,6 +286,7 @@ static func restore(world: Node, data: Dictionary) -> void:
 					cmd.value = all[cmd.ref]
 					cmd.erase("ref")
 			e.target_refinery = all[state.refinery]
+			if e.entity_id == "ifv": e.refresh_ifv_mount()
 	for key in data.groups:
 		world.control_groups[key] = data.groups[key].map(func(i): return all[i])
 	for i in data.selected:

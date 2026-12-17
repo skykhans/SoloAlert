@@ -704,10 +704,11 @@ func verify_catalog_production() -> void:
 		var shore := center + Vector2i(6, 0)
 		for x in 2:
 			for y in 2: w.battle_map.set_tile(shore + Vector2i(x, y), GameData.TileType.DIRT)
-		w.battle_map.set_tile(shore + Vector2i.UP, GameData.TileType.WATER)
-		var order := ["power_plant", "refinery", "dock", "barracks", "war_factory", "radar", "tech_center"]
+		for x in range(-1, 3):
+			for y in range(-3, 0): w.battle_map.set_tile(shore + Vector2i(x, y), GameData.TileType.WATER)
+		var order := ["power_plant", "refinery", "dock", "barracks", "war_factory", "airfield" if faction == "allied" else "radar", "tech_center"]
 		for d in GameData.BUILDINGS.values() + GameData.UNITS.values():
-			if d.tab not in ["neutral", "none"] and d.faction in ["both", faction] and d.id not in order: order.append(d.id)
+			if w.roster_allows(0, d) and d.id not in order: order.append(d.id)
 		for id in order:
 			var building := GameData.BUILDINGS.has(id)
 			var d: Dictionary = GameData.BUILDINGS[id] if building else GameData.UNITS[id]
@@ -748,8 +749,7 @@ func verify_task09_production_power() -> void:
 	var p_pp := w.place_building(0, "power_plant", _find_spot(0, "power_plant"), true) # +110 (total 140)
 	w.place_building(0, "refinery", _find_spot(0, "refinery"), true) # -35
 	w.place_building(0, "barracks", _find_spot(0, "barracks"), true) # -20
-	w.place_building(0, "radar", _find_spot(0, "radar"), true)       # -45 (total -100 -> sufficient)
-	var spy := w.place_building(0, "spy_satellite", _find_spot(0, "spy_satellite"), true) # -45 (total -145 -> LOW POWER!)
+	var spy := w.place_building(0, "spy_satellite", _find_spot(0, "spy_satellite"), true)
 	var pill := w.place_building(0, "pillbox", _find_spot(0, "pillbox"), true) # -15 (doesn't require power)
 	var ptow := w.place_building(0, "prism_tower", _find_spot(0, "prism_tower"), true) # -55 (requires power)
 	var af := w.place_building(0, "airfield", _find_spot(0, "airfield"), true) # -30 (requires power)
@@ -760,7 +760,7 @@ func verify_task09_production_power() -> void:
 		"09 Low power disables radar/prism/airfield while non-powered pillbox stays active")
 
 	# Superweapon paused & airfield refuel halted & queue slowed to 0.45x during low power
-	var sw_before := float(w.team_state[0].superweapon_timer)
+	var sw_before := float(w.team_state[0].power_timers.weather_controller)
 	w._process_superweapons(5.0)
 	var wing := w.spawn_unit(0, "wing", af.position)
 	wing.fuel = 10.0
@@ -769,7 +769,7 @@ func verify_task09_production_power() -> void:
 	w._process_queues(1.0)
 	var lp_prog := float(w.get_active_queue_entry(0, "infantry").progress)
 	w.cancel_queue(0, "infantry")
-	check(is_equal_approx(float(w.team_state[0].superweapon_timer), sw_before) and is_equal_approx(wing.fuel, 10.0) and is_equal_approx(lp_prog, 0.45 / 2.8),
+	check(is_equal_approx(float(w.team_state[0].power_timers.weather_controller), sw_before) and is_equal_approx(wing.fuel, 10.0) and is_equal_approx(lp_prog, 0.45 / 2.8),
 		"09 Low power pauses superweapon & airfield refuel and slows queue to exact 0.45x")
 
 	# Restore power -> full speed, refuel, spy satellite global reveal, superweapon ticks
@@ -790,7 +790,7 @@ func verify_task09_production_power() -> void:
 	for _p in 5: w.place_building(0, "power_plant", _find_spot(0, "power_plant"), true)
 	for _step in 10: w._process_queues(0.5)
 	var mid_finish_ok := w.get_queue_size(0, "infantry") == 0 and w.get_credits(0) == mid_cash - (150 - mid_paid)
-	check(w.has_sufficient_power(0) and w.is_radar_online(0) and w.fog_of_war.is_cell_visible(Vector2i(75, 10)) and is_equal_approx(wing.fuel, 16.0) and is_equal_approx(fp_prog, 1.0 / 2.8) and float(w.team_state[0].superweapon_timer) < sw_before and mid_drop_ok and mid_finish_ok,
+	check(w.has_sufficient_power(0) and w.is_radar_online(0) and w.fog_of_war.is_cell_visible(Vector2i(75, 10)) and is_equal_approx(wing.fuel, 16.0) and is_equal_approx(fp_prog, 1.0 / 2.8) and float(w.team_state[0].power_timers.weather_controller) < sw_before and mid_drop_ok and mid_finish_ok,
 		"09 Mid-queue power loss slows cleanly (0.45x), power restore finishes with exact remaining charge")
 
 	# 9c. Multiple production facilities speed scaling (1 / 2 / 3 / 5 -> 1.0 / 1.25 / 1.5 / 2.0 cap)
@@ -847,7 +847,7 @@ func verify_task09_production_power() -> void:
 	w.place_building(0, "refinery", _find_spot(0, "refinery"), true)
 	w.place_building(0, "barracks", _find_spot(0, "barracks"), true)
 	w.place_building(0, "war_factory", _find_spot(0, "war_factory"), true)
-	var rad := w.place_building(0, "radar", _find_spot(0, "radar"), true)
+	var rad := w.place_building(0, "airfield", _find_spot(0, "airfield"), true)
 	var cash0 := w.get_credits(0)
 	w.enqueue_item(0, "tech_center")
 	w.enqueue_item(0, "sky_trooper")
@@ -857,7 +857,7 @@ func verify_task09_production_power() -> void:
 	check(paid_before > 0 and w.get_credits(0) == cash0 and w.get_queue_size(0, "building") == 0 and w.get_queue_size(0, "infantry") == 0,
 		"09 Losing radar mid-queue cancels dependent building & unit orders and refunds exact paid amount")
 	# Rebuild radar -> no permanent blockage
-	rad = w.place_building(0, "radar", _find_spot(0, "radar"), true)
+	rad = w.place_building(0, "airfield", _find_spot(0, "airfield"), true)
 	check(w.enqueue_item(0, "tech_center") and w.enqueue_item(0, "sky_trooper"), "09 Rebuilding lost prerequisite unblocks queues cleanly")
 	w._process_queues(30.0)
 	check(w.get_ready_building(0) == "tech_center", "09 Tech center completes cleanly after recovery")
@@ -997,7 +997,7 @@ func verify_task10_abilities() -> void:
 	var second_gi := w.spawn_unit(0, "gi", ifv.position + Vector2(16, 0))
 	var full_reject_ok := not EntityBase.Logistics.board(second_gi, ifv)
 	hud._refresh_hud()
-	var hud_gi_mode := hud._selection_detail.text.contains("乘员模式: 美国大兵") and not hud._cmd_deploy_btn.disabled
+	var hud_gi_mode := hud._selection_detail.text.contains("美国大兵 · 机枪") and not hud._cmd_deploy_btn.disabled
 	var gi_weapon_ok := int(ifv.get_active_weapon().damage) == int(GameData.UNITS.gi.deployed_weapon.damage)
 	w.save_match(); w.load_match()
 	ifv = w.get_team_units(0).filter(func(u): return u.entity_id == "ifv")[0]
@@ -1164,25 +1164,26 @@ func verify_task10_abilities() -> void:
 	check(is_equal_approx(dmg_solo, 145.0 * 1.05) and is_equal_approx(dmg_linked, 145.0 * 2.2 * 1.05) and not (pt_far in w.get_nearby_prism_towers(pt_main, 230.0)),
 		"10 Prism Tower synergy scales +40%%/tower up to 3 helpers and excludes far towers (%.2f -> %.2f)" % [dmg_solo, dmg_linked])
 
-	# Chronosphere invalid target (deep water for tank) preserves support_ready
+	# Chronosphere invalid target (deep water for tank) preserves charge
 	w.place_building(0, "chronosphere", _find_spot(0, "chronosphere"), true)
-	w.team_state[0].support_ready = true
+	w.team_state[0].power_timers.chronosphere = 0.0
 	var warp_tank := w.spawn_unit(0, "grizzly_tank", w.battle_map.cell_to_world(Vector2i(14, 62)))
 	var warp_orig := warp_tank.position
 	w._clear_selection(); w._add_to_selection(warp_tank)
 	var deep_water := w.battle_map.cell_to_world(Vector2i(30, 42))
-	var water_rejected: bool = not w.fire_support_power(0, deep_water) and bool(w.team_state[0].support_ready) and warp_tank.position == warp_orig
+	var water_rejected: bool = not w.fire_power(0, "chronosphere", deep_water) and w.power_ready(0, "chronosphere") and warp_tank.position == warp_orig
 	var land_dest := w.battle_map.cell_to_world(Vector2i(18, 22))
-	var land_ok: bool = w.fire_support_power(0, land_dest) and not bool(w.team_state[0].support_ready) and warp_tank.position.distance_to(land_dest) < 48.0
+	var land_ok: bool = w.fire_power(0, "chronosphere", land_dest) and not w.power_ready(0, "chronosphere") and warp_tank.position.distance_to(land_dest) < 48.0
 	check(water_rejected and land_ok, "10 Chronosphere rejects unlandable deep water and warps cleanly to valid land")
 
 	# Iron Curtain shields vehicles/buildings only, not infantry
+	w.place_building(1, "power_plant", _find_spot(1, "power_plant"), true)
 	w.place_building(1, "iron_curtain", _find_spot(1, "iron_curtain"), true)
-	w.team_state[1].support_ready = true
+	w.team_state[1].power_timers.iron_curtain = 0.0
 	var ic_pos := w.battle_map.cell_to_world(Vector2i(66, 22))
 	var ic_inf := w.spawn_unit(1, "conscript", ic_pos)
 	var ic_veh := w.spawn_unit(1, "rhino_tank", ic_pos + Vector2(24, 0))
-	w.fire_support_power(1, ic_pos)
+	w.fire_power(1, "iron_curtain", ic_pos)
 	check(ic_veh.iron_curtain_timer == 14.0 and ic_inf.iron_curtain_timer == 0.0,
 		"10 Iron Curtain grants 14s shield to vehicles and excludes infantry")
 
@@ -1195,7 +1196,7 @@ func verify_task10_abilities() -> void:
 	var af_u := w.place_building(0, "airfield", _find_spot(0, "airfield"), true)
 	var w_u := w.spawn_unit(0, "wing", af_u.position)
 	w._clear_selection(); w._add_to_selection(w_u); hud._refresh_hud()
-	var wing_hud_landed := hud._selection_detail.text.contains("停机补给")
+	var wing_hud_landed := hud._selection_detail.text.contains("待命") and w_u.ready_for_orders()
 	w_u.order_move(af_u.position + Vector2(280, 0))
 	for _i in 10: w_u._physics_process(0.1)
 	hud._refresh_hud()
@@ -1250,14 +1251,19 @@ func verify_task11_countries() -> void:
 			var base_c := w.spawn_points[t]
 			var off := Vector2i(4, 0) if t == 0 else Vector2i(-4, 0)
 			for idx in 6:
-				var bid: String = ["power_plant", "refinery", "barracks", "war_factory", "radar", "tech_center"][idx]
+				var bid: String = ["power_plant", "refinery", "barracks", "war_factory", "airfield" if fac == "allied" else "radar", "tech_center"][idx]
 				w.place_building(t, bid, base_c + Vector2i(off.x + (idx % 3) * (3 if t == 0 else -3), (idx / 3) * 3 - 2), true)
-			if fac == "allied":
-				w.place_building(t, "airfield", base_c + Vector2i(0, 5 if t == 0 else -5), true)
 		# Capture a Soviet war factory for non-Soviet countries -> tesla_tank MUST still be blocked!
 		if country != "苏联":
 			var sov_wf := w.place_building(0, "war_factory", Vector2i(22, 62), true, "soviet")
 			w.handle_click(sov_wf.position)
+		var exclusive := {"苏联":"tesla_tank", "英国":"sniper", "法国":"grand_cannon", "德国":"tank_destroyer", "伊拉克":"desolator", "古巴":"terrorist", "利比亚":"demo_truck"}
+		for t in [0, 1]:
+			for nation in exclusive:
+				if w.can_queue_item(t, exclusive[nation]) != (nation == country):
+					c_errors.append(country + ":" + exclusive[nation])
+			if country in exclusive and not w.enqueue_item(t, exclusive[country]):
+				c_errors.append(country + ":enqueue")
 		var expect_tesla: bool = (country == "苏联")
 		if w.can_queue_item(0, "tesla_tank") != expect_tesla or w.can_queue_item(1, "tesla_tank") != expect_tesla:
 			c_errors.append(country + ":tesla_gate")
@@ -1276,7 +1282,7 @@ func verify_task11_countries() -> void:
 				c_errors.append(country + ":wing_name")
 			if p_wing.max_hp != 330.0 or p_wing.move_speed != 195.0 or int(p_wing.def_data.weapon.damage) != 55:
 				c_errors.append(country + ":wing_stats")
-		print("COUNTRY|%s|%s|tesla=%s|wing_variant=%s" % [country, fac, str(expect_tesla), "黑鹰战机(仅名称)" if country == "韩国" else ("入侵者战机" if fac == "allied" else "N/A")])
+		print("COUNTRY|%s|%s|%s" % [country, fac, GameData.country_description(country)])
 	check(c_errors.is_empty(), "11 All 9 countries verified for Player, AI, HUD and captured-factory gating %s" % [c_errors])
 
 	# 11b. Default faction-only skirmish configs assign 美国 / 苏联 properly

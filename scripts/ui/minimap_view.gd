@@ -116,7 +116,13 @@ func _draw() -> void:
 			draw_rect(Rect2(0, y, size.x, 2), Color(shade, shade + 0.015, shade + 0.03))
 		draw_arc(size * 0.5, 42.0, 0.0, TAU, 24, Color(0.55, 0.20, 0.18, 0.35), 1.5)
 		draw_string(_ui_font, Vector2(18, size.y * 0.46), "雷达离线 // NO RADAR", HORIZONTAL_ALIGNMENT_CENTER, size.x - 36, 14, Color(0.95, 0.36, 0.30))
-		draw_string(_ui_font, Vector2(12, size.y * 0.57), "需建造并供电 [雷达站]", HORIZONTAL_ALIGNMENT_CENTER, size.x - 24, 12, Color(0.65, 0.72, 0.78))
+		var source := "空指部" if world_ref.get_team_faction(0) == "allied" else "雷达站"
+		var hint := "电力不足，请增加供电" if world_ref.has_tech_requirements(0, ["radar"]) else "需建造并供电 [%s]" % source
+		if world_ref.team_state[0].blackout > 0.0:
+			hint = "电网遭渗透 · %d 秒" % ceili(world_ref.team_state[0].blackout)
+		elif world_ref.team_state[0].radar_jam > 0.0:
+			hint = "雷达受干扰 · %d 秒" % ceili(world_ref.team_state[0].radar_jam)
+		draw_string(_ui_font, Vector2(12, size.y * 0.57), hint, HORIZONTAL_ALIGNMENT_CENTER, size.x - 24, 12, Color(0.65, 0.72, 0.78))
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.28, 0.33, 0.40), false, 2.0)
 		return
 
@@ -139,10 +145,12 @@ func _draw() -> void:
 	for u in world_ref.units:
 		if not is_instance_valid(u) or not u.is_alive or not u.visible:
 			continue
-		if not world_ref.allied(0,u.team) and u.cloaked:
-			continue
+		var color: Color = u.get_team_color()
+		if u.hidden_from(0):
+			if u.disguise.is_empty(): continue
+			color = GameData.COLORS[u.disguise.team]
 		var p := Vector2(u.global_position.x * sx, u.global_position.y * sy)
-		draw_rect(Rect2(p - Vector2(1.5, 1.5), Vector2(3.0, 3.0)), u.get_team_color().lightened(0.28))
+		draw_rect(Rect2(p - Vector2(1.5, 1.5), Vector2(3.0, 3.0)), color.lightened(0.28))
 
 	for item in world_ref.events.crates:
 		draw_circle(item.pos * Vector2(sx,sy), 2.5, Color.GOLD)

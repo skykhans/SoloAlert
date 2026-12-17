@@ -5,6 +5,7 @@ extends EntityBase
 var oil_timer := 5.0
 var drop_left := GameData.SUPPORT_COOLDOWN
 var servicing_count := 0
+var servicing_unit: Unit
 var grid_origin: Vector2i = Vector2i.ZERO
 var grid_size: Vector2i = Vector2i(2, 2)
 var power_delta: int = 0
@@ -56,11 +57,14 @@ func setup(b_id: String, b_team: int, b_faction: String, origin: Vector2i, world
 	_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	add_child(_sprite)
 
-	if entity_id == "radar":
+	if def_data.get("provides") == "radar":
 		_dish_sprite = Sprite2D.new()
 		_dish_sprite.texture = SpriteAtlas.get_misc("radar_dish")
-		_dish_sprite.position = Vector2(0, -2)
+		_dish_sprite.position = Vector2(0, -33 if entity_id == "airfield" else -2)
 		add_child(_dish_sprite)
+
+func supports_rally() -> bool:
+	return entity_id in ["barracks", "war_factory", "dock", "airfield", "cloning_center"]
 
 func _reset_rally_point() -> void:
 	rally_point = position if entity_id in ["airfield", "dock"] else position + Vector2(0, get_pixel_half_size().y + 38.0)
@@ -69,6 +73,7 @@ func capture_by(new_team: int) -> void:
 	team = new_team
 	if entity_id == "airstrip": drop_left = GameData.SUPPORT_COOLDOWN
 	servicing_count = 0
+	servicing_unit = null
 	_reset_rally_point()
 	is_primary = false
 	is_repairing = false
@@ -86,21 +91,35 @@ func is_powered() -> bool:
 	if not bool(def_data.get("requires_power", false)) and entity_id not in ["radar", "airfield"]:
 		return true
 	if world_ref == null or world_ref.has_sufficient_power(team): return true
-	if entity_id == "tesla_coil":
-		for u: Unit in world_ref.nearby_units(position, GameData.UNITS.tesla_trooper.weapon.range):
-			if u.target_entity == self and u.charging_in_range(): return true
-	return false
+	return entity_id == "tesla_coil" and charging_trooper() != null
+
+func charging_trooper() -> Unit:
+	for u: Unit in world_ref.nearby_units(position, GameData.UNITS.tesla_trooper.weapon.range):
+		if u.target_entity == self and u.charging_in_range(): return u
+	return null
+
+func offers_drop() -> bool:
+	return team != GameData.Team.NEUTRAL and (entity_id == "airstrip" or (entity_id == "airfield" and world_ref.team_state[team].country == "美国"))
+
+func drop_remaining() -> float:
+	return drop_left if entity_id == "airstrip" else world_ref.team_state[team].national_drop
+
+func drop_ready() -> bool:
+	return offers_drop() and is_powered() and drop_remaining() <= 0.0
 
 func activate() -> void:
 	match entity_id:
-		"airstrip":
-			if team != GameData.Team.PLAYER: return
-			if drop_left > 0:
-				world_ref.status_message.emit("空降准备中 · 还需 %d 秒" % ceili(drop_left), Color.ORANGE)
+		"airstrip", "airfield":
+			if team != GameData.Team.PLAYER or not offers_drop(): return
+			if not drop_ready():
+				world_ref.status_message.emit("空降准备中 · 还需 %d 秒" % ceili(drop_remaining()) if is_powered() else "断电暂停空降", Color.ORANGE)
 				return
 			world_ref.set_cursor_mode(BattleWorld.CursorMode.AIRDROP)
 			world_ref.status_message.emit("左键选择空降区，右键取消", Color.SKY_BLUE)
 		"con_yard":
+			if not demolition.is_empty():
+				world_ref.status_message.emit("先派工程师解除定时装置", Color.ORANGE)
+				return
 			var truck: Unit = world_ref.spawn_unit(team, "mcv", position, faction)
 			truck.hp = truck.max_hp * get_hp_ratio()
 			world_ref._remove_entity(self)
@@ -194,6 +213,9 @@ func _process_defense_weapon(delta: float) -> void:
 	if _fire_cd > 0.0 or world_ref == null:
 		return
 	var w: Dictionary = def_data["weapon"]
+	if world_ref.fx.intercept(self, w):
+		_fire_cd += float(w.cooldown) * get_cooldown_mult()
+		return
 	var w_range: float = float(w["range"])
 	var target: EntityBase = world_ref.find_best_target(global_position, w_range, team, true, w)
 	if target == null:
@@ -202,6 +224,11 @@ func _process_defense_weapon(delta: float) -> void:
 	_turret_angle = global_position.angle_to_point(target.global_position)
 	_fire_cd += float(w["cooldown"]) * get_cooldown_mult()
 	var dmg: float = float(w["damage"]) * get_damage_mult()
+	if entity_id == "tesla_coil" and world_ref.has_sufficient_power(team):
+		var helper := charging_trooper()
+		if helper != null:
+			dmg += helper.def_data.weapon.damage * helper.get_damage_mult()
+			world_ref.fx.spawn_tesla_arc(helper.position, position, 3.0)
 
 	# Prism Tower synergy boost from nearby powered allied Prism Towers
 	if entity_id == "prism_tower" and world_ref.has_method("get_nearby_prism_towers"):
@@ -233,9 +260,13 @@ func _draw() -> void:
 	draw_rect(Rect2(-hs.x + 4, hs.y - 1, hs.x * 2.0 - 2, 6), Color(0.0, 0.0, 0.0, 0.42))
 	draw_rect(Rect2(hs.x - 1, -hs.y + 4, 6, hs.y * 2.0 - 2), Color(0.0, 0.0, 0.0, 0.35))
 	# Turret barrel overlay for pillbox / sentry gun / flak cannon / patriot
-	if entity_id in ["pillbox", "sentry_gun", "flak_cannon", "patriot"]:
+	if entity_id in ["pillbox", "sentry_gun", "flak_cannon", "patriot", "grand_cannon"]:
 		var dir := Vector2.RIGHT.rotated(_turret_angle)
-		if entity_id == "flak_cannon":
+		if entity_id == "grand_cannon":
+			draw_line(Vector2.ZERO, dir * 37, Color("242b32"), 10)
+			draw_line(Vector2.ZERO, dir * 37, Color("a9b6c2"), 6)
+			draw_line(dir * 31, dir * 37, Color("374553"), 9)
+		elif entity_id == "flak_cannon":
 			var perp := dir.orthogonal() * 3.0
 			draw_line(perp, perp + dir * 13.0, Color(0.18, 0.20, 0.24), 3.0)
 			draw_line(-perp, -perp + dir * 13.0, Color(0.18, 0.20, 0.24), 3.0)
@@ -265,7 +296,7 @@ func _draw() -> void:
 		draw_circle(Vector2(-hs.x + 8, -hs.y + 8), 5.0, Color(0.98, 0.78, 0.18))
 
 	# Rally point line when selected
-	if selected and team == GameData.Team.PLAYER and rally_point != position and entity_id in ["barracks", "war_factory", "dock", "airfield"]:
+	if selected and team == GameData.Team.PLAYER and rally_point != position and supports_rally():
 		var local_rally: Vector2 = to_local(rally_point)
 		draw_dashed_line(Vector2.ZERO, local_rally, Color(0.35, 0.95, 0.45, 0.85), 1.5, 6.0)
 		draw_circle(local_rally, 4.0, Color(0.35, 0.95, 0.45))

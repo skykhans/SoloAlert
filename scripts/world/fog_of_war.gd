@@ -48,7 +48,7 @@ func reset_fog() -> void:
 	else:
 		state.fill(Vis.VISIBLE)
 
-func reveal_circle(center_cell: Vector2i, radius_tiles: int) -> void:
+func reveal_circle(center_cell: Vector2i, radius_tiles: int, visibility := Vis.VISIBLE) -> void:
 	if not fog_enabled:
 		return
 	var r2: int = radius_tiles * radius_tiles
@@ -61,22 +61,22 @@ func reveal_circle(center_cell: Vector2i, radius_tiles: int) -> void:
 		for x in range(x0, x1 + 1):
 			var dx: int = x - center_cell.x
 			if dx * dx + dy * dy <= r2:
-				state[y * W + x] = Vis.VISIBLE
+				state[y * W + x] = visibility
 
-func recompute(sources: Array) -> void:
+func recompute(sources: Array, satellite := false, jammers: Array = []) -> void:
 	if not fog_enabled:
 		return
-	for i in range(W * H):
-		if state[i] == Vis.VISIBLE:
-			state[i] = Vis.SHROUD
-	for src in sources:
-		reveal_circle(src["cell"], int(src["sight"]))
+	if satellite:
+		state.fill(Vis.VISIBLE)
+	else:
+		for i in range(W * H):
+			if state[i] == Vis.VISIBLE: state[i] = Vis.SHROUD
+	for jammer in jammers:
+		reveal_circle(jammer.cell, jammer.sight, Vis.UNEXPLORED)
+	if not satellite or not jammers.is_empty():
+		for src in sources:
+			reveal_circle(src.cell, src.sight)
 	_sync_image()
-
-func reveal_all() -> void:
-	state.fill(Vis.VISIBLE)
-	if fog_enabled:
-		_sync_image()
 
 func is_cell_visible(c: Vector2i) -> bool:
 	if not fog_enabled:

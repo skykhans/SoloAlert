@@ -71,7 +71,7 @@ func run() -> void:
 	for map in GameData.MAPS:
 		main._start_match({"map_id":map.id, "seed":7331, "seats":seats, "ai_difficulty":"brutal"})
 		await get_tree().process_frame
-		check(w.commanders.size() == 7 and w.buildings.size() == 12 and w.units.size() == 24, "Eight bases · " + map.id)
+		check(w.commanders.size() == 7 and w.buildings.size() == 13 and w.units.size() == 24 and w.count_building_type(8, "airstrip") == 1, "Eight bases and a neutral airstrip · " + map.id)
 		check(w.allied(0, 2) and w.fog_of_war.is_cell_visible(w.spawn_points[2]), "Allied vision · " + map.id)
 	check(controls_fit(hud) and hud.command_buttons[KEY_A].text.contains(OS.get_keycode_string(free_key)), "Battle HUD fits and shows custom key")
 	var left_edge := hud.get_viewport_rect().size.x - RTSCamera.SIDEBAR_WIDTH
@@ -159,6 +159,17 @@ func run() -> void:
 	verify_standard_rules()
 	verify_catalog()
 	verify_country_rosters()
+	verify_national_support()
+	verify_infiltration()
+	verify_sabotage_and_lock()
+	verify_special_power_access()
+	verify_specialist_weapons()
+	verify_specialist_transfers()
+	verify_naval_weapons()
+	verify_fleet_screen()
+	verify_shipyard()
+	verify_airlift()
+	verify_special_buildings()
 	verify_producer_capture()
 	verify_placement()
 	verify_wall_line()
@@ -170,6 +181,8 @@ func run() -> void:
 	verify_partial_unload()
 	verify_producer_loss()
 	verify_airfields()
+	verify_sortie_orders()
+	verify_airdrop()
 	verify_legacy_save()
 	await verify_sidebar()
 	verify_controls()
@@ -269,12 +282,13 @@ func verify_orders() -> void:
 	group[0].position = base
 	ai._observe()
 	check(ai._contacts.is_empty() and ai._memory_time > 0 and not w.spotted(runner, 1), "AI retains location but loses target after withdrawal")
+	w.place_building(1, "power_plant", w.spawn_points[1] + Vector2i(4, 4), true)
 	w.place_building(1, "iron_curtain", w.spawn_points[1] + Vector2i(4, 0), true)
-	w.team_state[1].support_ready = true
+	w.team_state[1].power_timers.iron_curtain = 0.0
 	runner.position = base + Vector2(110,0)
 	ai._observe()
 	ai._coordinate_army()
-	check(w.buildings[1].iron_curtain_timer > 0 and not w.team_state[1].support_ready, "AI uses available support when threatened")
+	check(w.buildings[1].iron_curtain_timer > 0 and not w.power_ready(1, "iron_curtain"), "AI uses available support when threatened")
 
 func verify_group_orders() -> void:
 	main._start_match({"map_id":"split_coast", "seed":2026, "fog_enabled":false})
@@ -376,9 +390,8 @@ func verify_field() -> void:
 	w.command(KEY_D)
 	var truck: Unit = w.units.back()
 	check(truck.entity_id == "mcv" and truck.trigger_deploy() and w.has_building_type(0, "con_yard"), "Pack and redeploy base")
-	var radar := w.place_building(0,"radar", Vector2i(5,64),true)
 	var airport := w.place_building(0,"airfield", Vector2i(6,68),true)
-	check(w.enqueue_item(0,"wing"), "Aircraft production unlocked")
+	check(w.is_radar_online(0) and w.enqueue_item(0,"wing"), "Air command provides radar and aircraft production")
 	w._process_queues(30)
 	var plane: Unit = w.units.back()
 	for i in 20: plane._physics_process(0.05)
@@ -414,6 +427,7 @@ func verify_field() -> void:
 		else: source = w.find_first_building(0,id)
 		var patient := w.spawn_unit(0,"gi" if id == "hospital" else "ifv",source.position + Vector2(48,0))
 		patient.hp -= 50
+		if id != "depot": patient.issue(Unit.OrderMode.SEEK_SERVICE, source)
 		EntityBase.Logistics.service(source,1.0)
 		check(patient.hp > patient.max_hp - 50, "Recovery by " + id)
 	w.place_building(0,"power_plant",Vector2i(8,78),true)
@@ -737,7 +751,8 @@ func verify_controls() -> void:
 	w._add_to_selection(a)
 	press_key(KEY_S)
 	var plant := w.place_building(0, "power_plant", Vector2i(6, 62), true)
-	w.place_building(0, "radar", Vector2i(12, 62), true)
+	w.place_building(0, "airfield", Vector2i(12, 62), true)
+	w.place_building(0, "barracks", Vector2i(16, 62), true)
 	var radar := hud._minimap
 	var point := radar.get_global_rect().get_center() + Vector2(22, 12)
 	var pan := Vector2(-16, 7)
@@ -886,9 +901,9 @@ func verify_timing() -> void:
 
 func verify_catalog() -> void:
 	const EXPECTED := {
-		"both": {"main":"power_plant refinery barracks war_factory radar tech_center service dock", "defense":"wall", "none":"con_yard", "neutral":"oil hospital depot outpost", "infantry":"engineer", "vehicle":"harvester mcv ferry cutter"},
-		"allied": {"main":"airfield spy_satellite", "defense":"pillbox patriot prism_tower weather_controller chronosphere", "infantry":"gi sky_trooper tanya chrono_legion", "vehicle":"ifv grizzly_tank mirage_tank prism_tank wing"},
-		"soviet": {"main":"nuclear_reactor", "defense":"sentry_gun flak_cannon tesla_coil nuclear_silo iron_curtain", "infantry":"conscript flak_trooper tesla_trooper", "vehicle":"terror_drone flak_track rhino_tank v3_launcher tesla_tank apocalypse_tank kirov"}
+		"both": {"main":"power_plant refinery barracks war_factory tech_center service dock", "defense":"wall", "none":"con_yard", "neutral":"oil hospital depot outpost airstrip", "infantry":"engineer guard_dog", "vehicle":"harvester mcv ferry cutter"},
+		"allied": {"main":"airfield spy_satellite ore_purifier", "defense":"pillbox patriot prism_tower weather_controller chronosphere shroud_generator grand_cannon", "infantry":"gi sky_trooper tanya chrono_legion spy sniper", "vehicle":"ifv grizzly_tank mirage_tank prism_tank wing transport_heli aa_cruiser dolphin carrier tank_destroyer"},
+		"soviet": {"main":"nuclear_reactor radar cloning_center", "defense":"sentry_gun flak_cannon tesla_coil nuclear_silo iron_curtain sensor", "infantry":"conscript flak_trooper tesla_trooper demolition psion desolator terrorist", "vehicle":"terror_drone flak_track rhino_tank v3_launcher tesla_tank apocalypse_tank kirov submarine squid missile_ship demo_truck"}
 	}
 	var seen := []
 	var errors := []
@@ -903,7 +918,8 @@ func verify_catalog() -> void:
 				seen.append(id)
 				var producer := "con_yard"
 				if tab == "infantry": producer = "barracks"
-				if tab == "vehicle": producer = {"ferry":"dock", "cutter":"dock", "wing":"airfield"}.get(id, "war_factory")
+				if tab == "vehicle": producer = "airfield" if id == "wing" else "war_factory"
+				if id in ["cutter", "ferry", "carrier", "submarine", "aa_cruiser", "dolphin", "squid", "missile_ship"]: producer = "dock"
 				if GameData.producer_for(d) != producer: errors.append(id)
 	check(errors.is_empty() and seen.size() == GameData.UNITS.size() + GameData.BUILDINGS.size(), "Exact catalog with one producer per ID %s" % [errors])
 	check(GameData.COUNTRIES == {"allied":["美国", "英国", "法国", "德国", "韩国"], "soviet":["苏联", "伊拉克", "古巴", "利比亚"]}, "Nine countries mapped to their factions")
@@ -920,20 +936,19 @@ func verify_country_rosters() -> void:
 			for d in all_items:
 				if w.can_queue_item(0, d.id) != (d.id in ["power_plant", "wall"]): errors.append("start " + d.id)
 			var cell := Vector2i(16, 61)
-			for id in ["power_plant", "barracks", "refinery", "war_factory", "radar", "tech_center"]:
+			for id in ["power_plant", "barracks", "refinery", "war_factory", "airfield" if faction == "allied" else "radar", "tech_center"]:
 				w.place_building(0, id, cell, true)
 				cell.x += 4
 			w.place_building(0, "dock", Vector2i(12,54), true)
-			if faction == "allied": w.place_building(0, "airfield", cell, true)
 			var shown := []
 			for tab in ["main", "defense", "infantry", "vehicle"]:
 				hud._switch_tab(tab)
 				for slot in hud._item_slots:
 					if slot.id in shown or slot.btn.disabled: errors.append("slot " + slot.id)
-					if slot.btn.get_child(0).texture != SpriteAtlas.get_icon(slot.id, faction): errors.append("icon " + slot.id)
+					if slot.btn.get_child(0).texture != SpriteAtlas.get_icon(slot.id, faction, country): errors.append("icon " + slot.id)
 					shown.append(slot.id)
 			for d in all_items:
-				var allowed: bool = d.tab not in ["none", "neutral"] and d.faction in ["both", faction] and (d.id != "tesla_tank" or country == "苏联")
+				var allowed: bool = d.tab not in ["none", "neutral"] and d.faction in ["both", faction] and d.get("country", country) == country
 				if allowed != (d.id in shown) or allowed != w.can_queue_item(0, d.id): errors.append("available " + d.id)
 				if not allowed and w.enqueue_item(0, d.id): errors.append("bypass " + d.id)
 			var ai := SkirmishAI.new()
@@ -952,6 +967,513 @@ func verify_country_rosters() -> void:
 			for d in all_items:
 				if "tech_center" in d.requires and w.enqueue_item(0, d.id): errors.append("lost tech " + d.id)
 			check(errors.is_empty(), "%s roster, sidebar, national restrictions and prerequisites %s" % [country, errors])
+
+func verify_infiltration() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false, "starting_credits":4000})
+	var pos := Vector2(1104, 1440)
+	var spy := w.spawn_unit(0, "spy", pos)
+	var soldier := w.spawn_unit(1, "conscript", pos + Vector2(64, 0))
+	var vehicle := w.spawn_unit(1, "rhino_tank", pos + Vector2(0, 64))
+	w._clear_selection()
+	w._add_to_selection(spy)
+	w.handle_click(soldier.position)
+	w.ai_commander._observe()
+	check(not spy.can_target(vehicle) and spy.hidden_from(1) and spy not in w.ai_commander._contacts, "Disguise conceals a spy from regular troops and AI contacts")
+	var heli := w.spawn_unit(0, "transport_heli", pos)
+	w.battle_map.set_tile(w.battle_map.world_to_cell(pos), GameData.TileType.DIRT)
+	check(EntityBase.Logistics.board(spy, heli) and w.save_match() and w.load_match(), "Save a disguised passenger")
+	heli = w.get_team_units(0).filter(func(u): return u.entity_id == "transport_heli")[0]
+	heli.trigger_deploy()
+	spy = w.get_team_units(0).filter(func(u): return u.entity_id == "spy")[0]
+	check(spy.disguise.id == "conscript" and spy.hidden_from(1), "Disguise survives transport and reload")
+	var dog := w.spawn_unit(1, "guard_dog", spy.position - Vector2(18, 0))
+	w.ai_commander._observe()
+	check(spy in w.ai_commander._contacts and dog.can_target(spy) and not dog.can_target(heli) and not dog.can_target(w.buildings[0]), "Guard dog sees the spy and only attacks ground infantry")
+	dog.order_attack(spy)
+	dog._physics_process(0.05)
+	check(not spy.is_alive and w.fx._projectiles.is_empty(), "Bite is a direct melee hit")
+	var mine := w.place_building(1, "refinery", Vector2i(47, 22), true)
+	var thief := w.spawn_unit(0, "spy", mine.position + Vector2(60, 0))
+	var cash := w.get_credits(0)
+	w.team_state[1].credits = 123
+	thief.order_attack(mine)
+	thief._physics_process(0.05)
+	check(mine.team == 1 and not thief.is_alive and w.get_credits(0) == cash + 123 and w.get_credits(1) == 0, "Refinery infiltration transfers only available cash and never changes ownership")
+	var lab := w.place_building(1, "tech_center", Vector2i(54, 22), true)
+	var scout := w.spawn_unit(0, "spy", lab.position + Vector2(100, 0))
+	scout.order_attack(lab)
+	w.capture_building(lab, 0)
+	scout._physics_process(0.1)
+	check(scout.is_alive and scout.order_mode == Unit.OrderMode.IDLE and w.team_state[0].stolen_plans.is_empty(), "Friendly takeover cancels pending infiltration")
+	w.capture_building(lab, 1)
+	w.place_building(0, "barracks", Vector2i(20, 61), true)
+	check(not w.can_queue_item(0, "chrono_legion") and not w.can_queue_item(0, "psion"), "No premature intelligence unlock")
+	scout.position = lab.position + Vector2(58, 0)
+	scout.order_attack(lab)
+	scout._physics_process(0.1)
+	check(not scout.is_alive and w.can_queue_item(0, "psion") and not w.can_queue_item(0, "chrono_legion") and not w.can_infiltrate(0, lab), "One laboratory unlocks its own specialist once")
+	check(w.enqueue_item(0, "psion") and w.save_match() and w.load_match() and w.can_queue_item(0, "psion"), "Foreign blueprint order survives reload")
+	w._process_queues(30.0)
+	check(w.count_unit_type(0, "psion") == 1 and w.get_item_queue_count(0, "psion") == 0, "A local barracks can train a foreign specialist")
+	var other_lab := w.place_building(1, "tech_center", Vector2i(25, 65), true, "allied")
+	var agent := w.spawn_unit(0, "spy", other_lab.position + Vector2(58, 0))
+	agent.order_attack(other_lab)
+	agent._physics_process(0.1)
+	check(w.can_queue_item(0, "chrono_legion") and w.can_queue_item(0, "psion") and not w.can_queue_item(0, "prism_tank"), "The other laboratory unlocks its own infantry without granting all technology")
+	var barracks := w.place_building(1, "barracks", Vector2i(32, 61), true)
+	var trainer := w.spawn_unit(0, "spy", barracks.position + Vector2(0, barracks.radius + 12))
+	trainer.order_attack(barracks)
+	trainer._physics_process(0.1)
+	check(not trainer.is_alive and not w.can_infiltrate(0, barracks), "A training blueprint can only be acquired once")
+	check(w.save_match() and w.load_match() and w.enqueue_item(0, "gi"), "Training survives reload")
+	w._process_queues(30.0)
+	var recruit: Unit = w.units.back()
+	check(recruit.entity_id == "gi" and recruit.vet_rank == 1 and recruit.xp == GameData.VETERAN_XP, "New combat infantry start as veterans")
+	w.sell_building(w.find_first_building(0, "barracks"))
+	check(not w.can_queue_item(0, "psion"), "Stolen plans do not replace a barracks")
+
+func verify_sabotage_and_lock() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026})
+	var plant := w.place_building(1, "power_plant", Vector2i(42, 61), true)
+	var radar := w.place_building(1, "radar", Vector2i(46, 61), true)
+	w.ai_commander._known_bases[Vector2(64, 64)] = 100
+	check(w.is_radar_online(1) and w.can_infiltrate(0, radar), "Enemy radar is operational before infiltration")
+	w.infiltrate(w.spawn_unit(0, "spy", radar.position), radar)
+	check(not w.is_radar_online(1) and w.has_sufficient_power(1) and w.ai_commander._known_bases.is_empty(), "Radar infiltration clears intelligence without cutting power")
+	w._tick_sabotage(2.0)
+	w.infiltrate(w.spawn_unit(0, "spy", plant.position), plant)
+	check(not w.has_sufficient_power(1) and not w.can_infiltrate(0, plant), "Blackout cannot be extended by another spy")
+	var legion := w.spawn_unit(0, "chrono_legion", Vector2(800, 800))
+	var tank := w.spawn_unit(1, "rhino_tank", Vector2(900, 800))
+	tank.order_move(Vector2(1024, 800))
+	w.fire_weapon(legion, tank, legion.get_active_weapon(), legion.position)
+	check(tank.chrono_slow_timer > 0 and tank.chrono_lock == 0, "Initial beam slows only")
+	w.fire_weapon(legion, tank, legion.get_active_weapon(), legion.position)
+	check(tank.chrono_lock > 0 and w.save_match() and w.load_match(), "Repeated hits lock the target and can be saved")
+	tank = w.get_team_units(1).filter(func(u): return u.entity_id == "rhino_tank")[0]
+	var before := tank.position
+	tank._physics_process(0.1)
+	check(tank.position == before and tank.chrono_lock > 0 and tank.order_mode == Unit.OrderMode.MOVE, "Frozen unit retains its movement order after reload")
+	w._tick_sabotage(GameData.SABOTAGE_DURATION - 2.0)
+	check(w.team_state[1].radar_jam == 0 and not w.is_radar_online(1), "Blackout outlasts the radar timer")
+	w._tick_sabotage(2.0)
+	check(w.is_radar_online(1), "Radar returns after both effects expire")
+
+func verify_special_power_access() -> void:
+	main._start_match({"map_id":"split_coast", "seed":2026})
+	var silo := w.place_building(1, "nuclear_silo", Vector2i(60, 20), true)
+	w.place_building(1, "iron_curtain", Vector2i(65, 20), true)
+	w.team_state[1].power_timers.nuclear_silo = 0.0
+	w.team_state[1].power_timers.iron_curtain = 0.0
+	check(not w.fire_power(1, "nuclear_silo", silo.position) and not w.fire_power(1, "iron_curtain", silo.position), "Offline powers keep their charge but cannot fire")
+	w.place_building(1, "nuclear_reactor", Vector2i(60, 25), true)
+	check(w.power_ready(1, "nuclear_silo") and w.power_ready(1, "iron_curtain"), "Power restoration exposes both stored charges")
+	w.infiltrate(w.spawn_unit(0, "spy", silo.position), silo)
+	check(not w.can_infiltrate(0, silo) and not w.power_ready(1, "nuclear_silo") and w.power_ready(1, "iron_curtain"), "Infiltrating a silo resets only the strike")
+	w.place_building(0, "power_plant", Vector2i(16, 61), true)
+	w.place_building(0, "chronosphere", Vector2i(20, 61), true)
+	w.team_state[0].power_timers.chronosphere = 0.0
+	w._clear_selection()
+	var sea := w.battle_map.cell_to_world(Vector2i(35, 42))
+	var cruiser := w.spawn_unit(0, "aa_cruiser", sea)
+	w._add_to_selection(cruiser)
+	check(not w.fire_power(0, "chronosphere", w.battle_map.cell_to_world(Vector2i(25, 64))) and w.power_ready(0, "chronosphere"), "A ship cannot warp inland")
+	check(w.fire_power(0, "chronosphere", sea + Vector2(128, 0)) and cruiser.position != sea, "A surface ship can warp to open water")
+
+	w.place_building(0, "nuclear_reactor", Vector2i(10, 54), true, "soviet")
+	w.place_building(0, "nuclear_reactor", Vector2i(14, 54), true, "soviet")
+	w.place_building(0, "weather_controller", Vector2i(18, 54), true)
+	w.capture_building(silo, 0)
+	w.capture_building(w.find_first_building(1, "iron_curtain"), 0)
+	var extra := w.place_building(0, "nuclear_silo", Vector2i(22, 54), true, "soviet")
+	w._process_superweapons(10.0)
+	check(w.team_state[0].power_timers.nuclear_silo == GameData.SUPERWEAPON_COOLDOWN - 10, "Duplicate silos do not accelerate charging")
+	w._process_superweapons(GameData.SUPERWEAPON_COOLDOWN)
+	w.select_power("iron_curtain")
+	w.infiltrate(w.spawn_unit(1, "spy", silo.position), silo)
+	check(w.selected_power == "iron_curtain" and w.power_ready(0, "weather_controller") and not w.power_ready(0, "nuclear_silo"), "Silo sabotage preserves other targeting and strike")
+	check(w.fire_power(0, "iron_curtain", silo.position) and w.power_ready(0, "chronosphere"), "Only the chosen support is consumed")
+	w._process_superweapons(5.0)
+	w.capture_building(extra, 1)
+	check(w.team_state[0].power_timers.nuclear_silo == GameData.SUPERWEAPON_COOLDOWN - 5 and not w.power_ready(1, "nuclear_silo"), "Remaining silo keeps progress, captured silo starts empty")
+	var timers: Dictionary = w.team_state[0].power_timers.duplicate()
+	check(timers.size() == 4 and w.save_match() and w.load_match() and w.team_state[0].power_timers == timers, "All four independent timers survive save and load")
+
+func verify_specialist_weapons() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
+	var pos := Vector2(1120, 1456)
+	var psion := w.spawn_unit(1, "psion", pos)
+	var tank := w.spawn_unit(0, "grizzly_tank", pos + Vector2(80, 0))
+	var heli := w.spawn_unit(0, "transport_heli", pos + Vector2(105, 0))
+	var yard := w.find_first_building(0, "con_yard")
+	w._add_to_selection(tank)
+	w.control_groups[3] = [tank]
+	tank.issue(Unit.OrderMode.MOVE, pos)
+	check(not psion.can_target(heli) and not psion.can_target(yard) and not GameData.can_force_fire(psion.def_data.weapon), "Control excludes aircraft, ground fire and buildings")
+	psion.order_attack(tank)
+	psion._physics_process(0.1)
+	check(tank.team == 1 and tank.controller == psion and tank.original_team == 0 and tank.faction == "allied", "Control changes allegiance and preserves production faction")
+	check(tank.order_mode == Unit.OrderMode.IDLE and tank not in w.selected_entities and w.control_groups[3].is_empty(), "Transfer clears former orders, selection and groups")
+	var transport := w.spawn_unit(1, "flak_track", pos)
+	check(not EntityBase.Logistics.accepts(transport, psion), "A controller must release the victim before boarding")
+	var demo := w.spawn_unit(1, "demolition", pos + Vector2(0, 220))
+	var truck := w.spawn_unit(0, "harvester", demo.position + Vector2(26, 0))
+	check(not demo.can_target(heli) and not demo.can_target(psion) and not GameData.can_force_fire(demo.def_data.weapon), "Demolition requires a ground vehicle or structure")
+	demo.order_attack(truck)
+	demo._physics_process(0.1)
+	truck._process(0.6)
+	check(truck.hp == truck.max_hp and not demo.can_target(truck) and EntityBase.Logistics.needs_service(truck), "Timed charges delay damage and cannot stack")
+	check(w.save_match() and w.load_match(), "Save control link and live charge together")
+	psion = w.get_team_units(1).filter(func(u): return u.entity_id == "psion")[0]
+	tank = psion.controlled_unit
+	demo = w.get_team_units(1).filter(func(u): return u.entity_id == "demolition")[0]
+	truck = w.get_team_units(0).filter(func(u): return u.entity_id == "harvester")[0]
+	check(tank.controller == psion and truck.demolition.attacker == demo and is_equal_approx(truck.demolition.left, GameData.UNITS.demolition.weapon.fuse - 0.6), "Restore both sides of control and remaining fuse")
+	var bay := w.place_building(0, "service", Vector2i(37, 52), true)
+	truck.position = bay.position + Vector2(48, 0)
+	truck.issue(Unit.OrderMode.SEEK_SERVICE, bay)
+	bay._process(0.1)
+	check(truck.demolition.is_empty() and truck.hp == truck.max_hp, "Repair bay disarms a vehicle with full health")
+	var site := w.place_building(0, "power_plant", Vector2i(42, 52), true)
+	w.fire_weapon(demo, site, demo.def_data.weapon, demo.position)
+	var engineer := w.spawn_unit(0, "engineer", site.position + Vector2(48, 0))
+	engineer.order_attack(site)
+	engineer._physics_process(0.1)
+	check(site.demolition.is_empty() and not engineer.is_alive, "Engineer can disarm an undamaged building")
+	w.fire_weapon(demo, site, demo.def_data.weapon, demo.position)
+	demo.take_damage(1000, "siege", 0)
+	site._process(GameData.UNITS.demolition.weapon.fuse)
+	check(site.demolition.is_empty() and site.hp < site.max_hp, "Charge detonates after the planter dies")
+	check(psion.trigger_deploy() and tank.team == 0 and tank.controller == null, "Voluntary release returns control to the original team")
+	w.fire_weapon(psion, tank, psion.def_data.weapon, psion.position)
+	tank.position += Vector2(400, 0)
+	psion._physics_process(0.1)
+	check(psion.controlled_unit == null and tank.team == 0, "Control ends at the signal range")
+	tank.position = pos + Vector2(80, 0)
+	w.fire_weapon(psion, tank, psion.def_data.weapon, psion.position)
+	psion.take_damage(1000, "siege", 0)
+	check(tank.team == 0 and tank.controller == null and tank.original_team == -1, "Killing the controller releases its victim")
+
+func verify_specialist_transfers() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
+	var pos := Vector2(1120, 1456)
+	var spy := w.spawn_unit(0, "spy", pos)
+	var lab := w.place_building(1, "tech_center", Vector2i(54, 22), true)
+	var soldier := w.spawn_unit(1, "conscript", pos + Vector2(32, 0))
+	spy.order_attack(lab)
+	spy.order_attack(soldier)
+	check(spy.disguise.id == "conscript" and spy.target_entity == null and spy.order_mode == Unit.OrderMode.IDLE, "Changing disguise cancels the previous infiltration")
+	spy.issue(Unit.OrderMode.MOVE, pos + Vector2(96, 0))
+	spy.issue(Unit.OrderMode.ATTACK_TARGET, lab, true)
+	spy.issue(Unit.OrderMode.MOVE, pos, true)
+	w.capture_building(lab, 0)
+	check(spy.orders.size() == 1 and spy.orders[0].mode == Unit.OrderMode.MOVE and spy.is_alive, "Capture removes only the stale infiltration from the spy queue")
+	var psion := w.spawn_unit(1, "psion", pos)
+	var tank := w.spawn_unit(0, "grizzly_tank", pos + Vector2(80, 0))
+	psion.take_control(tank)
+	var drone := w.spawn_unit(0, "terror_drone", tank.position)
+	drone.xp = 50.0
+	check(tank.infest_with(drone) and w.save_match() and w.load_match(), "Save a controlled vehicle carrying a drone from its original team")
+	psion = w.get_team_units(1).filter(func(u): return u.entity_id == "psion")[0]
+	tank = psion.controlled_unit
+	psion.release_control()
+	var returned := w.get_team_units(0).filter(func(u): return u.entity_id == "terror_drone")
+	check(tank.team == 0 and tank.parasite_team == -1 and returned.size() == 1 and returned[0].xp == 50.0, "Friendly drone separates on release without a kill bonus")
+	var car := w.spawn_unit(0, "ifv", pos)
+	EntityBase.Logistics.board(w.spawn_unit(0, "chrono_legion", pos), car)
+	var victim := w.spawn_unit(1, "rhino_tank", pos + Vector2(120, 0))
+	check(victim.infest_with(returned[0]), "Detached drone can enter a hostile tank again")
+	w.fire_weapon(car, victim, car.get_active_weapon(), car.position, 9999.0)
+	check(not victim.is_alive and victim.parasite_team == -1 and w.count_unit_type(0, "terror_drone") == 0, "Mounted chrono beam removes both host and parasite")
+
+func verify_naval_weapons() -> void:
+	main._start_match({"map_id":"split_coast", "seed":2026, "fog_enabled":false})
+	var sea := w.battle_map.cell_to_world(Vector2i(35, 42))
+	var sub := w.spawn_unit(1, "submarine", sea)
+	var air_defense := w.spawn_unit(0, "aa_cruiser", sea + Vector2(80, 0))
+	var carrier := w.spawn_unit(0, "carrier", sea + Vector2(170, 0))
+	var aircraft := w.spawn_unit(1, "kirov", sea)
+	check(sub.hidden_from(0) and not air_defense.can_target(sub) and air_defense.can_target(aircraft), "Ordinary surface ships cannot detect submarines and air defense is air-only")
+	check(not sub.can_travel_to(w.battle_map.cell_to_world(Vector2i(35, 60))) and not EntityBase.Logistics.can_carry("ferry", sub.def_data), "Submarines cannot drive over land or board a transport")
+	var destroyer := w.spawn_unit(0, "cutter", sea - Vector2(96, 0))
+	check(not sub.hidden_from(0) and destroyer.can_target(sub) and not carrier.can_target(sub), "Sonar reveals a contact but only anti-submarine weapons engage")
+	destroyer.order_attack(sub)
+	destroyer._physics_process(0.05)
+	check(w.fx._projectiles.size() == 1 and w.fx._projectiles[0].type == "depth_charge", "Destroyer switches from shell to depth charge")
+	w.fx._update_projectiles(1.0)
+	var health := sub.hp
+	w.apply_area_damage(sea, 60, 200, "cannon", 0)
+	check(health < sub.max_hp and sub.hp == health, "Ordinary splash does not bypass underwater targeting")
+	check(sub.can_target(destroyer) and not sub.can_target(aircraft) and not sub.can_target(w.buildings[0]), "Torpedoes require a naval target")
+	var beached := w.spawn_unit(0, "ferry", w.battle_map.cell_to_world(Vector2i(35, 60)))
+	check(not sub.can_target(beached), "A beached amphibious transport cannot be hit by a torpedo")
+	var shore := beached.position
+	beached.position = sea + Vector2(50, 0)
+	w.fire_weapon(sub, beached, sub.get_active_weapon(), sea)
+	beached.position = sea + Vector2(120, 0)
+	w.fx._update_projectiles(0.2)
+	check(w.fx._projectiles.size() == 1 and is_equal_approx(w.fx._projectiles[0].pos.distance_to(sea), GameData.UNITS.submarine.weapon.speed * 0.2), "Torpedo follows a receding ship at its configured speed")
+	beached.position = shore
+	w.fx._update_projectiles(1.0)
+	check(beached.hp == beached.max_hp, "A transport that beaches before impact escapes an incoming torpedo")
+	var dolphin := w.spawn_unit(0, "dolphin", sea - Vector2(40, 0))
+	var squid := w.spawn_unit(1, "squid", air_defense.position - Vector2(20, 0))
+	dolphin.order_attack(sub)
+	dolphin._physics_process(0.05)
+	squid.order_attack(air_defense)
+	squid._physics_process(0.05)
+	check(sub.sonar_mark > 0 and air_defense.get_speed_mult() < 1.0, "Sonar marks a submerged target and tentacles slow a ship")
+	destroyer.position -= Vector2(512, 0)
+	dolphin.position -= Vector2(512, 0)
+	check(not sub.hidden_from(0) and w.save_match() and w.load_match(), "Mark keeps a contact after the detector leaves")
+	sub = w.get_team_units(1).filter(func(u): return u.entity_id == "submarine")[0]
+	air_defense = w.get_team_units(0).filter(func(u): return u.entity_id == "aa_cruiser")[0]
+	check(sub.sonar_mark > 0 and air_defense.grip_left > 0, "Reload preserves temporary naval effects")
+	squid = w.get_team_units(1).filter(func(u): return u.entity_id == "squid")[0]
+	dolphin = w.get_team_units(0).filter(func(u): return u.entity_id == "dolphin")[0]
+	dolphin.position = squid.position - Vector2(48, 0)
+	w.fire_weapon(dolphin, squid, dolphin.get_active_weapon(squid), dolphin.position)
+	check(air_defense.grip_left == 0 and air_defense.gripped_by == null, "Sonar breaks a saved grip immediately")
+	dolphin.position -= Vector2(512, 0)
+	sub.order_move(sea - Vector2(320, 0))
+	for i in 50: sub._physics_process(0.05)
+	air_defense._physics_process(1.5)
+	check(sub.hidden_from(0) and air_defense.get_speed_mult() == 1.0, "Naval effects expire")
+	w.fx.clear_all()
+	carrier = w.get_team_units(0).filter(func(u): return u.entity_id == "carrier")[0]
+	var ship := w.spawn_unit(1, "missile_ship", sea + Vector2(310, 0))
+	w.fire_weapon(ship, carrier, ship.get_active_weapon(), ship.position)
+	check(w.fx._projectiles.size() == 2 and w.fx.intercept(air_defense, air_defense.get_active_weapon()) and w.fx._projectiles.size() == 1, "A defensive shot intercepts one round of a two-missile salvo")
+	w.fx._update_projectiles(2.0)
+	check(carrier.hp < carrier.max_hp, "Unintercepted missile inflicts damage")
+	w.fire_weapon(carrier, ship, carrier.get_active_weapon(), carrier.position)
+	w.fx._update_projectiles(1.0)
+	check(ship.hp < ship.max_hp and w.fx.has_sortie(carrier) and w.fx._projectiles[0].type == "air_return", "Carrier strike changes to a recovery flight after one impact")
+	check(w.save_match() and w.load_match(), "Reload with a returning carrier sortie")
+	ship = w.get_team_units(1).filter(func(u): return u.entity_id == "missile_ship")[0]
+	carrier = w.get_team_units(0).filter(func(u): return u.entity_id == "carrier")[0]
+	health = ship.hp
+	w.fx._update_projectiles(2.0)
+	check(not w.fx.has_sortie(carrier) and ship.hp == health, "Recovery is never a second strike")
+	w.fire_weapon(carrier, ship, carrier.get_active_weapon(), carrier.position)
+	w.fx._update_projectiles(0.25)
+	carrier.order_stop()
+	check(w.fx.sortie_phase(carrier) == "air_return", "Stop recalls the outbound aircraft")
+	w.fx._update_projectiles(1.0)
+	check(not w.fx.has_sortie(carrier) and ship.hp == health, "A recalled aircraft never drops its payload")
+	var tank := w.spawn_unit(1, "apocalypse_tank", sea)
+	var heli := w.spawn_unit(0, "transport_heli", sea + Vector2(100, 0))
+	check(tank.get_active_weapon(heli).proj_type == "rocket" and tank.get_active_weapon(carrier).proj_type == "dual_shell", "Tank chooses anti-air missiles or twin ground guns")
+	w.fire_weapon(carrier, ship, carrier.get_active_weapon(), carrier.position)
+	tank._physics_process(0.05)
+	check(not w.fx.has_sortie(carrier) and tank._fire_cd > 0, "Secondary anti-air weapon intercepts a carrier sortie")
+	w.fire_weapon(carrier, ship, carrier.get_active_weapon(), carrier.position)
+	w.fx._update_projectiles(0.25)
+	w._remove_entity(ship)
+	w.fx._update_projectiles(0.05)
+	check(w.fx.sortie_phase(carrier) == "air_return", "Strike aborts when its target disappears")
+	w.fx._update_projectiles(1.0)
+	check(not w.fx.has_sortie(carrier), "Aborted aircraft return to the carrier")
+	var ground_hp := carrier.hp
+	w.apply_area_damage(carrier.position, 100, 80, "rocket", 1, tank, true, false, true)
+	check(heli.hp < heli.max_hp and carrier.hp == ground_hp, "Anti-air splash does not damage surface targets")
+	heli.position = carrier.position
+	for id in ["flak_trooper", "flak_track", "cutter"]:
+		var gunner := w.spawn_unit(1, id, sea)
+		var flak := gunner.get_active_weapon(heli)
+		var shell := gunner.get_active_weapon(carrier)
+		check(flak.proj_type == "flak" and flak.air_only and not heli.can_be_hit_by(shell), "%s selects the right ammunition for each layer" % id)
+		health = heli.hp
+		w.fire_weapon(gunner, heli, flak, gunner.position)
+		w.fx._update_projectiles(1.0)
+		check(heli.hp < health and carrier.hp == ground_hp, "%s fires above surface ships without ground splash" % id)
+
+func verify_fleet_screen() -> void:
+	main._start_match({"map_id":"split_coast", "seed":2026, "enemy_faction":"allied", "player_faction":"soviet", "fog_enabled":false})
+	var ai := w.ai_commander
+	var sea := w.battle_map.cell_to_world(Vector2i(35, 42))
+	var carrier := w.spawn_unit(1, "carrier", sea)
+	var destroyer := w.spawn_unit(1, "cutter", sea + Vector2(64, 0))
+	var cruiser := w.spawn_unit(1, "aa_cruiser", sea - Vector2(224, 0))
+	var sub := w.spawn_unit(0, "submarine", sea + Vector2(128, 0))
+	var aircraft := w.spawn_unit(0, "kirov", sea + Vector2(0, 96))
+	ai._observe()
+	ai._coordinate_fleet(w.get_team_units(1))
+	check(destroyer.order_mode == Unit.OrderMode.PATROL and destroyer.target_entity == sub, "Sonar escort patrols ahead and selects the submerged threat")
+	check(cruiser.order_mode == Unit.OrderMode.ATTACK_MOVE and cruiser.target_entity == aircraft and cruiser.target_pos.distance_to(carrier.position) <= GameData.TILE_SIZE, "Air escort closes on the carrier and tracks aircraft")
+	var endpoint := destroyer.target_pos
+	destroyer.position = endpoint
+	ai._coordinate_fleet(w.get_team_units(1))
+	check(destroyer.order_mode == Unit.OrderMode.PATROL and destroyer.target_pos == endpoint, "Fleet planning preserves the active patrol leg")
+	var ferry := w.spawn_unit(1, "ferry", sea + Vector2(320, 0))
+	EntityBase.Logistics.board(w.spawn_unit(1, "gi", ferry.position), ferry)
+	var beach := w.battle_map.cell_to_world(Vector2i(45, 49))
+	ai._crossing = {"enemy":0, "pickup":sea, "landing":beach, "goal":beach, "outbound":true, "deadline":0.0}
+	ferry.order_move(beach)
+	ai._coordinate_fleet(w.get_team_units(1))
+	check(destroyer.order_mode == Unit.OrderMode.ATTACK_MOVE and destroyer.target_pos == ferry.position + Vector2(0, 64), "Loaded outbound transport receives the forward escort")
+	check(ferry.order_mode == Unit.OrderMode.MOVE and ferry.target_pos == beach, "Escort planning preserves the transport route")
+	var fleet: Array[Unit] = [ferry]
+	ai._pause_crossing(fleet, w.get_team_units(1))
+	check(destroyer.order_mode == Unit.OrderMode.IDLE and ferry.passengers.size() == 1, "Blocked crossing releases the escort without unloading")
+	ai._coordinate_fleet(w.get_team_units(1))
+	check(cruiser.target_pos.distance_to(carrier.position) <= GameData.TILE_SIZE, "Cruiser resumes carrier defense after convoy cancellation")
+
+func verify_shipyard() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
+	var map := w.battle_map
+	var origin := Vector2i(23, 60)
+	for y in range(-4, 5):
+		for x in range(-4, 5): map.set_tile(origin + Vector2i(x, y), GameData.TileType.DIRT)
+	var slip := origin + Vector2i.UP
+	map.set_tile(slip, GameData.TileType.WATER)
+	var dock := w.place_building(0, "dock", origin, true)
+	var ferry := w.spawn_unit(0, "ferry", map.cell_to_world(slip))
+	var cash := w.get_credits(0)
+	w.enqueue_item(0, "cutter")
+	w._process_queues(60)
+	check(w.count_unit_type(0, "cutter") == 0 and w.get_active_queue_entry(0, "vehicle").progress == 1.0, "A ship waits at the occupied slip")
+	var blocked := slip + Vector2i(0, -2)
+	map.set_tile(blocked, GameData.TileType.WATER)
+	w._process_queues(1)
+	check(w.count_unit_type(0, "cutter") == 0, "Shipyard cannot launch across a strip of land")
+	map.set_tile(slip + Vector2i.UP, GameData.TileType.WATER)
+	w._process_queues(1)
+	var ship: Unit = w.units.back()
+	check(ship.entity_id == "cutter" and ship.position != ferry.position and w.get_credits(0) == cash - GameData.UNITS.cutter.cost, "Opening the channel releases the ship with no second payment")
+	var garage := w.place_building(0, "service", origin + Vector2i(4, 0), true)
+	ship.hp -= 64
+	ship.position = map.cell_to_world(blocked)
+	check(not EntityBase.Logistics.can_service(garage, ship) and w.dispatch_unit_repair(ship.position) and ship.target_entity == dock, "Repair command finds a reachable water berth instead of a land garage")
+	ferry.position = map.cell_to_world(origin + Vector2i(4, 3))
+	for i in 30: ship._physics_process(0.05)
+	dock._process(1.0)
+	check(dock.servicing_count == 1 and ship.hp == ship.max_hp - 32, "Damaged warship enters service at its own port")
+	w.capture_building(dock, 1)
+	ship._physics_process(0.05)
+	dock._process(1.0)
+	check(ship.order_mode == Unit.OrderMode.IDLE and ship.hp == ship.max_hp - 32, "Captured port stops repair")
+
+func verify_airlift() -> void:
+	main._start_match({"map_id":"split_coast", "seed":2026, "fog_enabled":false, "enemy_faction":"allied"})
+	var map := w.battle_map
+	var pickup := Vector2i(35, 60)
+	var landing := Vector2i(35, 25)
+	for center in [pickup, landing]:
+		for y in range(-3, 4):
+			for x in range(-3, 4): map.set_tile(center + Vector2i(x, y), GameData.TileType.DIRT)
+	var heli := w.spawn_unit(0, "transport_heli", map.cell_to_world(pickup))
+	var tank := w.spawn_unit(0, "grizzly_tank", heli.position)
+	check(not EntityBase.Logistics.accepts(heli, tank), "A helicopter cannot lift armor")
+	for i in heli.capacity:
+		var rider := w.spawn_unit(0, "gi", heli.position)
+		rider.issue(Unit.OrderMode.BOARD, heli)
+		rider._physics_process(0.05)
+	check(heli.passengers.size() == 5 and not EntityBase.Logistics.accepts(heli, w.spawn_unit(0, "engineer", heli.position)), "Five infantry seats are enforced")
+	heli.position = map.cell_to_world(Vector2i(35, 42))
+	check(not heli.trigger_deploy() and w.save_match() and w.load_match(), "No unloading over water, save while in transit")
+	heli = w.get_team_units(0).filter(func(u): return u.entity_id == "transport_heli")[0]
+	heli.position = map.cell_to_world(landing)
+	var count := w.count_unit_type(0, "gi")
+	check(heli.trigger_deploy() and heli.passengers.is_empty() and w.count_unit_type(0, "gi") == count + 5, "The saved squad disembarks on the far shore")
+	var ai := w.ai_commander
+	var home := map.cell_to_world(landing)
+	var beach := map.cell_to_world(pickup)
+	var transport := w.spawn_unit(1, "transport_heli", home)
+	for i in 3: w.spawn_unit(1, "gi", home + Vector2(0, i * 12))
+	ai._crossing = {"enemy":0, "pickup":home, "landing":beach, "goal":beach + Vector2(64, 0), "deadline":0.0, "outbound":false}
+	ai._manage_airlift()
+	var incoming := EntityBase.Logistics.incoming(transport, 1)
+	check(not incoming.is_empty() and incoming.size() <= transport.capacity and incoming.size() < w.count_unit_type(1, "gi"), "AI leaves defenders while boarding")
+	for rider in incoming:
+		rider.position = home
+		rider._physics_process(0.05)
+	ai._manage_airlift()
+	check(transport.target_pos == beach and transport.path.size() == 1, "AI airlift takes a direct flight across the water")
+	transport.position = beach
+	ai._manage_airlift()
+	check(transport.passengers.is_empty() and transport.target_pos == home, "AI returns the empty helicopter after unloading")
+
+func verify_special_buildings() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":true})
+	var power := w.place_building(0, "power_plant", Vector2i(20, 66), true)
+	w.place_building(0, "airfield", Vector2i(24, 66), true)
+	check(w.is_radar_online(0) and not w.roster_allows(0, GameData.BUILDINGS.radar), "Air command supplies allied radar without a second radar building")
+	w.place_building(0, "ore_purifier", Vector2i(28, 66), true)
+	var delivered: int = w.team_state[0].stats.get("ore_delivered", 0)
+	check(w.deliver_ore(0, 400) == 500, "Ore purifier increases delivery income")
+	var purifier := w.place_building(0, "ore_purifier", Vector2i(32, 66), true)
+	check(w.deliver_ore(0, 400) == 500 and w.team_state[0].stats.ore_delivered == delivered + 800 and w.add_credits(0, 100) == 100, "Two purifiers do not stack or inflate cargo and non-mining income")
+	w.capture_building(purifier, 1)
+	check(w.team_state[0].stats.ore_bonus == 200 and not purifier.is_powered(), "Previous owner retains earned bonuses, new owner needs power")
+	w.sell_building(power)
+	check(not w.is_radar_online(0) and w.deliver_ore(0, 400) == 400, "Low power suspends radar and ore processing")
+	w.place_building(0, "power_plant", Vector2i(20, 66), true)
+	w.place_building(0, "power_plant", Vector2i(16, 66), true)
+	w.place_building(0, "spy_satellite", Vector2i(20, 60), true)
+	var shield_power := w.place_building(1, "power_plant", Vector2i(60, 20), true)
+	w.deliver_ore(1, 400)
+	check(w.team_state[1].stats.ore_bonus == 100 and w.team_state[0].stats.ore_bonus == 200, "Restored power grants the next bonus only to the current owner")
+	var shield := w.place_building(1, "shroud_generator", Vector2i(55, 20), true, "allied")
+	var edge := w.place_building(1, "power_plant", shield.grid_origin + Vector2i(0, 8), true)
+	check(not w.fog_of_war.is_world_visible(shield.position) and not edge.visible, "A building centered on the shroud edge stays hidden despite an exposed corner")
+	w.sell_building(edge)
+	var scout := w.spawn_unit(0, "sky_trooper", shield.position)
+	w._update_fog()
+	check(w.fog_of_war.is_world_visible(shield.position), "A nearby observer restores direct vision")
+	scout.position = w.find_first_building(0, "con_yard").position
+	w._update_fog()
+	check(not w.fog_of_war.is_world_visible(shield.position), "Shroud removes map memory after the scout leaves")
+	w.sell_building(shield_power)
+	check(w.fog_of_war.is_world_visible(shield.position), "A disabled shroud no longer blocks a satellite")
+	var depot := w.find_first_building(GameData.Team.NEUTRAL, "depot")
+	w.spawn_unit(1, "kirov", depot.position + Vector2(60, 0))
+	depot._process(0.1)
+	check(w.fx._projectiles.is_empty(), "Neutral outpost remains silent")
+	w.capture_building(depot, 0)
+	depot._process(0.1)
+	check(w.fx._projectiles.size() == 1 and w.fx._projectiles[0].type == "rocket", "Captured outpost defends against aircraft")
+
+	main._start_match({"map_id":"ore_valley", "seed":2026, "player_faction":"soviet", "enemy_faction":"allied"})
+	w.place_building(0, "power_plant", Vector2i(16, 66), true)
+	power = w.place_building(0, "power_plant", Vector2i(20, 66), true)
+	w.place_building(0, "barracks", Vector2i(24, 66), true)
+	var first := w.place_building(0, "cloning_center", Vector2i(28, 66), true)
+	var second := w.place_building(0, "cloning_center", Vector2i(32, 66), true)
+	var sensor := w.place_building(0, "sensor", Vector2i(36, 66), true)
+	for center in [first, second]:
+		for cell in EntityBase.Logistics.exit_cells(center): w.battle_map.set_tile(cell, GameData.TileType.DIRT)
+	var rally := w.battle_map.cell_to_world(EntityBase.Logistics.exit_cells(first)[0])
+	w._clear_selection()
+	w._add_to_selection(first)
+	check(w._try_order(rally, null, false) and first.rally_point == rally and second.rally_point != rally, "Each cloning center has its own rally point")
+	var initial := w.count_unit_type(0, "conscript")
+	var credits := w.get_credits(0)
+	var built: int = w.team_state[0].stats.units_built
+	w.enqueue_item(0, "conscript")
+	w._process_queues(60)
+	check(w.count_unit_type(0, "conscript") == initial + 2 and w.get_credits(0) == credits - GameData.UNITS.conscript.cost and w.team_state[0].stats.units_built == built + 2, "One paid order produces one additional infantryman regardless of center count")
+	check(w.units.back().target_pos == rally, "Clone uses the producing center's rally point")
+	var enemy := w.spawn_unit(1, "grizzly_tank", sensor.position + Vector2(512, 0))
+	enemy.order_attack(sensor)
+	check(w.incoming_orders(sensor).size() == 1, "Sensor detects a distant attack aimed inside its radius")
+	enemy.order_stop()
+	check(w.incoming_orders(sensor).is_empty(), "A cancelled attack clears its warning")
+	enemy.issue(Unit.OrderMode.PATROL, sensor.position + Vector2(0, 64))
+	check(w.incoming_orders(sensor).size() == 1, "Sensor tracks the current patrol leg")
+	var leader := w.spawn_unit(1, "grizzly_tank", sensor.position + Vector2(96, 0))
+	enemy.issue(Unit.OrderMode.FOLLOW, leader)
+	check(w.incoming_orders(sensor).has(w.battle_map.world_to_cell(leader.position)), "Follow warnings use the leader's live position")
+	enemy.order_move(sensor.position + Vector2(0, 64))
+	w.sell_building(power)
+	w.enqueue_item(0, "conscript")
+	w._process_queues(60)
+	check(w.incoming_orders(sensor).is_empty() and w.count_unit_type(0, "conscript") == initial + 3, "Low power disables warnings and cloning without losing the paid soldier")
+	w.capture_building(second, 1)
+	for cell in EntityBase.Logistics.exit_cells(first): w.battle_map.set_tile(cell, GameData.TileType.CLIFF)
+	w.enqueue_item(0, "conscript")
+	w._process_queues(60)
+	check(first.is_powered() and w.count_unit_type(0, "conscript") == initial + 4, "A blocked exit and a captured center cannot provide another clone")
 
 func verify_producer_capture() -> void:
 	for faction in ["allied", "soviet"]:
@@ -973,7 +1495,16 @@ func verify_producer_capture() -> void:
 		w._process_queues(60)
 		var infantry := w.units.back() as Unit
 		check(infantry.entity_id == foreign_inf and infantry.team == 0 and infantry.faction == other and infantry.position.distance_to(barracks.position) < 150, "Foreign infantry exits the correct barracks")
+		var lab := w.place_building(1, "tech_center", Vector2i(65,21), true)
+		var advanced := "apocalypse_tank" if other == "soviet" else "prism_tank"
+		w.capture_building(lab, 0)
+		check(not w.can_queue_item(0, advanced), "A captured lab cannot replace the foreign factory")
 		w.capture_building(factory, 0)
+		var before := w.get_credits(0)
+		check(w.enqueue_item(0, advanced), "Captured lab and factory enable advanced production")
+		w._process_queues(1.0)
+		w.capture_building(lab, 1)
+		check(w.get_credits(0) == before and w.get_queue_size(0, "vehicle") == 0 and not w.can_queue_item(0, advanced), "Losing the last lab refunds an advanced order")
 		w.handle_click(barracks.position)
 		w.handle_click(factory.position)
 		var ai := SkirmishAI.new()
@@ -1058,6 +1589,22 @@ func verify_boarding_slots() -> void:
 	w.handle_click(house.position)
 	check(EntityBase.Logistics.incoming(house, 0).size() == house.capacity, "Garrison reservations stop at available capacity")
 
+	var mount := w.spawn_unit(0, "ifv", pos + Vector2(0, 128))
+	var passenger := w.spawn_unit(0, "gi", mount.position)
+	passenger.chrono_lock = 0.1
+	check(not EntityBase.Logistics.board(passenger, mount), "Frozen infantry cannot clear the effect by boarding")
+	passenger.chrono_lock = 0.0
+	passenger._fire_cd = 0.25
+	check(EntityBase.Logistics.board(passenger, mount) and mount._fire_cd == 0.25, "Boarding preserves the rider's active cooldown")
+	mount._fire_cd = 0.5
+	check(mount.trigger_deploy() and w.units.back()._fire_cd == 0.5, "Dismounting preserves the mounted weapon cooldown")
+	var bomber := w.spawn_unit(0, "terrorist", mount.position)
+	check(EntityBase.Logistics.board(bomber, mount) and mount.get_active_weapon().proj_type == "detonate", "Explosive rider replaces the missile launcher")
+	var victim := w.spawn_unit(1, "rhino_tank", mount.position + Vector2(24, 0))
+	mount._fire_cd = 0.0
+	mount._aim_and_fire(victim, mount.get_active_weapon(), 1.0)
+	check(not mount.is_alive and mount.passengers.is_empty() and victim.hp < victim.max_hp, "Mounted detonation consumes the vehicle and rider together")
+
 func verify_partial_unload() -> void:
 	main._start_match({"map_id":"split_coast", "seed":2026})
 	var map := w.battle_map
@@ -1073,6 +1620,7 @@ func verify_partial_unload() -> void:
 	map.set_tile(cell + Vector2i.RIGHT, GameData.TileType.GRASS)
 	map.set_tile(cell + Vector2i.LEFT * 2, GameData.TileType.GRASS)
 	check(ferry.trigger_deploy() and w.units.back().entity_id == "gi" and ferry.passengers.size() == 2 and ferry.passengers[0].id == "harvester", "One unload cannot split passengers across disconnected shores")
+	check(not ferry.trigger_deploy() and ferry.passengers.size() == 2, "An occupied shore cannot be bypassed by jumping over water")
 	map.set_tile(cell + Vector2i.LEFT * 2, GameData.TileType.WATER)
 	check(not ferry.trigger_deploy() and hud._alert_label.text.contains("已占用") and hud._alert_label.text.contains("剩余 2"), "Occupied landing keeps remaining passengers aboard")
 	w._clear_selection()
@@ -1155,7 +1703,23 @@ func verify_service_orders() -> void:
 	check(w.dispatch_unit_repair(patient.position) and patient.target_entity == clinic, "Repair cursor sends infantry to the hospital")
 	patient.issue(Unit.OrderMode.MOVE, pos, true)
 	clinic._process(1.0)
+	check(clinic.servicing_count == 0 and patient.hp == patient.max_hp - 40, "Hospital cannot heal patients outside its entrance")
+	patient.position = clinic.position + Vector2(48, 0)
+	clinic._process(1.0)
 	check(clinic.servicing_count == 1 and patient.hp == patient.max_hp - 8, "Hospital counts patients and retains the existing recovery rate")
+	var late := w.spawn_unit(0, "gi", clinic.position - Vector2(48, 0))
+	late.hp -= 50
+	late.issue(Unit.OrderMode.SEEK_SERVICE, clinic)
+	w.elapsed_time += 1.0
+	clinic._process(0.1)
+	check(clinic.servicing_unit == patient and late.hp == late.max_hp - 50, "Later arrivals cannot displace the current patient")
+	w._clear_selection()
+	w._add_to_selection(patient)
+	check(w.save_match() and w.load_match(), "Save a hospital queue")
+	patient = w.selected_entities[0]
+	clinic = patient.target_entity
+	clinic._process(0.1)
+	check(clinic.servicing_unit == patient, "Arrival order survives a reload")
 	w.capture_building(clinic, 1)
 	patient._physics_process(0.1)
 	patient._physics_process(0.1)
@@ -1245,6 +1809,12 @@ func verify_backup_power() -> void:
 	w.place_building(1, "power_plant", start + Vector2i(3, 0), true)
 	helper._physics_process(0.05)
 	check(helper.order_mode == Unit.OrderMode.IDLE and tower.is_powered(), "Grid recovery releases the helper")
+	var vehicle := w.spawn_unit(0, "grizzly_tank", tower.position + Vector2(60, 0))
+	helper.issue(Unit.OrderMode.CHARGE, tower)
+	tower._fire_cd = 0.0
+	tower._process(0.05)
+	var boosted: float = tower.def_data.weapon.damage + helper.def_data.weapon.damage
+	check(tower.charging_trooper() == helper and is_equal_approx(vehicle.max_hp - vehicle.hp, boosted * GameData.ARMOR_MULTIPLIERS.tesla.heavy), "A powered coil relays the assigned soldier's attack")
 
 func verify_wall_line() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
@@ -1367,6 +1937,106 @@ func verify_airfields() -> void:
 	hud._refresh_hud()
 	check(hud._selection_detail.text.contains("2/4") and hud._selection_detail.text.contains("断电"), "Selected airfield reports local reservations and power loss")
 
+func verify_sortie_orders() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
+	var field := w.place_building(0, "airfield", Vector2i(18, 60), true)
+	var spare := w.place_building(0, "airfield", Vector2i(24, 60), true)
+	var plane := w.spawn_unit(0, "wing", field.position)
+	plane.position = plane.parking_position()
+	var first := plane.position + Vector2(400, 0)
+	var second := plane.position + Vector2(400, 120)
+	plane.issue(Unit.OrderMode.MOVE, first)
+	plane.issue(Unit.OrderMode.MOVE, second, true)
+	for i in 10: plane._physics_process(0.05)
+	check(plane.is_air and plane.trigger_deploy() and plane.orders.size() == 1 and plane.orders[0].value == second, "Manual return preserves queued waypoints")
+	plane.issue(Unit.OrderMode.MOVE, first)
+	plane.issue(Unit.OrderMode.ATTACK_MOVE, second, true)
+	check(plane.orders.size() == 2 and plane.orders[0].value == first and plane.orders[1].mode == Unit.OrderMode.ATTACK_MOVE, "Return flight accepts replacement and Shift orders")
+	for i in 20: plane._physics_process(0.05)
+	var fuel := plane.fuel
+	plane._physics_process(1.0)
+	check(plane.landed and not plane.ready_for_orders() and plane.fuel == fuel and plane.orders.size() == 2, "Unpowered pad pauses supply and keeps orders")
+	check(w.save_match() and w.load_match(), "Save the parked aircraft and its orders")
+	plane = w.get_team_units(0).filter(func(u): return u.entity_id == "wing")[0]
+	field = plane.airfield
+	spare = w.get_team_buildings(0).filter(func(b): return b.entity_id == "airfield" and b != field)[0]
+	w.capture_building(field, 1)
+	plane._physics_process(0.05)
+	check(plane.returning and plane.airfield == spare and plane.orders.size() == 2, "Captured airfield diverts before processing queued orders")
+	for i in 60:
+		plane._physics_process(0.05)
+		if plane.is_air and not plane.returning: break
+	check(plane.is_air and not plane.returning and plane.target_pos == first and plane.orders.size() == 1, "Replacement airfield refuels before the first queued mission starts")
+	for i in 5: plane._physics_process(0.05)
+	plane.fuel = 0.1
+	plane._physics_process(0.05)
+	check(plane.returning and plane.orders.size() == 1, "Low fuel return retains the next mission")
+	plane.order_stop()
+	check(plane.returning and plane.orders.is_empty(), "Stop clears pending missions without cancelling a safety return")
+
+func verify_national_support() -> void:
+	var seats := [{"country":"美国", "faction":"allied", "side":0, "spawn":0}, {"country":"英国", "faction":"allied", "side":1, "spawn":1}]
+	main._start_match({"map_id":"split_coast", "seed":2026, "seats":seats})
+	var first := w.place_building(0, "airfield", Vector2i(16, 61), true)
+	var second := w.place_building(0, "airfield", Vector2i(20, 61), true)
+	var foreign := w.place_building(1, "airfield", Vector2i(24, 61), true)
+	var strip := w.find_first_building(GameData.Team.NEUTRAL, "airstrip")
+	w.capture_building(strip, 0)
+	strip._process(GameData.SUPPORT_COOLDOWN)
+	w._process_superweapons(GameData.SUPPORT_COOLDOWN)
+	check(not first.drop_ready() and strip.drop_ready() and not foreign.offers_drop(), "Low power pauses national support only")
+	for i in 3: w.place_building(0, "power_plant", Vector2i(28 + i * 3, 61), true)
+	w._process_superweapons(GameData.SUPPORT_COOLDOWN)
+	var target := w.battle_map.cell_to_world(Vector2i(39, 54))
+	check(first.drop_ready() and second.drop_ready() and w.launch_airdrop(first, target), "Powered airfields offer a national drop")
+	check(not w.launch_airdrop(second, target) and strip.drop_ready(), "National cooldown shared across airfields and separate from neutral strip")
+
+func verify_airdrop() -> void:
+	main._start_match({"map_id":"split_coast", "seed":2026, "fog_enabled":false})
+	var map := w.battle_map
+	var strip := w.find_first_building(GameData.Team.NEUTRAL, "airstrip")
+	var land := map.cell_to_world(Vector2i(39, 54))
+	var water := map.cell_to_world(Vector2i(39, 42))
+	check(not w.can_queue_item(0, "airstrip") and not w.launch_airdrop(strip, land), "Only a captured neutral airstrip can send reinforcements")
+	var engineer := w.spawn_unit(0, "engineer", strip.position + Vector2(48, 0))
+	engineer.order_attack(strip)
+	engineer._physics_process(0.05)
+	check(strip.team == 0 and not w.launch_airdrop(strip, land), "Capture starts a fresh cooldown")
+	w._clear_selection()
+	w._add_to_selection(strip)
+	strip._process(GameData.SUPPORT_COOLDOWN)
+	hud._refresh_hud()
+	check(not hud._cmd_deploy_btn.disabled and hud._selection_detail.text.contains("空降就绪"), "Airstrip readiness appears on the selection panel")
+	w.command(KEY_D)
+	check(w.cursor_mode == BattleWorld.CursorMode.AIRDROP and not w.launch_airdrop(strip, water) and strip.drop_left == 0, "Water does not consume a ready drop")
+	w.cancel_action()
+	check(w.cursor_mode == BattleWorld.CursorMode.NORMAL and strip.drop_left == 0, "Cancel keeps the drop ready")
+	var before := w.count_unit_type(0, "gi")
+	w.command(KEY_D)
+	w.camera.jump_to(land)
+	mouse_order(land)
+	check(w.count_unit_type(0, "gi") == before + 4 and not w.launch_airdrop(strip, land) and w.cursor_mode == BattleWorld.CursorMode.NORMAL, "One click dispatches one squad")
+	var cells := {}
+	for u in w.get_team_units(0):
+		if not u.is_parachuting(): continue
+		cells[map.world_to_cell(u.position)] = true
+		u._physics_process(0.5)
+		check(u.get_active_weapon().is_empty() and not u.trigger_deploy(), "Infantry cannot shoot or deploy before landing")
+	check(cells.size() == 4 and w.save_match() and w.load_match(), "Distinct drop locations survive a midair save")
+	strip = w.find_first_building(0, "airstrip")
+	var airborne := w.get_team_units(0).filter(func(u): return u.is_parachuting())
+	check(airborne.size() == 4 and strip.drop_left == GameData.SUPPORT_COOLDOWN, "Reload keeps the pending squad and site timer")
+	for u in airborne: u._physics_process(1.5)
+	check(airborne.all(func(u): return not u.is_air and not u.get_active_weapon().is_empty()), "Only survivors become armed ground units")
+	strip._process(GameData.SUPPORT_COOLDOWN)
+	w.command(KEY_D)
+	w.capture_building(strip, 1)
+	check(strip.drop_left == GameData.SUPPORT_COOLDOWN and w.cursor_mode == BattleWorld.CursorMode.NORMAL, "Capture cancels targeting and resets the cooldown")
+	strip._process(GameData.SUPPORT_COOLDOWN)
+	w.ai_commander._observe()
+	w.ai_commander._coordinate_army()
+	check(w.get_team_units(1).filter(func(u): return u.is_parachuting() and u.entity_id == "conscript").size() == 4, "AI uses its own faction and does not need an airfield")
+
 func verify_legacy_save() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
 	var house := w.find_first_building(8, "outpost")
@@ -1386,6 +2056,9 @@ func verify_legacy_save() -> void:
 	w.save_match()
 	var saved: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(w.SAVE_PATH))
 	var snapshot: Dictionary = Marshalls.base64_to_variant(saved.snapshot)
+	saved.version = 2
+	var previous_balance := w.get_credits(0)
+	saved.team_state["0"].queues.building.append({"id":"radar", "faction":"allied", "cost":800, "duration":7.0, "progress":0.25, "paid":200, "paused":false})
 	saved.buildings[w.buildings.find(house)].id = "institute"
 	saved.buildings[w.buildings.find(bar)].faction = "allied"
 	snapshot.entities[w.buildings.find(bar)].orig_faction = "soviet"
@@ -1399,6 +2072,7 @@ func verify_legacy_save() -> void:
 	file.store_string(original)
 	file.close()
 	check(w.load_match() and FileAccess.get_file_as_string(w.SAVE_PATH) == original, "Load legacy neutral building without rewriting save")
+	check(w.get_credits(0) == previous_balance + 200 and w.get_queue_size(0, "building") == 0, "A legacy allied radar order returns only its paid balance")
 	check(w.find_first_building(8, "outpost").grid_origin == house_cell and not w.team_state[0].has("research"), "Civilian building replaces retired neutral site in place")
 	check(w.control_groups[2][0] == w.selected_entities[0] and w.selected_entities[0].is_repair_vehicle() and w.get_team_units(0)[0].target_entity == w.get_team_units(1)[0], "Migration preserves groups, selection, passengers and target indices")
 	w._process_queues(60)

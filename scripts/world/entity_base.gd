@@ -27,6 +27,7 @@ var xp_reward: float = 150.0
 var last_attacker: EntityBase = null
 var iron_curtain_timer: float = 0.0
 var chrono_slow_timer: float = 0.0
+var demolition: Dictionary = {}
 
 var _hit_flash: float = 0.0
 var _fire_cd := 0.0
@@ -41,6 +42,38 @@ func is_building() -> bool:
 
 func is_unit() -> bool:
 	return false
+
+func can_be_hit_by(weapon: Dictionary) -> bool:
+	if weapon.get("air_only", false) or weapon.get("infantry_only", false) or weapon.get("vehicle_only", false): return false
+	if weapon.get("proj_type") == "charge":
+		return team != GameData.Team.NEUTRAL and iron_curtain_timer <= 0.0 and demolition.is_empty()
+	if weapon.get("proj_type") in ["grip", "echo", "control"]: return false
+	return not weapon.get("naval_only", false) or entity_id == "dock"
+
+func plant_charge(attacker: EntityBase, damage: float) -> void:
+	demolition = {"left": GameData.UNITS.demolition.weapon.fuse, "damage": damage, "team": attacker.team, "attacker": attacker}
+	if team == GameData.Team.PLAYER:
+		world_ref.notify_under_attack(self)
+		var response := "派工程师拆除" if is_building() else "立即维修"
+		world_ref.status_message.emit("%s被安放定时装置，%s" % [display_name, response], Color.ORANGE)
+	queue_redraw()
+
+func disarm() -> void:
+	demolition.clear()
+	queue_redraw()
+
+func _tick_charge(delta: float) -> void:
+	if iron_curtain_timer > 0.0 or world_ref.allied(team, demolition.team):
+		disarm()
+		return
+	demolition.left -= delta
+	queue_redraw()
+	if demolition.left > 0.0: return
+	var weapon: Dictionary = GameData.UNITS.demolition.weapon
+	var source: EntityBase = demolition.attacker if is_instance_valid(demolition.attacker) and demolition.attacker.team == demolition.team else null
+	world_ref.fx.spawn_explosion(position, weapon.splash, true)
+	world_ref.apply_area_damage(position, weapon.splash, demolition.damage, weapon.damage_type, demolition.team, source)
+	disarm()
 
 func can_gain_xp() -> bool:
 	return false
@@ -69,7 +102,7 @@ func gain_xp(amount: float) -> void:
 	if not is_alive or not can_gain_xp() or amount <= 0.0:
 		return
 	xp += amount
-	if vet_rank == 0 and xp >= 350.0:
+	if vet_rank == 0 and xp >= GameData.VETERAN_XP:
 		vet_rank = 1
 		var new_max: float = round(base_max_hp * 1.25)
 		var bonus: float = maxf(0.0, new_max - max_hp)
@@ -103,18 +136,20 @@ func take_damage(amount: float, damage_type: String, attacker_team: int, attacke
 	var final_dmg: float = maxf(1.0, amount * mult) if mult > 0.0 else 0.0
 	if final_dmg <= 0.0:
 		return
-	if attacker_ref != null and is_instance_valid(attacker_ref):
-		last_attacker = attacker_ref
+	last_attacker = attacker_ref
 	hp -= final_dmg
 	_hit_flash = 0.12
 	if team == GameData.Team.PLAYER and world_ref != null and not world_ref.allied(team, attacker_team):
 		world_ref.notify_under_attack(self)
 	queue_redraw()
 	if hp <= 0.0:
-		hp = 0.0
-		is_alive = false
-		_on_destroyed(attacker_team)
-		died.emit(self, attacker_team)
+		_destroy(attacker_team)
+
+func _destroy(attacker_team: int) -> void:
+	hp = 0.0
+	is_alive = false
+	_on_destroyed(attacker_team)
+	died.emit(self, attacker_team)
 
 func heal(amount: float) -> void:
 	if not is_alive:
@@ -133,6 +168,7 @@ func get_hp_ratio() -> float:
 	return clampf(hp / max_hp, 0.0, 1.0)
 
 func _process(delta: float) -> void:
+	if is_alive and not demolition.is_empty(): _tick_charge(delta)
 	if iron_curtain_timer > 0.0:
 		iron_curtain_timer = maxf(0.0, iron_curtain_timer - delta)
 		queue_redraw()
@@ -148,6 +184,12 @@ func _on_destroyed(_attacker_team: int) -> void:
 	pass
 
 func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
+	if not demolition.is_empty():
+		var center := Vector2(half_size.x + 4.0, -half_size.y)
+		var remaining: float = demolition.left / GameData.UNITS.demolition.weapon.fuse
+		draw_circle(center, 6.0, Color("29191b"))
+		draw_arc(center, 5.0, -PI / 2, TAU * remaining - PI / 2, 22, Color("ff713d"), 2.0)
+		draw_circle(center, 1.5, Color.WHITE)
 	if world_ref.team_state.size() > 2 or team == GameData.Team.NEUTRAL:
 		draw_rect(Rect2(-5, -half_size.y - 13, 10, 4), get_team_color())
 	var ratio: float = get_hp_ratio()
