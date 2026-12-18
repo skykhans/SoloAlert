@@ -1,0 +1,61 @@
+name: tests
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: 4.7.2
+
+jobs:
+  headless:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Godot
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\godot
+          key: godot-${{ env.GODOT_VERSION }}-win64
+
+      - name: Download Godot
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'godot'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $zip = Join-Path $dir 'godot.zip'
+          $url = "https://github.com/godotengine/godot/releases/download/$env:GODOT_VERSION-stable/Godot_v$env:GODOT_VERSION-stable_win64.exe.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          Remove-Item $zip
+
+      - name: Locate Godot
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem (Join-Path $env:RUNNER_TEMP 'godot') -Filter '*console.exe' | Select-Object -First 1
+          if (-not $exe) { $exe = Get-ChildItem (Join-Path $env:RUNNER_TEMP 'godot') -Filter 'Godot_*.exe' | Select-Object -First 1 }
+          "GODOT_EXE=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Import project
+        shell: pwsh
+        run: |
+          & $env:GODOT_EXE --headless --path . --import 2>&1 | Out-Host
+          exit 0
+
+      - name: Data validation and feature suites
+        shell: pwsh
+        run: ./tests/verify_features.ps1 -Tests verify_data,verify_game,verify_features,verify_p1,verify_improvements
+
+      - name: Scale checks
+        shell: pwsh
+        run: ./tests/verify_scale.ps1 -Mode checks

@@ -1,6 +1,6 @@
 param(
     [string]$Godot = '',
-    [string[]]$Tests = @('verify_game', 'verify_features', 'verify_p1', 'verify_improvements'),
+    [string[]]$Tests = @('verify_data', 'verify_game', 'verify_features', 'verify_p1', 'verify_improvements'),
     [ValidateRange(10, 3600)][int]$TimeoutSeconds = 300
 )
 $ErrorActionPreference = 'Stop'
