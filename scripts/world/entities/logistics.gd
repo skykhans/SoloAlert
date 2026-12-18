@@ -135,7 +135,7 @@ static func unload(host: EntityBase, destination := Vector2.ZERO) -> void:
 	var map := world.battle_map
 	var center := map.world_to_cell(host.position)
 	if host.entity_id == "transport_heli" and not map.is_walkable_tile(center):
-		if host.team == GameData.Team.PLAYER: world.status_message.emit("请飞到可通行的陆地上空卸客", Color.ORANGE)
+		if host.team == GameData.Team.PLAYER: world.status_message.emit(world.tr("UNLOAD_LAND"), Color.ORANGE)
 		return
 	var goal := map.find_nearest_walkable(map.world_to_cell(destination)) if destination != Vector2.ZERO else Vector2i(-1, -1)
 	var aboard := host.passengers.size()
@@ -143,7 +143,7 @@ static func unload(host: EntityBase, destination := Vector2.ZERO) -> void:
 	if host.entity_id == "ferry":
 		shore = ferry_shore(world, center, goal, GameData.UNITS[host.passengers[0].id].radius)
 		if shore.x < 0:
-			if host.team == GameData.Team.PLAYER: world.status_message.emit("请先靠岸", Color.ORANGE)
+			if host.team == GameData.Team.PLAYER: world.status_message.emit(world.tr("UNLOAD_COAST"), Color.ORANGE)
 			return
 	if destination != Vector2.ZERO and not map.can_walk_between(shore, goal): return
 	var land := false
@@ -175,8 +175,8 @@ static func unload(host: EntityBase, destination := Vector2.ZERO) -> void:
 				if destination != Vector2.ZERO: unit.order_attack_move(map.cell_to_world(goal))
 				if host.passengers.is_empty(): return
 	if host.is_alive and host.team == GameData.Team.PLAYER:
-		var reason := "附近空地已占用" if land else "附近无可通行空地"
-		world.status_message.emit("%s · 已卸载 %d，剩余 %d" % [reason, aboard - host.passengers.size(), host.passengers.size()], Color.ORANGE)
+		var reason := world.tr("UNLOAD_OCCUPIED") if land else world.tr("UNLOAD_NO_SPACE")
+		world.status_message.emit(world.tr("UNLOAD_PARTIAL") % [reason, aboard - host.passengers.size(), host.passengers.size()], Color.ORANGE)
 
 static func lose_passengers(host: EntityBase, attacker_team: int) -> void:
 	if host.passengers.is_empty(): return

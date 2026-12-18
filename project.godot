@@ -53,6 +53,11 @@ cam_right={
 ]
 }
 
+[internationalization]
+
+locale/fallback="zh"
+locale/translations=PackedStringArray("res://i18n/zh.po")
+
 [rendering]
 
 textures/canvas_textures/default_texture_filter=0

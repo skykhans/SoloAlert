@@ -157,13 +157,13 @@ func _draw() -> void:
 		draw_texture_rect(seal, Rect2(center - Vector2(39,74), Vector2(78,78)), false, Color("ffffffd0"))
 		for y in range(0, int(size.y), 3): draw_line(Vector2(0,y), Vector2(size.x,y), Color("01070841"))
 		draw_rect(Rect2(0, center.y+8, size.x, 55), Color("061014df"))
-		draw_string(UITheme.get_bold_font(), Vector2(0,center.y+30), "雷 达 离 线", HORIZONTAL_ALIGNMENT_CENTER, size.x, 16, Color("ffbc62"))
-		var source := "空指部" if world_ref.get_team_faction(0) == "allied" else "雷达站"
-		var hint := "电力不足，请增加供电" if world_ref.has_tech_requirements(0, ["radar"]) else "建造%s并供电" % source
+		draw_string(UITheme.get_bold_font(), Vector2(0,center.y+30), tr("RADAR_UNAVAILABLE"), HORIZONTAL_ALIGNMENT_CENTER, size.x, 16, Color("ffbc62"))
+		var source := tr("RADAR_AIRFIELD") if world_ref.get_team_faction(0) == "allied" else tr("RADAR_STATION")
+		var hint := tr("RADAR_LOW_POWER") if world_ref.has_tech_requirements(0, ["radar"]) else tr("RADAR_BUILD") % source
 		if world_ref.team_state[0].blackout > 0.0:
-			hint = "电网遭渗透 · %d 秒" % ceili(world_ref.team_state[0].blackout)
+			hint = tr("RADAR_BLACKOUT") % ceili(world_ref.team_state[0].blackout)
 		elif world_ref.team_state[0].radar_jam > 0.0:
-			hint = "雷达受干扰 · %d 秒" % ceili(world_ref.team_state[0].radar_jam)
+			hint = tr("RADAR_JAMMED") % ceili(world_ref.team_state[0].radar_jam)
 		draw_string(UITheme.FONT, Vector2(12, center.y + 52), hint, HORIZONTAL_ALIGNMENT_CENTER, size.x - 24, 12, Color(0.65, 0.72, 0.78))
 		draw_rect(Rect2(Vector2.ZERO, size), Color("436664"), false, 2.0)
 		return

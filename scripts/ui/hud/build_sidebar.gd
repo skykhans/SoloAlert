@@ -173,12 +173,12 @@ static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) 
 		var p_delta: int = int(item_def.get("power", 0))
 		var p_str: String = ""
 		if p_delta > 0:
-			p_str = " | 电力+%d" % p_delta
+			p_str = hud.tr("BUILD_POWER") % p_delta
 		elif p_delta < 0:
-			p_str = " | 耗电%d" % (-p_delta)
+			p_str = hud.tr("BUILD_DEMAND") % (-p_delta)
 		hud._tooltip_label.text = "%s   $%d%s\n%s" % [str(item_def["name"]), int(item_def["cost"]), p_str, str(item_def["desc"])]
 		if item_id in hud.world_ref.team_state[0].stolen_plans:
-			hud._tooltip_label.text += "\n实验室蓝图 · 任意己方兵营均可训练"
+			hud._tooltip_label.text += hud.tr("BUILD_BLUEPRINT_HINT")
 	)
 
 	return slot_state
@@ -247,17 +247,17 @@ static func refresh_slots(hud: BattleHUD) -> void:
 			slot["ready"] = true
 			slot["active"] = false
 			slot["progress"] = 1.0
-			badge.text = "就绪!"
+			badge.text = hud.tr("BUILD_READY")
 		elif not active_entry.is_empty() and str(active_entry["id"]) == item_id:
 			var frac: float = clampf(float(active_entry["progress"]), 0.0, 1.0)
 			slot["ready"] = false
 			slot["active"] = true
 			slot["progress"] = frac
 			slot["paused"] = bool(active_entry["paused"])
-			if slot.paused: badge.text = "暂停"
-			elif frac >= 1.0: badge.text = "待出港"
-			elif w.get_credits(t) == 0: badge.text = "缺资金"
-			elif hud._pow_prod < hud._pow_cons: badge.text = "低电力"
+			if slot.paused: badge.text = hud.tr("HUD_PAUSE")
+			elif frac >= 1.0: badge.text = hud.tr("BUILD_DEPARTURE")
+			elif w.get_credits(t) == 0: badge.text = hud.tr("BUILD_FUNDS")
+			elif hud._pow_prod < hud._pow_cons: badge.text = hud.tr("BUILD_POWER_LOW")
 			else: badge.text = "x" + str(q_cnt) if q_cnt > 1 else "%d%%" % int(frac * 100.0)
 		else:
 			slot["ready"] = false
@@ -265,10 +265,10 @@ static func refresh_slots(hud: BattleHUD) -> void:
 			slot["progress"] = 0.0
 			badge.text = ("x" + str(q_cnt)) if q_cnt > 0 else ""
 			if q_cnt == 0 and item_id in stolen:
-				badge.text = "蓝图"
+				badge.text = hud.tr("BUILD_BLUEPRINT")
 			elif q_cnt == 0 and GameData.producer_for(slot.def) in sites and slot.def.has("weapon"):
-				badge.text = "老兵"
+				badge.text = hud.tr("BUILD_VETERAN")
 			if item_id == "wing" and q_cnt == 0 and w.has_building_type(t, "airfield") and w._free_air_slots(t) <= 0:
-				badge.text = "满机位"
+				badge.text = hud.tr("BUILD_SLOT_FULL")
 		if bool(slot["ready"]) or bool(slot["ready"]) != prev_ready or bool(slot["active"]) != prev_active or bool(slot["paused"]) != prev_paused or absf(float(slot["progress"]) - prev_prog) > 0.002:
 			ov.queue_redraw()

@@ -69,15 +69,15 @@ func infiltrate(spy: Unit, site: Building) -> void:
 	if bid == "tech_center":
 		var specialist: String = GameData.LAB_BLUEPRINTS[site.faction]
 		world.team_state[t].stolen_plans.append(specialist)
-		report = "窃取蓝图 · 兵营解锁%s" % GameData.UNITS[specialist].name
+		report = world.tr("PRODUCTION_BLUEPRINT") % GameData.UNITS[specialist].name
 	elif GameData.TRAINING_SITES.has(bid):
 		world.team_state[t].training_sites.append(bid)
-		report = "获取训练资料 · 新生产的作战%s从老兵等级开始" % GameData.TRAINING_SITES[bid]
+		report = world.tr("PRODUCTION_TRAINING") % GameData.TRAINING_SITES[bid]
 	elif bid == "power_plant" or bid == "nuclear_reactor":
 		world.team_state[site.team].blackout = GameData.SABOTAGE_DURATION
 		recompute_power(site.team)
 		world._update_fog()
-		report = "敌方电网停机 %d 秒" % GameData.SABOTAGE_DURATION
+		report = world.tr("PRODUCTION_BLACKOUT") % GameData.SABOTAGE_DURATION
 	elif bid == "radar" or bid == "airfield":
 		world.team_state[site.team].radar_jam = GameData.SABOTAGE_DURATION
 		if site.team == GameData.Team.PLAYER:
@@ -86,22 +86,22 @@ func infiltrate(spy: Unit, site: Building) -> void:
 			world._update_fog()
 		else:
 			world.commanders[site.team].forget_intel()
-		report = "清除敌方侦察记录 · 雷达离线 %d 秒" % GameData.SABOTAGE_DURATION
+		report = world.tr("PRODUCTION_JAM") % GameData.SABOTAGE_DURATION
 	elif GameData.POWER_COOLDOWNS.has(bid):
 		world.team_state[site.team].power_timers[bid] = GameData.POWER_COOLDOWNS[bid]
 		if site.team == GameData.Team.PLAYER and world.selected_power == bid:
 			world.set_cursor_mode(BattleWorld.CursorMode.NORMAL)
-		report = "敌方%s需要重新充能" % site.display_name
+		report = world.tr("PRODUCTION_RESET") % site.display_name
 	else:
 		var amount := mini(world.get_credits(site.team), GameData.UNITS.harvester.harvest_capacity)
 		world.spend_credits(site.team, amount)
 		# This transfers existing cash. Do not apply the AI income multiplier.
 		world.team_state[t].credits += amount
 		world.team_state[t].stats.credits_earned += amount
-		report = "窃取资金 $%d" % amount
+		report = world.tr("PRODUCTION_FUNDS") % amount
 	if t == GameData.Team.PLAYER: world.status_message.emit(report, Color.LIGHT_GREEN)
 	if site.team == GameData.Team.PLAYER:
-		world.status_message.emit("%s遭到渗透" % site.display_name, Color.ORANGE)
+		world.status_message.emit(world.tr("PRODUCTION_INFILTRATED") % site.display_name, Color.ORANGE)
 		world.notify_under_attack(site)
 	spy.is_alive = false
 	world._remove_entity(spy)
@@ -297,7 +297,7 @@ func process_queues(delta: float) -> void:
 				elif t == GameData.Team.PLAYER:
 					AudioSynth.play("ready")
 					AudioSynth.play_eva("construction_complete")
-					world.status_message.emit("建造完成: %s (点击图标放置在地图上)" % GameData.faction_item(GameData.BUILDINGS[built.id], built.faction, world.team_state[t].country).name, Color(0.35, 0.95, 0.45))
+					world.status_message.emit(world.tr("PRODUCTION_READY") % GameData.faction_item(GameData.BUILDINGS[built.id], built.faction, world.team_state[t].country).name, Color(0.35, 0.95, 0.45))
 					world.hud_dirty.emit()
 
 		for q in [iq, vq]:
@@ -399,7 +399,7 @@ func clone_infantry(original: Unit) -> void:
 			if copy.can_travel_to(center.rally_point): copy.order_move(center.rally_point)
 			return
 	if original.team == GameData.Team.PLAYER and not centers.is_empty():
-		world.status_message.emit("复制中心出口受阻，本次未复制", Color.ORANGE)
+		world.status_message.emit(world.tr("PRODUCTION_CLONE_BLOCKED"), Color.ORANGE)
 
 func can_place_building(t: int, b_id: String, origin: Vector2i) -> bool:
 	if b_id == "dock" and world.battle_map.water_exit(origin).x < 0: return false
@@ -477,7 +477,7 @@ func deploy_mcv(mcv: Unit) -> bool:
 	var center_cell := world.battle_map.world_to_cell(mcv.position)
 	if not can_deploy_at(center_cell, mcv):
 		if mcv.team == GameData.Team.PLAYER:
-			world.status_message.emit("无法展开基地车: 周围地形不平坦或被占用!", Color(1.0, 0.45, 0.25))
+			world.status_message.emit(world.tr("PRODUCTION_MCV_BLOCKED"), Color(1.0, 0.45, 0.25))
 		return false
 	var origin := center_cell - Vector2i.ONE
 	var t: int = mcv.team
@@ -553,7 +553,7 @@ func capture_building(b: Building, new_team: int) -> void:
 			var item: Dictionary = GameData.UNITS[id]
 			names.append(GameData.faction_item(item, production_faction(new_team, item), world.team_state[new_team].country).name)
 		if not names.is_empty():
-			world.status_message.emit("接管%s · 可生产%s" % [b.display_name, "、".join(names)], Color(1.0, 0.85, 0.25))
+			world.status_message.emit(world.tr("PRODUCTION_CAPTURED") % [b.display_name, "、".join(names)], Color(1.0, 0.85, 0.25))
 	world.hud_dirty.emit()
 
 func launch_airdrop(site: Building, target: Vector2) -> bool:
@@ -571,7 +571,7 @@ func launch_airdrop(site: Building, target: Vector2) -> bool:
 	if site.team == GameData.Team.PLAYER:
 		world.fx.spawn_move_marker(target, false)
 		AudioSynth.play("move")
-		world.status_message.emit("空降部队抵达 · %d 人" % zone.size(), Color.LIGHT_GREEN)
+		world.status_message.emit(world.tr("PRODUCTION_AIRBORNE") % zone.size(), Color.LIGHT_GREEN)
 		world.hud_dirty.emit()
 	return true
 
@@ -630,7 +630,7 @@ func sync_power_status(t: int, was_offline: bool) -> void:
 			world._low_power_warned = true
 			AudioSynth.play("low_power")
 			AudioSynth.play_eva("low_power", true)
-			world.status_message.emit("电力不足! 建造速度降低且高级防御/雷达已停机!", Color(1.0, 0.35, 0.25))
+			world.status_message.emit(world.tr("PRODUCTION_LOW_POWER"), Color(1.0, 0.35, 0.25))
 		elif sufficient:
 			world._low_power_warned = false
 
@@ -638,5 +638,5 @@ func sync_power_status(t: int, was_offline: bool) -> void:
 		if radar_on and not bool(world.team_state[t]["radar_was_online"]):
 			AudioSynth.play("radar_on")
 			AudioSynth.play_eva("radar_online")
-			world.status_message.emit("雷达系统已上线!", Color(0.35, 0.90, 1.0))
+			world.status_message.emit(world.tr("PRODUCTION_RADAR"), Color(0.35, 0.90, 1.0))
 		world.team_state[t]["radar_was_online"] = radar_on

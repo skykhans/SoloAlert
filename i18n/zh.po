@@ -1,0 +1,1198 @@
+msgid ""
+msgstr ""
+"Language: zh\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "BATTLE_ATTACKED"
+msgstr "警报: 我方 [%s] 遭到攻击! 按 [%s] 立即定位"
+
+msgid "BATTLE_AUTO"
+msgstr "自动存档"
+
+msgid "BATTLE_AUTOSAVE_FAILED"
+msgstr "自动存档失败"
+
+msgid "BATTLE_BRIDGE_DESTROYED"
+msgstr "战术警报: 钢铁大桥已被炸毁! 地面通行中断 (工程师可修复)"
+
+msgid "BATTLE_BRIDGE_RESTORED"
+msgstr "桥梁修复完毕!"
+
+msgid "BATTLE_CHARGED"
+msgstr "%s充能完毕"
+
+msgid "BATTLE_CHRONO"
+msgstr "超时空传送!"
+
+msgid "BATTLE_CHRONO_BLOCKED"
+msgstr "目标区域无法着陆，超时空传送已取消!"
+
+msgid "BATTLE_CHRONO_EMPTY"
+msgstr "时空传送就绪，但没有可传送的战斗部队!"
+
+msgid "BATTLE_COLUMN"
+msgstr "纵队"
+
+msgid "BATTLE_DROP_READY"
+msgstr "空降部队就绪 · 选中空指部后按部署键"
+
+msgid "BATTLE_ENGINEER_BRIDGE"
+msgstr "工程师已修复钢铁大桥，地面通道恢复!"
+
+msgid "BATTLE_KIROV"
+msgstr "基洛夫空艇已出厂 · Kirov Reporting!"
+
+msgid "BATTLE_LINE"
+msgstr "横队"
+
+msgid "BATTLE_QUICK"
+msgstr "快速存档"
+
+msgid "BATTLE_RETAIN"
+msgstr "保持队形"
+
+msgid "BATTLE_SHIELD"
+msgstr "铁幕护盾激活 (14秒无敌)!"
+
+msgid "BATTLE_SLOT_1"
+msgstr "存档 1"
+
+msgid "BATTLE_SLOT_2"
+msgstr "存档 2"
+
+msgid "BATTLE_SLOT_3"
+msgstr "存档 3"
+
+msgid "BATTLE_SQUARE"
+msgstr "方阵"
+
+msgid "BUILDING_AIRPORT_READY"
+msgstr "科技机场空降就绪 · 选中机场后按部署键"
+
+msgid "BUILDING_DEFUSE"
+msgstr "先派工程师解除定时装置"
+
+msgid "BUILDING_DROP_POWER"
+msgstr "断电暂停空降"
+
+msgid "BUILDING_DROP_TARGET"
+msgstr "左键选择空降区，右键取消"
+
+msgid "BUILD_BLUEPRINT"
+msgstr "蓝图"
+
+msgid "BUILD_BLUEPRINT_HINT"
+msgstr "\n实验室蓝图 · 任意己方兵营均可训练"
+
+msgid "BUILD_DEMAND"
+msgstr " | 耗电%d"
+
+msgid "BUILD_DEPARTURE"
+msgstr "待出港"
+
+msgid "BUILD_FUNDS"
+msgstr "缺资金"
+
+msgid "BUILD_POWER"
+msgstr " | 电力+%d"
+
+msgid "BUILD_POWER_LOW"
+msgstr "低电力"
+
+msgid "BUILD_READY"
+msgstr "就绪!"
+
+msgid "BUILD_SLOT_FULL"
+msgstr "满机位"
+
+msgid "BUILD_VETERAN"
+msgstr "老兵"
+
+msgid "CMD_ALERT"
+msgstr "警报"
+
+msgid "CMD_ARMY"
+msgstr "全军"
+
+msgid "CMD_ATTACK_MOVE"
+msgstr "强攻"
+
+msgid "CMD_BUILDINGS"
+msgstr "建筑"
+
+msgid "CMD_DEFENSE"
+msgstr "防御"
+
+msgid "CMD_DEPLOY"
+msgstr "部署"
+
+msgid "CMD_FOLLOW"
+msgstr "跟随"
+
+msgid "CMD_FORCE_FIRE"
+msgstr "强火"
+
+msgid "CMD_FORMATION"
+msgstr "队形"
+
+msgid "CMD_GUARD"
+msgstr "警戒"
+
+msgid "CMD_HARVESTER"
+msgstr "矿车"
+
+msgid "CMD_HOME"
+msgstr "基地"
+
+msgid "CMD_INFANTRY"
+msgstr "步兵"
+
+msgid "CMD_PATROL"
+msgstr "巡逻"
+
+msgid "CMD_REPAIR"
+msgstr "维修"
+
+msgid "CMD_SAME_TYPE"
+msgstr "同型"
+
+msgid "CMD_SCATTER"
+msgstr "散开"
+
+msgid "CMD_SELL"
+msgstr "出售"
+
+msgid "CMD_STOP"
+msgstr "停止"
+
+msgid "CMD_VEHICLES"
+msgstr "载具"
+
+msgid "CRATE_ARRIVED"
+msgstr "补给箱抵达地图 (%d, %d)，派地面单位拾取"
+
+msgid "CRATE_REPAIR"
+msgstr "维修完成"
+
+msgid "CRATE_SHIELD"
+msgstr "护盾 12 秒"
+
+msgid "EFFECT_CONTROL"
+msgstr "已接管"
+
+msgid "EFFECT_DETACH"
+msgstr "寄生体脱离"
+
+msgid "EFFECT_LOST"
+msgstr "敌军接管了"
+
+msgid "EFFECT_PARASITE"
+msgstr "无人机寄生!"
+
+msgid "EFFECT_PURGE"
+msgstr "清除寄生无人机!"
+
+msgid "ENTITY_BOMB"
+msgstr "%s被安放定时装置，%s"
+
+msgid "ENTITY_ELITE"
+msgstr "★★★ 晋升精英!"
+
+msgid "ENTITY_REPAIR"
+msgstr "立即维修"
+
+msgid "ENTITY_VETERAN"
+msgstr "★ 晋升老兵!"
+
+msgid "FILE_CORRUPT"
+msgstr "存档中的单位指令、编队或战局数据已损坏。原存档已保留。"
+
+msgid "FILE_INCOMPATIBLE"
+msgstr "存档中的单位、建筑或阵营与当前规则不兼容。原存档已保留。"
+
+msgid "FILE_LOADED"
+msgstr "已读取存档，欢迎回到指挥部!"
+
+msgid "FILE_REFUND"
+msgstr "已读取存档 · 旧雷达站订单退回 $%d"
+
+msgid "FILE_SAVED"
+msgstr "战局已保存 · "
+
+msgid "FILE_SKIRMISH"
+msgstr "仅支持 1 名玩家与 1～7 名本地 AI 的遭遇战存档。"
+
+msgid "FILE_UNREADABLE"
+msgstr "存档无法读取"
+
+msgid "GAME_DEPLOY_HINT"
+msgstr "选中基地车，再点车身或按部署键展开建造厂"
+
+msgid "HARVEST_MINING"
+msgstr "正在采矿"
+
+msgid "HARVEST_NO_ORE"
+msgstr "等待可达的矿点"
+
+msgid "HARVEST_NO_REFINERY"
+msgstr "等待可达的精炼厂"
+
+msgid "HARVEST_PAUSED"
+msgstr "暂停采矿"
+
+msgid "HARVEST_QUEUE"
+msgstr "等待卸矿 · 前方 %d 辆"
+
+msgid "HARVEST_RETURNING"
+msgstr "运矿回厂"
+
+msgid "HARVEST_TRAVEL"
+msgstr "前往矿点"
+
+msgid "HARVEST_UNLOADING"
+msgstr "正在卸矿"
+
+msgid "HUD_BUSY"
+msgstr "已有建筑正在建造"
+
+msgid "HUD_CANCEL_HINT"
+msgstr "，右键退出并保留成品"
+
+msgid "HUD_DEPLOY"
+msgstr "部署  %s"
+
+msgid "HUD_MUTED"
+msgstr "静"
+
+msgid "HUD_NO_SLOT"
+msgstr "没有空闲机位"
+
+msgid "HUD_OFFLINE"
+msgstr "断电"
+
+msgid "HUD_PAUSE"
+msgstr "暂停"
+
+msgid "HUD_PLACE"
+msgstr "左键放置建筑"
+
+msgid "HUD_PLACE_FIRST"
+msgstr "请先放置或取消已完成的建筑"
+
+msgid "HUD_POWER_HINT"
+msgstr "用电 / 发电  ·  指针标示用电，亮格标示发电"
+
+msgid "HUD_QUEUE_FULL"
+msgstr "生产队列已满"
+
+msgid "HUD_READY"
+msgstr "就绪"
+
+msgid "HUD_REPAIR"
+msgstr "维修  %s"
+
+msgid "HUD_SELL"
+msgstr "出售  %s"
+
+msgid "HUD_SOUND"
+msgstr "声"
+
+msgid "HUD_SPACE"
+msgstr "空格"
+
+msgid "HUD_TIME_LIMIT"
+msgstr "剩余时间 · 到时按队伍积分结算"
+
+msgid "HUD_UNAVAILABLE"
+msgstr "生产条件未满足"
+
+msgid "HUD_WALL_DRAG"
+msgstr "左键拖动铺设围墙"
+
+msgid "MAP_BLOCKED"
+msgstr "路线受阻"
+
+msgid "MAP_WALL_COST"
+msgstr "%d 段 · 还需 $%d"
+
+msgid "MATCH_AUDIO_HINT"
+msgstr "战场音效、界面提示音和战术语音"
+
+msgid "MATCH_BUILDINGS"
+msgstr "建造建筑"
+
+msgid "MATCH_DEFEAT"
+msgstr "对战失败 · DEFEAT"
+
+msgid "MATCH_DESTROYED"
+msgstr "摧毁建筑"
+
+msgid "MATCH_DURATION"
+msgstr "交战时长"
+
+msgid "MATCH_EDGE_SCROLL"
+msgstr "贴边滚屏"
+
+msgid "MATCH_ENEMY_INCOME"
+msgstr "敌方收入"
+
+msgid "MATCH_INCOME"
+msgstr "累计收入"
+
+msgid "MATCH_KILLS"
+msgstr "歼敌数量"
+
+msgid "MATCH_LOBBY"
+msgstr "返回主界面"
+
+msgid "MATCH_LOSSES"
+msgstr "战损"
+
+msgid "MATCH_MUSIC"
+msgstr "背景音乐"
+
+msgid "MATCH_PAUSED"
+msgstr "战局暂停"
+
+msgid "MATCH_POINTS_DRAW"
+msgstr "积分平局"
+
+msgid "MATCH_POINTS_LOSS"
+msgstr "积分落败"
+
+msgid "MATCH_POINTS_WIN"
+msgstr "积分胜利"
+
+msgid "MATCH_REPLAY"
+msgstr "再来一局"
+
+msgid "MATCH_RESTART"
+msgstr "重新开局"
+
+msgid "MATCH_RESUME"
+msgstr "继续战斗    Esc"
+
+msgid "MATCH_SAVE"
+msgstr "保存战局"
+
+msgid "MATCH_SAVE_ERROR"
+msgstr "存档操作失败"
+
+msgid "MATCH_SCORE"
+msgstr "指挥评分"
+
+msgid "MATCH_SFX"
+msgstr "游戏音效"
+
+msgid "MATCH_SPEED"
+msgstr "游戏倍速"
+
+msgid "MATCH_UNITS"
+msgstr "训练单位"
+
+msgid "MATCH_VICTORY"
+msgstr "对战胜利 · VICTORY!"
+
+msgid "MENU_BACK"
+msgstr "返回主菜单"
+
+msgid "MENU_BRUTAL"
+msgstr "残酷"
+
+msgid "MENU_CLOSE_GUIDE"
+msgstr "关闭指南"
+
+msgid "MENU_DIFFICULTY"
+msgstr "电脑难度"
+
+msgid "MENU_DIMENSIONS"
+msgstr "%d × %d   ·   %d 方"
+
+msgid "MENU_EASY"
+msgstr "简单"
+
+msgid "MENU_EXIT"
+msgstr "退出游戏"
+
+msgid "MENU_FOG"
+msgstr "战争迷雾"
+
+msgid "MENU_FUNDS"
+msgstr "初始资金"
+
+msgid "MENU_GETTING_STARTED"
+msgstr "开局"
+
+msgid "MENU_GUIDE"
+msgstr "操作指南"
+
+msgid "MENU_GUIDE_BOARD"
+msgstr "• 左键上车或驻军。工程师占领敌方生产设施，可使用该设施的生产选项。\n"
+
+msgid "MENU_GUIDE_CAMERA"
+msgstr "• 方向键、贴边、中键或右键拖动平移视角，滚轮缩放\n"
+
+msgid "MENU_GUIDE_DEPLOY"
+msgstr "1. 选中基地车，再点车身或按 D 展开，然后建造发电设施。\n"
+
+msgid "MENU_GUIDE_GROUPS"
+msgstr "• [K] 维修  [L] 出售  [Ctrl+数字] 编队  [Shift+数字] 加选  [Q/W/E/R] 分页"
+
+msgid "MENU_GUIDE_KEYS"
+msgstr "• [A] 强攻  [S] 停止  [D] 部署  [H] 基地  [B] 全军  [N] 矿车  [空格] 警报点\n"
+
+msgid "MENU_GUIDE_MINING"
+msgstr "2. 建 [矿石精炼厂] 自动获赠采矿车，采集金矿与紫宝石。\n"
+
+msgid "MENU_GUIDE_ORDERS"
+msgstr "• 左键移动、攻击、采矿或设集结点，右键取消指令或清除选择\n"
+
+msgid "MENU_GUIDE_PARASITE"
+msgstr "• [恐怖机器人] 可寄生地面载具，可通过维修厂、科技前哨站或工程师步兵车清除。\n"
+
+msgid "MENU_GUIDE_PRIMARY"
+msgstr "• 再点选中的生产设施指定主厂，再点载人运输单位或驻军建筑卸载。\n"
+
+msgid "MENU_GUIDE_QUEUE"
+msgstr "• Shift 追加指令或批量生产，Ctrl+左键强制攻击，X 散开，Esc 取消或暂停。\n"
+
+msgid "MENU_GUIDE_RADAR"
+msgstr "• 雷达图左键拖动视角，右键快速下令。瞄准时左键指定位置，右键取消。\n"
+
+msgid "MENU_GUIDE_SELECT"
+msgstr "• 左键框选，Shift 加减选。双击或 T 选屏内同型，连按 T 选全图同型\n"
+
+msgid "MENU_GUIDE_TECH"
+msgstr "3. 盟军建空指部，苏军建雷达站。配合战车工厂解锁作战实验室。"
+
+msgid "MENU_GUIDE_VETERANCY"
+msgstr "• 单位击杀晋升 ★老兵/★★★精英。[光棱塔] 相邻增伤，[航空/船厂] 立体作战。"
+
+msgid "MENU_KEYS"
+msgstr "默认按键"
+
+msgid "MENU_LOAD"
+msgstr "读取战局"
+
+msgid "MENU_LOGISTICS"
+msgstr "指挥与后勤"
+
+msgid "MENU_NORMAL"
+msgstr "标准"
+
+msgid "MENU_OFF"
+msgstr "关闭"
+
+msgid "MENU_ON"
+msgstr "开启"
+
+msgid "MENU_OPPONENTS"
+msgstr "电脑数量"
+
+msgid "MENU_SETTINGS"
+msgstr "画面与按键"
+
+msgid "MENU_SKIRMISH"
+msgstr "单人遭遇战"
+
+msgid "MENU_START"
+msgstr "立即出击"
+
+msgid "MENU_TEAMS_REQUIRED"
+msgstr "至少需要两个队伍"
+
+msgid "MENU_TITLE"
+msgstr "孤军警戒"
+
+msgid "ORDER_ALLY_REQUIRED"
+msgstr "请选择己方或盟友的单位作为跟随目标"
+
+msgid "ORDER_ARMY"
+msgstr "全军集结: %d 个作战单位 (再按聚焦镜头)"
+
+msgid "ORDER_ASSIGNED"
+msgstr "已安排 %d/%d"
+
+msgid "ORDER_ATTACK_MOVE"
+msgstr "攻击移动模式: 左键点击目标区域"
+
+msgid "ORDER_COUNT"
+msgstr " · %d 个单位"
+
+msgid "ORDER_DOCK_HINT"
+msgstr "船厂需要靠近可通航水域"
+
+msgid "ORDER_FOLLOW"
+msgstr "跟随 · 点击己方或盟友单位"
+
+msgid "ORDER_FORCE_FIRE"
+msgstr "强行开火模式: 左键点击地面/桥梁/树木 (或按 Ctrl+左键)"
+
+msgid "ORDER_FORMATION"
+msgstr "队形 · "
+
+msgid "ORDER_FULL"
+msgstr " · 余位不足 %d"
+
+msgid "ORDER_GROUP"
+msgstr "已编队: 第 %d 战斗群 (%d 个单位)"
+
+msgid "ORDER_HARVESTER"
+msgstr "采矿车 (%d/%d) · %s · 载矿 $%d"
+
+msgid "ORDER_INVALID"
+msgstr " · 不适用 %d"
+
+msgid "ORDER_NO_DOCK"
+msgstr "没有可达的船厂泊位"
+
+msgid "ORDER_NO_HOSPITAL"
+msgstr "没有可达的医院"
+
+msgid "ORDER_NO_SERVICE"
+msgstr "没有可用的维修车或可达的维修设施"
+
+msgid "ORDER_NO_SPACE"
+msgstr "落区不足，请选择有足够空地的陆地"
+
+msgid "ORDER_PATROL"
+msgstr "巡逻 · 点击终点"
+
+msgid "ORDER_PLACEMENT"
+msgstr "请选择己方建造范围内的无障碍空地"
+
+msgid "ORDER_POWER"
+msgstr "已使用%s"
+
+msgid "ORDER_PRIMARY"
+msgstr "主生产设施 · "
+
+msgid "ORDER_REPAIR"
+msgstr "已指派%s维修%s"
+
+msgid "ORDER_SELECT_FIRST"
+msgstr "请先选择其他单位跟随目标"
+
+msgid "ORDER_SEND"
+msgstr "%s前往%s"
+
+msgid "ORDER_UNREACHABLE"
+msgstr " · 无法到达 %d"
+
+msgid "ORDER_WALL_BLOCKED"
+msgstr "围墙路线受阻或超出建造范围，请重新拖选"
+
+msgid "ORDER_WALL_OCCUPIED"
+msgstr "围墙位置被占用，已完成的墙段可重新放置"
+
+msgid "PRODUCTION_AIRBORNE"
+msgstr "空降部队抵达 · %d 人"
+
+msgid "PRODUCTION_BLACKOUT"
+msgstr "敌方电网停机 %d 秒"
+
+msgid "PRODUCTION_BLUEPRINT"
+msgstr "窃取蓝图 · 兵营解锁%s"
+
+msgid "PRODUCTION_CAPTURED"
+msgstr "接管%s · 可生产%s"
+
+msgid "PRODUCTION_CLONE_BLOCKED"
+msgstr "复制中心出口受阻，本次未复制"
+
+msgid "PRODUCTION_FUNDS"
+msgstr "窃取资金 $%d"
+
+msgid "PRODUCTION_INFILTRATED"
+msgstr "%s遭到渗透"
+
+msgid "PRODUCTION_JAM"
+msgstr "清除敌方侦察记录 · 雷达离线 %d 秒"
+
+msgid "PRODUCTION_LOW_POWER"
+msgstr "电力不足! 建造速度降低且高级防御/雷达已停机!"
+
+msgid "PRODUCTION_MCV_BLOCKED"
+msgstr "无法展开基地车: 周围地形不平坦或被占用!"
+
+msgid "PRODUCTION_RADAR"
+msgstr "雷达系统已上线!"
+
+msgid "PRODUCTION_READY"
+msgstr "建造完成: %s (点击图标放置在地图上)"
+
+msgid "PRODUCTION_RESET"
+msgstr "敌方%s需要重新充能"
+
+msgid "PRODUCTION_TRAINING"
+msgstr "获取训练资料 · 新生产的作战%s从老兵等级开始"
+
+msgid "RADAR_AIRFIELD"
+msgstr "空指部"
+
+msgid "RADAR_BLACKOUT"
+msgstr "电网遭渗透 · %d 秒"
+
+msgid "RADAR_BUILD"
+msgstr "建造%s并供电"
+
+msgid "RADAR_JAMMED"
+msgstr "雷达受干扰 · %d 秒"
+
+msgid "RADAR_LOW_POWER"
+msgstr "电力不足，请增加供电"
+
+msgid "RADAR_STATION"
+msgstr "雷达站"
+
+msgid "RADAR_UNAVAILABLE"
+msgstr "雷 达 离 线"
+
+msgid "SAVE_CANCEL"
+msgstr "取消"
+
+msgid "SAVE_CHOOSE"
+msgstr "保存战局 · 选择要写入的存档"
+
+msgid "SAVE_EMPTY"
+msgstr "空位"
+
+msgid "SAVE_INCOMPATIBLE"
+msgstr "不兼容的旧战局"
+
+msgid "SAVE_UNREADABLE"
+msgstr "无法读取"
+
+msgid "SEAT_AI"
+msgstr "电脑 %d"
+
+msgid "SEAT_ALLIED"
+msgstr "盟军 · "
+
+msgid "SEAT_BALANCED"
+msgstr "均衡"
+
+msgid "SEAT_COMMANDER"
+msgstr "指挥官"
+
+msgid "SEAT_DEFEND"
+msgstr "防守"
+
+msgid "SEAT_EAST"
+msgstr "东侧"
+
+msgid "SEAT_EAST_NORTH"
+msgstr "东岸偏北"
+
+msgid "SEAT_EAST_SOUTH"
+msgstr "东岸偏南"
+
+msgid "SEAT_FACTION"
+msgstr "阵营与国家"
+
+msgid "SEAT_MANUAL"
+msgstr "手动"
+
+msgid "SEAT_NE"
+msgstr "东北"
+
+msgid "SEAT_NORTH"
+msgstr "北侧"
+
+msgid "SEAT_NORTH_EAST"
+msgstr "北岸偏东"
+
+msgid "SEAT_NORTH_WEST"
+msgstr "北岸偏西"
+
+msgid "SEAT_NW"
+msgstr "西北"
+
+msgid "SEAT_PLAYER"
+msgstr "玩家"
+
+msgid "SEAT_RUSH"
+msgstr "快攻"
+
+msgid "SEAT_SE"
+msgstr "东南"
+
+msgid "SEAT_SOUTH"
+msgstr "南侧"
+
+msgid "SEAT_SOUTH_EAST"
+msgstr "南岸偏东"
+
+msgid "SEAT_SOUTH_WEST"
+msgstr "南岸偏西"
+
+msgid "SEAT_SOVIET"
+msgstr "苏军 · "
+
+msgid "SEAT_SPAWN"
+msgstr "出生点"
+
+msgid "SEAT_STYLE"
+msgstr "战术"
+
+msgid "SEAT_SW"
+msgstr "西南"
+
+msgid "SEAT_SWAP_SPAWN"
+msgstr "选择已占用的出生点可交换位置"
+
+msgid "SEAT_TEAM"
+msgstr "队伍"
+
+msgid "SEAT_TEAM_HINT"
+msgstr "同队共享视野和胜负"
+
+msgid "SEAT_WEST"
+msgstr "西侧"
+
+msgid "SEAT_WEST_NORTH"
+msgstr "西岸偏北"
+
+msgid "SEAT_WEST_SOUTH"
+msgstr "西岸偏南"
+
+msgid "SELECTION_ALLY"
+msgstr "盟友"
+
+msgid "SELECTION_APPROACH"
+msgstr "前往%s%s"
+
+msgid "SELECTION_ARC"
+msgstr "电弧"
+
+msgid "SELECTION_ARMED"
+msgstr "导弹就绪"
+
+msgid "SELECTION_BLINK"
+msgstr "时空闪现: %s  |  %s"
+
+msgid "SELECTION_BLUEPRINTS"
+msgstr "已获取蓝图 · "
+
+msgid "SELECTION_BOARD_COUNT"
+msgstr " · 登乘 %d"
+
+msgid "SELECTION_BOMB_TIMER"
+msgstr "定时装置 %.1f 秒 · %s"
+
+msgid "SELECTION_BONUS"
+msgstr "卸矿增收 %d%% · 本队累计精炼加成 $%d"
+
+msgid "SELECTION_BRIDGE"
+msgstr "正在前往断桥维修点"
+
+msgid "SELECTION_C4"
+msgstr "C4 爆破: %s  |  %s"
+
+msgid "SELECTION_CAMOUFLAGED"
+msgstr "已伪装成松树 (静止隐蔽)"
+
+msgid "SELECTION_CAPTURE"
+msgstr "占领"
+
+msgid "SELECTION_CARGO"
+msgstr "%s · 载矿 $%d / $%d"
+
+msgid "SELECTION_CHRONO"
+msgstr "时空射线"
+
+msgid "SELECTION_CLONING"
+msgstr "每笔兵营订单额外复制一人 · 点击空地设置独立集结点"
+
+msgid "SELECTION_COIL"
+msgstr "正在为线圈%s · 停止或移动可中断"
+
+msgid "SELECTION_COIL_MOVE"
+msgstr "正在前往线圈"
+
+msgid "SELECTION_CONTINUE"
+msgstr " · 到点后接续"
+
+msgid "SELECTION_CONTROL"
+msgstr "心灵控制"
+
+msgid "SELECTION_CONTROLLED"
+msgstr "已接管%s · 部署键解除控制"
+
+msgid "SELECTION_COOLDOWN"
+msgstr "冷却 %.1f 秒"
+
+msgid "SELECTION_DEFUSE_ENGINEER"
+msgstr "派工程师拆除"
+
+msgid "SELECTION_DEFUSE_REPAIR"
+msgstr "立即维修拆除"
+
+msgid "SELECTION_DEMOLITION"
+msgstr "定时爆破"
+
+msgid "SELECTION_DEPLOY_HINT"
+msgstr "再点车身或按部署键，在平坦空地展开建造厂"
+
+msgid "SELECTION_DETECTION"
+msgstr "、识破伪装"
+
+msgid "SELECTION_DETONATE"
+msgstr "近身自爆"
+
+msgid "SELECTION_DISGUISE"
+msgstr "伪装为%s · 点选敌方电厂、雷达或生产设施渗透"
+
+msgid "SELECTION_DISGUISE_HINT"
+msgstr "点选敌方地面步兵伪装"
+
+msgid "SELECTION_DOCK"
+msgstr "舰船生产与维修"
+
+msgid "SELECTION_DOCK_IDLE"
+msgstr "空闲 · 派舰艇回港"
+
+msgid "SELECTION_DROP_KEY"
+msgstr " · %s 空降"
+
+msgid "SELECTION_DROP_READY"
+msgstr "空降就绪 · 按 %s 选择 %d 人落区"
+
+msgid "SELECTION_DROP_REMAINING"
+msgstr " · 空降 %d 秒"
+
+msgid "SELECTION_DROP_TIMER"
+msgstr "空降准备中 · 还需 %d 秒"
+
+msgid "SELECTION_ELITE"
+msgstr " [★★★ 精英]"
+
+msgid "SELECTION_ENEMY"
+msgstr "敌方"
+
+msgid "SELECTION_ENTRENCHED"
+msgstr "沙袋部署中 (+射程+护甲)"
+
+msgid "SELECTION_FIRED"
+msgstr "已发射"
+
+msgid "SELECTION_FIX"
+msgstr "修复"
+
+msgid "SELECTION_FLAK"
+msgstr "高射炮"
+
+msgid "SELECTION_FLIGHT"
+msgstr "飞行中"
+
+msgid "SELECTION_FOLLOW"
+msgstr " · 跟随"
+
+msgid "SELECTION_FOLLOW_COUNT"
+msgstr " · 跟随 %d"
+
+msgid "SELECTION_FOLLOW_TARGET"
+msgstr "正在跟随"
+
+msgid "SELECTION_FROZEN"
+msgstr "时空冻结 · 再次命中将被抹除"
+
+msgid "SELECTION_FUEL"
+msgstr "%s · 续航 %d 秒 · %s"
+
+msgid "SELECTION_GARRISON"
+msgstr "驻军"
+
+msgid "SELECTION_GOING"
+msgstr " · 前往"
+
+msgid "SELECTION_GRIPPED"
+msgstr "触手缠绕 · 航速下降"
+
+msgid "SELECTION_GROUP"
+msgstr "已选中 %d 个单位 · %s"
+
+msgid "SELECTION_GUN"
+msgstr "机枪"
+
+msgid "SELECTION_HEALING"
+msgstr "治疗中"
+
+msgid "SELECTION_HOSPITAL"
+msgstr "治疗步兵"
+
+msgid "SELECTION_HOSPITAL_IDLE"
+msgstr "空闲 · 派伤员到入口"
+
+msgid "SELECTION_INBOUND"
+msgstr " · 在途 %d"
+
+msgid "SELECTION_INFILTRATE"
+msgstr "渗透"
+
+msgid "SELECTION_LINKED"
+msgstr "协同射击"
+
+msgid "SELECTION_MARCHING"
+msgstr "机动行军"
+
+msgid "SELECTION_MARKED"
+msgstr "时空标记 %.1f 秒 · 再次命中将被抹除"
+
+msgid "SELECTION_MIND_CONTROL"
+msgstr "受心灵控制 · 离开控制者的视野距离后解除"
+
+msgid "SELECTION_MISSILE"
+msgstr "导弹"
+
+msgid "SELECTION_MOUNT"
+msgstr "%s · %s · 部署键卸客"
+
+msgid "SELECTION_NEUTRAL"
+msgstr "中立"
+
+msgid "SELECTION_NO_DAMAGE"
+msgstr "范围内无受损载具"
+
+msgid "SELECTION_NO_POWER"
+msgstr "断电暂停"
+
+msgid "SELECTION_NO_SLOT"
+msgstr " · 无可用机位"
+
+msgid "SELECTION_OFFLINE"
+msgstr "雷达离线"
+
+msgid "SELECTION_ONLINE"
+msgstr "雷达在线"
+
+msgid "SELECTION_OUTPOST"
+msgstr "防空对地导弹 · 范围维修"
+
+msgid "SELECTION_OWN"
+msgstr "己方"
+
+msgid "SELECTION_PARACHUTE"
+msgstr "正在空降 · 着陆后执行指令"
+
+msgid "SELECTION_PARASITE"
+msgstr "寄生待清除 · "
+
+msgid "SELECTION_PARASITE_HINT"
+msgstr "遭到恐怖机器人寄生 · 按 %s 后点击载具安排维修"
+
+msgid "SELECTION_PASSENGERS"
+msgstr "搭载"
+
+msgid "SELECTION_PATROL"
+msgstr " · 巡逻中"
+
+msgid "SELECTION_PATROL_COUNT"
+msgstr " · 巡逻 %d"
+
+msgid "SELECTION_POWER"
+msgstr "供电"
+
+msgid "SELECTION_POWER_REQUIRED"
+msgstr "供电不足 · 功能暂停"
+
+msgid "SELECTION_POWER_STOP"
+msgstr " · 断电暂停"
+
+msgid "SELECTION_PRIMARY"
+msgstr " · 主厂"
+
+msgid "SELECTION_PRIMARY_HINT"
+msgstr " · 再点设为主厂"
+
+msgid "SELECTION_QUEUED"
+msgstr " · 待执行 %d"
+
+msgid "SELECTION_RADIATION"
+msgstr "辐射射线"
+
+msgid "SELECTION_RADIATION_ACTIVE"
+msgstr "辐射区已展开 · 移动收起"
+
+msgid "SELECTION_RADIATION_HINT"
+msgstr "辐射射线 · 按部署键展开辐射区"
+
+msgid "SELECTION_REFINERY_IDLE"
+msgstr "卸矿位空闲"
+
+msgid "SELECTION_REFUEL"
+msgstr "停机补给"
+
+msgid "SELECTION_RELOAD"
+msgstr "装填 %.1f 秒"
+
+msgid "SELECTION_REPACK"
+msgstr "  ·  部署键收起基地"
+
+msgid "SELECTION_REPAIR"
+msgstr "正在维修"
+
+msgid "SELECTION_RETURN"
+msgstr "返航"
+
+msgid "SELECTION_RETURNING"
+msgstr "舰载机返航中 · 耐久 %d · 等待回收"
+
+msgid "SELECTION_RETURN_HINT"
+msgstr " · 部署键返航"
+
+msgid "SELECTION_REVEALED"
+msgstr "暂时暴露"
+
+msgid "SELECTION_RIFLE"
+msgstr "狙击枪"
+
+msgid "SELECTION_SANDBAGS"
+msgstr "状态: %s  |  按部署键部署/收起沙袋阵地"
+
+msgid "SELECTION_SENSOR"
+msgstr "来袭目标点 %d · 橙色箭头指向目标位置"
+
+msgid "SELECTION_SERVICE"
+msgstr "%s%s · 目标耐久 %d%%"
+
+msgid "SELECTION_SERVICE_COUNT"
+msgstr "服务中 %d"
+
+msgid "SELECTION_SERVICE_HINT"
+msgstr "左键指定受损载具 · Shift 追加维修 · 部署键卸客"
+
+msgid "SELECTION_SERVICING"
+msgstr "维修中"
+
+msgid "SELECTION_SIGHT"
+msgstr "、视野+3"
+
+msgid "SELECTION_SLOTS"
+msgstr "已分配机位 %d/%d · 排队 %d 架 · %s"
+
+msgid "SELECTION_SORTIE"
+msgstr "舰载机出击中 · 耐久 %d · 停止可召回"
+
+msgid "SELECTION_STANDBY"
+msgstr "待命"
+
+msgid "SELECTION_STATE"
+msgstr "状态: %s  |  %s"
+
+msgid "SELECTION_SUBMERGED"
+msgstr "潜航中"
+
+msgid "SELECTION_SUPPLY"
+msgstr " · 可补给"
+
+msgid "SELECTION_TESLA_ACTIVE"
+msgstr "磁暴步兵正在供电"
+
+msgid "SELECTION_TESLA_HINT"
+msgstr "停电 · 选中磁暴步兵后点击线圈供电"
+
+msgid "SELECTION_TESLA_LINKED"
+msgstr "已接入磁暴步兵 · 协同射击"
+
+msgid "SELECTION_THAW"
+msgstr "时空冻结 · 解除后继续执行指令"
+
+msgid "SELECTION_TRAVEL"
+msgstr "前往途中"
+
+msgid "SELECTION_UNLOAD"
+msgstr " · 部署键卸载"
+
+msgid "SELECTION_UNLOADING"
+msgstr "正在卸矿 $%d · 排队 %d 辆"
+
+msgid "SELECTION_UNLOCK"
+msgstr " · 可解锁%s"
+
+msgid "SELECTION_VETERAN"
+msgstr " [★ 老兵]"
+
+msgid "SELECTION_VISIBLE"
+msgstr "未伪装 (静止1.25秒后伪装)"
+
+msgid "SELECTION_WAITING"
+msgstr "入口排队中"
+
+msgid "SELECTION_WORKSHOP"
+msgstr "维修载具并清除寄生"
+
+msgid "SELECTION_WORKSHOP_IDLE"
+msgstr "空闲 · 派车辆到入口"
+
+msgid "SERVICE_BRIDGE"
+msgstr "桥梁已修复!"
+
+msgid "SERVICE_CAPTURED"
+msgstr "占领成功!"
+
+msgid "SERVICE_REPAIRED"
+msgstr "已完全修复!"
+
+msgid "SERVICE_UNREACHABLE"
+msgstr "没有可达的服务位置"
+
+msgid "SETTINGS_APPLY"
+msgstr "应用设置"
+
+msgid "SETTINGS_CONFLICT_END"
+msgstr "，请重新按键"
+
+msgid "SETTINGS_CONFLICT_START"
+msgstr "该键已用于"
+
+msgid "SETTINGS_FULLSCREEN"
+msgstr "全屏显示"
+
+msgid "SETTINGS_KEY_HINT"
+msgstr "点击指令后按字母键或空格键"
+
+msgid "SETTINGS_KEY_PROMPT"
+msgstr "请按新键 · "
+
+msgid "SETTINGS_RESOLUTION"
+msgstr "窗口分辨率    %d × %d"
+
+msgid "SETTINGS_SAVE_HINT"
+msgstr "点击应用设置以保存"
+
+msgid "SETTINGS_TITLE"
+msgstr "画面与指令设置"
+
+msgid "UNIT_C4"
+msgstr "C4 爆破!"
+
+msgid "UNIT_CRUSH"
+msgstr "碾压!"
+
+msgid "UNIT_DISGUISE"
+msgstr "已伪装为%s"
+
+msgid "UNIT_ERASE"
+msgstr "时空抹除"
+
+msgid "UNLOAD_COAST"
+msgstr "请先靠岸"
+
+msgid "UNLOAD_LAND"
+msgstr "请飞到可通行的陆地上空卸客"
+
+msgid "UNLOAD_NO_SPACE"
+msgstr "附近无可通行空地"
+
+msgid "UNLOAD_OCCUPIED"
+msgstr "附近空地已占用"
+
+msgid "UNLOAD_PARTIAL"
+msgstr "%s · 已卸载 %d，剩余 %d"
+
+msgid "WARNING_NUKE"
+msgstr "警告: 核弹来袭!"
+
+msgid "WARNING_STORM"
+msgstr "警告: 闪电风暴降临!"

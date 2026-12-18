@@ -2,9 +2,9 @@ extends Node
 
 const FILE := "user://commander.cfg"
 const SIZES := [Vector2i(1280, 720), Vector2i(1600, 900), Vector2i(1920, 1080), Vector2i(2560, 1440)]
-const COMMANDS := {KEY_A: "强攻", KEY_S: "停止", KEY_D: "部署", KEY_G: "警戒", KEY_H: "基地", KEY_SPACE: "警报",
-	KEY_Q: "建筑", KEY_W: "防御", KEY_E: "步兵", KEY_R: "载具", KEY_P: "巡逻", KEY_F: "跟随", KEY_V: "队形", KEY_C: "强火", KEY_X: "散开", KEY_B: "全军", KEY_N: "矿车",
-	KEY_T: "同型", KEY_K: "维修", KEY_L: "出售"}
+const COMMANDS := {KEY_A: "CMD_ATTACK_MOVE", KEY_S: "CMD_STOP", KEY_D: "CMD_DEPLOY", KEY_G: "CMD_GUARD", KEY_H: "CMD_HOME", KEY_SPACE: "CMD_ALERT",
+	KEY_Q: "CMD_BUILDINGS", KEY_W: "CMD_DEFENSE", KEY_E: "CMD_INFANTRY", KEY_R: "CMD_VEHICLES", KEY_P: "CMD_PATROL", KEY_F: "CMD_FOLLOW", KEY_V: "CMD_FORMATION", KEY_C: "CMD_FORCE_FIRE", KEY_X: "CMD_SCATTER", KEY_B: "CMD_ARMY", KEY_N: "CMD_HARVESTER",
+	KEY_T: "CMD_SAME_TYPE", KEY_K: "CMD_REPAIR", KEY_L: "CMD_SELL"}
 var config := ConfigFile.new()
 var bindings: Dictionary = {}
 

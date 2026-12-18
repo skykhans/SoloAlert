@@ -20,7 +20,7 @@ static func take_control(u: Unit, victim: Unit) -> void:
 	u.target_entity = null
 	if u.order_mode in [Unit.OrderMode.ATTACK_TARGET, Unit.OrderMode.ATTACK_MOVE, Unit.OrderMode.PATROL]: u._clear_current_order()
 	if u.team == GameData.Team.PLAYER or victim.original_team == GameData.Team.PLAYER:
-		var result := "已接管" if u.team == GameData.Team.PLAYER else "敌军接管了"
+		var result := u.tr("EFFECT_CONTROL") if u.team == GameData.Team.PLAYER else u.tr("EFFECT_LOST")
 		u.world_ref.status_message.emit(result + victim.display_name, Color("d3a6ff"))
 	u.world_ref.hud_dirty.emit()
 
@@ -64,7 +64,7 @@ static func infest_with(u: Unit, drone: Unit) -> bool:
 	u.parasite_xp = drone.xp
 	u._parasite_tick = 0.55
 	if u.world_ref != null and u.world_ref.fx != null:
-		u.world_ref.fx.spawn_popup(u.global_position, "无人机寄生!", Color(1.0, 0.35, 0.25))
+		u.world_ref.fx.spawn_popup(u.global_position, u.tr("EFFECT_PARASITE"), Color(1.0, 0.35, 0.25))
 		AudioSynth.play_at(u.world_ref, "tesla", u.global_position, -1.0)
 	if u.team == GameData.Team.PLAYER and u.world_ref != null:
 		u.world_ref.notify_under_attack(u)
@@ -94,13 +94,13 @@ static func release_parasite(u: Unit, host_destroyed: bool) -> void:
 		drone._wake_process()
 	clear_parasite(u)
 	if host_destroyed: drone.gain_xp(120.0)
-	u.world_ref.fx.spawn_popup(u.global_position, "寄生体脱离", Color(1.0, 0.35, 0.25))
+	u.world_ref.fx.spawn_popup(u.global_position, u.tr("EFFECT_DETACH"), Color(1.0, 0.35, 0.25))
 
 static func purge_parasite(u: Unit) -> void:
 	if u.parasite_team < 0: return
 	u.world_ref.record_losses(u.parasite_team, u.team, 1)
 	clear_parasite(u)
-	u.world_ref.fx.spawn_popup(u.global_position, "清除寄生无人机!", Color(0.35, 0.98, 0.55))
+	u.world_ref.fx.spawn_popup(u.global_position, u.tr("EFFECT_PURGE"), Color(0.35, 0.98, 0.55))
 	AudioSynth.play("repair", -2.0)
 
 static func tick_parasite(u: Unit, delta: float) -> bool:

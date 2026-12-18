@@ -31,7 +31,7 @@ func tick(delta: float) -> void:
 			if crates.size() == 4:
 				crates.pop_front()
 			crates.append({"pos": world.battle_map.cell_to_world(cell), "kind": rng.randi_range(0, 2)})
-			world.status_message.emit("补给箱抵达地图 (%d, %d)，派地面单位拾取" % [cell.x, cell.y], Color.GOLD)
+			world.status_message.emit(tr("CRATE_ARRIVED") % [cell.x, cell.y], Color.GOLD)
 			dirty = true
 	if not crates.is_empty():
 		var pickup_r2 := 36.0 * 36.0
@@ -45,7 +45,7 @@ func tick(delta: float) -> void:
 					0: world.add_credits(unit.team, 500)
 					1: unit.heal(unit.max_hp)
 					2: unit.iron_curtain_timer = 12.0
-				world.fx.spawn_popup(cpos, ["+$500", "维修完成", "护盾 12 秒"][item.kind], Color.GOLD)
+				world.fx.spawn_popup(cpos, ["+$500", tr("CRATE_REPAIR"), tr("CRATE_SHIELD")][item.kind], Color.GOLD)
 				crates.remove_at(i)
 				dirty = true
 				break

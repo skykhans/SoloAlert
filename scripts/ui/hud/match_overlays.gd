@@ -44,7 +44,7 @@ static func build_end_overlay(hud: BattleHUD) -> void:
 	stats.add_theme_constant_override("v_separation", 6)
 	stats.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	end_vbox.add_child(stats)
-	for caption in ["交战时长", "指挥评分", "累计收入", "建造建筑", "训练单位", "敌方收入", "摧毁建筑", "歼敌数量", "战损"]:
+	for caption in [hud.tr("MATCH_DURATION"), hud.tr("MATCH_SCORE"), hud.tr("MATCH_INCOME"), hud.tr("MATCH_BUILDINGS"), hud.tr("MATCH_UNITS"), hud.tr("MATCH_ENEMY_INCOME"), hud.tr("MATCH_DESTROYED"), hud.tr("MATCH_KILLS"), hud.tr("MATCH_LOSSES")]:
 		var cell := PanelContainer.new()
 		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		cell.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -70,7 +70,7 @@ static func build_end_overlay(hud: BattleHUD) -> void:
 	end_vbox.add_child(end_btns)
 
 	var replay_btn := Button.new()
-	replay_btn.text = "再来一局"
+	replay_btn.text = hud.tr("MATCH_REPLAY")
 	replay_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	replay_btn.custom_minimum_size = Vector2(0, 44)
 	UITheme.style_primary_cta(replay_btn)
@@ -81,7 +81,7 @@ static func build_end_overlay(hud: BattleHUD) -> void:
 	end_btns.add_child(replay_btn)
 
 	var lobby_btn := Button.new()
-	lobby_btn.text = "返回主界面"
+	lobby_btn.text = hud.tr("MATCH_LOBBY")
 	lobby_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lobby_btn.custom_minimum_size = Vector2(0, 44)
 	lobby_btn.pressed.connect(func() -> void:
@@ -96,7 +96,7 @@ static func _add_audio_row(parent: Container, channel: String, caption: String) 
 	parent.add_child(row)
 	var toggle := CheckButton.new()
 	toggle.text = caption
-	if channel == "sfx": toggle.tooltip_text = "战场音效、界面提示音和战术语音"
+	if channel == "sfx": toggle.tooltip_text = parent.tr("MATCH_AUDIO_HINT")
 	toggle.custom_minimum_size = Vector2(132, 36)
 	toggle.button_pressed = Profile.option(channel, true)
 	row.add_child(toggle)
@@ -155,14 +155,14 @@ static func build_pause_overlay(hud: BattleHUD) -> void:
 	p_pad.add_child(pause_vbox)
 
 	var p_title := Label.new()
-	p_title.text = "战局暂停"
+	p_title.text = hud.tr("MATCH_PAUSED")
 	p_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	p_title.add_theme_font_size_override("font_size", 22)
 	p_title.add_theme_color_override("font_color", Color("ffe4ac"))
 	pause_vbox.add_child(p_title)
 
 	var spd_lbl := Label.new()
-	spd_lbl.text = "游戏倍速"
+	spd_lbl.text = hud.tr("MATCH_SPEED")
 	pause_vbox.add_child(spd_lbl)
 
 	var spd_row := HBoxContainer.new()
@@ -181,10 +181,10 @@ static func build_pause_overlay(hud: BattleHUD) -> void:
 		spd_row.add_child(sb)
 		hud._pause_speed_btns[sp_val] = sb
 
-	_add_audio_row(pause_vbox, "music", "背景音乐")
-	_add_audio_row(pause_vbox, "sfx", "游戏音效")
+	_add_audio_row(pause_vbox, "music", hud.tr("MATCH_MUSIC"))
+	_add_audio_row(pause_vbox, "sfx", hud.tr("MATCH_SFX"))
 	hud._pause_edge_btn = CheckButton.new()
-	hud._pause_edge_btn.text = "贴边滚屏"
+	hud._pause_edge_btn.text = hud.tr("MATCH_EDGE_SCROLL")
 	hud._pause_edge_btn.custom_minimum_size.y = 36
 	hud._pause_edge_btn.button_pressed = Profile.option("edge", true)
 	hud._pause_edge_btn.toggled.connect(func(enabled: bool):
@@ -200,7 +200,7 @@ static func build_pause_overlay(hud: BattleHUD) -> void:
 
 	for saving in [true, false]:
 		var button := Button.new()
-		button.text = "保存战局" if saving else "读取战局"
+		button.text = hud.tr("MATCH_SAVE") if saving else hud.tr("MENU_LOAD")
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.custom_minimum_size = Vector2(0, 34)
 		button.pressed.connect(func():
@@ -212,13 +212,13 @@ static func build_pause_overlay(hud: BattleHUD) -> void:
 					hud._set_paused(false)
 					AudioSynth.play("ready")
 				else:
-					hud._on_status_message("存档操作失败" if saving else hud.world_ref.load_error, Color.ORANGE_RED)
+					hud._on_status_message(hud.tr("MATCH_SAVE_ERROR") if saving else hud.world_ref.load_error, Color.ORANGE_RED)
 			)
 		)
 		sl_row.add_child(button)
 
 	var resume_btn := Button.new()
-	resume_btn.text = "继续战斗    Esc"
+	resume_btn.text = hud.tr("MATCH_RESUME")
 	resume_btn.custom_minimum_size = Vector2(0, 40)
 	UITheme.style_primary_cta(resume_btn)
 	resume_btn.pressed.connect(func() -> void:
@@ -232,7 +232,7 @@ static func build_pause_overlay(hud: BattleHUD) -> void:
 	pause_vbox.add_child(p_act_row)
 
 	var p_restart := Button.new()
-	p_restart.text = "重新开局"
+	p_restart.text = hud.tr("MATCH_RESTART")
 	p_restart.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p_restart.custom_minimum_size = Vector2(0, 36)
 	p_restart.pressed.connect(func() -> void:
@@ -242,7 +242,7 @@ static func build_pause_overlay(hud: BattleHUD) -> void:
 	p_act_row.add_child(p_restart)
 
 	var p_lobby := Button.new()
-	p_lobby.text = "返回主界面"
+	p_lobby.text = hud.tr("MATCH_LOBBY")
 	p_lobby.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p_lobby.custom_minimum_size = Vector2(0, 36)
 	p_lobby.pressed.connect(func() -> void:
@@ -258,10 +258,10 @@ static func show_match_finished(hud: BattleHUD, victory: bool, summary: Dictiona
 	var mins: int = secs / 60
 	var rem_s: int = secs % 60
 	var score := BattleWorld.score(ps)
-	var title := "对战胜利 · VICTORY!" if victory else "对战失败 · DEFEAT"
+	var title := hud.tr("MATCH_VICTORY") if victory else hud.tr("MATCH_DEFEAT")
 	if summary.get("timed", false):
-		title = "积分胜利" if victory else "积分落败"
-	if summary.get("draw", false): title = "积分平局"
+		title = hud.tr("MATCH_POINTS_WIN") if victory else hud.tr("MATCH_POINTS_LOSS")
+	if summary.get("draw", false): title = hud.tr("MATCH_POINTS_DRAW")
 	hud._end_title.text = title
 	hud._end_title.add_theme_color_override("font_color", Color("81ebd4") if victory else Color("ff805b"))
 	var values := [

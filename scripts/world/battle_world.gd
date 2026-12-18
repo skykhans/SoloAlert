@@ -26,12 +26,12 @@ const ProductionSystem := preload("res://scripts/world/systems/production_system
 const CommandController := preload("res://scripts/world/systems/command_controller.gd")
 const SAVE_PATH: String = "user://saves/quicksave.json"
 const AUTO_PATH := "user://saves/auto.json"
-const SLOTS := {SAVE_PATH: "快速存档", "user://saves/1.json": "存档 1", "user://saves/2.json": "存档 2", "user://saves/3.json": "存档 3", AUTO_PATH: "自动存档"}
+const SLOTS := {SAVE_PATH: "BATTLE_QUICK", "user://saves/1.json": "BATTLE_SLOT_1", "user://saves/2.json": "BATTLE_SLOT_2", "user://saves/3.json": "BATTLE_SLOT_3", AUTO_PATH: "BATTLE_AUTO"}
 const MATCH_LIMIT := 45 * 60
 const DRAW := -1
 const AUTOSAVE_INTERVAL := 120.0
 const BUCKET_SIZE := SpatialIndex.BUCKET_SIZE
-const FORMATIONS := ["方阵", "横队", "纵队", "保持队形"]
+const FORMATIONS := ["BATTLE_SQUARE", "BATTLE_LINE", "BATTLE_COLUMN", "BATTLE_RETAIN"]
 const PRIMARY_BUILDINGS := {"con_yard": true, "barracks": true, "war_factory": true, "dock": true, "airfield": true, "cloning_center": true}
 
 var events := preload("res://scripts/world/field_events.gd").new()
@@ -690,7 +690,7 @@ func spawn_unit(t: int, u_id: String, pos: Vector2, origin_faction := "") -> Uni
 	spatial.index_unit(u)
 	u.set_notify_local_transform(true)
 	if u_id == "kirov" and t == GameData.Team.PLAYER:
-		status_message.emit("基洛夫空艇已出厂 · Kirov Reporting!", Color(1.0, 0.45, 0.28))
+		status_message.emit(tr("BATTLE_KIROV"), Color(1.0, 0.45, 0.28))
 	return u
 
 func launch_airdrop(site: Building, target: Vector2) -> bool:
@@ -757,7 +757,7 @@ func _apply_support(t: int, id: String, target_pos: Vector2, squad: Array[Unit])
 		var max_count: int = mini(8, candidates.size())
 		if max_count == 0:
 			if t == GameData.Team.PLAYER:
-				status_message.emit("时空传送就绪，但没有可传送的战斗部队!", Color(0.55, 0.85, 1.0))
+				status_message.emit(tr("BATTLE_CHRONO_EMPTY"), Color(0.55, 0.85, 1.0))
 			return false
 		var destinations: Array = []
 		var reserved := {}
@@ -770,7 +770,7 @@ func _apply_support(t: int, id: String, target_pos: Vector2, squad: Array[Unit])
 				destinations.append({"unit": u, "dest": dest})
 		if destinations.is_empty():
 			if t == GameData.Team.PLAYER:
-				status_message.emit("目标区域无法着陆，超时空传送已取消!", Color(1.0, 0.55, 0.25))
+				status_message.emit(tr("BATTLE_CHRONO_BLOCKED"), Color(1.0, 0.55, 0.25))
 			return false
 		for entry in destinations:
 			var u: Unit = entry.unit
@@ -783,7 +783,7 @@ func _apply_support(t: int, id: String, target_pos: Vector2, squad: Array[Unit])
 			var moved: Unit = entry.unit
 			moved.check_control_link()
 			if moved.controller != null: moved.controller.check_control_link()
-		fx.spawn_popup(target_pos, "超时空传送!", Color(0.45, 0.94, 1.0))
+		fx.spawn_popup(target_pos, tr("BATTLE_CHRONO"), Color(0.45, 0.94, 1.0))
 		AudioSynth.play_at(self, "prism", target_pos, 1.0, 0.05, true)
 		if t == GameData.Team.PLAYER: AudioSynth.play_eva("chronosphere", true)
 	else:
@@ -809,7 +809,7 @@ func _apply_support(t: int, id: String, target_pos: Vector2, squad: Array[Unit])
 				b.iron_curtain_timer = 14.0
 				if not b.demolition.is_empty(): b.disarm()
 				b.queue_redraw()
-		fx.spawn_popup(target_pos, "铁幕护盾激活 (14秒无敌)!", Color(1.0, 0.36, 0.30))
+		fx.spawn_popup(target_pos, tr("BATTLE_SHIELD"), Color(1.0, 0.36, 0.30))
 		AudioSynth.play_at(self, "tesla", target_pos, 1.0, 0.05, true)
 		if t == GameData.Team.PLAYER: AudioSynth.play_eva("iron_curtain", true)
 	return true
@@ -826,7 +826,7 @@ func _process_superweapons(delta: float) -> void:
 				if t == GameData.Team.PLAYER and st.national_drop == 0.0:
 					AudioSynth.play("ready")
 					AudioSynth.play_eva("reinforcements")
-					status_message.emit("空降部队就绪 · 选中空指部后按部署键", Color.LIGHT_GREEN)
+					status_message.emit(tr("BATTLE_DROP_READY"), Color.LIGHT_GREEN)
 					hud_dirty.emit()
 		if not has_pow: continue
 		var timers: Dictionary = st.power_timers
@@ -837,7 +837,7 @@ func _process_superweapons(delta: float) -> void:
 			if t == GameData.Team.PLAYER and timers[id] == 0.0:
 				AudioSynth.play("ready")
 				AudioSynth.play_eva("superweapon_ready")
-				status_message.emit("%s充能完毕" % GameData.BUILDINGS[id].name, Color.LIGHT_GREEN)
+				status_message.emit(tr("BATTLE_CHARGED") % GameData.BUILDINGS[id].name, Color.LIGHT_GREEN)
 				hud_dirty.emit()
 
 # -----------------------------------------------------------------------------
@@ -888,16 +888,16 @@ func notify_under_attack(ent: EntityBase) -> void:
 		_alert_notify_cd = 6.5
 		AudioSynth.play("alert", 0.0)
 		AudioSynth.play_eva("base_under_attack", true)
-		status_message.emit("警报: 我方 [%s] 遭到攻击! 按 [%s] 立即定位" % [ent.display_name, Profile.key_name(KEY_SPACE)], Color(1.0, 0.34, 0.28))
+		status_message.emit(tr("BATTLE_ATTACKED") % [ent.display_name, Profile.key_name(KEY_SPACE)], Color(1.0, 0.34, 0.28))
 
 func _on_bridge_destroyed(_bridge_id: int, center: Vector2) -> void:
 	fx.spawn_explosion(center, 72.0, false)
 	AudioSynth.play_at(self, "explosion", center, 1.0, 0.05, true)
-	status_message.emit("战术警报: 钢铁大桥已被炸毁! 地面通行中断 (工程师可修复)", Color(1.0, 0.62, 0.22))
+	status_message.emit(tr("BATTLE_BRIDGE_DESTROYED"), Color(1.0, 0.62, 0.22))
 
 func _on_bridge_repaired(_bridge_id: int, center: Vector2) -> void:
-	fx.spawn_popup(center, "桥梁修复完毕!", Color(0.35, 1.0, 0.45))
-	status_message.emit("工程师已修复钢铁大桥，地面通道恢复!", Color(0.35, 0.95, 0.45))
+	fx.spawn_popup(center, tr("BATTLE_BRIDGE_RESTORED"), Color(0.35, 1.0, 0.45))
+	status_message.emit(tr("BATTLE_ENGINEER_BRIDGE"), Color(0.35, 0.95, 0.45))
 
 func _on_entity_died(entity: EntityBase, killer_team: int) -> void:
 	if is_instance_valid(entity.last_attacker) and entity.last_attacker.is_alive and entity.last_attacker.team == killer_team and not allied(killer_team, entity.team):
@@ -968,7 +968,7 @@ func _process(delta: float) -> void:
 	if elapsed_time >= _next_autosave:
 		_next_autosave += AUTOSAVE_INTERVAL
 		if not save_match(AUTO_PATH):
-			status_message.emit("自动存档失败", Color.ORANGE_RED)
+			status_message.emit(tr("BATTLE_AUTOSAVE_FAILED"), Color.ORANGE_RED)
 	if alert_ping_timer > 0.0:
 		alert_ping_timer = maxf(0.0, alert_ping_timer - delta)
 	if _alert_notify_cd > 0.0:

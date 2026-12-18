@@ -87,7 +87,7 @@ static func save_match(world: BattleWorld, path: String) -> bool:
 	if not ok or DirAccess.rename_absolute(path + ".tmp", path) != OK:
 		DirAccess.remove_absolute(path + ".tmp")
 		return false
-	world.status_message.emit("战局已保存 · " + str(BattleWorld.SLOTS.get(path, path.get_file())), Color(0.35, 0.95, 0.45))
+	world.status_message.emit(world.tr("FILE_SAVED") + world.tr(BattleWorld.SLOTS.get(path, path.get_file())), Color(0.35, 0.95, 0.45))
 	return true
 
 static func valid_origin(record: Dictionary, item: Dictionary, state: Dictionary) -> bool:
@@ -196,7 +196,7 @@ static func is_skirmish_save(data: Dictionary) -> bool:
 	return true
 
 static func load_match(world: BattleWorld, path: String) -> bool:
-	world.load_error = "存档无法读取"
+	world.load_error = world.tr("FILE_UNREADABLE")
 	if not FileAccess.file_exists(path):
 		return false
 	var f := FileAccess.open(path, FileAccess.READ)
@@ -210,7 +210,7 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 	if not data.has_all(["version", "map_id", "team_state", "units", "buildings", "seed"]) or int(data.version) not in [1, 2, 3, Snapshot.VERSION]:
 		return false
 	if not is_skirmish_save(data):
-		world.load_error = "仅支持 1 名玩家与 1～7 名本地 AI 的遭遇战存档。"
+		world.load_error = world.tr("FILE_SKIRMISH")
 		return false
 	var ai_diff: String = str(data.get("ai_diff", "normal"))
 	if ai_diff not in ["easy", "normal", "brutal"]: ai_diff = "normal"
@@ -220,12 +220,12 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 	if data.version >= 2:
 		var saved = Marshalls.base64_to_variant(data.get("snapshot", ""))
 		if not saved is Dictionary or not Snapshot.valid_links(data, saved):
-			world.load_error = "存档中的单位指令、编队或战局数据已损坏。原存档已保留。"
+			world.load_error = world.tr("FILE_CORRUPT")
 			return false
 		snapshot = saved
 	var returned := Snapshot.migrate(data, snapshot)
 	if not known_roster(data, snapshot):
-		world.load_error = "存档中的单位、建筑或阵营与当前规则不兼容。原存档已保留。"
+		world.load_error = world.tr("FILE_INCOMPATIBLE")
 		return false
 	world.load_error = ""
 
@@ -344,6 +344,6 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 	world.camera.zoom = Vector2(z, z * RTSCamera.DEPTH)
 	world.camera.jump_to(Vector2(float(data.get("cam_x", 500.0)), float(data.get("cam_y", 500.0))))
 	world.hud_dirty.emit()
-	var message := "已读取存档 · 旧雷达站订单退回 $%d" % returned if returned > 0 else "已读取存档，欢迎回到指挥部!"
+	var message := world.tr("FILE_REFUND") % returned if returned > 0 else world.tr("FILE_LOADED")
 	world.status_message.emit(message, Color(0.45, 0.90, 1.0))
 	return true

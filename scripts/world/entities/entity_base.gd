@@ -106,8 +106,8 @@ func plant_charge(attacker: EntityBase, damage: float) -> void:
 	_wake_process()
 	if team == GameData.Team.PLAYER:
 		world_ref.notify_under_attack(self)
-		var response := "派工程师拆除" if is_building() else "立即维修"
-		world_ref.status_message.emit("%s被安放定时装置，%s" % [display_name, response], Color.ORANGE)
+		var response := tr("SELECTION_DEFUSE_ENGINEER") if is_building() else tr("ENTITY_REPAIR")
+		world_ref.status_message.emit(tr("ENTITY_BOMB") % [display_name, response], Color.ORANGE)
 	queue_redraw()
 
 func disarm() -> void:
@@ -153,7 +153,7 @@ func gain_xp(amount: float) -> void:
 		max_hp = new_max
 		hp = minf(max_hp, hp + bonus)
 		if world_ref != null and world_ref.fx != null:
-			world_ref.fx.spawn_popup(position + Vector2(0, -14), "★ 晋升老兵!", Color(1.0, 0.88, 0.25))
+			world_ref.fx.spawn_popup(position + Vector2(0, -14), tr("ENTITY_VETERAN"), Color(1.0, 0.88, 0.25))
 		queue_redraw()
 	if vet_rank == 1 and xp >= 1000.0:
 		vet_rank = 2
@@ -163,7 +163,7 @@ func gain_xp(amount: float) -> void:
 		hp = minf(max_hp, hp + bonus2)
 		_wake_process()
 		if world_ref != null and world_ref.fx != null:
-			world_ref.fx.spawn_popup(position + Vector2(0, -18), "★★★ 晋升精英!", Color(1.0, 0.95, 0.40))
+			world_ref.fx.spawn_popup(position + Vector2(0, -18), tr("ENTITY_ELITE"), Color(1.0, 0.95, 0.40))
 		if team == GameData.Team.PLAYER:
 			AudioSynth.play("ready", -2.0)
 			AudioSynth.play_eva("unit_promoted")

@@ -52,7 +52,7 @@ func handle_hotkey(ev: InputEventKey) -> void:
 			var members := world.selected_entities.filter(func(e): return e.team == GameData.Team.PLAYER)
 			if members.is_empty(): return
 			world.control_groups[grp] = members
-			world.status_message.emit("已编队: 第 %d 战斗群 (%d 个单位)" % [grp, members.size()], Color(0.55, 0.85, 1.0))
+			world.status_message.emit(world.tr("ORDER_GROUP") % [grp, members.size()], Color(0.55, 0.85, 1.0))
 			AudioSynth.play("click")
 		else:
 			select_control_group(grp, ev.shift_pressed)
@@ -75,18 +75,18 @@ func command(kc: int) -> void:
 		KEY_P, KEY_F:
 			if get_selected_units().is_empty(): return
 			set_cursor_mode(BattleWorld.CursorMode.PATROL if kc == KEY_P else BattleWorld.CursorMode.FOLLOW)
-			world.status_message.emit("巡逻 · 点击终点" if kc == KEY_P else "跟随 · 点击己方或盟友单位", Color.SKY_BLUE)
+			world.status_message.emit(world.tr("ORDER_PATROL") if kc == KEY_P else world.tr("ORDER_FOLLOW"), Color.SKY_BLUE)
 		KEY_V:
 			world.formation = (world.formation + 1) % BattleWorld.FORMATIONS.size()
-			world.status_message.emit("队形 · " + BattleWorld.FORMATIONS[world.formation], Color.SKY_BLUE)
+			world.status_message.emit(world.tr("ORDER_FORMATION") + world.tr(BattleWorld.FORMATIONS[world.formation]), Color.SKY_BLUE)
 		KEY_A:
 			if not get_selected_units().is_empty():
 				set_cursor_mode(BattleWorld.CursorMode.ATTACK_MOVE)
-				world.status_message.emit("攻击移动模式: 左键点击目标区域", Color(1.0, 0.45, 0.25))
+				world.status_message.emit(world.tr("ORDER_ATTACK_MOVE"), Color(1.0, 0.45, 0.25))
 		KEY_C:
 			if not get_selected_units().is_empty():
 				set_cursor_mode(BattleWorld.CursorMode.FORCE_FIRE)
-				world.status_message.emit("强行开火模式: 左键点击地面/桥梁/树木 (或按 Ctrl+左键)", Color(1.0, 0.62, 0.18))
+				world.status_message.emit(world.tr("ORDER_FORCE_FIRE"), Color(1.0, 0.62, 0.18))
 		KEY_X:
 			scatter_selected_units()
 		KEY_B:
@@ -101,7 +101,7 @@ func command(kc: int) -> void:
 			for u in squad:
 				if kc == KEY_S: u.order_stop()
 				else: u.order_guard()
-			world.status_message.emit(("停止" if kc == KEY_S else "警戒") + " · %d 个单位" % squad.size(), Color.SKY_BLUE)
+			world.status_message.emit((world.tr("CMD_STOP") if kc == KEY_S else world.tr("CMD_GUARD")) + world.tr("ORDER_COUNT") % squad.size(), Color.SKY_BLUE)
 			AudioSynth.play("select")
 			world.hud_dirty.emit()
 		KEY_D:
@@ -173,7 +173,7 @@ func select_combat_army() -> int:
 	for u in combat:
 		add_to_selection(u)
 	AudioSynth.play("select")
-	world.status_message.emit("全军集结: %d 个作战单位 (再按聚焦镜头)" % combat.size(), Color(0.55, 0.88, 1.0))
+	world.status_message.emit(world.tr("ORDER_ARMY") % combat.size(), Color(0.55, 0.88, 1.0))
 	world.hud_dirty.emit()
 	return combat.size()
 
@@ -205,7 +205,7 @@ func cycle_harvester() -> Unit:
 	add_to_selection(target_h)
 	world.camera.jump_to(target_h.position)
 	AudioSynth.play("select")
-	world.status_message.emit("采矿车 (%d/%d) · %s · 载矿 $%d" % [(world._harv_cycle_idx - 1) % harvs.size() + 1, harvs.size(), target_h.harvest_status(), target_h.cargo], Color(0.98, 0.82, 0.25))
+	world.status_message.emit(world.tr("ORDER_HARVESTER") % [(world._harv_cycle_idx - 1) % harvs.size() + 1, harvs.size(), target_h.harvest_status(), target_h.cargo], Color(0.98, 0.82, 0.25))
 	world.hud_dirty.emit()
 	return target_h
 
@@ -221,16 +221,16 @@ func dispatch_unit_repair(world_pos: Vector2, append := false) -> bool:
 	if helper != null:
 		helper.issue(Unit.OrderMode.SERVICE, unit, append)
 		world.fx.spawn_move_marker(unit.position, false)
-		world.status_message.emit("已指派%s维修%s" % [helper.display_name, unit.display_name], Color.LIGHT_GREEN)
+		world.status_message.emit(world.tr("ORDER_REPAIR") % [helper.display_name, unit.display_name], Color.LIGHT_GREEN)
 		return true
 	var facility := EntityBase.Logistics.nearest_service(unit, world.get_team_buildings(unit.team))
 	if facility != null:
 		unit.issue(Unit.OrderMode.SEEK_SERVICE, facility, append)
 		world.fx.spawn_move_marker(facility.position, false)
-		world.status_message.emit("%s前往%s" % [unit.display_name, facility.display_name], Color.LIGHT_GREEN)
+		world.status_message.emit(world.tr("ORDER_SEND") % [unit.display_name, facility.display_name], Color.LIGHT_GREEN)
 		return true
-	var missing := "没有可达的医院" if unit.is_infantry else "没有可用的维修车或可达的维修设施"
-	world.status_message.emit("没有可达的船厂泊位" if unit.is_naval() else missing, Color.ORANGE)
+	var missing := world.tr("ORDER_NO_HOSPITAL") if unit.is_infantry else world.tr("ORDER_NO_SERVICE")
+	world.status_message.emit(world.tr("ORDER_NO_DOCK") if unit.is_naval() else missing, Color.ORANGE)
 	return false
 
 func select_control_group(grp: int, additive := false) -> void:
@@ -298,7 +298,7 @@ func issue_map_target(world_pos: Vector2, append: bool) -> bool:
 			elif world.launch_airdrop(site, world_pos):
 				set_cursor_mode(BattleWorld.CursorMode.NORMAL)
 			else:
-				world.status_message.emit("落区不足，请选择有足够空地的陆地", Color.ORANGE)
+				world.status_message.emit(world.tr("ORDER_NO_SPACE"), Color.ORANGE)
 		BattleWorld.CursorMode.ATTACK_MOVE, BattleWorld.CursorMode.PATROL:
 			var mode := Unit.OrderMode.PATROL if world.cursor_mode == BattleWorld.CursorMode.PATROL else Unit.OrderMode.ATTACK_MOVE
 			formation_order(get_selected_units(), world_pos, mode, append)
@@ -309,7 +309,7 @@ func issue_map_target(world_pos: Vector2, append: bool) -> bool:
 		BattleWorld.CursorMode.SUPERWEAPON, BattleWorld.CursorMode.SUPPORT:
 			var id := world.selected_power
 			if world.fire_power(GameData.Team.PLAYER, id, world_pos):
-				world.status_message.emit("已使用%s" % GameData.BUILDINGS[id].name, Color.LIGHT_GREEN)
+				world.status_message.emit(world.tr("ORDER_POWER") % GameData.BUILDINGS[id].name, Color.LIGHT_GREEN)
 		_:
 			return false
 	return true
@@ -326,7 +326,7 @@ func on_left_press(mb: InputEventMouseButton) -> void:
 				world._wall_start = cell
 			elif world.place_building(GameData.Team.PLAYER, built_id, cell) == null:
 				AudioSynth.play("alert")
-				var hint := "船厂需要靠近可通航水域" if built_id == "dock" and world.battle_map.water_exit(cell).x < 0 else "请选择己方建造范围内的无障碍空地"
+				var hint := world.tr("ORDER_DOCK_HINT") if built_id == "dock" and world.battle_map.water_exit(cell).x < 0 else world.tr("ORDER_PLACEMENT")
 				world.status_message.emit(hint, Color.ORANGE)
 			return
 		BattleWorld.CursorMode.FOLLOW:
@@ -371,7 +371,7 @@ func place_wall_segment(t: int, line: Array) -> void:
 	var point: Array = line.pop_front()
 	var origin: String = world.team_state[t].ready_faction
 	if world.place_building(t, "wall", Vector2i(point[0], point[1])) == null:
-		world.status_message.emit("围墙位置被占用，已完成的墙段可重新放置", Color.ORANGE)
+		world.status_message.emit(world.tr("ORDER_WALL_OCCUPIED"), Color.ORANGE)
 		world.hud_dirty.emit()
 		return
 	if not line.is_empty() and world.enqueue_item(t, "wall"):
@@ -386,7 +386,7 @@ func on_left_release(mb: InputEventMouseButton) -> void:
 		if battle_pixel(mb.position) != mb.position: return
 		for point in line:
 			if not world.can_place_building(GameData.Team.PLAYER, "wall", Vector2i(point[0], point[1])):
-				world.status_message.emit("围墙路线受阻或超出建造范围，请重新拖选", Color.ORANGE)
+				world.status_message.emit(world.tr("ORDER_WALL_BLOCKED"), Color.ORANGE)
 				return
 		var repeat_single := line.size() == 1 and mb.shift_pressed
 		place_wall_segment(GameData.Team.PLAYER, line)
@@ -426,7 +426,7 @@ func handle_click(world_pos: Vector2, shift_held := false, orders_only := false)
 					if b.entity_id == clicked.entity_id:
 						b.is_primary = b == clicked
 						b.queue_redraw()
-				world.status_message.emit("主生产设施 · " + clicked.display_name, Color.LIGHT_GREEN)
+				world.status_message.emit(world.tr("ORDER_PRIMARY") + clicked.display_name, Color.LIGHT_GREEN)
 				AudioSynth.play("click")
 			world.hud_dirty.emit()
 			return
@@ -524,20 +524,20 @@ func order_feedback(point: Vector2, total: int, issued: int, blocked := 0, full 
 		world.fx.spawn_move_marker(point, hostile)
 		AudioSynth.play("attack" if hostile else "move")
 	if issued == total: return
-	var summary := "已安排 %d/%d" % [issued, total]
-	if blocked > 0: summary += " · 无法到达 %d" % blocked
-	if full > 0: summary += " · 余位不足 %d" % full
-	if issued + blocked + full < total: summary += " · 不适用 %d" % (total - issued - blocked - full)
+	var summary := world.tr("ORDER_ASSIGNED") % [issued, total]
+	if blocked > 0: summary += world.tr("ORDER_UNREACHABLE") % blocked
+	if full > 0: summary += world.tr("ORDER_FULL") % full
+	if issued + blocked + full < total: summary += world.tr("ORDER_INVALID") % (total - issued - blocked - full)
 	world.status_message.emit(summary, Color.ORANGE)
 
 func follow_order(leader: Unit, append: bool) -> void:
 	if leader == null or not world.allied(leader.team, GameData.Team.PLAYER):
-		world.status_message.emit("请选择己方或盟友的单位作为跟随目标", Color.ORANGE)
+		world.status_message.emit(world.tr("ORDER_ALLY_REQUIRED"), Color.ORANGE)
 		return
 	var squad := get_selected_units()
 	squad.erase(leader)
 	if squad.is_empty():
-		world.status_message.emit("请先选择其他单位跟随目标", Color.ORANGE)
+		world.status_message.emit(world.tr("ORDER_SELECT_FIRST"), Color.ORANGE)
 		return
 	var sent := 0
 	var blocked := 0

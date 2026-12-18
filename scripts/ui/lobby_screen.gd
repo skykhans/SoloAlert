@@ -53,7 +53,7 @@ func _build_ui() -> void:
 
 func _build_menu(actions: VBoxContainer) -> void:
 	var title := Label.new()
-	title.text = "孤军警戒"
+	title.text = tr("MENU_TITLE")
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_override("font", UITheme.get_display_font())
 	title.add_theme_font_size_override("font_size", 86)
@@ -80,17 +80,17 @@ func _build_menu(actions: VBoxContainer) -> void:
 	)
 	actions.add_child(subtitle)
 	actions.add_spacer(false).custom_minimum_size.y = 10
-	var skirmish := _menu_button(actions, "单人遭遇战", _show_setup.bind(true), 0)
+	var skirmish := _menu_button(actions, tr("MENU_SKIRMISH"), _show_setup.bind(true), 0)
 	UITheme.style_primary_cta(skirmish)
-	_load_save_btn = _menu_button(actions, "读取战局", func():
+	_load_save_btn = _menu_button(actions, tr("MENU_LOAD"), func():
 		preload("res://scripts/ui/dialogs/save_slots.gd").open(self, false, load_save_requested.emit)
 	, 1)
-	_menu_button(actions, "画面与按键", func():
+	_menu_button(actions, tr("MENU_SETTINGS"), func():
 		var dialog := preload("res://scripts/ui/dialogs/settings.gd").new()
 		UITheme.attach_dialog(self, dialog)
 		dialog.popup_centered()
 	, 2)
-	_menu_button(actions, "退出游戏", get_tree().quit, 3)
+	_menu_button(actions, tr("MENU_EXIT"), get_tree().quit, 3)
 	refresh_save_button()
 
 func _build_rules(rules: VBoxContainer) -> void:
@@ -99,13 +99,13 @@ func _build_rules(rules: VBoxContainer) -> void:
 	top.custom_minimum_size.y = 42
 	rules.add_child(top)
 	var heading := Label.new()
-	heading.text = "单人遭遇战"
+	heading.text = tr("MENU_SKIRMISH")
 	heading.custom_minimum_size.x = 202
 	heading.add_theme_font_size_override("font_size", 28)
 	heading.add_theme_color_override("font_color", Color("ffe4ac"))
 	top.add_child(heading)
 	var count_label := Label.new()
-	count_label.text = "电脑数量"
+	count_label.text = tr("MENU_OPPONENTS")
 	count_label.custom_minimum_size.x = 78
 	count_label.add_theme_font_size_override("font_size", 16)
 	top.add_child(count_label)
@@ -114,9 +114,9 @@ func _build_rules(rules: VBoxContainer) -> void:
 	rules.add_child(_roster)
 	_roster.changed.connect(_refresh_selection_states)
 	rules.add_spacer(false)
-	_choices(_rule_row(rules, "电脑难度"), {"easy":"简单", "normal":"标准", "brutal":"残酷"}, _ai_diff, func(id): _ai_diff = id)
-	_choices(_rule_row(rules, "初始资金"), {3000:"$3000", 5000:"$5000", 10000:"$10000"}, _credits, func(value): _credits = value)
-	_choices(_rule_row(rules, "战争迷雾"), {true:"开启", false:"关闭"}, _fog_enabled, func(enabled): _fog_enabled = enabled)
+	_choices(_rule_row(rules, tr("MENU_DIFFICULTY")), {"easy":tr("MENU_EASY"), "normal":tr("MENU_NORMAL"), "brutal":tr("MENU_BRUTAL")}, _ai_diff, func(id): _ai_diff = id)
+	_choices(_rule_row(rules, tr("MENU_FUNDS")), {3000:"$3000", 5000:"$5000", 10000:"$10000"}, _credits, func(value): _credits = value)
+	_choices(_rule_row(rules, tr("MENU_FOG")), {true:tr("MENU_ON"), false:tr("MENU_OFF")}, _fog_enabled, func(enabled): _fog_enabled = enabled)
 	rules.add_spacer(false)
 
 func _build_map_selector(maps: VBoxContainer) -> void:
@@ -145,29 +145,29 @@ func _build_map_selector(maps: VBoxContainer) -> void:
 
 func _build_manual() -> AcceptDialog:
 	var manual := AcceptDialog.new()
-	manual.title = "操作指南"
-	manual.ok_button_text = "关闭指南"
+	manual.title = tr("MENU_GUIDE")
+	manual.ok_button_text = tr("MENU_CLOSE_GUIDE")
 	UITheme.attach_dialog(self, manual)
 	var guide := VBoxContainer.new()
 	guide.add_theme_constant_override("separation", 10)
 	manual.add_child(guide)
-	_guide_section(guide, "开局",
-		"1. 选中基地车，再点车身或按 D 展开，然后建造发电设施。\n" +
-		"2. 建 [矿石精炼厂] 自动获赠采矿车，采集金矿与紫宝石。\n" +
-		"3. 盟军建空指部，苏军建雷达站。配合战车工厂解锁作战实验室。")
-	_guide_section(guide, "默认按键",
-		"• 左键框选，Shift 加减选。双击或 T 选屏内同型，连按 T 选全图同型\n" +
-		"• 左键移动、攻击、采矿或设集结点，右键取消指令或清除选择\n" +
-		"• 再点选中的生产设施指定主厂，再点载人运输单位或驻军建筑卸载。\n" +
-		"• 雷达图左键拖动视角，右键快速下令。瞄准时左键指定位置，右键取消。\n" +
-		"• 方向键、贴边、中键或右键拖动平移视角，滚轮缩放\n" +
-		"• [A] 强攻  [S] 停止  [D] 部署  [H] 基地  [B] 全军  [N] 矿车  [空格] 警报点\n" +
-		"• [K] 维修  [L] 出售  [Ctrl+数字] 编队  [Shift+数字] 加选  [Q/W/E/R] 分页")
-	_guide_section(guide, "指挥与后勤",
-		"• Shift 追加指令或批量生产，Ctrl+左键强制攻击，X 散开，Esc 取消或暂停。\n" +
-		"• 左键上车或驻军。工程师占领敌方生产设施，可使用该设施的生产选项。\n" +
-		"• [恐怖机器人] 可寄生地面载具，可通过维修厂、科技前哨站或工程师步兵车清除。\n" +
-		"• 单位击杀晋升 ★老兵/★★★精英。[光棱塔] 相邻增伤，[航空/船厂] 立体作战。"
+	_guide_section(guide, tr("MENU_GETTING_STARTED"),
+		tr("MENU_GUIDE_DEPLOY") +
+		tr("MENU_GUIDE_MINING") +
+		tr("MENU_GUIDE_TECH"))
+	_guide_section(guide, tr("MENU_KEYS"),
+		tr("MENU_GUIDE_SELECT") +
+		tr("MENU_GUIDE_ORDERS") +
+		tr("MENU_GUIDE_PRIMARY") +
+		tr("MENU_GUIDE_RADAR") +
+		tr("MENU_GUIDE_CAMERA") +
+		tr("MENU_GUIDE_KEYS") +
+		tr("MENU_GUIDE_GROUPS"))
+	_guide_section(guide, tr("MENU_LOGISTICS"),
+		tr("MENU_GUIDE_QUEUE") +
+		tr("MENU_GUIDE_BOARD") +
+		tr("MENU_GUIDE_PARASITE") +
+		tr("MENU_GUIDE_VETERANCY")
 	)
 	return manual
 
@@ -186,8 +186,8 @@ func _build_actions(rules: VBoxContainer, maps: VBoxContainer, manual: AcceptDia
 			"starting_credits": _credits, "fog_enabled": _fog_enabled, "seed": randi(),
 		})
 	)
-	_menu_button(cta_row, "返回主菜单", _show_setup.bind(false)).size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_menu_button(cta_row, "操作指南", manual.popup_centered).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_menu_button(cta_row, tr("MENU_BACK"), _show_setup.bind(false)).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_menu_button(cta_row, tr("MENU_GUIDE"), manual.popup_centered).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	maps.add_child(_start_btn)
 
 func _guide_section(parent: Container, caption: String, text: String) -> void:
@@ -320,8 +320,8 @@ func _get_map_preview(mid: String) -> Texture2D:
 func _refresh_selection_states() -> void:
 	var seats := _roster.seats
 	_start_btn.disabled = seats.all(func(seat): return seat.side == seats[0].side)
-	_start_btn.text = "至少需要两个队伍" if _start_btn.disabled else "立即出击"
+	_start_btn.text = tr("MENU_TEAMS_REQUIRED") if _start_btn.disabled else tr("MENU_START")
 	var side := BattleMap.size_for(_map_id, seats.size())
-	_map_size.text = "%d × %d   ·   %d 方" % [side, side, seats.size()]
+	_map_size.text = tr("MENU_DIMENSIONS") % [side, side, seats.size()]
 	_map_preview_rect.texture = _get_map_preview(_map_id)
 	_map_desc.text = GameData.MAPS[_map_picker.selected].desc

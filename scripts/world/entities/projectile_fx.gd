@@ -358,7 +358,7 @@ func launch_nuke(target_pos: Vector2, attacker_team: int) -> void:
 		"timer": 2.2,
 		"team": attacker_team,
 	})
-	spawn_popup(target_pos, "警告: 核弹来袭!", Color(1.0, 0.25, 0.20))
+	spawn_popup(target_pos, tr("WARNING_NUKE"), Color(1.0, 0.25, 0.20))
 
 func spawn_nuke_blast(pos: Vector2, rad: float) -> void:
 	var water := _over_water(pos)
@@ -382,7 +382,7 @@ func launch_weather_storm(target_pos: Vector2, attacker_team: int) -> void:
 		"duration": 4.0,
 		"bolt_timer": 0.15,
 	})
-	spawn_popup(target_pos, "警告: 闪电风暴降临!", Color(0.45, 0.85, 1.0))
+	spawn_popup(target_pos, tr("WARNING_STORM"), Color(0.45, 0.85, 1.0))
 
 func _process(delta: float) -> void:
 	if not planes.is_empty() or not _projectiles.is_empty():

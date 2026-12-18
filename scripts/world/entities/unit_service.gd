@@ -10,7 +10,7 @@ static func order_service(u: Unit, mode: int, arg: Variant) -> void:
 	if is_instance_valid(arg) and can_order_service(u, mode, arg):
 		var point := EntityBase.Logistics.service_point(u, arg) if mode == Unit.OrderMode.SERVICE else EntityBase.Logistics.service_point(arg, u)
 		if point == Vector2.INF:
-			if u.team == GameData.Team.PLAYER: u.world_ref.status_message.emit("没有可达的服务位置", Color.ORANGE)
+			if u.team == GameData.Team.PLAYER: u.world_ref.status_message.emit(u.tr("SERVICE_UNREACHABLE"), Color.ORANGE)
 			return
 		u.order_move(point)
 		u.target_pos = arg.position
@@ -111,12 +111,12 @@ static func process_engineer(u: Unit, delta: float) -> bool:
 		if u.world_ref.allied(b.team, u.team):
 			if not b.demolition.is_empty(): b.disarm()
 			b.heal(b.max_hp)
-			u.world_ref.fx.spawn_popup(b.global_position, "已完全修复!", Color(0.35, 1.0, 0.45))
+			u.world_ref.fx.spawn_popup(b.global_position, u.tr("SERVICE_REPAIRED"), Color(0.35, 1.0, 0.45))
 			AudioSynth.play_at(u.world_ref, "repair", b.global_position, 0.0, 0.05, u.team == GameData.Team.PLAYER)
 		else:
 			var prev_owner := b.team
 			u.world_ref.capture_building(b, u.team)
-			u.world_ref.fx.spawn_popup(b.global_position, "占领成功!", Color(1.0, 0.85, 0.25))
+			u.world_ref.fx.spawn_popup(b.global_position, u.tr("SERVICE_CAPTURED"), Color(1.0, 0.85, 0.25))
 			AudioSynth.play_at(u.world_ref, "ready", b.global_position, 0.0, 0.05, u.team == GameData.Team.PLAYER or prev_owner == GameData.Team.PLAYER)
 			if u.team == GameData.Team.PLAYER or prev_owner == GameData.Team.PLAYER:
 				AudioSynth.play_eva("building_captured")
@@ -135,7 +135,7 @@ static func process_engineer_bridge(u: Unit, delta: float) -> bool:
 	var dist: float = u.global_position.distance_to(br_center)
 	if dist <= Unit.BRIDGE_REPAIR_RANGE:
 		if u.world_ref.battle_map.repair_bridge(u.target_bridge_id):
-			u.world_ref.fx.spawn_popup(br_center, "桥梁已修复!", Color(0.35, 1.0, 0.45))
+			u.world_ref.fx.spawn_popup(br_center, u.tr("SERVICE_BRIDGE"), Color(0.35, 1.0, 0.45))
 			AudioSynth.play("ready")
 			u.is_alive = false
 			u.died.emit(u, u.team)

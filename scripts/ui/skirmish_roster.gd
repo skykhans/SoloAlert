@@ -3,7 +3,7 @@ extends VBoxContainer
 
 signal changed
 
-const SPAWNS := ["西南", "东北", "西北", "东南", "西侧", "东侧", "北侧", "南侧"]
+@onready var _spawn_labels := [tr("SEAT_SW"), tr("SEAT_NE"), tr("SEAT_NW"), tr("SEAT_SE"), tr("SEAT_WEST"), tr("SEAT_EAST"), tr("SEAT_NORTH"), tr("SEAT_SOUTH")]
 const WIDTHS := [80, 204, 84, 128, 94]
 var rows: Array[Dictionary] = []
 var seats: Array[Dictionary] = []
@@ -13,20 +13,20 @@ var _count := 2
 func _ready() -> void:
 	var header := HBoxContainer.new()
 	add_child(header)
-	for text in ["指挥官", "阵营与国家", "队伍", "出生点", "战术"]:
+	for text in [tr("SEAT_COMMANDER"), tr("SEAT_FACTION"), tr("SEAT_TEAM"), tr("SEAT_SPAWN"), tr("SEAT_STYLE")]:
 		var title := Label.new()
 		title.text = text
 		title.custom_minimum_size.x = WIDTHS[header.get_child_count()]
 		title.add_theme_color_override("font_color", Color("e6c38a"))
 		header.add_child(title)
 	var countries: Array = GameData.COUNTRIES.allied + GameData.COUNTRIES.soviet
-	var names := countries.map(func(c): return ("盟军 · " if c in GameData.COUNTRIES.allied else "苏军 · ") + c)
+	var names := countries.map(func(c): return (tr("SEAT_ALLIED") if c in GameData.COUNTRIES.allied else tr("SEAT_SOVIET")) + c)
 	for i in 8:
 		var row := HBoxContainer.new()
 		add_child(row)
 		var player := Label.new()
 		player.custom_minimum_size.x = WIDTHS[0]
-		player.text = "玩家" if i == 0 else "电脑 %d" % i
+		player.text = tr("SEAT_PLAYER") if i == 0 else tr("SEAT_AI") % i
 		player.add_theme_font_size_override("font_size", 16)
 		player.add_theme_color_override("font_color", GameData.COLORS[i])
 		row.add_child(player)
@@ -47,10 +47,10 @@ func _ready() -> void:
 			country.set_item_metadata(j, countries[j])
 			country.get_popup().set_item_tooltip(j, GameData.country_description(countries[j]))
 		var team := _options(row, ["1", "2", "3", "4", "5", "6", "7", "8"], i, WIDTHS[2])
-		team.tooltip_text = "同队共享视野和胜负"
-		var spawn := _options(row, SPAWNS, i, WIDTHS[3])
-		spawn.tooltip_text = "选择已占用的出生点可交换位置"
-		var style := _options(row, ["均衡", "快攻", "防守"] if i else ["手动"], i % 3 if i > 1 else 0, WIDTHS[4])
+		team.tooltip_text = tr("SEAT_TEAM_HINT")
+		var spawn := _options(row, _spawn_labels, i, WIDTHS[3])
+		spawn.tooltip_text = tr("SEAT_SWAP_SPAWN")
+		var style := _options(row, [tr("SEAT_BALANCED"), tr("SEAT_RUSH"), tr("SEAT_DEFEND")] if i else [tr("SEAT_MANUAL")], i % 3 if i > 1 else 0, WIDTHS[4])
 		style.disabled = i == 0
 		rows.append({"row":row, "crest":crest, "country":country, "team":team, "spawn":spawn, "style":style})
 		for option in [country, team, style]:
@@ -68,10 +68,10 @@ func _options(parent: Container, items: Array, selected: int, width: int) -> Opt
 	return box
 
 func set_map(map_id: String) -> void:
-	var labels := SPAWNS
+	var labels := _spawn_labels
 	match map_id:
-		"polar_sound": labels = ["西南", "东北", "西北", "东南", "西岸偏南", "东岸偏北", "西岸偏北", "东岸偏南"]
-		"split_coast", "tidal_bay": labels = ["西南", "东北", "西北", "东南", "南岸偏西", "北岸偏东", "北岸偏西", "南岸偏东"]
+		"polar_sound": labels = [tr("SEAT_SW"), tr("SEAT_NE"), tr("SEAT_NW"), tr("SEAT_SE"), tr("SEAT_WEST_SOUTH"), tr("SEAT_EAST_NORTH"), tr("SEAT_WEST_NORTH"), tr("SEAT_EAST_SOUTH")]
+		"split_coast", "tidal_bay": labels = [tr("SEAT_SW"), tr("SEAT_NE"), tr("SEAT_NW"), tr("SEAT_SE"), tr("SEAT_SOUTH_WEST"), tr("SEAT_NORTH_EAST"), tr("SEAT_NORTH_WEST"), tr("SEAT_SOUTH_EAST")]
 	for row in rows:
 		for i in labels.size(): row.spawn.set_item_text(i, labels[i])
 

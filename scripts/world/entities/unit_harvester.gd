@@ -33,15 +33,15 @@ static func waiting_for_ore_route(u: Unit) -> bool:
 	return u.order_mode == Unit.OrderMode.HARVEST and u.target_ore_cell.x < 0 and not u.world_ref.battle_map.ore_amounts.has(u.world_ref.battle_map.world_to_cell(u.position))
 
 static func harvest_status(u: Unit) -> String:
-	if waiting_for_ore_route(u): return "等待可达的精炼厂" if u.order_mode == Unit.OrderMode.RETURN_ORE else "等待可达的矿点"
+	if waiting_for_ore_route(u): return u.tr("HARVEST_NO_REFINERY") if u.order_mode == Unit.OrderMode.RETURN_ORE else u.tr("HARVEST_NO_ORE")
 	if u.order_mode == Unit.OrderMode.RETURN_ORE:
 		if u.unload_since >= 0.0:
 			var ahead := u.target_refinery.unload_queue().find(u)
-			if ahead >= 0: return "正在卸矿" if ahead == 0 else "等待卸矿 · 前方 %d 辆" % ahead
-		return "运矿回厂"
-	if u.order_mode != Unit.OrderMode.HARVEST: return "暂停采矿"
-	if u.world_ref.battle_map.ore_amounts.has(u.world_ref.battle_map.world_to_cell(u.position)): return "正在采矿"
-	return "前往矿点"
+			if ahead >= 0: return u.tr("HARVEST_UNLOADING") if ahead == 0 else u.tr("HARVEST_QUEUE") % ahead
+		return u.tr("HARVEST_RETURNING")
+	if u.order_mode != Unit.OrderMode.HARVEST: return u.tr("HARVEST_PAUSED")
+	if u.world_ref.battle_map.ore_amounts.has(u.world_ref.battle_map.world_to_cell(u.position)): return u.tr("HARVEST_MINING")
+	return u.tr("HARVEST_TRAVEL")
 
 static func process_harvester(u: Unit, delta: float) -> bool:
 	var bmap: BattleMap = u.world_ref.battle_map

@@ -80,11 +80,11 @@ func bind_world(w: BattleWorld) -> void:
 		world_ref.pause_requested.connect(_on_pause_requested)
 	for tab in _tab_buttons:
 		var action: int = {"main":KEY_Q,"defense":KEY_W,"infantry":KEY_E,"vehicle":KEY_R}[tab]
-		_tab_buttons[tab].text = Profile.COMMANDS[action] + " " + Profile.key_name(action).replace("Space", "空格")
+		_tab_buttons[tab].text = tr(Profile.COMMANDS[action]) + " " + Profile.key_name(action).replace("Space", tr("HUD_SPACE"))
 		_tab_buttons[tab].add_theme_font_size_override("font_size", 13 if _tab_buttons[tab].text.length() > 4 else 16)
-	_repair_btn.text = "维修  %s" % Profile.key_name(KEY_K)
-	_sell_btn.text = "出售  %s" % Profile.key_name(KEY_L)
-	_cmd_deploy_btn.text = "部署  %s" % Profile.key_name(KEY_D)
+	_repair_btn.text = tr("HUD_REPAIR") % Profile.key_name(KEY_K)
+	_sell_btn.text = tr("HUD_SELL") % Profile.key_name(KEY_L)
+	_cmd_deploy_btn.text = tr("HUD_DEPLOY") % Profile.key_name(KEY_D)
 	w.camera.edge_scroll_enabled = _pause_edge_btn.button_pressed
 	_minimap.set_world(w)
 	_alert_timer = 0.0
@@ -159,24 +159,24 @@ func _build_header(top_row: HBoxContainer) -> void:
 	top_row.add_child(_credits_label)
 
 	_timer_label = Label.new()
-	_timer_label.tooltip_text = "剩余时间 · 到时按队伍积分结算"
+	_timer_label.tooltip_text = tr("HUD_TIME_LIMIT")
 	_timer_label.add_theme_font_size_override("font_size", 13)
 	_timer_label.add_theme_color_override("font_color", Color(0.68, 0.78, 0.88))
 	top_row.add_child(_timer_label)
 
 	_mute_btn = Button.new()
-	_mute_btn.text = "静" if AudioSynth.muted else "声"
+	_mute_btn.text = tr("HUD_MUTED") if AudioSynth.muted else tr("HUD_SOUND")
 	_mute_btn.custom_minimum_size = Vector2(28, 24)
 	_mute_btn.add_theme_font_size_override("font_size", 13)
 	_mute_btn.pressed.connect(func() -> void:
 		AudioSynth.set_muted(not AudioSynth.muted)
 		Profile.put("mute", AudioSynth.muted)
-		_mute_btn.text = "静" if AudioSynth.muted else "声"
+		_mute_btn.text = tr("HUD_MUTED") if AudioSynth.muted else tr("HUD_SOUND")
 	)
 	top_row.add_child(_mute_btn)
 
 	var menu_btn := Button.new()
-	menu_btn.text = "暂停"
+	menu_btn.text = tr("HUD_PAUSE")
 	menu_btn.custom_minimum_size = Vector2(40, 24)
 	menu_btn.add_theme_font_size_override("font_size", 13)
 	menu_btn.pressed.connect(func() -> void:
@@ -209,7 +209,7 @@ func _build_tools(tools_row: HBoxContainer) -> void:
 		else: _sell_btn = tool
 
 	_power_meter.draw.connect(BuildSidebar.draw_power_meter.bind(self))
-	_power_meter.tooltip_text = "用电 / 发电  ·  指针标示用电，亮格标示发电"
+	_power_meter.tooltip_text = tr("HUD_POWER_HINT")
 
 func _build_production(tab_row: HBoxContainer, production: PanelContainer) -> void:
 	for t_id in ["main", "defense", "infantry", "vehicle"]:
@@ -327,19 +327,19 @@ func _on_slot_left_click(item_id: String, shift_held: bool) -> void:
 		return
 	if world_ref.get_ready_building(GameData.Team.PLAYER) == item_id:
 		world_ref.set_cursor_mode(BattleWorld.CursorMode.PLACE_BUILDING)
-		var action := "左键拖动铺设围墙" if item_id == "wall" else "左键放置建筑"
-		world_ref.status_message.emit(action + "，右键退出并保留成品", Color.SKY_BLUE)
+		var action := tr("HUD_WALL_DRAG") if item_id == "wall" else tr("HUD_PLACE")
+		world_ref.status_message.emit(action + tr("HUD_CANCEL_HINT"), Color.SKY_BLUE)
 		AudioSynth.play("click")
 		return
 	if not world_ref.enqueue_item(GameData.Team.PLAYER, item_id, shift_held):
 		var track := world_ref.get_track_for_item(item_id)
-		var reason := "生产条件未满足"
+		var reason := tr("HUD_UNAVAILABLE")
 		if track == "building" and not world_ref.get_ready_building(0).is_empty():
-			reason = "请先放置或取消已完成的建筑"
+			reason = tr("HUD_PLACE_FIRST")
 		elif item_id == "wing" and world_ref.has_building_type(0, "airfield") and world_ref._free_air_slots(0) <= 0:
-			reason = "没有空闲机位"
+			reason = tr("HUD_NO_SLOT")
 		elif world_ref.can_queue_item(0, item_id):
-			reason = "已有建筑正在建造" if track == "building" else "生产队列已满"
+			reason = tr("HUD_BUSY") if track == "building" else tr("HUD_QUEUE_FULL")
 		world_ref.status_message.emit(reason, Color.ORANGE)
 		AudioSynth.play("alert")
 
@@ -393,8 +393,8 @@ func _refresh_hud() -> void:
 		var rem := ceili(timers[id])
 		var label: String = GameData.BUILDINGS[id].name
 		button.disabled = not world_ref.power_ready(t, id)
-		var state := "%02d:%02d" % [rem / 60, rem % 60] if rem > 0 else "就绪"
-		if not world_ref.has_sufficient_power(t): state = "断电"
+		var state := "%02d:%02d" % [rem / 60, rem % 60] if rem > 0 else tr("HUD_READY")
+		if not world_ref.has_sufficient_power(t): state = tr("HUD_OFFLINE")
 		button.tooltip_text = label + " · " + state
 		button.text = label.left(2) + ("\n" if timers.size() > 2 else " ") + state
 

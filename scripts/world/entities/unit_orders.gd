@@ -59,7 +59,7 @@ static func order_attack(u: Unit, enemy: EntityBase) -> void:
 		u._clear_current_order()
 		u.disguise = {"id": enemy.entity_id, "faction": enemy.faction, "team": enemy.team}
 		u._last_vis_masked = -1
-		if u.team == GameData.Team.PLAYER: u.world_ref.status_message.emit("已伪装为%s" % enemy.display_name, Color.SKY_BLUE)
+		if u.team == GameData.Team.PLAYER: u.world_ref.status_message.emit(u.tr("UNIT_DISGUISE") % enemy.display_name, Color.SKY_BLUE)
 		return
 	if (u.can_capture or u.entity_id == "spy") and enemy.is_building():
 		var point: Vector2 = u.world_ref.battle_map.approach_point(u.position, enemy.position, enemy.radius + 26.0)

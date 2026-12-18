@@ -812,7 +812,7 @@ func _attack_selected(w: Dictionary, delta: float) -> bool:
 			if _fire_cd > 0.0: return false
 			var c4_dmg: float = float(def_data.get("c4_building_damage", 1400.0)) * _vet_dmg_mult
 			_fx.spawn_explosion(tpos, 42.0, true)
-			_fx.spawn_popup(tpos, "C4 爆破!", Color(1.0, 0.55, 0.15))
+			_fx.spawn_popup(tpos, tr("UNIT_C4"), Color(1.0, 0.55, 0.15))
 			target_entity.take_damage(c4_dmg, "c4", team, self)
 			_fire_cd += 0.8
 			return false
@@ -1052,12 +1052,12 @@ func _check_crush_infantry() -> void:
 			continue
 		var cr := radius + u.radius * 0.5
 		if position.distance_squared_to(u.position) <= cr * cr:
-			_fx.spawn_popup(u.position, "碾压!", Color(1.0, 0.45, 0.25))
+			_fx.spawn_popup(u.position, tr("UNIT_CRUSH"), Color(1.0, 0.45, 0.25))
 			u.take_damage(9999.0, "cannon", team, self)
 
 func erase_from_time(attacker: EntityBase) -> void:
 	last_attacker = attacker
-	world_ref.fx.spawn_popup(position, "时空抹除", Color("55ffe4"))
+	world_ref.fx.spawn_popup(position, tr("UNIT_ERASE"), Color("55ffe4"))
 	_destroy(attacker.team)
 
 func _on_destroyed(attacker_team: int) -> void:

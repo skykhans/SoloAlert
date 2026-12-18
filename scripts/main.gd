@@ -82,7 +82,7 @@ func _start_match(config: Dictionary) -> void:
 	_battle_hud.bind_world(_battle_world)
 	SpriteAtlas.release_source_sheets()
 	if config.get("mobile_start", false):
-		_battle_world.status_message.emit("选中基地车，再点车身或按部署键展开建造厂", Color.SKY_BLUE)
+		_battle_world.status_message.emit(tr("GAME_DEPLOY_HINT"), Color.SKY_BLUE)
 
 func _restart_match() -> void:
 	_start_match(_battle_world.match_config)

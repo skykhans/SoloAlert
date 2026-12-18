@@ -149,13 +149,13 @@ func activate() -> void:
 		"airstrip", "airfield":
 			if team != GameData.Team.PLAYER or not offers_drop(): return
 			if not drop_ready():
-				world_ref.status_message.emit("空降准备中 · 还需 %d 秒" % ceili(drop_remaining()) if is_powered() else "断电暂停空降", Color.ORANGE)
+				world_ref.status_message.emit(tr("SELECTION_DROP_TIMER") % ceili(drop_remaining()) if is_powered() else tr("BUILDING_DROP_POWER"), Color.ORANGE)
 				return
 			world_ref.set_cursor_mode(BattleWorld.CursorMode.AIRDROP)
-			world_ref.status_message.emit("左键选择空降区，右键取消", Color.SKY_BLUE)
+			world_ref.status_message.emit(tr("BUILDING_DROP_TARGET"), Color.SKY_BLUE)
 		"con_yard":
 			if not demolition.is_empty():
-				world_ref.status_message.emit("先派工程师解除定时装置", Color.ORANGE)
+				world_ref.status_message.emit(tr("BUILDING_DEFUSE"), Color.ORANGE)
 				return
 			var truck: Unit = world_ref.spawn_unit(team, "mcv", position, faction)
 			truck.hp = truck.max_hp * get_hp_ratio()
@@ -181,7 +181,7 @@ func _process(delta: float) -> void:
 	if entity_id == "airstrip" and drop_left > 0.0:
 		drop_left = maxf(0.0, drop_left - delta)
 		if drop_left == 0.0 and team == GameData.Team.PLAYER:
-			world_ref.status_message.emit("科技机场空降就绪 · 选中机场后按部署键", Color.LIGHT_GREEN)
+			world_ref.status_message.emit(tr("BUILDING_AIRPORT_READY"), Color.LIGHT_GREEN)
 			world_ref.hud_dirty.emit()
 	if entity_id == "oil":
 		oil_timer -= delta
