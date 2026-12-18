@@ -1,6 +1,8 @@
 param(
     [string]$Godot = '',
     [string[]]$Tests = @('verify_data', 'verify_game', 'verify_features', 'verify_p1', 'verify_improvements'),
+    [ValidatePattern('^verify_[a-z0-9_]+$')][string]$Case,
+    [switch]$Windowed,
     [ValidateRange(10, 3600)][int]$TimeoutSeconds = 300
 )
 $ErrorActionPreference = 'Stop'
@@ -14,7 +16,14 @@ $suites = foreach ($test in $Tests) {
         $features.BaseName
     } else { $test }
 }
+if ($Case) {
+    $suites = @($suites | Where-Object {
+        $_ -like 'verify_features_*' -and (Select-String -LiteralPath (Join-Path $PSScriptRoot "$_.gd") -Pattern "^func $Case\(" -CaseSensitive -Quiet)
+    })
+    if ($suites.Count -ne 1) { throw "Expected one feature suite containing $Case, found $($suites.Count)" }
+}
 if (-not $suites) { throw 'No test scenes selected' }
+$display = if ($Windowed) { '--windowed' } else { '--headless' }
 $oldAppData = $env:APPDATA
 $runDir = Join-Path $root ('.godot\test-profile\' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $runDir -ErrorAction Stop | Out-Null
@@ -24,7 +33,8 @@ try {
     foreach ($test in $suites) {
         if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot "$test.tscn"))) { throw "Unknown test scene: $test" }
         $log = Join-Path $runDir "$test.log"
-        $argsList = @('--headless', '--audio-driver', 'Dummy', '--max-fps', '30', '--path', "`"$root`"", '--quit-after', '1800', "res://tests/$test.tscn")
+        $argsList = @($display, '--audio-driver', 'Dummy', '--max-fps', '30', '--path', "`"$root`"", '--quit-after', '1800', "res://tests/$test.tscn")
+        if ($Case) { $argsList += @('--', $Case) }
         $watch = [Diagnostics.Stopwatch]::StartNew()
         $proc = Start-GodotProcess $Godot $argsList $log
         if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) { $proc.Kill(); throw "$test timed out after $TimeoutSeconds s" }

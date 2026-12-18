@@ -20,6 +20,8 @@ func run() -> void:
 		printerr("Use the isolated test profile in tests/verify_features.ps1")
 		get_tree().quit(2)
 		return
+	if DisplayServer.get_name() == "headless":
+		get_window().size = get_window().content_scale_size
 	AudioSynth.set_muted(true)
 	Profile.config.clear()
 	Profile.bindings.clear()
@@ -28,7 +30,13 @@ func run() -> void:
 	w = main._battle_world
 	hud = main._battle_hud
 	await get_tree().process_frame
-	await run_suite()
+	var args := OS.get_cmdline_user_args()
+	if args.is_empty():
+		await run_suite()
+	elif args[0].begins_with("verify_") and has_method(args[0]):
+		await call(args[0])
+	else:
+		check(false, "Unknown feature case: " + args[0])
 	main.queue_free()
 	await get_tree().process_frame
 	print("Feature failures: ", failures)

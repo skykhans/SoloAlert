@@ -88,7 +88,7 @@ func verify_lobby_and_hud() -> void:
 		await get_tree().process_frame
 		check(w.commanders.size() == 7 and w.buildings.size() == 13 and w.units.size() == 24 and w.count_building_type(8, "airstrip") == 1, "Eight bases and a neutral airstrip · " + map.id)
 		check(w.allied(0, 2) and w.fog_of_war.is_cell_visible(w.spawn_points[2]), "Allied vision · " + map.id)
-		verify_large_map(map.id)
+		_check_large_map(map.id)
 	check(BattleMap.size_for("ring_road", 4) == 84 and BattleMap.size_for("ring_road", 5) == 168 and BattleMap.size_for("coral_sea", 2) == 168, "Map scale follows game size and naval layout")
 	check(controls_fit(hud) and hud._repair_btn.text.contains(Profile.key_name(KEY_K)), "Battle HUD fits and shows the repair shortcut")
 	var left_edge := hud.get_viewport_rect().size.x - RTSCamera.SIDEBAR_WIDTH
@@ -165,7 +165,7 @@ func verify_lobby_and_hud() -> void:
 	hud._set_paused(true)
 	await get_tree().process_frame
 	check(get_tree().paused and controls_fit(hud), "Pause menu fits viewport")
-	verify_audio_controls()
+	_check_audio_controls()
 	var load_button: Button = hud._pause_overlay.find_children("*", "Button", true, false).filter(func(b): return b.text == "读取战局")[0]
 	load_button.pressed.emit()
 	var picker := hud.get_child(-1) as AcceptDialog
@@ -186,7 +186,7 @@ func verify_lobby_and_hud() -> void:
 	check(w.match_ended and hud._end_title.text.contains("VICTORY"), "Living ally can win")
 	main._show_lobby()
 
-func verify_large_map(id: String) -> void:
+func _check_large_map(id: String) -> void:
 	var map := w.battle_map
 	var min_distance := INF
 	var served := true
@@ -535,9 +535,9 @@ func verify_controls() -> void:
 			valid = valid and is_equal_approx((view.canvas_transform * (camera.world_bounds / 2)).x, (size.x - RTSCamera.SIDEBAR_WIDTH) / 2)
 		view.free()
 		check(valid, "Scroll margins, map corners and zoom bounds at %s" % size)
-	verify_move_timing()
+	_check_move_timing()
 
-func verify_move_timing() -> void:
+func _check_move_timing() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
 	for y in range(45, 49):
 		for x in range(28, 41): w.battle_map.set_tile(Vector2i(x, y), GameData.TileType.DIRT)
@@ -614,7 +614,7 @@ func verify_timing() -> void:
 	file.close()
 	check(not w.load_match() and w.find_first_building(0, "con_yard") == hq and not hq.is_queued_for_deletion(), "Incompatible roster leaves current match intact")
 
-func verify_audio_controls() -> void:
+func _check_audio_controls() -> void:
 	var music: HSlider = hud._pause_overlay.find_child("music_volume", true, false)
 	var sfx: HSlider = hud._pause_overlay.find_child("sfx_volume", true, false)
 	var music_switch: CheckButton = music.get_parent().get_child(0)
