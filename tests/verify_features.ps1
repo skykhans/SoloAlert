@@ -1,31 +1,36 @@
-param([string]$Godot = '', [string[]]$Tests = @('verify_game', 'verify_features', 'verify_p1', 'verify_improvements'))
+param(
+    [string]$Godot = '',
+    [string[]]$Tests = @('verify_game', 'verify_features', 'verify_p1', 'verify_improvements'),
+    [ValidateRange(10, 3600)][int]$TimeoutSeconds = 300
+)
 $ErrorActionPreference = 'Stop'
-if ([string]::IsNullOrWhiteSpace($Godot)) {
-    if (-not [string]::IsNullOrWhiteSpace($env:GODOT_EXE) -and (Test-Path -LiteralPath $env:GODOT_EXE)) {
-        $Godot = $env:GODOT_EXE
-    } elseif (Test-Path -LiteralPath 'C:\Test\Godot_v4.7.2-stable_win64_console.exe') {
-        $Godot = 'C:\Test\Godot_v4.7.2-stable_win64_console.exe'
-    } else {
-        $Godot = 'C:\Test\Godot_v4.7.2-stable_win64.exe'
-    }
-}
+. (Join-Path $PSScriptRoot '_common.ps1')
+$Godot = Resolve-GodotExe $Godot
 $root = Split-Path -Parent $PSScriptRoot
 $oldAppData = $env:APPDATA
 $runDir = Join-Path $root ('.godot\test-profile\' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $runDir -ErrorAction Stop | Out-Null
+$failed = @()
 try {
     $env:APPDATA = $runDir
     foreach ($test in $Tests) {
+        if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot "$test.tscn"))) { throw "Unknown test scene: $test" }
         $log = Join-Path $runDir "$test.log"
         $argsList = @('--headless', '--audio-driver', 'Dummy', '--max-fps', '30', '--path', "`"$root`"", '--quit-after', '1800', "res://tests/$test.tscn")
-        $proc = Start-Process -FilePath $Godot -ArgumentList $argsList -WindowStyle Hidden -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
-        $proc.PriorityClass = 'Idle'
-        if (-not $proc.WaitForExit(120000)) { throw "$test timed out" }
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        $proc = Start-GodotProcess $Godot $argsList $log
+        if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) { $proc.Kill(); throw "$test timed out after $TimeoutSeconds s" }
         $proc.WaitForExit()
-        $output = Get-Content -LiteralPath $log,"$log.err"
+        $output = Get-Content -LiteralPath $log, "$log.err" -Encoding UTF8
         $output
-        if ($proc.ExitCode -ne 0 -or ($output -match 'SCRIPT ERROR|^ERROR: (?!Failed to read the root certificate store)') -or -not ($output -match 'ALL TESTS PASSED!|Feature failures: 0')) { throw "$test failed" }
+        $engineErrors = @($output | Where-Object { $_ -match $script:EngineErrorPattern })
+        $passed = @($output | Where-Object { $_ -match 'ALL TESTS PASSED!|Feature failures: 0' }).Count -gt 0
+        $status = if ($proc.ExitCode -eq 0 -and $engineErrors.Count -eq 0 -and $passed) { 'PASS' } else { 'FAIL' }
+        '[{0}] {1} exit={2} errors={3} time={4:N1}s' -f $status, $test, $proc.ExitCode, $engineErrors.Count, $watch.Elapsed.TotalSeconds
+        if ($status -ne 'PASS') { $failed += $test }
     }
+    if ($failed.Count -gt 0) { throw ('Failed: ' + ($failed -join ', ')) }
+    'All suites passed: ' + ($Tests -join ', ')
 } finally {
     $env:APPDATA = $oldAppData
     if ($proc -and -not $proc.HasExited) { $proc.Kill(); $proc.WaitForExit() }

@@ -5,15 +5,8 @@ param(
     [ValidatePattern('^[a-z_]+$')][string]$StartMap
 )
 $ErrorActionPreference = 'Stop'
-if ([string]::IsNullOrWhiteSpace($Godot)) {
-    if (-not [string]::IsNullOrWhiteSpace($env:GODOT_EXE) -and (Test-Path -LiteralPath $env:GODOT_EXE)) {
-        $Godot = $env:GODOT_EXE
-    } elseif (Test-Path -LiteralPath 'C:\Test\Godot_v4.7.2-stable_win64_console.exe') {
-        $Godot = 'C:\Test\Godot_v4.7.2-stable_win64_console.exe'
-    } else {
-        $Godot = 'C:\Test\Godot_v4.7.2-stable_win64.exe'
-    }
-}
+. (Join-Path $PSScriptRoot '_common.ps1')
+$Godot = Resolve-GodotExe $Godot
 $root = Split-Path -Parent $PSScriptRoot
 $oldAppData = $env:APPDATA
 $runDir = Join-Path $root ('.godot\test-profile\' + [guid]::NewGuid().ToString('N'))
@@ -27,8 +20,7 @@ try {
         $argsList += $StartMap
     }
     $watch = [Diagnostics.Stopwatch]::StartNew()
-    $proc = Start-Process -FilePath $Godot -ArgumentList $argsList -WindowStyle Hidden -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
-    $proc.PriorityClass = 'Idle'
+    $proc = Start-GodotProcess $Godot $argsList $log
     $peak = 0L
     $report = 60
     $limit = if ($Mode -in 'bench','checks') { 180 } elseif ($Mode -eq 'maps') { 6 * $Seconds + 120 } else { $Seconds + 120 }
