@@ -62,56 +62,65 @@ func plan_buildings() -> void:
 		return
 	if w.get_queue_size(t, "building") > 0 or w.get_ready_building(t) != "":
 		return
+	var credits: int = w.get_credits(t)
+	if _plan_power(yard, credits): return
+	if _plan_core_tech(yard, credits): return
+	if _plan_defenses_and_tech(yard, credits): return
+	_plan_late_buildings(yard, credits)
 
+func _plan_power(yard: Building, credits: int) -> bool:
+	var w: BattleWorld = ai.world_ref
+	var t: int = ai.team
 	# Plan construction against installed capacity, including during sabotage.
 	var p_prod: int = w.team_state[t].power_produced
 	var p_cons: int = w.get_power_consumed(t)
-	var credits: int = w.get_credits(t)
+	if p_prod >= p_cons + 35:
+		return false
+	if yard.faction == "soviet" and w.can_queue_item(t, "nuclear_reactor") and credits >= GameData.BUILDINGS.nuclear_reactor.cost:
+		w.enqueue_item(t, "nuclear_reactor")
+		return true
+	if w.can_queue_item(t, "power_plant"):
+		w.enqueue_item(t, "power_plant")
+		return true
+	return false
 
-	# Priority 1: Maintain power surplus
-	if p_prod < p_cons + 35:
-		if yard.faction == "soviet" and w.can_queue_item(t, "nuclear_reactor") and credits >= GameData.BUILDINGS.nuclear_reactor.cost:
-			w.enqueue_item(t, "nuclear_reactor")
-			return
-		elif w.can_queue_item(t, "power_plant"):
-			w.enqueue_item(t, "power_plant")
-			return
-
-	# Priority 2: Economy & Core Tech Chain
+func _plan_core_tech(yard: Building, credits: int) -> bool:
+	var w: BattleWorld = ai.world_ref
+	var t: int = ai.team
 	var ref_count: int = w.count_building_type(t, "refinery")
-	var bar_count: int = w.count_building_type(t, "barracks")
-	var wf_count: int = w.count_building_type(t, "war_factory")
 	var radar_id := "airfield" if yard.faction == "allied" else "radar"
-	var tech_count: int = w.count_building_type(t, "tech_center")
-
 	if ref_count == 0 and w.can_queue_item(t, "refinery"):
 		w.enqueue_item(t, "refinery")
-		return
-	if bar_count == 0 and w.can_queue_item(t, "barracks"):
+		return true
+	if w.count_building_type(t, "barracks") == 0 and w.can_queue_item(t, "barracks"):
 		w.enqueue_item(t, "barracks")
-		return
-	if wf_count == 0 and w.can_queue_item(t, "war_factory"):
+		return true
+	if w.count_building_type(t, "war_factory") == 0 and w.can_queue_item(t, "war_factory"):
 		w.enqueue_item(t, "war_factory")
-		return
+		return true
 	if not w.has_building_type(t, "service") and w.can_queue_item(t, "service"):
 		var injured_vehicles := 0
 		for u in w._team_units_ref(t):
 			if u.parasite_team >= 0:
 				w.enqueue_item(t, "service")
-				return
+				return true
 			if not u.is_infantry and not u._is_naval and not u.is_air and u.get_hp_ratio() < 0.55:
 				injured_vehicles += 1
 		if ai.difficulty != "easy" and injured_vehicles >= 2 and credits >= 800:
 			w.enqueue_item(t, "service")
-			return
+			return true
 	if (ref_count < 2 or unserved_yard() != null) and credits >= 700 and w.can_queue_item(t, "refinery"):
 		w.enqueue_item(t, "refinery")
-		return
+		return true
 	if not w.has_tech_requirements(t, ["radar"]) and w.can_queue_item(t, radar_id):
 		w.enqueue_item(t, radar_id)
-		return
+		return true
+	return false
 
-	# Priority 3: Base defenses + Anti-Air
+func _plan_defenses_and_tech(yard: Building, credits: int) -> bool:
+	var w: BattleWorld = ai.world_ref
+	var t: int = ai.team
+	var tech_count: int = w.count_building_type(t, "tech_center")
 	var low_def_id: String = "pillbox" if yard.faction == "allied" else "sentry_gun"
 	var aa_def_id: String = "patriot" if yard.faction == "allied" else "flak_cannon"
 	var hi_def_id: String = "prism_tower" if yard.faction == "allied" else "tesla_coil"
@@ -123,61 +132,64 @@ func plan_buildings() -> void:
 	var max_aa_def: int = 2 if enemy_has_air else (1 if ai.difficulty != "easy" else 0)
 	if enemy_has_air and not w.has_building_type(t, aa_def_id) and w.can_queue_item(t, aa_def_id):
 		w.enqueue_item(t, aa_def_id)
-		return
-
+		return true
 	# Invest after the first defensive position while the mines are productive.
 	if w.count_building_type(t, low_def_id) > 0 and w.count_unit_type(t, "harvester") >= 2:
 		if ai.difficulty != "easy" and tech_count == 0 and credits >= GameData.BUILDINGS.tech_center.cost and w.can_queue_item(t, "tech_center"):
 			w.enqueue_item(t, "tech_center")
-			return
+			return true
 		if w.elapsed_time >= ai._dock_retry and not w.has_building_type(t, "dock"):
 			if find_build_spot("dock").x >= 0:
 				w.enqueue_item(t, "dock")
-				return
+				return true
 			ai._dock_retry = w.elapsed_time + 30.0
 		if ai.difficulty != "easy" and not w.has_building_type(t, "airfield") and w.can_queue_item(t, "airfield"):
 			w.enqueue_item(t, "airfield")
-			return
+			return true
 	if w.count_building_type(t, low_def_id) < max_low_def and w.can_queue_item(t, low_def_id):
 		w.enqueue_item(t, low_def_id)
-		return
+		return true
 	if w.count_building_type(t, aa_def_id) < max_aa_def and w.can_queue_item(t, aa_def_id):
 		w.enqueue_item(t, aa_def_id)
-		return
+		return true
 	if tech_count == 0 and ai.difficulty != "easy" and (credits >= 900 or not ai._crossing.is_empty()) and w.can_queue_item(t, "tech_center"):
 		w.enqueue_item(t, "tech_center")
-		return
+		return true
 	if tech_count > 0 and credits >= 1600:
 		var upgrades := _ALLIED_UPGRADES if yard.faction == "allied" else _SOVIET_UPGRADES
 		for id in upgrades:
 			if not w.has_building_type(t, id) and w.can_queue_item(t, id):
 				w.enqueue_item(t, id)
-				return
+				return true
 	if w.count_building_type(t, hi_def_id) < max_hi_def and credits >= 700 and w.can_queue_item(t, hi_def_id):
 		w.enqueue_item(t, hi_def_id)
-		return
+		return true
+	return false
 
-	# Priority 4: Strategic support and additional production
-	if ai.difficulty != "easy":
-		for origin in [yard.faction, "soviet" if yard.faction == "allied" else "allied"]:
-			var powers := _ALLIED_POWERS if origin == "allied" else _SOVIET_POWERS
-			for id in powers:
-				if GameData.BUILDINGS[id].has("support"):
-					if credits < 1300: continue
-				elif credits < 1500 and ai._crossing.is_empty(): continue
-				if not w.has_building_type(t, id) and w.can_queue_item(t, id):
-					w.enqueue_item(t, id)
-					return
-		var wf_cap: int = 3 if (ai.difficulty == "brutal" and credits >= 2600) else 2
-		if wf_count < wf_cap and credits >= 1600 and w.can_queue_item(t, "war_factory"):
-			w.enqueue_item(t, "war_factory")
-			return
-		if bar_count < 2 and credits >= 2200 and ai.style != 2 and w.can_queue_item(t, "barracks"):
-			w.enqueue_item(t, "barracks")
-			return
-		if yard.faction == "allied" and w.count_building_type(t, "airfield") < 2 and credits >= 2600 and w.can_queue_item(t, "airfield"):
-			w.enqueue_item(t, "airfield")
-			return
+func _plan_late_buildings(yard: Building, credits: int) -> void:
+	if ai.difficulty == "easy":
+		return
+	var w: BattleWorld = ai.world_ref
+	var t: int = ai.team
+	for origin in [yard.faction, "soviet" if yard.faction == "allied" else "allied"]:
+		var powers := _ALLIED_POWERS if origin == "allied" else _SOVIET_POWERS
+		for id in powers:
+			if GameData.BUILDINGS[id].has("support"):
+				if credits < 1300: continue
+			elif credits < 1500 and ai._crossing.is_empty(): continue
+			if not w.has_building_type(t, id) and w.can_queue_item(t, id):
+				w.enqueue_item(t, id)
+				return
+	var wf_cap: int = 3 if (ai.difficulty == "brutal" and credits >= 2600) else 2
+	if w.count_building_type(t, "war_factory") < wf_cap and credits >= 1600 and w.can_queue_item(t, "war_factory"):
+		w.enqueue_item(t, "war_factory")
+		return
+	if w.count_building_type(t, "barracks") < 2 and credits >= 2200 and ai.style != 2 and w.can_queue_item(t, "barracks"):
+		w.enqueue_item(t, "barracks")
+		return
+	if yard.faction == "allied" and w.count_building_type(t, "airfield") < 2 and credits >= 2600 and w.can_queue_item(t, "airfield"):
+		w.enqueue_item(t, "airfield")
+		return
 
 func plan_units() -> void:
 	var w: BattleWorld = ai.world_ref

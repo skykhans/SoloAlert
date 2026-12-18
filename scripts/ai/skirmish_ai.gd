@@ -141,11 +141,20 @@ func _observe() -> void:
 	var my_side: int = world_ref.team_side(team)
 	var zones: Array = world_ref.shroud_zones(team)
 	var has_zones: bool = not zones.is_empty()
-	var unrestricted: bool = not world_ref.fog_of_war.fog_enabled
 	var observers := PackedVector3Array()
-	var ts_f: float = float(GameData.TILE_SIZE)
+	var bldg_pass := _observe_buildings(my_side, observers, not world_ref.fog_of_war.fog_enabled)
+	var unrestricted: bool = bldg_pass.unrestricted
+	var enemy_bldgs: Array[Building] = bldg_pass.enemy_bldgs
+	_obs_stamp_counter += 1
+	var stamp: int = _obs_stamp_counter
+	var unit_pass := _observe_units(my_side, zones, has_zones, unrestricted, observers, stamp)
+	_detect_enemy_buildings(enemy_bldgs, zones, has_zones, unrestricted, observers)
+	_scan_unit_grid(my_side, stamp, unit_pass.unseen_units, observers)
+	_scan_oob_units(unit_pass.oob_enemies, observers)
+	_update_known_bases(zones, has_zones, unrestricted, observers)
 
-	# Pass 1: buildings (determines allied spy_satellite unrestricted vision first)
+func _observe_buildings(my_side: int, observers: PackedVector3Array, unrestricted: bool) -> Dictionary:
+	var ts_f: float = float(GameData.TILE_SIZE)
 	var enemy_bldgs: Array[Building] = []
 	for b: Building in world_ref.buildings:
 		if b._side == my_side:
@@ -155,10 +164,11 @@ func _observe() -> void:
 			observers.append(Vector3(b.position.x, b.position.y, r * r))
 		elif b.team != GameData.Team.NEUTRAL:
 			enemy_bldgs.append(b)
+	return {"unrestricted": unrestricted, "enemy_bldgs": enemy_bldgs}
 
-	# Pass 2: units (collect allied observers and mark spatial grid buckets containing unseen enemies)
+func _observe_units(my_side: int, zones: Array, has_zones: bool, unrestricted: bool, observers: PackedVector3Array, stamp: int) -> Dictionary:
+	var ts_f: float = float(GameData.TILE_SIZE)
 	var need_grid_scan: bool = not unrestricted or has_zones
-	var spatial: SpatialIndex = world_ref.spatial
 	var unseen_units: int = 0
 	var oob_enemies: Array[Unit] = []
 	if need_grid_scan:
@@ -166,10 +176,6 @@ func _observe() -> void:
 		if _enemy_grid_mark.size() != grid_total:
 			_enemy_grid_mark.resize(grid_total)
 		_enemy_grid_mark.fill(0)
-
-	_obs_stamp_counter += 1
-	var stamp: int = _obs_stamp_counter
-
 	for u: Unit in world_ref.units:
 		if u._side == my_side:
 			if need_grid_scan:
@@ -188,8 +194,9 @@ func _observe() -> void:
 					unseen_units += 1
 				else:
 					oob_enemies.append(u)
+	return {"unseen_units": unseen_units, "oob_enemies": oob_enemies}
 
-	# Pass 3: enemy buildings
+func _detect_enemy_buildings(enemy_bldgs: Array[Building], zones: Array, has_zones: bool, unrestricted: bool, observers: PackedVector3Array) -> void:
 	for b: Building in enemy_bldgs:
 		var bpos: Vector2 = b.position
 		if unrestricted and (not has_zones or not world_ref._inside_shroud(bpos, zones)):
@@ -206,60 +213,62 @@ func _observe() -> void:
 				_contact_set[b] = true
 				break
 
-	# Pass 4: spatial grid scan for unseen enemy units (clears buckets as soon as all enemies inside are resolved)
-	if unseen_units > 0:
-		var grid: Array = spatial.grid
+func _scan_unit_grid(my_side: int, stamp: int, unseen_units: int, observers: PackedVector3Array) -> void:
+	if unseen_units <= 0:
+		return
+	var grid: Array = world_ref.spatial.grid
+	for o in observers:
+		if unseen_units <= 0:
+			break
+		var ox: float = o.x
+		var oy: float = o.y
+		var r2: float = o.z
+		var r: float = sqrt(r2)
+		var x0: int = maxi(0, floori((ox - r) * SpatialIndex.INV_BUCKET))
+		var y0: int = maxi(0, floori((oy - r) * SpatialIndex.INV_BUCKET))
+		var x1: int = mini(SpatialIndex.GRID_W - 1, floori((ox + r) * SpatialIndex.INV_BUCKET))
+		var y1: int = mini(SpatialIndex.GRID_H - 1, floori((oy + r) * SpatialIndex.INV_BUCKET))
+		for gy in range(y0, y1 + 1):
+			var row := gy * SpatialIndex.GRID_W
+			for gx in range(x0, x1 + 1):
+				var gi := row + gx
+				if _enemy_grid_mark[gi] == 0: continue
+				var arr = grid[gi]
+				if arr == null:
+					_enemy_grid_mark[gi] = 0
+					continue
+				var remain := 0
+				for u: Unit in arr:
+					if u._obs_stamp == stamp or u._side == my_side or u.team == GameData.Team.NEUTRAL: continue
+					var dx: float = u.position.x - ox
+					var dy: float = u.position.y - oy
+					if dx * dx + dy * dy <= r2:
+						u._obs_stamp = stamp
+						unseen_units -= 1
+						if not u.hidden_from(team):
+							_contacts.append(u)
+							_contact_set[u] = true
+					else:
+						remain += 1
+				if remain == 0:
+					_enemy_grid_mark[gi] = 0
+
+func _scan_oob_units(oob_enemies: Array[Unit], observers: PackedVector3Array) -> void:
+	if oob_enemies.is_empty():
+		return
+	for u: Unit in oob_enemies:
+		var ux: float = u.position.x
+		var uy: float = u.position.y
 		for o in observers:
-			if unseen_units <= 0:
+			var dx: float = ux - o.x
+			var dy: float = uy - o.y
+			if dx * dx + dy * dy <= o.z:
+				if not u.hidden_from(team):
+					_contacts.append(u)
+					_contact_set[u] = true
 				break
-			var ox: float = o.x
-			var oy: float = o.y
-			var r2: float = o.z
-			var r: float = sqrt(r2)
-			var x0: int = maxi(0, floori((ox - r) * SpatialIndex.INV_BUCKET))
-			var y0: int = maxi(0, floori((oy - r) * SpatialIndex.INV_BUCKET))
-			var x1: int = mini(SpatialIndex.GRID_W - 1, floori((ox + r) * SpatialIndex.INV_BUCKET))
-			var y1: int = mini(SpatialIndex.GRID_H - 1, floori((oy + r) * SpatialIndex.INV_BUCKET))
-			for gy in range(y0, y1 + 1):
-				var row := gy * SpatialIndex.GRID_W
-				for gx in range(x0, x1 + 1):
-					var gi := row + gx
-					if _enemy_grid_mark[gi] == 0:
-						continue
-					var arr = grid[gi]
-					if arr == null:
-						_enemy_grid_mark[gi] = 0
-						continue
-					var remain := 0
-					for u: Unit in arr:
-						if u._obs_stamp == stamp or u._side == my_side or u.team == GameData.Team.NEUTRAL:
-							continue
-						var dx: float = u.position.x - ox
-						var dy: float = u.position.y - oy
-						if dx * dx + dy * dy <= r2:
-							u._obs_stamp = stamp
-							unseen_units -= 1
-							if not u.hidden_from(team):
-								_contacts.append(u)
-								_contact_set[u] = true
-						else:
-							remain += 1
-					if remain == 0:
-						_enemy_grid_mark[gi] = 0
 
-	if not oob_enemies.is_empty():
-		for u: Unit in oob_enemies:
-			var ux: float = u.position.x
-			var uy: float = u.position.y
-			for o in observers:
-				var dx: float = ux - o.x
-				var dy: float = uy - o.y
-				if dx * dx + dy * dy <= o.z:
-					if not u.hidden_from(team):
-						_contacts.append(u)
-						_contact_set[u] = true
-					break
-
+func _update_known_bases(zones: Array, has_zones: bool, unrestricted: bool, observers: PackedVector3Array) -> void:
 	# Remove stale sightings only when the location becomes visible again.
 	if unrestricted:
 		_known_bases.clear()

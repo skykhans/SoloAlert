@@ -137,44 +137,57 @@ func manage_ferry(troops: Array[Unit] = []) -> void:
 		resume_crossing(fleet, loaded)
 		if ai._crossing.is_empty() or ai._crossing.get("blocked", false): return
 	if ai._crossing.get("returning", false):
-		var all_empty := true
-		for ferry in fleet:
-			if ferry.passengers.is_empty(): continue
-			if ferry.chrono_lock > 0.0:
-				all_empty = false
-				continue
+		_manage_returning_ferries(fleet, troops)
+		return
+	if ai._crossing.outbound:
+		_manage_outbound_ferries(fleet, troops)
+		return
+	if not _update_crossing_goal(map):
+		pause_crossing(fleet, troops)
+		return
+	if fleet.is_empty(): return
+	_stage_and_board_ferries(fleet, troops, loaded, capacity)
+
+func _manage_returning_ferries(fleet: Array[Unit], troops: Array[Unit]) -> void:
+	var all_empty := true
+	for ferry in fleet:
+		if ferry.passengers.is_empty(): continue
+		if ferry.chrono_lock > 0.0:
+			all_empty = false
+			continue
+		if not sail_to(ferry, ai._crossing.pickup):
+			pause_crossing(fleet, troops)
+			return
+		if ferry.position.distance_squared_to(ai._crossing.pickup) <= 576.0:
+			EntityBase.Logistics.unload(ferry)
+			if not ferry.passengers.is_empty():
+				pause_crossing(fleet, troops)
+				return
+		else:
+			all_empty = false
+	if all_empty: ai._crossing.clear()
+
+func _manage_outbound_ferries(fleet: Array[Unit], troops: Array[Unit]) -> void:
+	var reserved: Array[Vector2i] = []
+	var any_loaded := false
+	for ferry in fleet:
+		if ferry.chrono_lock > 0.0:
+			if not ferry.passengers.is_empty(): any_loaded = true
+			continue
+		if not ferry.passengers.is_empty() and not land_passengers(ferry, reserved):
+			pause_crossing(fleet, troops)
+			return
+		if ferry.passengers.is_empty():
 			if not sail_to(ferry, ai._crossing.pickup):
 				pause_crossing(fleet, troops)
 				return
-			if ferry.position.distance_squared_to(ai._crossing.pickup) <= 576.0:
-				EntityBase.Logistics.unload(ferry)
-				if not ferry.passengers.is_empty():
-					pause_crossing(fleet, troops)
-					return
-			else:
-				all_empty = false
-		if all_empty: ai._crossing.clear()
-		return
-	if ai._crossing.outbound:
-		var reserved: Array[Vector2i] = []
-		var any_loaded := false
-		for ferry in fleet:
-			if ferry.chrono_lock > 0.0:
-				if not ferry.passengers.is_empty(): any_loaded = true
-				continue
-			if not ferry.passengers.is_empty() and not land_passengers(ferry, reserved):
-				pause_crossing(fleet, troops)
-				return
-			if ferry.passengers.is_empty():
-				if not sail_to(ferry, ai._crossing.pickup):
-					pause_crossing(fleet, troops)
-					return
-			else:
-				any_loaded = true
-		if any_loaded: return
-		ai._crossing.outbound = false
-		ai._crossing.deadline = 0.0
-		return
+		else:
+			any_loaded = true
+	if any_loaded: return
+	ai._crossing.outbound = false
+	ai._crossing.deadline = 0.0
+
+func _update_crossing_goal(map: BattleMap) -> bool:
 	var landing := map.world_to_cell(ai._crossing.landing)
 	var best := -INF
 	for target in ai._contacts:
@@ -186,11 +199,10 @@ func manage_ferry(troops: Array[Unit] = []) -> void:
 		ai._crossing.goal = approach
 		best = value
 	var goal_cell := map.find_nearest_walkable(map.world_to_cell(ai._crossing.goal))
-	if not map.can_walk_between(landing, goal_cell):
-		pause_crossing(fleet, troops)
-		return
-	if fleet.is_empty(): return
+	return map.can_walk_between(landing, goal_cell)
 
+func _stage_and_board_ferries(fleet: Array[Unit], troops: Array[Unit], loaded: int, capacity: int) -> void:
+	var world: BattleWorld = ai.world_ref
 	var seats := {}
 	var fleet_set := {}
 	for ferry in fleet:
