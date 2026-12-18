@@ -183,7 +183,7 @@ func _draw() -> void:
 
 	# Draw buildings
 	for b in world_ref.buildings:
-		if b.is_alive and b.def_data.has("superweapon") and not world_ref.allied(0, b.team):
+		if b.is_alive and b.entity_id in GameData.POWER_COOLDOWNS and not world_ref.allied(0, b.team):
 			draw_arc(b.position * Vector2(sx,sy), 6, 0, TAU, 16, Color.ORANGE_RED, 2)
 		if not b.is_alive or not b.visible:
 			continue

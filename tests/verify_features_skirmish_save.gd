@@ -76,6 +76,13 @@ func verify_rules_and_allies() -> void:
 	w.capture_building(silo, 2)
 	hud._refresh_hud()
 	check(not hud._threats.visible, "Allied capture clears enemy timer")
+	for id in GameData.POWER_COOLDOWNS:
+		var site := w.place_building(1, id, Vector2i(51, 21), true)
+		hud._refresh_hud()
+		check(hud._threats.text.contains(GameData.BUILDINGS[id].name), "Enemy facility is announced on HUD: " + id)
+		site.take_damage(99999, "siege", 0)
+		hud._refresh_hud()
+		check(not hud._threats.visible, "Destroyed facility clears its countdown: " + id)
 	for unit in w.get_team_units(0): unit.take_damage(99999, "cannon", 1)
 	w.find_first_building(0, "con_yard").take_damage(99999, "siege", 1)
 	w._check_win_loss()

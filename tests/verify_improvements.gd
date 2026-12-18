@@ -203,7 +203,7 @@ func verify_audio_buses_and_eva() -> void:
 		"construction_complete", "unit_ready", "low_power", "radar_online",
 		"base_under_attack", "insufficient_funds", "building_captured",
 		"nuke_launched", "weather_storm", "iron_curtain", "chronosphere",
-		"reinforcements", "victory", "defeat", "unit_promoted", "superweapon_ready"
+		"reinforcements", "victory", "defeat", "unit_promoted", "superweapon_ready", "enemy_superweapon"
 	]
 	var loaded_eva := 0
 	for cue in eva_cues:

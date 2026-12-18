@@ -16,7 +16,7 @@ func run() -> void:
 		return
 	AudioSynth.set_muted(true)
 	var args := OS.get_cmdline_user_args()
-	world = ObserverWorld.new() if not args.is_empty() and args[0] == "ffa" else BattleWorld.new()
+	world = ObserverWorld.new() if not args.is_empty() and args[0] in ["ffa", "tournament"] else BattleWorld.new()
 	add_child(world)
 	world.process_mode = Node.PROCESS_MODE_DISABLED
 	if args.is_empty() or args[0] == "bench":
@@ -35,7 +35,7 @@ func run() -> void:
 		for size in [500, 1000]:
 			await get_tree().process_frame
 			verify_combat(size)
-	elif not await simulate(args[0] == "soak", int(args[1]), args[0] == "maps", args[0] == "ffa"):
+	elif not await simulate(args[0] == "soak", int(args[1]), args[0] in ["maps", "tournament"], args[0] in ["ffa", "tournament"]):
 		failures += 1
 	if failures > 0:
 		get_tree().quit(1)
@@ -103,10 +103,18 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 			return false
 	while (games < maps.size() if per_map else clock < seconds):
 		var map_id: String = maps[games % maps.size()].id
+		if per_map and free_for_all:
+			var countries_by_seat: Array = GameData.COUNTRIES.allied + GameData.COUNTRIES.soviet
+			for i in seats.size():
+				var nation: String = countries_by_seat[(i + games) % countries_by_seat.size()]
+				seats[i].faction = "allied" if nation in GameData.COUNTRIES.allied else "soviet"
+				seats[i].country = nation
+				seats[i].spawn = (i + 3 * games) % seats.size()
+				seats[i].style = (i + games) % 3
 		var faction_index := {"allied":games, "soviet":games}
 		for seat in seats:
 			var roster: Array = GameData.COUNTRIES[seat.faction]
-			seat.country = roster[faction_index[seat.faction] % roster.size()]
+			if not (per_map and free_for_all): seat.country = roster[faction_index[seat.faction] % roster.size()]
 			countries[seat.country] = true
 			faction_index[seat.faction] += 1
 		seed(3026 + games)
@@ -116,7 +124,7 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 		games += 1
 		var player := SkirmishAI.new()
 		world.add_child(player)
-		player.setup(world, 0, "allied", "normal")
+		player.setup(world, 0, seats[0].faction, "normal")
 		var loaded := false
 		var next_load := 90.0
 		if realtime: world.process_mode = Node.PROCESS_MODE_INHERIT
@@ -177,6 +185,7 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 				print("SEAT map=%s country=%s side=%d income=%d ore=%d kills=%d losses=%d bases=%d" % [map_id, seat.country, seat.side, seat.stats.credits_earned, seat.stats.get("ore_delivered", 0), seat.stats.units_killed, seat.stats.units_lost, world.remaining_bases(t)])
 			print("MAP id=%s seed=%d time=%.1f resumed=%s ended=%s" % [map_id, 3025 + games, world.elapsed_time, loaded, world.match_ended])
 			if world.elapsed_time >= 90 and not loaded: return false
+			if free_for_all and not world.match_ended: return false
 		world.remove_child(player)
 		player.queue_free()
 		if loaded and world.elapsed_time > 91: resumed += 1

@@ -307,6 +307,7 @@ func _on_destroyed(attacker_team: int) -> void:
 		Logistics.unload(self)
 		Logistics.lose_passengers(self, attacker_team)
 	if world_ref != null and world_ref.fx != null:
+		if visible and entity_id != "wall": world_ref.fx.collapse(self)
 		world_ref.fx.spawn_explosion(position, radius * 1.45, true)
 		if bool(def_data.get("explode_on_death", false)):
 			world_ref.fx.spawn_nuke_blast(position, 175.0)

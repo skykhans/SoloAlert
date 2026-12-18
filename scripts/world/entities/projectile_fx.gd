@@ -11,6 +11,7 @@ class DeckPlane extends Node2D:
 	var target: EntityBase
 	var destination: Vector2
 	var returning := false
+	var patrol_time := 0.0
 	var force_fire := false
 	var damage: float
 	var hp := float(GameData.UNITS.carrier.plane_hp)
@@ -26,12 +27,36 @@ class DeckPlane extends Node2D:
 	func air_position() -> Vector2:
 		return position + Vector2.UP * altitude
 
+	func sweep(delta: float) -> void:
+		if carrier.order_mode != Unit.OrderMode.PATROL or carrier.chrono_lock > 0.0:
+			recall()
+			return
+		patrol_time += delta
+		destination = carrier.position + Vector2.from_angle(patrol_time * 1.6) * 148.0
+		if floori(patrol_time * 5.0) == floori((patrol_time - delta) * 5.0): return
+		var nearest := 112.0 * 112.0
+		var contact: Unit
+		for u: Unit in carrier.world_ref.nearby_units(position, 112.0):
+			if not u._is_submerged or not u.is_alive or u._side == carrier._side: continue
+			var d := position.distance_squared_to(u.position)
+			if d >= nearest or not carrier.world_ref.battle_map.clear_water_line(position, u.position, u): continue
+			nearest = d
+			contact = u
+		if contact != null:
+			contact.sonar_mark = maxf(contact.sonar_mark, 1.6)
+			target = contact
+			patrol_time = 0.0
+			destination = contact.position
+			carrier._fire_cd = maxf(carrier._fire_cd, weapon_data().cooldown * carrier.get_cooldown_mult())
+
 	func recall() -> void:
+		patrol_time = 0.0
 		returning = true
 		target = carrier
 		destination = carrier.position
 
 	func track() -> void:
+		if patrol_time > 0.0: return
 		if returning:
 			destination = carrier.position
 		elif not force_fire:
@@ -44,12 +69,13 @@ class DeckPlane extends Node2D:
 		return carrier.def_data.depth_charge if carrier._is_cutter else carrier.def_data.weapon
 
 	func advance(delta: float) -> bool:
+		if patrol_time > 0.0: sweep(delta)
 		track()
 		var weapon := weapon_data()
 		update_pose()
 		position = position.move_toward(destination, weapon.speed * delta)
 		visible = carrier.world_ref.allied(carrier.team, 0) or carrier.world_ref.fog_of_war.is_world_visible(position)
-		if position != destination: return false
+		if patrol_time > 0.0 or position != destination: return false
 		if returning: return true
 		if carrier._is_cutter:
 			carrier.world_ref.fx.spawn_projectile(position, target, position, weapon, carrier.team, damage, carrier)
@@ -208,6 +234,7 @@ func sortie_phase(carrier: Unit) -> String:
 	var phase := ""
 	for plane in planes:
 		if plane.carrier != carrier: continue
+		if plane.patrol_time > 0.0: return "air_patrol"
 		if not plane.returning: return "air_strike"
 		phase = "air_return"
 	return phase
@@ -231,6 +258,7 @@ func _remove_plane(plane: DeckPlane) -> void:
 func hit_plane(plane: DeckPlane, damage: float) -> void:
 	plane.hp -= damage
 	if plane.hp <= 0.0:
+		if plane.carrier._is_cutter: plane.carrier._fire_cd = maxf(plane.carrier._fire_cd, 4.0)
 		spawn_explosion(plane.air_position(), 12.0, false, true)
 		_remove_plane(plane)
 	else:
@@ -325,6 +353,31 @@ func _over_water(pos: Vector2) -> bool:
 func leave_tracks(start: Vector2, end: Vector2) -> void:
 	if _tracks.size() >= 320: return
 	_tracks.append({"pos":start, "end":end, "offset":start.direction_to(end).orthogonal() * 8.0, "life":3.0})
+
+func collapse(site: Building) -> void:
+	if _wrecks.size() >= 48: return
+	var size := site._visual_size
+	_wrecks.append({"pos": site.position + Vector2.DOWN * site.get_pixel_half_size().y,
+		"texture":site._sprite.texture, "size":size, "life":12.0})
+
+func _draw_ruins(wreck: Dictionary) -> void:
+	var age: float = 12.0 - wreck.life
+	var size: Vector2 = wreck.size
+	var tex: Texture2D = wreck.texture
+	var fade := minf(1.0, wreck.life * 0.5)
+	# The roof and facade fall in sections, each landing on the original footprint.
+	for i in 6:
+		var t := clampf((age - absf(i - 2.5) * 0.065) / 0.54, 0.0, 1.0)
+		var drop := t * t
+		var width := size.x / 6.0
+		var offset := Vector2((i - 2.5) * width * (1.0 + 0.12 * drop), -size.y * (i % 3) * 0.055 * drop)
+		var height := size.y * (1.0 - drop * (0.86 + (i % 2) * 0.06))
+		_surface.draw_set_transform(wreck.pos + offset, drop * (i - 2.5) * 0.18)
+		var src := Rect2(tex.get_width() * i / 6.0, 0, tex.get_width() / 6.0, tex.get_height())
+		var color := Color.WHITE.lerp(Color("655449"), t)
+		color.a = fade
+		_surface.draw_texture_rect_region(tex, Rect2(-width * 0.5, -height, width, height), src, color)
+	_surface.draw_set_transform(Vector2.ZERO)
 
 func leave_wreck(u: Unit) -> void:
 	if _wrecks.size() >= 48: return
@@ -631,6 +684,9 @@ func _draw_surface() -> void:
 		_surface.draw_line(mark.pos - mark.offset, mark.end - mark.offset, tint, 4.0)
 	for wreck in _wrecks:
 		if not vis.has_point(wreck.pos): continue
+		if wreck.has("size"):
+			_draw_ruins(wreck)
+			continue
 		var angle := smoothstep(0.0, 0.22, 2.0 - wreck.life) * 1.5 if wreck.infantry else 0.0
 		_surface.draw_set_transform(wreck.pos, angle, wreck.scale)
 		_surface.draw_texture_rect_region(wreck.texture, wreck.dest, wreck.src, Color(0.38, 0.30, 0.25, minf(1, wreck.life)))

@@ -2,6 +2,34 @@ extends RefCounted
 ## Catalog of all infantry, armor, naval, and air units.
 
 const UNITS := {
+	"phase_ranger": {
+		"id":"phase_ranger", "name":"跃迁游骑兵", "faction":"allied", "tab":"infantry", "requires_plan":true,
+		"cost":950, "build_time":8.0, "hp":180, "speed":92.0, "sight":9, "armor":"light", "radius":9.0,
+		"can_chrono_blink":true, "crushable":true, "requires":["barracks"],
+		"weapon":{"damage":35, "cooldown":0.32, "range":175.0, "damage_type":"bullet", "proj_type":"bullet", "speed":720.0},
+		"desc":"短距跃迁越过障碍，用速射步枪突袭后排步兵。",
+	},
+	"pulse_scout": {
+		"id":"pulse_scout", "name":"脉冲侦察兵", "faction":"allied", "tab":"infantry", "requires_plan":true,
+		"cost":950, "build_time":8.0, "hp":165, "speed":105.0, "sight":11, "armor":"light", "radius":9.0,
+		"detect_spy":true, "crushable":true, "requires":["barracks"],
+		"weapon":{"damage":62, "cooldown":1.1, "range":205.0, "damage_type":"tesla", "proj_type":"tesla", "splash":46.0},
+		"desc":"识破伪装，用脉冲电弧压制密集地面目标。",
+	},
+	"sky_lancer": {
+		"id":"sky_lancer", "name":"飞矛突击兵", "faction":"soviet", "tab":"infantry", "requires_plan":true,
+		"cost":550, "build_time":5.2, "hp":135, "speed":112.0, "sight":8, "armor":"light", "radius":10.0,
+		"is_air":true, "crushable":false, "requires":["barracks"],
+		"weapon":{"damage":70, "cooldown":1.45, "range":205.0, "damage_type":"rocket", "proj_type":"rocket", "speed":410.0, "can_hit_air":true},
+		"desc":"轻装飞行导弹兵，拦截战机或跨水域打击装甲。",
+	},
+	"arc_guard": {
+		"id":"arc_guard", "name":"电弧重卫", "faction":"soviet", "tab":"infantry", "requires_plan":true,
+		"cost":480, "build_time":5.2, "hp":245, "speed":52.0, "sight":8, "armor":"medium", "radius":10.0,
+		"crushable":false, "requires":["barracks"],
+		"weapon":{"damage":116, "cooldown":1.5, "range":210.0, "damage_type":"tesla", "proj_type":"tesla", "vehicle_only":true},
+		"desc":"重装反坦克步兵，远程电弧只锁定地面车辆。",
+	},
 	"guard_dog": {
 		"id": "guard_dog", "name": "警犬", "faction": "both", "tab": "infantry",
 		"cost": 150, "build_time": 2.8, "hp": 90, "speed": 145.0, "sight": 8,
@@ -10,7 +38,7 @@ const UNITS := {
 		"desc": "识破视野内的伪装间谍，近身扑咬地面步兵。",
 	},
 	"spy": {
-		"id": "spy", "name": "间谍", "faction": "allied", "tab": "infantry",
+		"id": "spy", "name": "间谍", "faction": "both", "tab": "infantry",
 		"cost": 800, "build_time": 7.5, "hp": 90, "speed": 88.0, "sight": 8,
 		"armor": "light", "radius": 8.0, "crushable": true, "requires": ["barracks", "radar"],
 		"desc": "点选敌军步兵伪装。渗透可中断供电、清除雷达记录、重置超武充能，或窃取资金、实验室蓝图及训练资料。",
@@ -100,7 +128,7 @@ const UNITS := {
 		"radius": 14,
 		"has_turret": true,
 		"requires": ["dock"],
-		"desc": "以舰炮攻击水面与岸上目标，声呐发现水下目标后近程发射深弹，远程派反潜机投弹。",
+		"desc": "近程发射深弹，远程派反潜机。巡逻时放飞反潜机环舰搜索并投弹，停止可召回。",
 		"producer": "dock",
 		"sonar": true,
 		"depth_charge": {"damage": 92, "cooldown": 1.45, "range": 200.0, "damage_type": "cannon", "proj_type": "depth_charge", "speed": 340.0, "naval_only": true, "anti_sub": true},

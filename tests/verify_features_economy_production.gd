@@ -12,6 +12,45 @@ func run_suite() -> void:
 	verify_refinery_queue()
 	verify_producer_loss()
 	verify_parallel_tracks()
+	verify_production_speed()
+
+func verify_production_speed() -> void:
+	for count in [1, 5]:
+		main._start_match({"map_id":"tidal_bay", "seed":2026, "player_faction":"allied"})
+		w.place_building(0, "power_plant", Vector2i(12,65), true)
+		for i in count: w.place_building(0, "barracks", Vector2i(16 + i * 4,65), true)
+		var before := w.count_unit_type(0, "gi")
+		var cash := w.get_credits(0)
+		w.enqueue_item(0, "gi", true)
+		for i in 4: w._process_queues(1.4)
+		var produced := 2 if count == 1 else 4
+		check(w.count_unit_type(0, "gi") == before + produced and w.get_credits(0) == cash - produced * GameData.UNITS.gi.cost, "%d barracks produce %d paid infantry in 5.6 seconds" % [count, produced])
+
+	main._start_match({"map_id":"tidal_bay", "seed":2026, "player_faction":"allied"})
+	for i in 4: w.place_building(0, "power_plant", Vector2i(16 + i * 4,65), true)
+	var factory := w.place_building(0, "war_factory", Vector2i(16,61), true)
+	w.place_building(0, "airfield", Vector2i(20,61), true)
+	w.place_building(0, "dock", Vector2i(12,54), true)
+	for id in ["grizzly_tank", "wing", "ferry"]: w.enqueue_item(0, id)
+	w._add_to_selection(factory)
+	w._process_queues(1.0)
+	var second := w.place_building(0, "war_factory", Vector2i(24,61), true)
+	w.place_building(0, "war_factory", Vector2i(28,61), true, "soviet")
+	w._process_queues(1.0)
+	var tank := w.get_active_queue_entry(0, "vehicle")
+	var plane := w.get_active_queue_entry(0, "air")
+	var ship := w.get_active_queue_entry(0, "naval")
+	check(is_equal_approx(tank.progress * tank.duration, 2.25) and "1.25×" in hud._selection_detail.text, "Only matching factories accelerate a tank in progress and update the HUD")
+	check(is_equal_approx(plane.progress * plane.duration, 2.0) and is_equal_approx(ship.progress * ship.duration, 2.0), "Tank factories leave ships and fighters unchanged")
+	w.sell_building(second)
+	w.place_building(0, "airfield", Vector2i(32,61), true)
+	w.place_building(0, "dock", Vector2i(16,54), true)
+	w._process_queues(1.0)
+	check(is_equal_approx(tank.progress * tank.duration, 3.25) and "1.00×" in hud._selection_detail.text, "Selling the second factory preserves tank progress at normal speed")
+	check(is_equal_approx(plane.progress * plane.duration, 3.25) and is_equal_approx(ship.progress * ship.duration, 3.25), "Second airfield and dock accelerate their own orders")
+	w.team_state[0].blackout = 5.0
+	w._process_queues(1.0)
+	check(is_equal_approx(plane.progress * plane.duration, 3.25 + 1.25 * 0.45) and "0.45×" in hud._selection_detail.text, "Low power scales the current production rate and readout")
 
 func verify_parallel_tracks() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "starting_credits":10000, "fog_enabled":false})

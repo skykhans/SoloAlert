@@ -61,7 +61,7 @@ const BUILDINGS := {
 		"sight": 6,
 		"armor": "building",
 		"requires": ["refinery"],
-		"desc": "在岸边建造，从载具页生产船只。选中受损舰艇后点击船厂，可回港维修。",
+		"desc": "在紧贴水面的 2×2 陆地建造，靠岸自动对齐。在载具页选海军造船，受损舰艇可回港维修。",
 	},
 	"airfield": {
 		"id": "airfield",

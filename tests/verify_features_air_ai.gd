@@ -164,6 +164,7 @@ func verify_airdrop() -> void:
 	hud._refresh_hud()
 	check(not hud._cmd_deploy_btn.disabled and hud._selection_detail.text.contains("空降就绪"), "Airstrip readiness appears on the selection panel")
 	w.command(KEY_D)
+	check(w.battlefield_cursor(water) == Control.CURSOR_FORBIDDEN and w.battlefield_cursor(land) == Control.CURSOR_CROSS, "Airdrop cursor checks visible landing space")
 	check(w.cursor_mode == BattleWorld.CursorMode.AIRDROP and not w.launch_airdrop(strip, water) and strip.drop_left == 0, "Water does not consume a ready drop")
 	w.cancel_action()
 	check(w.cursor_mode == BattleWorld.CursorMode.NORMAL and strip.drop_left == 0, "Cancel keeps the drop ready")

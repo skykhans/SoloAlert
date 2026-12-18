@@ -5,6 +5,7 @@ render_mode unshaded;
 // measure how enclosed the water is, even around moving bridge boundaries.
 uniform sampler2D grain : repeat_enable, filter_linear;
 uniform float cell_size;
+uniform float field_time;
 uniform vec4 meadow : source_color;
 uniform vec4 earth : source_color;
 uniform vec4 ocean : source_color;
@@ -73,21 +74,22 @@ void fragment() {
 	if (mask.b > 0.035) {
 		float exposure = textureLod(TEXTURE,uv,2.0).b * 0.44 + textureLod(TEXTURE,uv,3.5).b * 0.56;
 		float depth = smoothstep(0.51,1.02,exposure + broad * 0.19 + tuft * 0.055);
-		float swell = noise_at(p / vec2(536.0,192.0) + TIME * vec2(0.011,0.021));
+		float swell = noise_at(p / vec2(536.0,192.0) + field_time * vec2(0.011,0.021));
 		vec2 flow = p + vec2(15.0 * broad, 13.0 * swell);
-		float ripple = noise_at(flow / vec2(251.0,56.0) + TIME * vec2(-0.032,0.042));
-		float chop = noise_at((flow + vec2(0.0,p.x * 0.15)) / vec2(114.0,27.0) + TIME * vec2(0.036,0.055));
+		float ripple = noise_at(flow / vec2(251.0,56.0) + field_time * vec2(-0.032,0.042));
+		float chop = noise_at((flow + vec2(0.0,p.x * 0.15)) / vec2(114.0,27.0) + field_time * vec2(0.036,0.055));
 		float spark = smoothstep(0.30,0.50,ripple + chop * 0.56 + swell * 0.32);
 		vec3 sea = mix(shelf.rgb, ocean.rgb, depth);
 		sea *= 0.99 + broad * 0.34 + swell * 0.34 + ripple * 0.29;
 		sea += vec3(0.72,0.91,1.0) * (chop * 0.092 + spark * 0.38);
 		float shore = mask.b + (ripple + chop) * 0.13;
-		float tide = 0.50 + 0.085 * sin(TIME * 1.91 + broad * 9.0 + tuft * 2.1);
+		float tide = 0.50 + 0.085 * sin(field_time * 1.91 + broad * 9.0 + tuft * 2.1);
 		vec3 sand = mix(earth.rgb,vec3(0.87,0.82,0.68),0.58) + grit * 0.19 + speck * 0.12;
 		ground = mix(ground,sand,smoothstep(0.035,0.32,shore));
 		ground = mix(ground,sea,smoothstep(0.27,0.76,shore));
 		float foam = 1.0 - smoothstep(0.01,0.14,abs(shore - tide));
-		foam += (1.0 - smoothstep(0.025,0.16,abs(shore - tide - 0.30))) * 0.57;
+		float breaker = 0.30 + 0.075 * sin(field_time * 2.3 + broad * 9.0 + tuft * 2.1);
+		foam += (1.0 - smoothstep(0.025,0.16,abs(shore - tide - breaker))) * 0.57;
 		ground = mix(ground,vec3(0.89,0.98,1.0),foam * clamp(0.69 + speck + chop,0.12,0.98));
 	}
 	COLOR = vec4(ground, 1.0);

@@ -793,6 +793,9 @@ func _process_combat_and_move(delta: float) -> bool:
 		_clear_current_order()
 		if not orders.is_empty(): return false
 	if has_weapon:
+		if _is_cutter and order_mode == OrderMode.PATROL and not _depth_weapon.is_empty() and _fire_cd <= 0.0 and not _fx.has_sortie(self):
+			var plane := _fx.launch_sortie(self, position, self, position, _depth_weapon.damage * _vet_dmg_mult, false)
+			plane.patrol_time = 0.001
 		_acquire_enemy(w)
 		if target_entity != null: return _engage_enemy(w, delta)
 	return _advance_route(delta)
@@ -971,7 +974,7 @@ func _aim_and_fire_pos(aim_pos: Vector2, w: Dictionary, delta: float, target: En
 			_fire_cd += cd * _vet_cd_mult
 			var muzzle: Vector2 = position + Vector2.from_angle(active_ang) * (radius + 2.0)
 			if visible and not is_air and not _is_fleet and w.proj_type in ["bullet", "shell", "dual_shell"]:
-				if _turret_sprite != null: _recoil = 0.16
+				if _turret_sprite != null or is_infantry: _recoil = 0.16
 				var tip := muzzle - Vector2(0, _sprite_lift)
 				_fx.spawn_beam(tip, tip + Vector2.from_angle(active_ang) * 6.0, Color("ffce66"), 3.0)
 			var dmg: float = base_dmg * _vet_dmg_mult

@@ -276,25 +276,59 @@ func select_same_type(examples: Array, whole_map: bool) -> void:
 	AudioSynth.play("select")
 
 func battlefield_cursor(world_pos: Vector2) -> Control.CursorShape:
-	if world.cursor_mode == BattleWorld.CursorMode.PLACE_BUILDING:
+	var mode := world.cursor_mode
+	if mode == BattleWorld.CursorMode.PLACE_BUILDING:
 		var id := world.get_ready_building(GameData.Team.PLAYER, world.placement_track)
 		return Control.CURSOR_CROSS if world.can_place_building(0, id, get_placement_origin(world_pos, id)) else Control.CURSOR_FORBIDDEN
-	if world.cursor_mode == BattleWorld.CursorMode.REPAIR:
+	if mode == BattleWorld.CursorMode.SELL:
+		var site := pick_building_at(world_pos, 0)
+		return Control.CURSOR_POINTING_HAND if site != null and site.def_data.tab != "neutral" else Control.CURSOR_FORBIDDEN
+	if mode == BattleWorld.CursorMode.REPAIR:
 		var site := pick_building_at(world_pos, 0)
 		if site != null: return Control.CURSOR_POINTING_HAND if site.hp < site.max_hp or site.is_repairing else Control.CURSOR_FORBIDDEN
-		return Control.CURSOR_CROSS
-	if world.cursor_mode != BattleWorld.CursorMode.NORMAL or world._box_selecting:
+		var patient := pick_entity_at(world_pos) as Unit
+		return Control.CURSOR_POINTING_HAND if patient != null and patient.team == 0 and EntityBase.Logistics.needs_service(patient) else Control.CURSOR_FORBIDDEN
+	if mode == BattleWorld.CursorMode.AIRDROP and world.fog_of_war.is_world_visible(world_pos):
+		var zone := EntityBase.Logistics.drop_zone(world, world.battle_map.world_to_cell(world_pos))
+		return Control.CURSOR_CROSS if not zone.is_empty() else Control.CURSOR_FORBIDDEN
+	if mode == BattleWorld.CursorMode.FOLLOW:
+		var leader := pick_entity_at(world_pos) as Unit
+		if leader != null:
+			for unit in get_selected_units():
+				if unit.can_follow(leader): return Control.CURSOR_DRAG
+		return Control.CURSOR_FORBIDDEN
+	if mode in [BattleWorld.CursorMode.PATROL, BattleWorld.CursorMode.ATTACK_MOVE]:
+		var shape := Control.CURSOR_MOVE if mode == BattleWorld.CursorMode.PATROL else Control.CURSOR_CROSS
+		return movement_cursor(world_pos, get_selected_units(), shape)
+	if mode != BattleWorld.CursorMode.NORMAL or world._box_selecting:
 		return Control.CURSOR_CROSS
 	var target := pick_entity_at(world_pos)
+	var squad := get_selected_units()
 	if target == null:
-		return Control.CURSOR_MOVE if not get_selected_units().is_empty() else Control.CURSOR_ARROW
+		if squad.is_empty(): return Control.CURSOR_ARROW
+		if world.battle_map.find_broken_bridge_at(world_pos) >= 0 and squad.any(func(u): return u.can_capture):
+			return Control.CURSOR_POINTING_HAND
+		return movement_cursor(world_pos, squad, Control.CURSOR_MOVE)
 	if target is Building:
-		for unit in get_selected_units():
+		for unit in squad:
 			if (unit.can_capture or unit.entity_id == "spy") and unit.can_target(target): return Control.CURSOR_DRAG
-	if target.team != GameData.Team.NEUTRAL and not world.allied(0, target.team):
-		for unit in get_selected_units():
+	if not squad.is_empty() and target.team != GameData.Team.NEUTRAL and not world.allied(0, target.team):
+		for unit in squad:
 			if unit.can_target(target): return Control.CURSOR_CROSS
+		return Control.CURSOR_FORBIDDEN
 	return Control.CURSOR_POINTING_HAND
+
+func movement_cursor(pos: Vector2, squad: Array[Unit], shape: Control.CursorShape) -> Control.CursorShape:
+	var map := world.battle_map
+	var cell := map.world_to_cell(pos)
+	if not map.in_bounds(cell): return Control.CURSOR_FORBIDDEN
+	if not world.fog_of_war.is_world_visible(pos): return shape
+	# Preview the pointed tile without running a naval path search on every mouse motion.
+	for unit in squad:
+		if unit.is_naval():
+			if map.water_passable(cell, unit.entity_id == "ferry"): return shape
+		elif unit.can_travel_to(pos): return shape
+	return Control.CURSOR_FORBIDDEN
 
 func issue_map_target(world_pos: Vector2, append: bool) -> bool:
 	match world.cursor_mode:
@@ -783,7 +817,24 @@ func get_placement_origin(world_pos: Vector2, b_id: String) -> Vector2i:
 	var def: Dictionary = GameData.get_building_def(b_id)
 	var sz: Vector2i = def.get("size", Vector2i(2, 2))
 	var center_cell: Vector2i = world.battle_map.world_to_cell(world_pos)
-	return center_cell - Vector2i(sz.x / 2, sz.y / 2)
+	var origin := center_cell - Vector2i(sz.x / 2, sz.y / 2)
+	if b_id != "dock" or world.can_place_building(0, b_id, origin): return origin
+
+	# A 2×2 dock is centered on a grid corner. Search two cells past either edge.
+	var best := origin
+	var best_distance := INF
+	var best_valid := false
+	for y in range(-3, 3):
+		for x in range(-3, 3):
+			var candidate := center_cell + Vector2i(x, y)
+			if not world.battle_map.is_dock_shore(candidate): continue
+			var valid := world.can_place_building(0, b_id, candidate)
+			var distance := (Vector2(candidate + Vector2i.ONE) * GameData.TILE_SIZE).distance_squared_to(world_pos)
+			if (valid and not best_valid) or (valid == best_valid and distance < best_distance):
+				best = candidate
+				best_valid = valid
+				best_distance = distance
+	return best
 
 func scatter_selected_units() -> int:
 	var sel_units := get_selected_units()

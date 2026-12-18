@@ -1,6 +1,24 @@
 extends RefCounted
 ## Stateless helpers for BattleHUD power meter, cameo build grid construction, radial overlay drawing, and slot refreshes.
 
+const BUILD_ORDER := {
+	"power_plant": 0, "refinery": 1, "barracks": 2, "war_factory": 3,
+	"airfield": 4, "radar": 4, "dock": 5, "tech_center": 6,
+}
+
+static func building_hint(w: BattleWorld, item_id: String) -> String:
+	if item_id == "dock" and not w.battle_map.has_water():
+		return w.tr("BUILD_NO_WATER")
+	var item: Dictionary = GameData.BUILDINGS[item_id]
+	var yard := w.find_primary_building(0, "con_yard", item.faction)
+	if yard == null: return w.tr("GAME_DEPLOY_HINT")
+	var missing := PackedStringArray()
+	for tag in item.requires:
+		if w.has_tech_requirements(0, [tag]): continue
+		var id: String = "airfield" if tag == "radar" and yard.faction == "allied" else tag
+		missing.append(GameData.faction_item(GameData.BUILDINGS[id], yard.faction, w.team_state[0].country).name)
+	return w.tr("BUILD_REQUIRES") % "、".join(missing)
+
 static func plate(x: int, y: int, width: int, height: int) -> StyleBoxTexture:
 	var box := StyleBoxTexture.new()
 	box.texture = UITheme.COMMAND
@@ -69,7 +87,13 @@ static func rebuild_grid_slots(hud: BattleHUD, roster: Dictionary) -> void:
 
 	var catalog: Dictionary = GameData.BUILDINGS if hud.active_tab in ["main", "defense"] else GameData.UNITS
 	var ids := roster.keys()
-	ids.sort_custom(func(a, b): return catalog[a].cost < catalog[b].cost)
+	ids.sort_custom(func(a, b):
+		if hud.active_tab == "main":
+			var left: int = BUILD_ORDER.get(a, BUILD_ORDER.size())
+			var right: int = BUILD_ORDER.get(b, BUILD_ORDER.size())
+			if left != right: return left < right
+		return catalog[a].cost < catalog[b].cost
+	)
 	for id in ids:
 		var item_def := GameData.faction_item(catalog[id], roster[id], hud.world_ref.team_state[0].country)
 		var slot := create_item_slot(hud, item_def, roster[id])
@@ -128,6 +152,7 @@ static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) 
 		"id": item_id,
 		"def": item_def,
 		"btn": btn,
+		"icon": tex_rect,
 		"progress": 0.0,
 		"active": false,
 		"ready": false,
@@ -177,6 +202,8 @@ static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) 
 		elif p_delta < 0:
 			p_str = hud.tr("BUILD_DEMAND") % (-p_delta)
 		hud._tooltip_label.text = "%s   $%d%s\n%s" % [str(item_def["name"]), int(item_def["cost"]), p_str, str(item_def["desc"])]
+		if btn.disabled and item_id in GameData.BUILDINGS:
+			hud._tooltip_label.text += "\n" + building_hint(hud.world_ref, item_id)
 		if item_def.tab == "vehicle":
 			hud._tooltip_label.text += "\n" + hud.tr("BUILD_LINE_" + GameData.production_track(item_id).to_upper())
 		if item_id in hud.world_ref.team_state[0].stolen_plans:
@@ -219,10 +246,49 @@ static func draw_cameo_overlay(ov: Control, st: Dictionary) -> void:
 	ov.draw_rect(Rect2(1, 1, s.x - 2, s.y - 2), accent, false, 1.5)
 	ov.draw_rect(Rect2(1, s.y - 4, (s.x - 2) * prog, 3), accent)
 
+static func vehicle_group_hint(w: BattleWorld, track: String) -> String:
+	if track == "naval":
+		if not w.battle_map.has_water(): return w.tr("BUILD_NO_WATER")
+		return w.tr("BUILD_REQUIRES") % GameData.BUILDINGS.dock.name
+	if track == "vehicle": return w.tr("BUILD_REQUIRES") % GameData.BUILDINGS.war_factory.name
+	if w.get_team_faction(0) == "allied": return w.tr("BUILD_REQUIRES") % GameData.BUILDINGS.airfield.name
+	var missing := PackedStringArray()
+	for id in GameData.UNITS.kirov.requires:
+		if w.find_primary_building(0, id, "soviet" if id == "war_factory" else "both") == null:
+			missing.append(GameData.BUILDINGS[id].name)
+	return w.tr("BUILD_REQUIRES") % "、".join(missing)
+
+static func vehicle_roster(hud: BattleHUD, roster: Dictionary) -> Dictionary:
+	var w := hud.world_ref
+	var groups := {}
+	for track in hud._vehicle_buttons: groups[track] = {}
+	for id in roster:
+		groups[GameData.production_track(id)][id] = roster[id]
+	var available := []
+	for track in hud._vehicle_buttons:
+		var button: Button = hud._vehicle_buttons[track]
+		var count := w.get_queue_size(0, track)
+		button.text = hud.tr(hud.VEHICLE_GROUPS[track]) + (" · %d" % count if count else "")
+		button.disabled = count == 0 and not groups[track].keys().any(func(id):
+			return w._has_production_access(0, GameData.UNITS[id], roster[id])
+		)
+		button.mouse_default_cursor_shape = Control.CURSOR_FORBIDDEN if button.disabled else Control.CURSOR_POINTING_HAND
+		button.tooltip_text = vehicle_group_hint(w, track) if button.disabled else ""
+		if not button.disabled: available.append(track)
+	if available.is_empty(): available.append("vehicle")
+	if hud._vehicle_track not in available:
+		hud._vehicle_track = available.front()
+		hud._pages.vehicle.scroll.scroll_vertical = 0
+	for track in hud._vehicle_buttons:
+		hud._vehicle_buttons[track].button_pressed = track == hud._vehicle_track
+	return groups[hud._vehicle_track]
+
 static func refresh_slots(hud: BattleHUD) -> void:
 	var w: BattleWorld = hud.world_ref
 	var t: int = GameData.Team.PLAYER
 	var roster := w.production_roster(t, hud.active_tab)
+	if hud.active_tab == "vehicle":
+		roster = vehicle_roster(hud, roster)
 	if roster != hud._pages[hud.active_tab].roster:
 		rebuild_grid_slots(hud, roster)
 
@@ -245,6 +311,8 @@ static func refresh_slots(hud: BattleHUD) -> void:
 		var prev_prog: float = float(slot["progress"])
 
 		btn.disabled = not unlocked and q_cnt == 0
+		btn.mouse_default_cursor_shape = Control.CURSOR_FORBIDDEN if btn.disabled else Control.CURSOR_POINTING_HAND
+		slot.icon.modulate = Color("777777") if btn.disabled else Color.WHITE
 		if ready_b == item_id:
 			slot["ready"] = true
 			slot["active"] = false
@@ -266,7 +334,9 @@ static func refresh_slots(hud: BattleHUD) -> void:
 			slot["active"] = false
 			slot["progress"] = 0.0
 			badge.text = ("x" + str(q_cnt)) if q_cnt > 0 else ""
-			if q_cnt == 0 and item_id in stolen:
+			if btn.disabled and track in GameData.STRUCTURE_TRACKS:
+				badge.text = hud.tr("BUILD_LOCKED")
+			elif q_cnt == 0 and item_id in stolen:
 				badge.text = hud.tr("BUILD_BLUEPRINT")
 			elif q_cnt == 0 and GameData.producer_for(slot.def) in sites and slot.def.has("weapon"):
 				badge.text = hud.tr("BUILD_VETERAN")

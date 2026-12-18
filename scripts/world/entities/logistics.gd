@@ -172,7 +172,11 @@ static func unload(host: EntityBase, destination := Vector2.ZERO) -> void:
 				unit.chrono_primed = unit.chrono_slow_timer > 0.0 and record.has("chrono_primed")
 				if (unit.vet_rank >= 2 and unit.hp < unit.max_hp) or unit.iron_curtain_timer > 0.0 or unit.chrono_slow_timer > 0.0:
 					unit._wake_process()
-				if destination != Vector2.ZERO: unit.order_attack_move(map.cell_to_world(goal))
+				if not host.is_alive and host.entity_id == "outpost":
+					var away := (unit.position - host.position).normalized()
+					var escape := map.find_nearest_walkable(map.world_to_cell(unit.position + away * 80.0))
+					if map.can_walk_between(cell, escape): unit.order_move(map.cell_to_world(escape))
+				elif destination != Vector2.ZERO: unit.order_attack_move(map.cell_to_world(goal))
 				if host.passengers.is_empty(): return
 	if host.is_alive and host.team == GameData.Team.PLAYER:
 		var reason := world.tr("UNLOAD_OCCUPIED") if land else world.tr("UNLOAD_NO_SPACE")

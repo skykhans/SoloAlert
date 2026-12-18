@@ -394,8 +394,9 @@ func _dispatch_scouts(available: Array[Unit], aircraft: Array[Unit]) -> void:
 			for x in range(5, map.side, 10):
 				destinations.append(Vector2i(x, y))
 	ai._scout_cd = 8.0 if w.elapsed_time > 300.0 else 18.0
-	if not aircraft.is_empty():
-		aircraft.front().order_attack_move(map.cell_to_world(destinations[ai._scout_index % destinations.size()]))
+	var air_scouts := mini(aircraft.size(), 3 if w.elapsed_time > 600.0 else 1)
+	for i in air_scouts:
+		aircraft[i].order_attack_move(map.cell_to_world(destinations[ai._scout_index % destinations.size()]))
 		ai._scout_index += 1
 	var scouts := available.size() if w.elapsed_time > 120 and available.size() >= 3 else mini(1, available.size())
 	var limit := ai._scout_index + destinations.size()
@@ -424,6 +425,7 @@ func _launch_attack_wave(intel: Dictionary, forces: Dictionary) -> void:
 	var late_wave: int = maxi(4 if ai.difficulty == "easy" else 6, ai._wave_threshold)
 	var needed: int = 2 if advance != null else (late_wave if w.elapsed_time > 240.0 else ai._wave_threshold)
 	if w.elapsed_time > 360.0: needed = mini(needed, 3)
+	if w.elapsed_time > 900.0: needed = 1
 	if w.elapsed_time > 120.0 and harv_count == 0: needed = 1
 	if available.size() < needed: return
 	if primary != null:
@@ -467,6 +469,7 @@ func _launch_attack_wave(intel: Dictionary, forces: Dictionary) -> void:
 	if sent > 0:
 		var base_cd := 22.0 if ai.difficulty == "easy" else (14.0 if ai.difficulty == "normal" else 10.0)
 		ai._attack_cd = base_cd * ([1.0, 0.75, 1.25][ai.style])
+		if w.elapsed_time > 900.0: ai._attack_cd *= 0.5
 
 func spy_target(origin: Vector2) -> Building:
 	var w: BattleWorld = ai.world_ref

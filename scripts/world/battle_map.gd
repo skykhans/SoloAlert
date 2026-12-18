@@ -57,6 +57,9 @@ func _ready() -> void:
 	material = terrain
 
 	tile_layer = TileMapLayer.new()
+	var objects := ShaderMaterial.new()
+	objects.shader = preload("res://art/shaders/field_objects.gdshader")
+	tile_layer.material = objects
 	tile_layer.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	tile_layer.tile_set = SpriteAtlas.tileset
 	add_child(tile_layer)
@@ -65,6 +68,10 @@ func _ready() -> void:
 	_shore_overlay.z_index = 1
 	_shore_overlay.draw.connect(_draw_shore_overlay)
 	add_child(_shore_overlay)
+
+func advance_water_and_wind(seconds: float) -> void:
+	material.set_shader_parameter("field_time", seconds)
+	tile_layer.material.set_shader_parameter("field_time", seconds)
 
 func setup_map(selected_map_id: String, seed_val: int = 1337, build_nav := true, map_size := 0) -> void:
 	map_id = selected_map_id
@@ -184,7 +191,7 @@ func is_buildable_tile(c: Vector2i) -> bool:
 	var t: int = grid[idx]
 	return t == GameData.TileType.GRASS or t == GameData.TileType.DIRT or t == GameData.TileType.ROAD
 
-func nearest_buildable(origin: Vector2i, size: Vector2i, radius: int, occupied: Dictionary) -> Vector2i:
+func nearest_buildable(origin: Vector2i, size: Vector2i, radius: int, occupied: Dictionary, mirrored := false) -> Vector2i:
 	for r in range(radius + 1):
 		for dy in range(-r, r + 1):
 			for dx in range(-r, r + 1):
@@ -194,6 +201,11 @@ func nearest_buildable(origin: Vector2i, size: Vector2i, radius: int, occupied: 
 				for y in size.y:
 					for x in size.x:
 						var tile := cell + Vector2i(x, y)
+						if mirrored:
+							var opposite := Vector2i.ONE * (side - 1) - tile
+							if occupied.has(opposite) or not is_buildable_tile(opposite):
+								clear = false
+								break
 						if occupied.has(tile) or not is_buildable_tile(tile):
 							clear = false
 							break
@@ -493,6 +505,15 @@ func _regrow_ore() -> void:
 
 func _clamp_cell(c: Vector2i) -> Vector2i:
 	return Vector2i(clampi(c.x, 0, side - 1), clampi(c.y, 0, side - 1))
+
+func has_water() -> bool:
+	return grid.has(GameData.TileType.WATER)
+
+func is_dock_shore(origin: Vector2i) -> bool:
+	if water_exit(origin).x < 0: return false
+	for offset in [Vector2i.ZERO, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.ONE]:
+		if get_tile(origin + offset) == GameData.TileType.WATER: return false
+	return true
 
 func water_exit(origin: Vector2i) -> Vector2i:
 	for delta in WATER_EXIT_OFFSETS:

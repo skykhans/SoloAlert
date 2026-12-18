@@ -4,6 +4,7 @@ extends Control
 
 const BuildSidebar := preload("res://scripts/ui/hud/build_sidebar.gd")
 const MatchOverlays := preload("res://scripts/ui/hud/match_overlays.gd")
+const VEHICLE_GROUPS := {"vehicle": "BUILD_GROUP_LAND", "naval": "BUILD_GROUP_NAVAL", "air": "BUILD_GROUP_AIR"}
 
 signal return_to_lobby_requested
 signal restart_match_requested
@@ -27,6 +28,9 @@ var _sell_btn: Button
 var _power_buttons := {}
 @onready var _power_meter: Control = %Meter
 var _tab_buttons: Dictionary = {}
+@onready var _vehicle_groups: HBoxContainer = %VehicleGroups
+var _vehicle_buttons := {}
+var _vehicle_track := "vehicle"
 var _tooltip_label: Label
 
 # Cached output and demand
@@ -219,12 +223,29 @@ func _build_production(tab_row: HBoxContainer, production: PanelContainer) -> vo
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tb.custom_minimum_size = Vector2(0, 36)
 		tb.toggle_mode = true
+		tb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		tb.button_pressed = (t_id == active_tab)
 		tb.pressed.connect(func() -> void:
 			_switch_tab(t_id)
 		)
 		tab_row.add_child(tb)
 		_tab_buttons[t_id] = tb
+
+	for track in VEHICLE_GROUPS:
+		var button := Button.new()
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.custom_minimum_size.y = 30
+		button.add_theme_font_size_override("font_size", 15)
+		button.toggle_mode = true
+		button.pressed.connect(func() -> void:
+			if _vehicle_track != track:
+				AudioSynth.play("tab")
+				_vehicle_track = track
+				_pages.vehicle.scroll.scroll_vertical = 0
+			_refresh_hud()
+		)
+		_vehicle_groups.add_child(button)
+		_vehicle_buttons[track] = button
 
 	production.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.WELL))
 	for tab in _tab_buttons:
@@ -311,6 +332,7 @@ func _build_readouts(readouts: MarginContainer) -> void:
 
 func _switch_tab(tab_id: String, reset := false) -> void:
 	if reset:
+		_vehicle_track = "vehicle"
 		for page in _pages.values():
 			page.scroll.scroll_vertical = 0
 			page.roster = null
@@ -318,6 +340,7 @@ func _switch_tab(tab_id: String, reset := false) -> void:
 		AudioSynth.play("tab")
 	_tooltip_label.hide()
 	active_tab = tab_id
+	_vehicle_groups.visible = active_tab == "vehicle"
 	for tab in _tab_buttons:
 		_tab_buttons[tab].button_pressed = tab == active_tab
 		_pages[tab].scroll.visible = tab == active_tab
@@ -345,7 +368,9 @@ func _on_slot_left_click(item_id: String, shift_held: bool) -> void:
 		return
 	if not world_ref.enqueue_item(GameData.Team.PLAYER, item_id, shift_held):
 		var reason := tr("HUD_UNAVAILABLE")
-		if track in GameData.STRUCTURE_TRACKS and not world_ref.get_ready_building(0, track).is_empty():
+		if track in GameData.STRUCTURE_TRACKS and not world_ref.can_queue_item(0, item_id):
+			reason = BuildSidebar.building_hint(world_ref, item_id)
+		elif track in GameData.STRUCTURE_TRACKS and not world_ref.get_ready_building(0, track).is_empty():
 			reason = tr("HUD_PLACE_FIRST")
 		elif item_id == "wing" and world_ref.has_building_type(0, "airfield") and world_ref._free_air_slots(0) <= 0:
 			reason = tr("HUD_NO_SLOT")
@@ -400,12 +425,16 @@ func _refresh_hud() -> void:
 	for enemy in world_ref.team_state:
 		if world_ref.allied(0, enemy): continue
 		var powers: Dictionary = world_ref.team_state[enemy].power_timers
+		var entries := PackedStringArray()
 		for id in powers:
-			if not GameData.BUILDINGS[id].has("superweapon"): continue
 			var left := ceili(powers[id])
 			var state := "%02d:%02d" % [left / 60, left % 60] if left > 0 else tr("HUD_READY")
 			if not world_ref.has_sufficient_power(enemy): state = tr("HUD_OFFLINE")
-			threats.append(tr("HUD_ENEMY_TIMER") % [enemy, GameData.BUILDINGS[id].name, state])
+			entries.append(tr("HUD_ENEMY_TIMER") % [enemy, GameData.BUILDINGS[id].name, state])
+			if entries.size() == 2:
+				threats.append("   ".join(entries))
+				entries.clear()
+		if not entries.is_empty(): threats.append(entries[0])
 	_threats.text = "\n".join(threats)
 	_threats.visible = not threats.is_empty()
 	var timers: Dictionary = world_ref.team_state[t].power_timers

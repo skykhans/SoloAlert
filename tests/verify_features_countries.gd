@@ -11,7 +11,7 @@ func verify_blueprints() -> void:
 	for faction in ["allied", "soviet"]:
 		main._start_match({"map_id":"ore_valley", "seed":2026, "player_faction":faction, "starting_credits":10000})
 		w.place_building(0, "barracks", Vector2i(20, 64), true)
-		var expected := ["chrono_legion", "psion"] if faction == "allied" else ["sky_trooper", "tesla_trooper"]
+		var expected := ["phase_ranger", "pulse_scout"] if faction == "allied" else ["sky_lancer", "arc_guard"]
 		for i in 2:
 			var lab := w.place_building(1, "tech_center", Vector2i(50 + i * 6, 15), true, "allied" if i == 0 else "soviet")
 			w.production.infiltrate(w.spawn_unit(0, "spy", lab.position), lab)
@@ -19,6 +19,21 @@ func verify_blueprints() -> void:
 			w._process_queues(60)
 			check(w.units.back().entity_id == expected[i] and w.units.back().vet_rank == 1, "Stolen plan trains a veteran " + expected[i])
 		check(w.save_match() and w.load_match() and w.team_state[0].stolen_plans == expected, "Both lab plans survive restore for " + faction)
+
+		w.enqueue_item(0, expected[1])
+		w._process_queues(1.0)
+		w.save_match()
+		var old: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(w.SAVE_PATH))
+		old.version = 5
+		var legacy: Dictionary = old.team_state["0"]
+		legacy.stolen_plans = ["chrono_legion", "psion"] if faction == "allied" else ["sky_trooper", "tesla_trooper"]
+		var entry: Dictionary = legacy.queues.infantry[0]
+		entry.id = legacy.stolen_plans[1]
+		entry.faction = "soviet"
+		var file := FileAccess.open(w.SAVE_PATH, FileAccess.WRITE)
+		file.store_string(JSON.stringify(old))
+		file.close()
+		check(w.load_match() and w.team_state[0].stolen_plans == expected and w.get_item_queue_count(0, expected[1]) == 1 and w.get_active_queue_entry(0, "infantry").paid == entry.paid, "Version 5 plans and paid orders migrate for " + faction)
 
 func verify_standard_rules() -> void:
 	var seats := [{"country":"韩国", "faction":"allied", "side":0, "spawn":0}, {"country":"伊拉克", "faction":"soviet", "side":1, "spawn":1}]
@@ -79,9 +94,9 @@ func verify_standard_rules() -> void:
 
 func verify_catalog() -> void:
 	const EXPECTED := {
-		"both": {"main":"power_plant refinery barracks war_factory tech_center service dock", "defense":"wall", "none":"con_yard", "neutral":"oil hospital depot outpost airstrip", "infantry":"engineer guard_dog", "vehicle":"harvester mcv ferry cutter"},
-		"allied": {"main":"airfield spy_satellite ore_purifier", "defense":"pillbox patriot prism_tower weather_controller chronosphere shroud_generator grand_cannon", "infantry":"gi sky_trooper tanya chrono_legion spy sniper", "vehicle":"ifv grizzly_tank mirage_tank prism_tank wing transport_heli aa_cruiser dolphin carrier tank_destroyer"},
-		"soviet": {"main":"nuclear_reactor radar cloning_center", "defense":"sentry_gun flak_cannon tesla_coil nuclear_silo iron_curtain sensor", "infantry":"conscript flak_trooper tesla_trooper demolition psion desolator terrorist", "vehicle":"terror_drone flak_track rhino_tank v3_launcher tesla_tank apocalypse_tank kirov submarine squid missile_ship demo_truck"}
+		"both": {"main":"power_plant refinery barracks war_factory tech_center service dock", "defense":"wall", "none":"con_yard", "neutral":"oil hospital depot outpost airstrip", "infantry":"engineer guard_dog spy", "vehicle":"harvester mcv ferry cutter"},
+		"allied": {"main":"airfield spy_satellite ore_purifier", "defense":"pillbox patriot prism_tower weather_controller chronosphere shroud_generator grand_cannon", "infantry":"gi sky_trooper tanya chrono_legion sniper phase_ranger pulse_scout", "vehicle":"ifv grizzly_tank mirage_tank prism_tank wing transport_heli aa_cruiser dolphin carrier tank_destroyer"},
+		"soviet": {"main":"nuclear_reactor radar cloning_center", "defense":"sentry_gun flak_cannon tesla_coil nuclear_silo iron_curtain sensor", "infantry":"conscript flak_trooper tesla_trooper demolition psion desolator terrorist sky_lancer arc_guard", "vehicle":"terror_drone flak_track rhino_tank v3_launcher tesla_tank apocalypse_tank kirov submarine squid missile_ship demo_truck"}
 	}
 	var seen := []
 	var errors := []
@@ -119,14 +134,18 @@ func verify_country_rosters() -> void:
 				cell.x += 4
 			w.place_building(0, "dock", Vector2i(12,54), true)
 			var shown := []
-			for tab in ["main", "defense", "infantry", "vehicle"]:
-				hud._switch_tab(tab)
+			for tab in ["main", "defense", "infantry", "vehicle", "naval", "air"]:
+				if tab in ["naval", "air"]:
+					hud._vehicle_buttons[tab].pressed.emit()
+				else:
+					hud._switch_tab(tab)
 				for slot in hud._item_slots:
+					if hud.active_tab == "vehicle" and GameData.production_track(slot.id) != tab: errors.append("group " + slot.id)
 					if slot.id in shown or slot.btn.disabled: errors.append("slot " + slot.id)
 					if slot.btn.get_child(0).texture != SpriteAtlas.get_icon(slot.id, faction, country): errors.append("icon " + slot.id)
 					shown.append(slot.id)
 			for d in all_items:
-				var allowed: bool = d.tab not in ["none", "neutral"] and d.faction in ["both", faction] and d.get("country", country) == country
+				var allowed: bool = not d.get("requires_plan", false) and d.tab not in ["none", "neutral"] and d.faction in ["both", faction] and d.get("country", country) == country
 				if allowed != (d.id in shown) or allowed != w.can_queue_item(0, d.id): errors.append("available " + d.id)
 				if not allowed and w.enqueue_item(0, d.id): errors.append("bypass " + d.id)
 			var ai := SkirmishAI.new()

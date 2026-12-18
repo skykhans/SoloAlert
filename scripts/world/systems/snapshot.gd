@@ -1,6 +1,7 @@
 extends RefCounted
 ## Indices refer to the concatenated building and unit lists in this save only.
-const VERSION := 5
+const VERSION := 6
+const OLD_LABS := {"chrono_legion":"allied", "psion":"soviet", "sky_trooper":"allied", "tesla_trooper":"soviet"}
 const COMMON := ["passengers", "iron_curtain_timer", "chrono_slow_timer", "_fire_cd", "_turret_angle"]
 const STRUCTURE := ["oil_timer", "_smoke_timer", "_build_flash", "_repair_credit"]
 const MOBILE := ["unsafe_ore", "avoid_until", "air_slot", "fuel", "landed", "returning", "is_air", "air_altitude", "z_index", "pace", "patrol_end", "target_ore_cell", "target_bridge_id", "_harvest_tick", "_unload_tick", "unload_since", "path", "path_idx",
@@ -161,6 +162,9 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 			if carrier.id == "cutter" and (carrier.faction != "allied" or shot.get("force_fire")): return false
 			if carriers.get(shot.attacker, 0) >= GameData.UNITS[carrier.id].get("squad_size", 1): return false
 			if shot.type == "air_return" and shot.target != shot.attacker: return false
+			if shot.has("patrol_time"):
+				if carrier.id != "cutter" or shot.type != "air_strike" or shot.target != shot.attacker: return false
+				if not _finite_number(shot.patrol_time) or shot.patrol_time <= 0: return false
 			var hp = shot.get("plane_hp", GameData.UNITS.carrier.plane_hp)
 			if not _finite_number(hp) or hp <= 0 or hp > GameData.UNITS.carrier.plane_hp: return false
 			if not shot.get("pos") is Vector2 or not shot.pos.is_finite() or not shot.get("end") is Vector2 or not shot.end.is_finite(): return false
@@ -215,7 +219,18 @@ static func migrate(data: Dictionary, snapshot: Dictionary) -> int:
 					if not entry is Dictionary or not entry.get("id") is String: return -1
 					var track := GameData.production_track(entry.id)
 					state.queues[track if track in ["defense", "air", "naval"] else old].append(entry)
-		if data.version >= 3: continue
+		if data.version >= 3:
+			if data.version < 6 and state.get("stolen_plans") is Array and state.get("faction") in GameData.LAB_BLUEPRINTS:
+				for i in state.stolen_plans.size():
+					var old_id = state.stolen_plans[i]
+					if old_id not in OLD_LABS: continue
+					var new_id: String = GameData.LAB_BLUEPRINTS[state.faction][OLD_LABS[old_id]]
+					state.stolen_plans[i] = new_id
+					for entry in state.queues.infantry:
+						if entry.id == old_id:
+							entry.id = new_id
+							entry.faction = state.faction
+			continue
 		state.stolen_plans = []
 		# Keep existing two-tile stations in place. The new airfield needs a larger footprint.
 		var refund := 0
@@ -302,6 +317,7 @@ static func capture(world: Node) -> Dictionary:
 		projectiles.append({"type": "air_return" if plane.returning else "air_strike", "attacker": ids[plane.carrier],
 			"team": plane.carrier.team, "target": ids.get(plane.target, -1), "pos": plane.position, "end": plane.destination,
 			"damage": plane.damage, "force_fire": plane.force_fire, "plane_hp": plane.hp})
+		if plane.patrol_time > 0.0: projectiles.back().patrol_time = plane.patrol_time
 	var sel_ids := []
 	for ent in world.selected_entities:
 		if ids.has(ent): sel_ids.append(ids[ent])
@@ -360,6 +376,7 @@ static func restore(world: Node, data: Dictionary) -> void:
 		if p.type in ["air_strike", "air_return"]:
 			var plane = world.fx.launch_sortie(p.attacker, p.pos, p.target, p.end, p.damage, p.force_fire)
 			if p.has("plane_hp"): plane.hp = p.plane_hp
+			plane.patrol_time = p.get("patrol_time", 0.0)
 			if p.type == "air_return": plane.recall()
 		else:
 			world.fx._projectiles.append(p)

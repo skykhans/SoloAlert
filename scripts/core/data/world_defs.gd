@@ -41,8 +41,8 @@ const COUNTRIES := {
 }
 const AIR_SLOTS := 4
 const LAB_BLUEPRINTS := {
-	"allied": {"allied":"chrono_legion", "soviet":"psion"},
-	"soviet": {"allied":"sky_trooper", "soviet":"tesla_trooper"},
+	"allied": {"allied":"phase_ranger", "soviet":"pulse_scout"},
+	"soviet": {"allied":"sky_lancer", "soviet":"arc_guard"},
 }
 const TRAINING_SITES := {"barracks": "步兵", "war_factory": "战车"}
 const SABOTAGE_DURATION := 14.0

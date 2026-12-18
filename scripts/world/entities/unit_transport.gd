@@ -5,7 +5,7 @@ static func refresh_ifv_mount(u: Unit) -> void:
 	u._rider_arms = {}
 	var rider_id: String = "" if u.passengers.is_empty() else u.passengers[0].id
 	u.sight_range = u.def_data.sight + (3 if rider_id == "spy" else 0)
-	u.def_data.detect_spy = rider_id == "guard_dog"
+	u.def_data.detect_spy = rider_id in ["guard_dog", "pulse_scout"]
 	if rider_id != "" and rider_id != "guard_dog" and rider_id != "spy":
 		var rider: Dictionary = GameData.UNITS[rider_id]
 		u._rider_arms = GameData.faction_item(rider, rider.faction, "")
@@ -13,6 +13,9 @@ static func refresh_ifv_mount(u: Unit) -> void:
 	var mount := "repair" if u.is_repair_vehicle() else str(u.get_active_weapon().proj_type)
 	if rider_id == "flak_trooper" or rider_id == "sniper" or rider_id == "guard_dog" or rider_id == "spy":
 		mount = rider_id
+	if rider_id == "phase_ranger": mount = "sniper"
+	if rider_id == "pulse_scout": mount = "radiation"
+	u._turret_sprite.self_modulate = SpriteAtlas.PLAN_MODELS[rider_id][1] if rider_id in SpriteAtlas.PLAN_MODELS else Color.WHITE
 	u._turret_sprite.texture = SpriteAtlas.get_unit_turret(u.entity_id, u.faction, "" if mount == "rocket" else mount)
 	if not _mount_supports(u, u.order_mode, u.target_entity): u._clear_current_order()
 	for i in range(u.orders.size() - 1, -1, -1):

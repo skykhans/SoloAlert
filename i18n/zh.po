@@ -96,6 +96,15 @@ msgstr "\n实验室蓝图 · 任意己方兵营均可训练老兵"
 msgid "BUILD_DEMAND"
 msgstr " | 耗电%d"
 
+msgid "BUILD_LOCKED"
+msgstr "未解锁"
+
+msgid "BUILD_NO_WATER"
+msgstr "本地图没有水域，无法建造船厂"
+
+msgid "BUILD_REQUIRES"
+msgstr "请先建造%s"
+
 msgid "BUILD_DEPARTURE"
 msgstr "待出港"
 
@@ -475,13 +484,13 @@ msgid "MENU_GUIDE_DEPLOY"
 msgstr "1. 选中基地车，再点车身或按 D 展开，然后建造发电设施。\n"
 
 msgid "MENU_GUIDE_GROUPS"
-msgstr "• [K] 维修  [L] 出售  [Ctrl+数字] 编队  [Shift+数字] 加选  [Q/W/E/R] 分页"
+msgstr "• [K] 维修  [L] 出售  [Ctrl+数字] 编队  [Shift+数字] 加选  [Q/W/E/R] 分页\n• [R] 载具页按陆军、海军、空军分组。悬停灰色按钮可查看缺少的设施。"
 
 msgid "MENU_GUIDE_KEYS"
 msgstr "• [A] 强攻  [S] 停止  [D] 部署  [H] 基地  [B] 全军  [N] 矿车  [空格] 警报点\n"
 
 msgid "MENU_GUIDE_MINING"
-msgstr "2. 建 [矿石精炼厂] 自动获赠采矿车，采集金矿与紫宝石。\n"
+msgstr "2. 建矿石精炼厂可获赠采矿车，解锁战车工厂和船厂。船厂放在贴水的 2×2 陆地上。\n"
 
 msgid "MENU_GUIDE_ORDERS"
 msgstr "• 左键移动、攻击、采矿或设集结点，右键取消指令或清除选择\n"
@@ -490,7 +499,7 @@ msgid "MENU_GUIDE_PARASITE"
 msgstr "• [恐怖机器人] 可寄生地面载具，可通过维修厂、科技前哨站或工程师步兵车清除。\n"
 
 msgid "MENU_GUIDE_PRIMARY"
-msgstr "• 再点选中的生产设施指定主厂，再点载人运输单位或驻军建筑卸载。\n"
+msgstr "• 每多一座同阵营的同类生产设施，产速增加基础值的 25%。选中设施可查看倍率。\n• 再点选中的生产设施指定主厂，再点载人运输单位或驻军建筑卸载。\n"
 
 msgid "MENU_GUIDE_QUEUE"
 msgstr "• Shift 追加指令或批量生产，Ctrl+左键强制攻击，X 散开，Esc 取消或暂停。\n• Alt+左键请求盟友支援。Alt+Shift+左键移动最近的后续路径点，加 Ctrl 删除。\n"
@@ -502,7 +511,7 @@ msgid "MENU_GUIDE_SELECT"
 msgstr "• 左键框选，Shift 加减选。双击或 T 选屏内同型，连按 T 选全图同型\n"
 
 msgid "MENU_GUIDE_TECH"
-msgstr "3. 盟军建空指部，苏军建雷达站。配合战车工厂解锁作战实验室。"
+msgstr "3. 再建兵营，盟军建空指部，苏军建雷达站。配合战车工厂解锁作战实验室。"
 
 msgid "MENU_GUIDE_VETERANCY"
 msgstr "• 单位击杀晋升 ★老兵/★★★精英。[光棱塔] 相邻增伤，[航空/船厂] 立体作战。"
@@ -580,7 +589,7 @@ msgid "ORDER_COUNT"
 msgstr " · %d 个单位"
 
 msgid "ORDER_DOCK_HINT"
-msgstr "船厂需要靠近可通航水域"
+msgstr "请移到岸边，船厂需要紧贴水面的 2×2 陆地"
 
 msgid "ORDER_FOLLOW"
 msgstr "跟随 · 点击己方或盟友单位"
@@ -903,6 +912,9 @@ msgstr "占领"
 msgid "SELECTION_CARGO"
 msgstr "%s · 载矿 $%d / $%d"
 
+msgid "SELECTION_ASW_PATROL"
+msgstr "反潜机环舰搜索中 · 发现水下目标后自动投弹"
+
 msgid "SELECTION_CARRIER_ATTACK"
 msgstr "舰载机出击中 · %d 架 · 停止可召回"
 
@@ -1113,6 +1125,9 @@ msgstr " · 主厂"
 msgid "SELECTION_PRIMARY_HINT"
 msgstr " · 再点设为主厂"
 
+msgid "SELECTION_PRODUCTION_SPEED"
+msgstr "同阵营同类设施 %d 座 · 产速 %.2f×"
+
 msgid "SELECTION_QUEUED"
 msgstr " · 待执行 %d"
 
@@ -1307,6 +1322,15 @@ msgstr "已移动 %d 个后续路径点"
 
 msgid "ORDER_REMOVE_POINT"
 msgstr "已移除 %d 个后续路径点"
+
+msgid "BUILD_GROUP_LAND"
+msgstr "陆军"
+
+msgid "BUILD_GROUP_NAVAL"
+msgstr "海军"
+
+msgid "BUILD_GROUP_AIR"
+msgstr "空军"
 
 msgid "BUILD_LINE_VEHICLE"
 msgstr "战车生产线"

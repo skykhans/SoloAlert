@@ -4,6 +4,9 @@ func run_suite() -> void:
 	await verify_lobby_and_hud()
 	await verify_primary_and_unload()
 	await verify_sidebar()
+	await verify_building_unlocks()
+	await verify_vehicle_groups()
+	verify_battlefield_cursor()
 	verify_controls()
 	await verify_frame_input()
 	verify_timing()
@@ -37,6 +40,15 @@ func verify_unit_effects() -> void:
 	check(w.fx._wrecks.size() == 1, "Visible casualty leaves a temporary ground effect")
 	w.fx._process(8.0)
 	check(w.fx._wrecks.is_empty() and w.fx._tracks.is_empty(), "Temporary ground effects expire")
+	var house := w.find_first_building(8, "outpost")
+	var origin := house.position
+	EntityBase.Logistics.board(w.spawn_unit(0, "gi", origin), house)
+	house.take_damage(9999, "siege", 1)
+	var survivor := w.units.back() as Unit
+	check(survivor.entity_id == "gi" and survivor.order_mode == Unit.OrderMode.MOVE and survivor.target_pos.distance_to(origin) > survivor.position.distance_to(origin), "Survivors run clear of a collapsing house")
+	check(w.fx._wrecks.size() == 1 and w.fx._wrecks[0].has("size"), "Building leaves a collapsing facade")
+	w.fx._process(12.1)
+	check(w.fx._wrecks.is_empty(), "Rubble fades after twelve seconds")
 
 func click_menu(panel: Control, caption: String) -> void:
 	for button in panel.find_children("*", "Button", true, false):
@@ -116,7 +128,7 @@ func verify_lobby_and_hud() -> void:
 	for map in GameData.MAPS:
 		main._start_match({"map_id":map.id, "seed":7331, "seats":seats, "ai_difficulty":"brutal"})
 		await get_tree().process_frame
-		check(w.commanders.size() == 7 and w.buildings.size() == (27 if map.id == "ring_road" else 13) and w.units.size() == 24 and w.count_building_type(8, "airstrip") == 1, "Eight bases and a neutral airstrip · " + map.id)
+		check(w.commanders.size() == 7 and w.buildings.size() == (27 if map.id == "ring_road" else 19) and w.units.size() == 24 and w.count_building_type(8, "airstrip") == 1, "Eight bases and a neutral airstrip · " + map.id)
 		check(w.allied(0, 2) and w.fog_of_war.is_cell_visible(w.spawn_points[2]), "Allied vision · " + map.id)
 		_check_large_map(map.id)
 	check(BattleMap.size_for("ring_road", 4) == 84 and BattleMap.size_for("ring_road", 5) == 168 and BattleMap.size_for("coral_sea", 2) == 168, "Map scale follows game size and naval layout")
@@ -295,6 +307,151 @@ func verify_primary_and_unload() -> void:
 			mouse_order(host.position, MOUSE_BUTTON_RIGHT)
 		else:
 			check(house.team == GameData.Team.NEUTRAL and w.selected_entities.is_empty(), "Evacuation releases the neutral building and clears selection")
+
+func verify_building_unlocks() -> void:
+	for faction in ["allied", "soviet"]:
+		main._start_match({"map_id":"tidal_bay", "seed":2026, "player_faction":faction, "starting_credits":10000})
+		w.camera.edge_scroll_enabled = false
+		var radar := "airfield" if faction == "allied" else "radar"
+		var radar_name: String = GameData.BUILDINGS[radar].name
+		var ids := hud._item_slots.map(func(slot): return slot.id)
+		check(ids.slice(0, 3) == ["power_plant", "refinery", "barracks"] and ids.find("war_factory") < ids.find("tech_center") and ids.find(radar) < ids.find("tech_center"), "Construction order follows prerequisites · " + faction)
+		var dock: Button = hud._item_slots[ids.find("dock")].btn
+		var lab: Button = hud._item_slots[ids.find("tech_center")].btn
+		await get_tree().process_frame
+		await get_tree().process_frame
+		dock.mouse_entered.emit()
+		check(dock.disabled and "矿石精炼厂" in hud._tooltip_label.text, "Dock explains missing refinery")
+		dock.mouse_exited.emit()
+		var scroll: ScrollContainer = hud._pages.main.scroll
+		scroll.ensure_control_visible(lab)
+		await get_tree().process_frame
+		mouse_at_pixel(lab.get_global_rect().get_center())
+		check(lab.disabled and "战车工厂" in hud._alert_label.text and radar_name in hud._alert_label.text, "Locked lab click names both requirements · " + faction)
+		w.place_building(0, "power_plant", Vector2i(8,60), true)
+		w.place_building(0, "refinery", Vector2i(15,60), true)
+		w.place_building(0, "barracks", Vector2i(6,63), true)
+		w.place_building(0, "war_factory", Vector2i(16,64), true)
+		lab.mouse_entered.emit()
+		check(not dock.disabled and lab.disabled and radar_name in hud._tooltip_label.text and "战车工厂" not in hud._tooltip_label.text, "Only missing radar provider remains · " + faction)
+		lab.mouse_exited.emit()
+		w.place_building(0, radar, Vector2i(6,56), true)
+		mouse_at_pixel(lab.get_global_rect().get_center())
+		w._process_queues(60)
+		mouse_at_pixel(lab.get_global_rect().get_center())
+		check(not lab.disabled and w.get_ready_building(0) == "tech_center" and w.cursor_mode == BattleWorld.CursorMode.PLACE_BUILDING, "Unlocked lab enters placement from sidebar · " + faction)
+		mouse_order(w.battle_map.cell_to_world(Vector2i(12,58)))
+		check(w.has_building_type(0, "tech_center"), "Lab placed on land · " + faction)
+		scroll.ensure_control_visible(dock)
+		await get_tree().process_frame
+		mouse_at_pixel(dock.get_global_rect().get_center())
+		w._process_queues(60)
+		mouse_at_pixel(dock.get_global_rect().get_center())
+		var shore := w.battle_map.cell_to_world(Vector2i(13,53))
+		w.camera.jump_to(shore)
+		await get_tree().process_frame
+		var deep := w.battle_map.cell_to_world(Vector2i(13,46))
+		check(w.battlefield_cursor(deep) == Control.CURSOR_FORBIDDEN and w.battlefield_cursor(shore) == Control.CURSOR_CROSS, "Dock cursor matches deep water and shore previews")
+		mouse_order(deep)
+		check(w.get_ready_building(0) == "dock" and hud._alert_label.text == tr("ORDER_DOCK_HINT"), "Deep water keeps the paid dock ready")
+		var far := w._get_placement_origin(w.battle_map.cell_to_world(Vector2i(62,53)), "dock")
+		check(w.production.placement_error(0, "dock", far) == tr("ORDER_TOO_FAR"), "Shore alignment respects construction radius")
+		var preview := w._get_placement_origin(shore, "dock")
+		check(w.can_place_building(0, "dock", preview) and not w.can_place_building(0, "dock", Vector2i(12,52)), "Water click previews a legal land footprint")
+		var blocker := w.spawn_unit(0, "engineer", w.battle_map.cell_to_world(preview))
+		var shifted := w._get_placement_origin(shore, "dock")
+		check(shifted != preview and w.can_place_building(0, "dock", shifted), "Shore alignment skips occupied land")
+		w._remove_entity(blocker)
+		mouse_order(shore)
+		var built := w.find_first_building(0, "dock")
+		check(built != null and built.grid_origin == preview and w.can_queue_item(0, "ferry"), "Dock lands at preview with ship production · " + faction)
+	main._start_match({"map_id":"ore_valley", "seed":2026})
+	w.place_building(0, "refinery", Vector2i(15,60), true)
+	hud._on_slot_left_click("dock", false)
+	check(w.get_queue_size(0, "building") == 0 and "水域" in hud._alert_label.text, "Land-only map rejects unusable shipyard before charging")
+
+func verify_vehicle_groups() -> void:
+	main._start_match({"map_id":"tidal_bay", "seed":2026, "player_faction":"allied"})
+	w.camera.edge_scroll_enabled = false
+	press_key(KEY_R)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var land: Button = hud._vehicle_buttons.vehicle
+	var sea: Button = hud._vehicle_buttons.naval
+	var air: Button = hud._vehicle_buttons.air
+	check(hud._vehicle_groups.visible and hud._vehicle_groups.get_children() == [land, sea, air] and [land.text, sea.text, air.text] == ["陆军", "海军", "空军"], "R shows land, sea and air in order")
+	check(land.disabled and sea.disabled and air.disabled and hud._item_slots.all(func(s): return s.btn.disabled and s.icon.modulate != Color.WHITE), "Missing factories dim groups and land portraits")
+	mouse_at_pixel(sea.get_global_rect().get_center())
+	check(land.button_pressed and "船厂" in sea.tooltip_text and "空指部" in air.tooltip_text and sea.mouse_default_cursor_shape == Control.CURSOR_FORBIDDEN, "Locked group stays inactive and names its requirement")
+	w.place_building(0, "war_factory", Vector2i(16,61), true)
+	check(not land.disabled and sea.disabled and air.disabled and hud._item_slots.all(func(s): return GameData.production_track(s.id) == "vehicle"), "Factory enables only land units")
+	var dock := w.place_building(0, "dock", Vector2i(12,54), true)
+	mouse_at_pixel(sea.get_global_rect().get_center())
+	var ships := hud._item_slots.map(func(s): return s.id)
+	check(sea.button_pressed and "ferry" in ships and "cutter" in ships and "wing" not in ships and air.disabled, "Shipyard unlocks ships including ferry")
+	hud._on_slot_left_click("cutter", false)
+	var airfield := w.place_building(0, "airfield", Vector2i(20,61), true)
+	mouse_at_pixel(air.get_global_rect().get_center())
+	var planes := hud._item_slots.map(func(s): return s.id)
+	check(air.button_pressed and planes.size() == 2 and "transport_heli" in planes and "wing" in planes, "Airfield unlocks helicopter and fighter")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fighter := (hud._item_slots[planes.find("wing")].btn as Button).get_global_rect().get_center()
+	mouse_at_pixel(fighter, MOUSE_BUTTON_LEFT, Vector2.ZERO, true)
+	w._process_queues(1.0)
+	press_key(KEY_Q)
+	check(not hud._vehicle_groups.visible, "Group row hidden outside R")
+	press_key(KEY_R)
+	check(air.button_pressed and not air.disabled and air.text == "空军 · 4" and sea.text == "海军 · 1" and w.get_active_queue_entry(0, "naval").progress > 0, "Group counts and progress survive tab switches and full airfield")
+	mouse_at_pixel(fighter, MOUSE_BUTTON_RIGHT, Vector2.ZERO, true)
+	check(w.get_queue_size(0, "air") == 1 and w.get_active_queue_entry(0, "air").paused, "Batch cancel pauses the active plane")
+	mouse_at_pixel(fighter, MOUSE_BUTTON_RIGHT)
+	check(w.get_queue_size(0, "air") == 0 and not air.disabled, "Full air orders remain cancellable")
+	w.sell_building(airfield)
+	check(air.disabled and land.button_pressed, "Losing airfield disables air and returns to land")
+	sea.pressed.emit()
+	w.sell_building(dock)
+	check(sea.disabled and land.button_pressed and w.get_queue_size(0, "naval") == 0, "Losing shipyard disables ships and returns to land")
+	main._start_match({"map_id":"ore_valley", "seed":2026, "player_faction":"soviet"})
+	w.place_building(0, "war_factory", Vector2i(16,61), true)
+	press_key(KEY_R)
+	check(sea.disabled and "水域" in sea.tooltip_text and air.disabled and "作战实验室" in air.tooltip_text, "Land-only map and Soviet air prerequisites explained")
+	w.place_building(0, "tech_center", Vector2i(20,61), true)
+	air.pressed.emit()
+	check(not air.disabled and hud._item_slots.size() == 1 and hud._item_slots[0].id == "kirov", "Soviet factory and lab unlock airships")
+
+func verify_battlefield_cursor() -> void:
+	main._start_match({"map_id":"split_coast", "seed":2026, "fog_enabled":false})
+	var land := w.battle_map.cell_to_world(Vector2i(39,54))
+	var water := w.battle_map.cell_to_world(Vector2i(39,42))
+	var yard := w.find_first_building(0, "con_yard")
+	var enemy := w.spawn_unit(1, "conscript", land + Vector2(128,0))
+	var tank := w.spawn_unit(0, "grizzly_tank", land + Vector2(64,0))
+	var soldier := w.spawn_unit(0, "gi", land + Vector2(0,64))
+	check(w.battlefield_cursor(land) == Control.CURSOR_ARROW and w.battlefield_cursor(tank.position) == Control.CURSOR_POINTING_HAND, "Idle cursor distinguishes terrain from selectable units")
+	w._add_to_selection(tank)
+	check(w.battlefield_cursor(land) == Control.CURSOR_MOVE and w.battlefield_cursor(water) == Control.CURSOR_FORBIDDEN, "Tank cursor distinguishes visible land from water")
+	check(w.battlefield_cursor(enemy.position) == Control.CURSOR_CROSS, "Attack cursor on valid enemy")
+	w.command(KEY_F)
+	check(w.battlefield_cursor(soldier.position) == Control.CURSOR_DRAG and w.battlefield_cursor(enemy.position) == Control.CURSOR_FORBIDDEN, "Follow cursor requires an allied leader")
+	w.command(KEY_P)
+	check(w.battlefield_cursor(land) == Control.CURSOR_MOVE and w.battlefield_cursor(water) == Control.CURSOR_FORBIDDEN, "Patrol cursor checks terrain")
+	w.command(KEY_L)
+	check(w.battlefield_cursor(yard.position) == Control.CURSOR_POINTING_HAND and w.battlefield_cursor(land) == Control.CURSOR_FORBIDDEN, "Sell cursor requires an owned building")
+	w.command(KEY_K)
+	check(w.battlefield_cursor(yard.position) == Control.CURSOR_FORBIDDEN, "Repair cursor rejects healthy buildings")
+	yard.hp -= 1
+	check(w.battlefield_cursor(yard.position) == Control.CURSOR_POINTING_HAND and w.battlefield_cursor(tank.position) == Control.CURSOR_FORBIDDEN, "Repair cursor identifies damage")
+	w.cancel_action()
+	w._clear_selection()
+	var ship := w.spawn_unit(0, "cutter", water + Vector2(64,0))
+	w._add_to_selection(ship)
+	check(w.battlefield_cursor(water) == Control.CURSOR_MOVE and w.battlefield_cursor(land) == Control.CURSOR_FORBIDDEN, "Ship cursor distinguishes sea from land")
+	w._add_to_selection(w.spawn_unit(0, "transport_heli", land + Vector2(-128,0)))
+	check(w.battlefield_cursor(land) == Control.CURSOR_MOVE, "Mixed squad can move if an aircraft can reach the tile")
+	w._clear_selection()
+	w._add_to_selection(w.spawn_unit(0, "engineer", land + Vector2(-64,0)))
+	check(w.battlefield_cursor(enemy.position) == Control.CURSOR_FORBIDDEN and w.battlefield_cursor(yard.position) == Control.CURSOR_DRAG, "Engineer cursor distinguishes invalid attack from building service")
 
 func verify_sidebar() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})

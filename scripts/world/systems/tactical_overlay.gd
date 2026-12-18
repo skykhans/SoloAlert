@@ -83,8 +83,18 @@ func _draw() -> void:
 		for dy in range(sz.y):
 			for dx in range(sz.x):
 				_draw_placement_tile(origin + Vector2i(dx, dy), overall_ok)
+	elif cm == BattleWorld.CursorMode.REPAIR or cm == BattleWorld.CursorMode.SELL:
+		var repair := cm == BattleWorld.CursorMode.REPAIR
+		var mark := "+" if repair else "$"
+		var anchor := mouse_world + Vector2(14, -10)
+		draw_string_outline(UITheme.FONT, anchor, mark, HORIZONTAL_ALIGNMENT_LEFT, -1, 23, 4, Color.BLACK)
+		draw_string(UITheme.FONT, anchor, mark, HORIZONTAL_ALIGNMENT_LEFT, -1, 23, Color.AQUAMARINE if repair else Color.GOLD)
 	elif cm == BattleWorld.CursorMode.ATTACK_MOVE or cm == BattleWorld.CursorMode.PATROL or cm == BattleWorld.CursorMode.FOLLOW or cm == BattleWorld.CursorMode.FORCE_FIRE:
-		var reticle_col := Color(1.0, 0.58, 0.14) if cm == BattleWorld.CursorMode.FORCE_FIRE else Color(1.0, 0.25, 0.20)
+		var reticle_col := Color(1.0, 0.25, 0.20)
+		match cm:
+			BattleWorld.CursorMode.FORCE_FIRE: reticle_col = Color(1.0, 0.58, 0.14)
+			BattleWorld.CursorMode.FOLLOW: reticle_col = Color.SKY_BLUE
+			BattleWorld.CursorMode.PATROL: reticle_col = Color.AQUAMARINE
 		draw_arc(mouse_world, 16.0, 0.0, TAU, 20, Color(reticle_col.r, reticle_col.g, reticle_col.b, 0.85), 2.0)
 		draw_line(mouse_world - Vector2(22, 0), mouse_world + Vector2(22, 0), reticle_col, 1.8)
 		draw_line(mouse_world - Vector2(0, 22), mouse_world + Vector2(0, 22), reticle_col, 1.8)

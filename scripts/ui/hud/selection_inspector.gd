@@ -100,9 +100,10 @@ static func _refresh_unit(world_ref: BattleWorld, u: Unit, detail_lbl: Label, de
 	elif u._is_submerged:
 		var exposed := u._fire_cd > 0.0 or u.sonar_mark > 0.0
 		detail_lbl.text = (world_ref.tr("SELECTION_REVEALED") if exposed else world_ref.tr("SELECTION_SUBMERGED")) + " · " + u.def_data.desc
-	elif u.entity_id == "carrier":
+	elif u.entity_id == "carrier" or (u._is_cutter and u.faction == "allied"):
 		var airborne := world_ref.fx.planes.filter(func(p): return p.carrier == u).size()
 		match world_ref.fx.sortie_phase(u):
+			"air_patrol": detail_lbl.text = world_ref.tr("SELECTION_ASW_PATROL")
 			"air_strike": detail_lbl.text = world_ref.tr("SELECTION_CARRIER_ATTACK") % airborne
 			"air_return": detail_lbl.text = world_ref.tr("SELECTION_CARRIER_RETURN") % airborne
 			_: detail_lbl.text = u.def_data.desc
@@ -194,6 +195,9 @@ static func _refresh_building(world_ref: BattleWorld, b: Building, title_lbl: La
 		detail_lbl.text += "\n" + world_ref.tr("BUILDING_REPACK_DISABLED" if deploy_btn.disabled else "SELECTION_REPACK")
 	if b.team == GameData.Team.PLAYER and (b.supports_rally() or b.entity_id == "con_yard"):
 		title_lbl.text += world_ref.tr("SELECTION_PRIMARY") if b.is_primary else world_ref.tr("SELECTION_PRIMARY_HINT")
+		if b.entity_id != "cloning_center":
+			var count := world_ref.count_building_type(0, b.entity_id, b.faction)
+			detail_lbl.text += "\n" + world_ref.tr("SELECTION_PRODUCTION_SPEED") % [count, world_ref.production.production_speed(0, count)]
 
 static func _refresh_multi(world_ref: BattleWorld, sel: Array[EntityBase], title_lbl: Label, detail_lbl: Label, deploy_btn: Button) -> void:
 	var counts: Dictionary = {}

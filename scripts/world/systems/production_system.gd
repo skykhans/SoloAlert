@@ -24,7 +24,7 @@ func roster_allows(t: int, item: Dictionary) -> bool:
 	var tab: String = item.tab
 	if tab == "neutral" or tab == "none": return false
 	if item.has("country") and item.country != world.team_state[t].country: return false
-	if item.id in world.team_state[t].stolen_plans: return true
+	if item.get("requires_plan", false): return item.id in world.team_state[t].stolen_plans
 	var item_fac: String = item.faction
 	return item_fac == "both" or item_fac == world.get_team_faction(t) or world.find_primary_building(t, GameData.producer_for(item), item_fac) != null
 
@@ -120,6 +120,7 @@ func infiltrate(spy: Unit, site: Building) -> void:
 func can_queue_item(t: int, item_id: String) -> bool:
 	var d: Dictionary = GameData.BUILDINGS.get(item_id, GameData.UNITS.get(item_id, {}))
 	if d.is_empty() or not has_production_access(t, d, production_faction(t, d)): return false
+	if item_id == "dock": return world.battle_map.has_water()
 	return item_id != "wing" or free_air_slots(t) > 0
 
 func free_air_slots(t: int) -> int:
@@ -271,16 +272,18 @@ func cancel_queue(t: int, track: String) -> void:
 	if refund > 0: world.refund_credits(t, refund)
 	elif t == GameData.Team.PLAYER: world.hud_dirty.emit()
 
+func production_speed(t: int, count: int) -> float:
+	var power_mult := 1.0 if world.has_sufficient_power(t) else 0.45
+	return (1.0 + (count - 1) * 0.25) * power_mult
+
 func process_queues(delta: float) -> void:
 	for t in world.team_state:
 		var qs: Dictionary = world.team_state[t]["queues"]
-		var power_mult: float = 1.0 if world.has_sufficient_power(t) else 0.45
 		for track in GameData.STRUCTURE_TRACKS:
 			var bq: Array = qs[track]
 			if bq.is_empty(): continue
-			var cy_count := maxi(1, world.count_building_type(t, "con_yard", bq[0].faction))
-			var cy_mult: float = minf(2.0, 1.0 + float(cy_count - 1) * 0.25) * power_mult
-			if advance_queue_entry(t, bq[0], delta * cy_mult):
+			var cy_count := world.count_building_type(t, "con_yard", bq[0].faction)
+			if advance_queue_entry(t, bq[0], delta * production_speed(t, cy_count)):
 				var built: Dictionary = bq.pop_front()
 				world.team_state[t]["ready_" + track] = built.id
 				world.team_state[t][GameData.READY_ORIGIN[track]] = built.faction
@@ -298,9 +301,8 @@ func process_queues(delta: float) -> void:
 			var entry: Dictionary = q[0]
 			var producer := GameData.producer_for(GameData.UNITS[entry.id])
 			var origin: String = "both" if entry.id in world.team_state[t].stolen_plans else entry.faction
-			var fac_count := maxi(1, world.count_building_type(t, producer, origin))
-			var speed_mult: float = minf(2.0, 1.0 + float(fac_count - 1) * 0.25) * power_mult
-			if advance_queue_entry(t, entry, delta * speed_mult):
+			var fac_count := world.count_building_type(t, producer, origin)
+			if advance_queue_entry(t, entry, delta * production_speed(t, fac_count)):
 				var factory := world.find_primary_building(t, producer, origin)
 				if not spawn_produced_unit(t, entry.id, factory): continue
 				q.remove_at(0)
@@ -399,7 +401,7 @@ func can_place_building(t: int, b_id: String, origin: Vector2i) -> bool:
 	return placement_error(t, b_id, origin).is_empty()
 
 func placement_error(t: int, b_id: String, origin: Vector2i) -> String:
-	if b_id == "dock" and world.battle_map.water_exit(origin).x < 0: return world.tr("ORDER_DOCK_HINT")
+	if b_id == "dock" and not world.battle_map.is_dock_shore(origin): return world.tr("ORDER_DOCK_HINT")
 	var def: Dictionary = GameData.get_building_def(b_id)
 	if def.is_empty():
 		return world.tr("ORDER_NO_BUILDING")
@@ -613,9 +615,9 @@ func recompute_power(t: int) -> void:
 				cons += -b.power_delta
 	if not world.allied(t, 0):
 		for id in timers:
-			if id not in old_timers and GameData.BUILDINGS[id].has("superweapon"):
+			if id not in old_timers:
 				world.status_message.emit(world.tr("PRODUCTION_ENEMY") % [t, GameData.BUILDINGS[id].name], Color.ORANGE_RED)
-				AudioSynth.play("alert")
+				AudioSynth.play_eva("enemy_superweapon", true)
 	world.team_state[t].power_timers = timers
 	world.team_state[t]["power_produced"] = prod
 	world.team_state[t]["power_consumed"] = cons

@@ -143,7 +143,7 @@ static func known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
 		for producer in state.training_sites:
 			if producer not in GameData.TRAINING_SITES or state.training_sites.count(producer) != 1: return false
 		for id in state.stolen_plans:
-			if id not in GameData.LAB_BLUEPRINTS[state.faction].values() and id not in GameData.LAB_BLUEPRINTS.allied.values(): return false
+			if id not in GameData.LAB_BLUEPRINTS[state.faction].values(): return false
 			if state.stolen_plans.count(id) != 1: return false
 		if state.has("country") and state.country not in GameData.COUNTRIES[state.faction]: return false
 		if not seats.is_empty():
@@ -179,6 +179,7 @@ static func known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
 				if not entry is Dictionary or not entry.has_all(["id", "cost", "duration", "paid", "progress"]): return false
 				var item: Dictionary = catalog.get(entry.id, {})
 				if not valid_origin(entry, item, state): return false
+				if item.get("requires_plan", false) and entry.id not in state.stolen_plans: return false
 				if GameData.production_track(entry.id) != track or (structure and item.tab not in ["main", "defense"]): return false
 				if entry.cost != item.cost or not is_equal_approx(entry.duration, item.build_time): return false
 				if entry.paid < 0 or entry.paid > item.cost or entry.progress < 0 or entry.progress > 1: return false
@@ -223,7 +224,7 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return false
 	var data: Dictionary = parsed
-	if not data.has_all(["version", "map_id", "team_state", "units", "buildings", "seed"]) or int(data.version) not in [1, 2, 3, 4, Snapshot.VERSION]:
+	if not data.has_all(["version", "map_id", "team_state", "units", "buildings", "seed"]) or int(data.version) not in [1, 2, 3, 4, 5, Snapshot.VERSION]:
 		return false
 	if not is_skirmish_save(data):
 		world.load_error = world.tr("FILE_SKIRMISH")

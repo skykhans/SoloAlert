@@ -211,6 +211,9 @@ func start_match(config: Dictionary) -> void:
 			var site := battle_map.nearest_buildable(point * factor, GameData.BUILDINGS.oil.size, 3, occupied)
 			if site.x >= 0: place_building(GameData.Team.NEUTRAL, "oil", site, true)
 
+	else:
+		_place_contested_sites(map_id, occupied)
+
 	_setup_commanders(ai_diff)
 	for t in team_state:
 		_recompute_power(t)
@@ -220,6 +223,27 @@ func start_match(config: Dictionary) -> void:
 	hud_dirty.emit()
 
 # -----------------------------------------------------------------------------
+# Mirror both the oil and its two garrisons around the map centre.
+func _place_contested_sites(map_id: String, occupied: Dictionary) -> void:
+	const ANCHORS := {
+		"twin_bridges":[Vector2i(33, 51), Vector2i(69, 45)],
+		"ore_valley":[Vector2i(37, 32), Vector2i(46, 76)],
+		"iron_fortress":[Vector2i(34, 42), Vector2i(59, 81)],
+		"split_coast":[Vector2i(36, 30), Vector2i(81, 48)],
+		"tidal_bay":[Vector2i(31, 24), Vector2i(49, 49)],
+		"polar_sound":[Vector2i(28, 83), Vector2i(28, 83)],
+		"coral_sea":[Vector2i(49, 51), Vector2i(49, 51)],
+	}
+	var origin: Vector2i = ANCHORS[map_id][int(battle_map.side == BattleMap.LARGE)]
+	var edge := Vector2i.ONE * battle_map.side
+	for offset: Vector2i in [Vector2i.ZERO, Vector2i(-4, -2), Vector2i(3, 2)]:
+		var id := "oil" if offset == Vector2i.ZERO else "outpost"
+		var size: Vector2i = GameData.BUILDINGS[id].size
+		var cell := battle_map.nearest_buildable(origin + offset, size, 10, occupied, true)
+		if cell.x < 0: continue
+		place_building(GameData.Team.NEUTRAL, id, cell, true)
+		place_building(GameData.Team.NEUTRAL, id, edge - size - cell, true)
+
 # Save & Load Delegation
 # -----------------------------------------------------------------------------
 func save_match(path: String = SAVE_PATH) -> bool:
@@ -998,6 +1022,7 @@ func _process(delta: float) -> void:
 	if match_ended or team_state.is_empty():
 		return
 	elapsed_time += delta
+	battle_map.advance_water_and_wind(elapsed_time)
 	if elapsed_time >= _next_autosave:
 		_next_autosave += AUTOSAVE_INTERVAL
 		if not save_match(AUTO_PATH):

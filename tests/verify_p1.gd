@@ -810,26 +810,26 @@ func verify_task09_production_power() -> void:
 	check(w.has_sufficient_power(0) and w.is_radar_online(0) and w.fog_of_war.is_cell_visible(Vector2i(75, 10)) and is_equal_approx(wing.fuel, 16.0) and is_equal_approx(fp_prog, 1.0 / 2.8) and float(w.team_state[0].power_timers.weather_controller) < sw_before and mid_drop_ok and mid_finish_ok,
 		"09 Mid-queue power loss slows cleanly (0.45x), power restore finishes with exact remaining charge")
 
-	# 9c. Multiple production facilities speed scaling (1 / 2 / 3 / 5 -> 1.0 / 1.25 / 1.5 / 2.0 cap)
+	# 9c. Every additional facility contributes another 25% of base speed.
 	_start_clean()
 	for _p in 4: w.place_building(0, "power_plant", _find_spot(0, "power_plant"), true)
-	var b1 := w.place_building(0, "barracks", _find_spot(0, "barracks"), true)
+	w.place_building(0, "barracks", _find_spot(0, "barracks"), true)
 	w.enqueue_item(0, "gi")
 	w._process_queues(1.0)
 	var p1 := float(w.get_active_queue_entry(0, "infantry").progress)
 	w.cancel_queue(0, "infantry")
-	var b2 := w.place_building(0, "barracks", _find_spot(0, "barracks"), true)
+	w.place_building(0, "barracks", _find_spot(0, "barracks"), true)
 	w.enqueue_item(0, "gi")
 	w._process_queues(1.0)
 	var p2 := float(w.get_active_queue_entry(0, "infantry").progress)
 	w.cancel_queue(0, "infantry")
-	for _k in 4: w.place_building(0, "barracks", _find_spot(0, "barracks"), true) # total 6 -> capped at 2.0x
+	for _k in 4: w.place_building(0, "barracks", _find_spot(0, "barracks"), true)
 	w.enqueue_item(0, "gi")
 	w._process_queues(1.0)
 	var p6 := float(w.get_active_queue_entry(0, "infantry").progress)
 	w.cancel_queue(0, "infantry")
-	check(is_equal_approx(p2 / p1, 1.25) and is_equal_approx(p6 / p1, 2.0),
-		"09 Multiple barracks scale production speed 1.0x -> 1.25x -> 2.0x cap")
+	check(is_equal_approx(p2 / p1, 1.25) and is_equal_approx(p6 / p1, 2.25),
+		"09 One, two and six barracks scale production speed 1.0x -> 1.25x -> 2.25x")
 
 	# Multiple ConYards speed up building construction (1.0x -> 1.25x)
 	w.enqueue_item(0, "power_plant")

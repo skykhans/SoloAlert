@@ -251,8 +251,9 @@ func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
 		draw_circle(center, 6.0, Color("29191b"))
 		draw_arc(center, 5.0, -PI / 2, TAU * remaining - PI / 2, 22, Color("ff713d"), 2.0)
 		draw_circle(center, 1.5, Color.WHITE)
-	if world_ref.team_state.size() > 2 or team == GameData.Team.NEUTRAL or world_ref.color_index(team) != team:
-		draw_rect(Rect2(-5, -half_size.y - 13, 10, 4), get_team_color())
+	var flag := Rect2(-6, -half_size.y - 14, 12, 4)
+	draw_rect(flag.grow(1), Color("11151c"))
+	draw_rect(flag, get_team_color())
 	var ratio: float = get_hp_ratio()
 	var show_hp: bool = selected or ratio < 0.999 or vet_rank > 0
 	if selected:
@@ -275,7 +276,7 @@ func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
 		draw_line(Vector2(x1, y1), Vector2(x1, y1 - l), col, 2.0)
 
 	if show_hp:
-		var bw: float = bar_width
+		var bw: float = maxf(20.0, bar_width)
 		var bh: float = 4.0
 		var bx: float = -bw * 0.5
 		var by: float = -half_size.y - 8.0

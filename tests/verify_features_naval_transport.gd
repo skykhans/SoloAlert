@@ -1,6 +1,7 @@
 extends "res://tests/lib/feature_test_base.gd"
 
 func run_suite() -> void:
+	verify_patrol_plane()
 	verify_naval_weapons()
 	verify_fleet_screen()
 	verify_shipyard()
@@ -8,6 +9,26 @@ func run_suite() -> void:
 	verify_partial_unload()
 	verify_passengers()
 	await verify_field()
+
+func verify_patrol_plane() -> void:
+	main._start_match({"map_id":"split_coast", "seed":2026, "fog_enabled":false})
+	var sea := w.battle_map.cell_to_world(Vector2i(35, 42))
+	var ship := w.spawn_unit(0, "cutter", sea)
+	ship.issue(Unit.OrderMode.PATROL, sea + Vector2(288, 0))
+	ship._physics_process(0.05)
+	w.fx._update_projectiles(0.35)
+	check(w.fx.sortie_phase(ship) == "air_patrol" and w.fx.planes[0].position.distance_to(ship.position) > 60, "Destroyer launches a search before any contact")
+	check(w.save_match() and w.load_match(), "Restore an airborne patrol")
+	ship = w.get_team_units(0).filter(func(u): return u.entity_id == "cutter")[0]
+	check(w.fx.sortie_phase(ship) == "air_patrol", "Patrol stays on station after load")
+	var sub := w.spawn_unit(1, "submarine", w.fx.planes[0].position + Vector2(72, 0))
+	for tick in 28: w.fx._update_projectiles(0.05)
+	check(sub.hp < sub.max_hp and w.fx.planes.is_empty(), "Search plane detects, drops a charge and lands")
+	w._remove_entity(sub)
+	ship._fire_cd = 0
+	ship._physics_process(0.05)
+	ship.order_stop()
+	check(w.fx.sortie_phase(ship) == "air_return", "Stop recalls the patrol plane")
 
 func verify_naval_weapons() -> void:
 	main._start_match({"map_id":"split_coast", "seed":2026, "fog_enabled":false})

@@ -210,13 +210,14 @@ class TargetSearch:
 	func _scan_buildings() -> void:
 		var spatial := world.spatial
 		var b_weight: float = 1.25 if prefer_units else 1.0
-		var b_pad: float = max_range + spatial.max_building_radius
+		var b_pad := minf(max_range, sqrt(best_score / b_weight)) + spatial.max_building_radius
 		var bx0: int = maxi(0, floori((from_pos.x - b_pad) * SpatialIndex.INV_BUCKET))
 		var by0: int = maxi(0, floori((from_pos.y - b_pad) * SpatialIndex.INV_BUCKET))
 		var bx1: int = mini(SpatialIndex.GRID_W - 1, floori((from_pos.x + b_pad) * SpatialIndex.INV_BUCKET))
 		var by1: int = mini(SpatialIndex.GRID_H - 1, floori((from_pos.y + b_pad) * SpatialIndex.INV_BUCKET))
 		var b_grid := spatial.b_grid
 		for by in range(by0, by1 + 1):
+			if spatial.building_rows[by] == 0: continue
 			var brow := by * SpatialIndex.GRID_W
 			for bx in range(bx0, bx1 + 1):
 				var barr = b_grid[brow + bx]

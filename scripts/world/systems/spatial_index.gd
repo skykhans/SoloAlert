@@ -10,6 +10,7 @@ const GRID_H: int = GRID_W
 var buckets: Dictionary = {} # Vector2i -> Array (shared array references with `grid` for in-bounds cells)
 var grid: Array = [] # size GRID_W * GRID_H; entries are Array or null
 var side_mask: Array = [] # bit (1 << side) per bucket (Array = pass-by-ref, zero copy on read)
+var building_rows := PackedInt32Array()
 var b_grid: Array = [] # size GRID_W * GRID_H; entries are Array[Building] or null
 var max_unit_radius: float = 0.0
 var max_building_radius: float = 0.0
@@ -20,12 +21,14 @@ func _init() -> void:
 	side_mask.resize(GRID_W * GRID_H)
 	side_mask.fill(0)
 	b_grid.resize(GRID_W * GRID_H)
+	building_rows.resize(GRID_H)
 
 func clear() -> void:
 	buckets.clear()
 	grid.fill(null)
 	side_mask.fill(0)
 	b_grid.fill(null)
+	building_rows.fill(0)
 	max_unit_radius = 0.0
 	max_building_radius = 0.0
 	_oob_count = 0
@@ -40,6 +43,7 @@ func index_building(b: Building) -> void:
 	if arr == null:
 		arr = []
 		b_grid[gi] = arr
+		building_rows[cy] += 1
 	b._b_bucket = gi
 	b._b_bucket_idx = arr.size()
 	arr.append(b)
@@ -64,6 +68,7 @@ func remove_building(b: Building) -> void:
 			arr.erase(b)
 		if arr.is_empty():
 			b_grid[gi] = null
+			building_rows[gi / GRID_W] -= 1
 	b._b_bucket = -1
 	b._b_bucket_idx = -1
 

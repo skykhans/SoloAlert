@@ -144,7 +144,8 @@ static func update_ground(u: Unit, delta: float, moved: bool) -> void:
 		u._stride = u._stride + delta * 16.0 if moved else 0.0
 		var prone := u._prone > 0 and not moved and not u.deployed
 		u._hull_sprite.rotation = (1.27 if not u._hull_sprite.flip_h else -1.27) if prone else sin(u._stride) * 0.055
-		u._hull_sprite.position.y = -absf(sin(u._stride)) * 1.6
+		u._hull_sprite.position = Vector2(-cos(u._hull_angle) * u._recoil * 12.0, -absf(sin(u._stride)) * 1.6 + (5.0 if prone else 0.0))
+		if u._recoil > 0.0 and not prone: u._hull_sprite.rotation -= cos(u._hull_angle) * u._recoil
 	elif u.can_crush and not u.cloaked:
 		var distance := u._track_pos.distance_squared_to(u.position)
 		if not moved or distance > 900.0:
@@ -154,7 +155,7 @@ static func update_ground(u: Unit, delta: float, moved: bool) -> void:
 			u._track_pos = u.position
 	if u._recoil > 0.0:
 		u._recoil = maxf(0.0, u._recoil - delta)
-		u._turret_sprite.position = u._turret_rest - Vector2.from_angle(u._turret_angle) * (u._recoil * 19.0)
+		if u._turret_sprite != null: u._turret_sprite.position = u._turret_rest - Vector2.from_angle(u._turret_angle) * (u._recoil * 19.0)
 
 static func draw_unit(u: Unit) -> void:
 	if u.chrono_primed:

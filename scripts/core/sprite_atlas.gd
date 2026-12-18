@@ -242,6 +242,8 @@ const INDUSTRY := ["con_yard", "power_plant", "barracks", "refinery",
 const FACILITIES := ["outpost", "oil", "hospital", "depot", "airstrip", "spy_satellite",
 	"shroud_generator", "sensor", "cloning_center", "sentry_gun", "patriot", "flak_cannon",
 	"grand_cannon", "prism_tower", "chronosphere", "iron_curtain"]
+const PLAN_MODELS := {"phase_ranger":[12, Color("54ecff")], "pulse_scout":[13, Color("cf89ff")],
+	"sky_lancer":[11, Color("ffb346")], "arc_guard":[10, Color("79eade")]}
 const CREW := {"gi":8, "conscript":8, "engineer":9, "tesla_trooper":10, "sky_trooper":11,
 	"tanya":12, "sniper":13, "spy":14, "guard_dog":15}
 const TRUCKS := ["mcv", "harvester"]
@@ -373,7 +375,15 @@ func _generate_unit_hull(unit_id: String, faction: String, black_eagle: bool) ->
 	if unit_id in MAIN_TANKS:
 		return _direction_strip(_get_sheet_image("armor_field"), 0, faction)
 	var img: Image
-	if CREW.has(unit_id):
+	if unit_id in PLAN_MODELS:
+		var model: Array = PLAN_MODELS[unit_id]
+		img = _cell(_get_sheet_image("field_units"), model[0], faction, 64)
+		for y in img.get_height():
+			for x in img.get_width():
+				var pixel := img.get_pixel(x, y)
+				if pixel.a > 0.5 and pixel.v > 0.35:
+					img.set_pixel(x, y, pixel.lerp(model[1] * pixel.v, 0.58))
+	elif CREW.has(unit_id):
 		img = _cell(_get_sheet_image("field_units"), CREW[unit_id], faction, 64)
 	elif unit_id in SUPPORT:
 		img = _cell(_get_sheet_image("specialists"), SUPPORT.find(unit_id), faction, 64)

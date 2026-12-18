@@ -14,7 +14,7 @@ const UNIT_FIELDS := {
 	"can_capture": TYPE_BOOL, "can_cloak": TYPE_BOOL, "can_chrono_blink": TYPE_BOOL, "can_harvest": TYPE_BOOL,
 	"harvest_capacity": TYPE_INT, "harvest_interval": TYPE_FLOAT, "self_heal": TYPE_FLOAT,
 	"marine_animal": TYPE_BOOL, "c4_building_damage": TYPE_INT, "squad_size": TYPE_INT, "plane_hp": TYPE_INT,
-	"carrier": TYPE_BOOL, "fuse": TYPE_FLOAT, "reveal_time": TYPE_FLOAT,
+	"requires_plan": TYPE_BOOL, "carrier": TYPE_BOOL, "fuse": TYPE_FLOAT, "reveal_time": TYPE_FLOAT,
 }
 const BUILDING_FIELDS := {
 	"id": TYPE_STRING, "name": TYPE_STRING, "desc": TYPE_STRING, "faction": TYPE_STRING, "tab": TYPE_STRING,
