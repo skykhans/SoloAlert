@@ -12,11 +12,23 @@ func _ready() -> void:
 	if FileAccess.file_exists(FILE):
 		config.load(FILE)
 	bindings = option("keys", {})
-	AudioSynth.bgm_enabled = option("music", true)
-	AudioSynth.set_volume_linear(option("volume", 0.75))
-	AudioSynth.set_muted(option("mute", AudioSynth.muted))
+	if config.has_section_key("options", "volume"):
+		var volume: float = config.get_value("options", "volume")
+		config.set_value("options", "sfx_volume", volume)
+		config.set_value("options", "music_volume", volume)
+		config.erase_section_key("options", "volume")
+	apply_audio()
+	AudioSynth.set_muted(option("mute", false))
 	if config.has_section_key("options", "size"):
 		apply_display()
+
+func channel_volume(channel: String) -> float:
+	return option(channel + "_volume", 0.75)
+
+func apply_audio() -> void:
+	AudioSynth.set_channel_volumes(
+		channel_volume("sfx") if option("sfx", true) else 0.0,
+		channel_volume("music") if option("music", true) else 0.0)
 
 func option(key: String, default_value: Variant) -> Variant:
 	return config.get_value("options", key, default_value)

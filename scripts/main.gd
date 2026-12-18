@@ -83,7 +83,6 @@ func _start_match(config: Dictionary) -> void:
 	SpriteAtlas.release_source_sheets()
 	if config.get("mobile_start", false):
 		_battle_world.status_message.emit("选中基地车，再点车身或按部署键展开建造厂", Color.SKY_BLUE)
-	AudioSynth.start_battle_bgm(_battle_world.get_team_faction(GameData.Team.PLAYER))
 
 func _restart_match() -> void:
 	_start_match(_battle_world.match_config)
@@ -100,7 +99,6 @@ func _load_saved_match(path: String) -> void:
 	if _battle_world.load_match(path):
 		_battle_hud.bind_world(_battle_world)
 		SpriteAtlas.release_source_sheets()
-		AudioSynth.start_battle_bgm(_battle_world.get_team_faction(GameData.Team.PLAYER))
 	else:
 		_show_lobby()
 		var error := AcceptDialog.new()

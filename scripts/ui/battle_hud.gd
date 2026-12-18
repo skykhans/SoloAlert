@@ -51,7 +51,6 @@ var _end_stats: Array[Label] = []
 var _pause_overlay: ColorRect
 var _pause_speed_btns: Dictionary = {}
 var _pause_edge_btn: Button
-var _vol_slider: HSlider
 
 var _item_slots: Array[Dictionary]:
 	get: return _pages[active_tab].slots
@@ -94,6 +93,7 @@ func bind_world(w: BattleWorld) -> void:
 	_set_paused(false)
 	_set_game_speed(Engine.time_scale)
 	var fac: String = world_ref.get_team_faction(GameData.Team.PLAYER)
+	AudioSynth.start_battle_bgm(fac)
 	_crest_rect.texture = SpriteAtlas.get_faction_crest(fac)
 	BuildSidebar.apply_livery(self, fac)
 	_pow_prod = -1

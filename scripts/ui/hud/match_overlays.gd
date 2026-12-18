@@ -90,6 +90,42 @@ static func build_end_overlay(hud: BattleHUD) -> void:
 	)
 	end_btns.add_child(lobby_btn)
 
+static func _add_audio_row(parent: Container, channel: String, caption: String) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	parent.add_child(row)
+	var toggle := CheckButton.new()
+	toggle.text = caption
+	if channel == "sfx": toggle.tooltip_text = "战场音效、界面提示音和战术语音"
+	toggle.custom_minimum_size = Vector2(132, 36)
+	toggle.button_pressed = Profile.option(channel, true)
+	row.add_child(toggle)
+	var slider := HSlider.new()
+	slider.name = channel + "_volume"
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	slider.max_value = 1.0
+	slider.step = 0.05
+	slider.value = Profile.channel_volume(channel)
+	slider.editable = toggle.button_pressed
+	row.add_child(slider)
+	var level := Label.new()
+	level.custom_minimum_size.x = 46
+	level.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	level.text = "%d%%" % roundi(slider.value * 100)
+	row.add_child(level)
+	toggle.toggled.connect(func(enabled: bool):
+		slider.editable = enabled
+		Profile.put(channel, enabled)
+		Profile.apply_audio()
+		AudioSynth.play("click")
+	)
+	slider.value_changed.connect(func(value: float):
+		level.text = "%d%%" % roundi(value * 100)
+		Profile.put(channel + "_volume", value)
+		Profile.apply_audio()
+	)
+
 static func build_pause_overlay(hud: BattleHUD) -> void:
 	hud._pause_overlay = ColorRect.new()
 	hud._pause_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -145,46 +181,18 @@ static func build_pause_overlay(hud: BattleHUD) -> void:
 		spd_row.add_child(sb)
 		hud._pause_speed_btns[sp_val] = sb
 
-	var vol_lbl := Label.new()
-	vol_lbl.text = "音效音量"
-	pause_vbox.add_child(vol_lbl)
-
-	hud._vol_slider = HSlider.new()
-	hud._vol_slider.min_value = 0.0
-	hud._vol_slider.max_value = 1.0
-	hud._vol_slider.step = 0.05
-	hud._vol_slider.value = Profile.option("volume", 0.75)
-	hud._vol_slider.value_changed.connect(func(v: float) -> void:
-		AudioSynth.set_volume_linear(v)
-		Profile.put("volume", v)
-		Profile.put("mute", AudioSynth.muted)
-		hud._mute_btn.text = "静" if AudioSynth.muted else "声"
-	)
-	pause_vbox.add_child(hud._vol_slider)
-
-	var switches := HBoxContainer.new()
-	switches.add_theme_constant_override("separation", 10)
-	pause_vbox.add_child(switches)
+	_add_audio_row(pause_vbox, "music", "背景音乐")
+	_add_audio_row(pause_vbox, "sfx", "游戏音效")
 	hud._pause_edge_btn = CheckButton.new()
 	hud._pause_edge_btn.text = "贴边滚屏"
+	hud._pause_edge_btn.custom_minimum_size.y = 36
 	hud._pause_edge_btn.button_pressed = Profile.option("edge", true)
 	hud._pause_edge_btn.toggled.connect(func(enabled: bool):
 		hud.world_ref.camera.edge_scroll_enabled = enabled
 		Profile.put("edge", enabled)
 		AudioSynth.play("click")
 	)
-	var music := CheckButton.new()
-	music.text = "背景音乐"
-	music.button_pressed = AudioSynth.bgm_enabled
-	music.toggled.connect(func(enabled: bool):
-		AudioSynth.set_bgm_enabled(enabled)
-		Profile.put("music", enabled)
-		AudioSynth.play("click")
-	)
-	for button in [hud._pause_edge_btn, music]:
-		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		button.custom_minimum_size.y = 36
-		switches.add_child(button)
+	pause_vbox.add_child(hud._pause_edge_btn)
 
 	var sl_row := HBoxContainer.new()
 	sl_row.add_theme_constant_override("separation", 10)

@@ -47,13 +47,10 @@ var _last_played_msec: Dictionary = {}
 var _last_eva_msec: Dictionary = {}
 
 var muted: bool = false
-var bgm_enabled: bool = true
 var eva_enabled: bool = true
-var master_volume_db: float = -6.0
-var sfx_volume_db: float = 0.0
-var bgm_volume_db: float = -7.0
-var eva_volume_db: float = 1.0
-var _active_bgm_id: String = "bgm_march"
+var _active_bgm_id := ""
+var _bgm_enabled := true
+var _sfx_enabled := true
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -75,13 +72,13 @@ func _ready() -> void:
 	_eva_player.bus = "EVA"
 	_eva_player.finished.connect(_on_eva_finished)
 	add_child(_eva_player)
-	_apply_bus_volumes()
 	# Synthesize core march BGM upfront (expected immediately by audio tests) and build other tracks/SFX lazily.
 	_streams["bgm_march"] = _synth_march_bgm()
 
 func _setup_buses() -> void:
 	var master_idx := AudioServer.get_bus_index("Master")
 	if master_idx >= 0:
+		AudioServer.set_bus_volume_db(master_idx, -4.0)
 		var has_limiter := false
 		for i in range(AudioServer.get_bus_effect_count(master_idx)):
 			if AudioServer.get_bus_effect(master_idx, i) is AudioEffectLimiter:
@@ -99,19 +96,19 @@ func _setup_buses() -> void:
 			AudioServer.set_bus_name(idx, bus_name)
 			AudioServer.set_bus_send(idx, "Master")
 
-func _apply_bus_volumes() -> void:
-	var master_idx := AudioServer.get_bus_index("Master")
-	if master_idx >= 0:
-		AudioServer.set_bus_volume_db(master_idx, master_volume_db)
-		AudioServer.set_bus_mute(master_idx, muted)
-	var sfx_idx := AudioServer.get_bus_index("SFX")
-	if sfx_idx >= 0: AudioServer.set_bus_volume_db(sfx_idx, sfx_volume_db)
-	var ui_idx := AudioServer.get_bus_index("UI")
-	if ui_idx >= 0: AudioServer.set_bus_volume_db(ui_idx, sfx_volume_db)
-	var bgm_idx := AudioServer.get_bus_index("BGM")
-	if bgm_idx >= 0: AudioServer.set_bus_volume_db(bgm_idx, bgm_volume_db)
-	var eva_idx := AudioServer.get_bus_index("EVA")
-	if eva_idx >= 0: AudioServer.set_bus_volume_db(eva_idx, eva_volume_db)
+func set_channel_volumes(sfx: float, music: float) -> void:
+	if _sfx_enabled and sfx == 0.0:
+		_stop_effects()
+	_sfx_enabled = sfx > 0.0
+	_bgm_enabled = music > 0.0
+	for bus in ["SFX", "UI", "EVA"]:
+		var idx := AudioServer.get_bus_index(bus)
+		AudioServer.set_bus_mute(idx, not _sfx_enabled)
+		if _sfx_enabled:
+			AudioServer.set_bus_volume_db(idx, linear_to_db(sfx) + (1.0 if bus == "EVA" else 0.0))
+	if _bgm_enabled:
+		AudioServer.set_bus_volume_db(AudioServer.get_bus_index("BGM"), linear_to_db(music) - 7.0)
+	_sync_bgm()
 
 func _exit_tree() -> void:
 	if is_instance_valid(_bgm_player):
@@ -135,31 +132,18 @@ func _exit_tree() -> void:
 
 func set_muted(value: bool) -> void:
 	muted = value
-	_apply_bus_volumes()
+	AudioServer.set_bus_mute(AudioServer.get_bus_index("Master"), muted)
+	_sync_bgm()
 	if muted:
-		_eva_pending = ""
-		if is_instance_valid(_bgm_player):
-			_bgm_player.stop()
-		if is_instance_valid(_eva_player):
-			_eva_player.stop()
-		for p in _players:
-			p.stop()
-		for up in _ui_players:
-			up.stop()
-	elif bgm_enabled and is_instance_valid(_bgm_player) and _bgm_player.stream != null and not _bgm_player.playing:
-		_bgm_player.play()
+		_stop_effects()
 
-func set_bgm_enabled(value: bool) -> void:
-	bgm_enabled = value
-	if not is_instance_valid(_bgm_player):
-		return
-	if not bgm_enabled or muted:
-		_bgm_player.stop()
-	else:
-		var track := _ensure_stream(_active_bgm_id)
-		if track != null:
-			_bgm_player.stream = track
-			_bgm_player.play()
+func _stop_effects() -> void:
+	_eva_pending = ""
+	_eva_player.stop()
+	for p in _players:
+		p.stop()
+	for up in _ui_players:
+		up.stop()
 
 func set_eva_enabled(value: bool) -> void:
 	eva_enabled = value
@@ -175,17 +159,20 @@ func start_battle_bgm(faction: String = "") -> void:
 		_active_bgm_id = "bgm_soviet"
 	else:
 		_active_bgm_id = "bgm_march"
-	if muted or not bgm_enabled or not is_instance_valid(_bgm_player):
+	_sync_bgm()
+
+func _sync_bgm() -> void:
+	if muted or not _bgm_enabled or _active_bgm_id.is_empty():
+		_bgm_player.stop()
 		return
 	var track := _ensure_stream(_active_bgm_id)
-	if track != null:
-		if _bgm_player.stream != track:
-			_bgm_player.stream = track
-			_bgm_player.play()
-		elif not _bgm_player.playing:
-			_bgm_player.play()
+	if _bgm_player.stream != track:
+		_bgm_player.stream = track
+	if not _bgm_player.playing:
+		_bgm_player.play()
 
 func stop_bgm() -> void:
+	_active_bgm_id = ""
 	_eva_pending = ""
 	if is_instance_valid(_bgm_player):
 		_bgm_player.stop()
@@ -193,24 +180,8 @@ func stop_bgm() -> void:
 	if is_instance_valid(_eva_player):
 		_eva_player.stop()
 
-func set_volume_linear(linear: float) -> void:
-	var c: float = clampf(linear, 0.0, 1.0)
-	if c <= 0.01:
-		master_volume_db = -60.0
-		set_muted(true)
-	else:
-		master_volume_db = linear_to_db(c) - 4.0
-		set_muted(false)
-		_apply_bus_volumes()
-
-func set_channel_volumes(sfx_linear: float, bgm_linear: float, eva_linear: float = 1.0) -> void:
-	sfx_volume_db = linear_to_db(maxf(0.001, clampf(sfx_linear, 0.0, 1.0)))
-	bgm_volume_db = linear_to_db(maxf(0.001, clampf(bgm_linear, 0.0, 1.0))) - 7.0
-	eva_volume_db = linear_to_db(maxf(0.001, clampf(eva_linear, 0.0, 1.0))) + 1.0
-	_apply_bus_volumes()
-
 func play(sfx_id: String, volume_offset_db: float = 0.0, pitch_jitter: float = 0.05) -> void:
-	if muted:
+	if muted or not _sfx_enabled:
 		return
 	var stream := _ensure_stream(sfx_id)
 	if stream == null:
@@ -231,7 +202,7 @@ func play(sfx_id: String, volume_offset_db: float = 0.0, pitch_jitter: float = 0
 	player.play()
 
 func play_at(world: Node, sfx_id: String, world_pos: Vector2, volume_offset_db: float = 0.0, pitch_jitter: float = 0.05, ignore_fog: bool = false) -> void:
-	if muted:
+	if muted or not _sfx_enabled:
 		return
 	var atten_db: float = 0.0
 	if world != null:
@@ -247,7 +218,7 @@ func play_at(world: Node, sfx_id: String, world_pos: Vector2, volume_offset_db: 
 	play(sfx_id, volume_offset_db + atten_db, pitch_jitter)
 
 func play_eva(cue_id: String, urgent: bool = false) -> void:
-	if muted or not eva_enabled or not is_instance_valid(_eva_player):
+	if muted or not _sfx_enabled or not eva_enabled or not is_instance_valid(_eva_player):
 		return
 	var stream := _ensure_eva_stream(cue_id)
 	if stream == null:
@@ -273,7 +244,7 @@ func play_eva(cue_id: String, urgent: bool = false) -> void:
 	_eva_player.play()
 
 func _on_eva_finished() -> void:
-	if muted or not eva_enabled or _eva_pending.is_empty():
+	if muted or not _sfx_enabled or not eva_enabled or _eva_pending.is_empty():
 		_eva_pending = ""
 		return
 	var next_id := _eva_pending
