@@ -46,6 +46,8 @@ var vet_rank: int = 0:
 			_vet_dmg_mult = 1.55
 			_vet_cd_mult = 0.65
 			_vet_speed_mult = 1.25
+			if is_alive and hp < max_hp:
+				_wake_process()
 		elif value == 1:
 			_vet_dmg_mult = 1.25
 			_vet_cd_mult = 0.85
@@ -164,6 +166,7 @@ func gain_xp(amount: float) -> void:
 			world_ref.fx.spawn_popup(position + Vector2(0, -18), "★★★ 晋升精英!", Color(1.0, 0.95, 0.40))
 		if team == GameData.Team.PLAYER:
 			AudioSynth.play("ready", -2.0)
+			AudioSynth.play_eva("unit_promoted")
 		queue_redraw()
 
 func take_damage(amount: float, damage_type: String, attacker_team: int, attacker_ref: EntityBase = null) -> void:

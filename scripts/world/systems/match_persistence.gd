@@ -115,12 +115,16 @@ static func valid_wall_line(line: Variant, side: int) -> bool:
 	return true
 
 static func known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
-	var seats: Array = data.get("config", {}).get("seats", [])
+	var cfg = data.get("config", {})
+	if not cfg is Dictionary: return false
+	var seats = cfg.get("seats", [])
+	if not seats is Array: return false
 	for key in data.team_state:
-		var state: Dictionary = data.team_state[key]
-		if not GameData.COUNTRIES.has(state.faction): return false
+		var state = data.team_state[key]
+		if not state is Dictionary: return false
+		if not GameData.COUNTRIES.has(state.get("faction", "")): return false
 		for timer in ["blackout", "radar_jam"]:
-			if not Snapshot._finite_number(state[timer]) or state[timer] < 0 or state[timer] > GameData.SABOTAGE_DURATION: return false
+			if not Snapshot._finite_number(state.get(timer, -1)) or state[timer] < 0 or state[timer] > GameData.SABOTAGE_DURATION: return false
 		if not state.get("power_timers") is Dictionary: return false
 		for id in state.power_timers:
 			var left = state.power_timers[id]
@@ -128,23 +132,28 @@ static func known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
 		var cooldown = state.get("national_drop", GameData.SUPPORT_COOLDOWN)
 		if not (cooldown is float or cooldown is int) or not is_finite(cooldown) or cooldown < 0 or cooldown > GameData.SUPPORT_COOLDOWN: return false
 		if not state.get("stolen_plans") is Array: return false
-		if not state.training_sites is Array: return false
+		if not state.get("training_sites") is Array: return false
 		for producer in state.training_sites:
 			if producer not in GameData.TRAINING_SITES or state.training_sites.count(producer) != 1: return false
 		for id in state.stolen_plans:
 			if not GameData.LAB_BLUEPRINTS.values().has(id) or state.stolen_plans.count(id) != 1: return false
 		if state.has("country") and state.country not in GameData.COUNTRIES[state.faction]: return false
 		if not seats.is_empty():
-			var seat: Dictionary = seats[int(key)]
-			if seat.faction != state.faction or (state.has("country") and seat.get("country", state.country) != state.country): return false
-		if state.ready_building != "":
+			var idx := int(key)
+			if idx < 0 or idx >= seats.size() or not seats[idx] is Dictionary: return false
+			var seat: Dictionary = seats[idx]
+			if seat.get("faction", "") != state.faction or (state.has("country") and seat.get("country", state.country) != state.country): return false
+		if state.get("ready_building", "") != "":
 			var ready: Dictionary = GameData.BUILDINGS.get(state.ready_building, {})
 			if ready.get("tab") not in ["main", "defense"]: return false
 			if ready.has("country") and ready.country != state.get("country"): return false
 			if state.has("ready_faction") and (not GameData.COUNTRIES.has(state.ready_faction) or ready.faction not in ["both", state.ready_faction]): return false
+		if not state.get("queues") is Dictionary: return false
 		for track in ["building", "infantry", "vehicle"]:
+			if not state.queues.get(track) is Array: return false
 			var catalog: Dictionary = GameData.BUILDINGS if track == "building" else GameData.UNITS
 			for entry in state.queues[track]:
+				if not entry is Dictionary or not entry.has_all(["id", "cost", "duration", "paid", "progress"]): return false
 				var item: Dictionary = catalog.get(entry.id, {})
 				if not valid_origin(entry, item, state): return false
 				if track == "building":
@@ -152,9 +161,10 @@ static func known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
 				elif item.tab != track: return false
 				if entry.cost != item.cost or not is_equal_approx(entry.duration, item.build_time): return false
 				if entry.paid < 0 or entry.paid > item.cost or entry.progress < 0 or entry.progress > 1: return false
-				if entry.has("wall_line") and (entry.id != "wall" or not valid_wall_line(entry.wall_line, int(data.config.get("map_size", BattleMap.W)))): return false
+				if entry.has("wall_line") and (entry.id != "wall" or not valid_wall_line(entry.wall_line, int(cfg.get("map_size", BattleMap.W)))): return false
 	var entities: Array = data.buildings + data.units
 	for i in entities.size():
+		if not entities[i] is Dictionary or not entities[i].has_all(["id", "team"]): return false
 		var entity: Dictionary = entities[i]
 		var origin_team := int(entity.team) if snapshot.is_empty() else int(snapshot.entities[i].get("original_team", entity.team))
 		var owner: Dictionary = data.team_state.get(str(origin_team), {})
@@ -197,8 +207,10 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 	if not is_skirmish_save(data):
 		world.load_error = "仅支持 1 名玩家与 1～7 名本地 AI 的遭遇战存档。"
 		return false
-	var map_size: int = int(data.get("config", {}).get("map_size", BattleMap.W))
-	if map_size not in [BattleMap.W, BattleMap.LARGE] or not GameData.WorldDefs.LANDSCAPES.has(data.map_id): return false
+	var ai_diff: String = str(data.get("ai_diff", "normal"))
+	if ai_diff not in ["easy", "normal", "brutal"]: ai_diff = "normal"
+	var map_size: int = int(data.get("config", {}).get("map_size", BattleMap.W)) if data.get("config", {}) is Dictionary else BattleMap.W
+	if map_size not in [BattleMap.size_for(data.map_id, 2), BattleMap.LARGE] or not GameData.WorldDefs.LANDSCAPES.has(data.map_id): return false
 	var snapshot: Dictionary = {}
 	if data.version >= 2:
 		var saved = Marshalls.base64_to_variant(data.get("snapshot", ""))
@@ -220,7 +232,7 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 	world.last_alert_pos = Vector2.ZERO
 	world.alert_ping_timer = 0.0
 	world.match_config = data.get("config", {"seed": data.seed, "map_id": data.map_id, "player_faction": data.team_state["0"].faction,
-		"enemy_faction": data.team_state["1"].faction, "ai_difficulty": data.ai_diff, "fog_enabled": data.fog_enabled})
+		"enemy_faction": data.team_state["1"].faction, "ai_difficulty": ai_diff, "fog_enabled": bool(data.get("fog_enabled", true))})
 	world.match_config.erase("mode")
 	world.match_config.erase("mission_id")
 	world._next_autosave = (floorf(world.elapsed_time / BattleWorld.AUTOSAVE_INTERVAL) + 1.0) * BattleWorld.AUTOSAVE_INTERVAL
@@ -284,8 +296,9 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 		world._register_building(b)
 		world.battle_map.set_building_footprint(b.grid_origin, b.grid_size, true)
 
-	world.battle_map._sync_all_tiles()
-	world.battle_map._rebuild_astar()
+	if not has_snapshot:
+		world.battle_map._sync_all_tiles()
+		world.battle_map._rebuild_astar()
 
 	# Restore units
 	for ud in data.get("units", []):
@@ -294,6 +307,8 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 		u.max_hp = float(ud.get("max_hp", u.max_hp))
 		u.hp = float(ud.get("hp", u.max_hp))
 		u.vet_rank = int(ud.get("vet_rank", 0))
+		if u.vet_rank >= 2 and u.hp < u.max_hp:
+			u._wake_process()
 		u.xp = float(ud.get("xp", 0.0))
 		u.cargo = int(ud.get("cargo", 0))
 		u.deployed = bool(ud.get("deployed", false))
@@ -310,7 +325,7 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 			world.fog_of_war.state = raw_bytes
 			world.fog_of_war._sync_image(true)
 
-	world._setup_commanders(data.ai_diff)
+	world._setup_commanders(ai_diff)
 	if has_snapshot:
 		Snapshot.restore(world, snapshot)
 	for t in world.team_state:

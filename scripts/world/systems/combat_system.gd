@@ -152,39 +152,51 @@ static func find_best_target(world: BattleWorld, from_pos: Vector2, max_range: f
 				else:
 					break
 
-	if w_air_only or w_inf_only:
+	if w_air_only or w_inf_only or w_veh_only:
 		return best
 
 	var b_weight: float = 1.25 if prefer_units else 1.0
-	for b in world.buildings:
-		if not b.is_alive or b.team == GameData.Team.NEUTRAL or b._side == my_side:
-			continue
-		if not b.can_be_hit_by(weapon):
-			continue
-		var bpos: Vector2 = b.position
-		var center_dist: float = from_pos.distance_to(bpos)
-		var dist: float = center_dist - b.radius
-		if dist > max_range:
-			continue
-		if w_min > 0.0 and center_dist < w_min:
-			continue
-		var needs_chase: bool = shooter != null and dist > w_reach
-		if needs_chase and shooter_idle:
-			continue
-		var sc: float = dist * dist * b_weight
-		if needs_chase:
-			sc += r2 * 2.0
-		if sc >= best_score:
-			continue
-		if fog_on:
-			if obs_is_player_ally:
-				if not fog.is_world_visible(bpos): continue
-			elif not ai_contact_set.has(b):
+	var b_pad: float = max_range + spatial.max_building_radius
+	var bx0: int = maxi(0, floori((from_pos.x - b_pad) * SpatialIndex.INV_BUCKET))
+	var by0: int = maxi(0, floori((from_pos.y - b_pad) * SpatialIndex.INV_BUCKET))
+	var bx1: int = mini(SpatialIndex.GRID_W - 1, floori((from_pos.x + b_pad) * SpatialIndex.INV_BUCKET))
+	var by1: int = mini(SpatialIndex.GRID_H - 1, floori((from_pos.y + b_pad) * SpatialIndex.INV_BUCKET))
+	var b_grid := spatial.b_grid
+	for by in range(by0, by1 + 1):
+		var brow := by * SpatialIndex.GRID_W
+		for bx in range(bx0, bx1 + 1):
+			var barr = b_grid[brow + bx]
+			if barr == null:
 				continue
-		if w_needs_water_line and shooter != null and not world.battle_map.clear_water_line(shooter.position, bpos, b):
-			continue
-		best_score = sc
-		best = b
+			for b: Building in barr:
+				if not b.is_alive or b.team == GameData.Team.NEUTRAL or b._side == my_side:
+					continue
+				if not b.can_be_hit_by(weapon):
+					continue
+				var bpos: Vector2 = b.position
+				var center_dist: float = from_pos.distance_to(bpos)
+				var dist: float = maxf(0.0, center_dist - b.radius)
+				if dist > max_range:
+					continue
+				if w_min > 0.0 and center_dist < w_min:
+					continue
+				var needs_chase: bool = shooter != null and dist > w_reach
+				if needs_chase and shooter_idle:
+					continue
+				var sc: float = dist * dist * b_weight
+				if needs_chase:
+					sc += r2 * 2.0
+				if sc >= best_score:
+					continue
+				if fog_on:
+					if obs_is_player_ally:
+						if not fog.is_world_visible(bpos): continue
+					elif not ai_contact_set.has(b):
+						continue
+				if w_needs_water_line and shooter != null and not world.battle_map.clear_water_line(shooter.position, bpos, b):
+					continue
+				best_score = sc
+				best = b
 	return best
 
 static func specialist_detects(world: BattleWorld, target: Unit, observer: int, sensor: String) -> bool:
@@ -229,9 +241,15 @@ static func has_nearby_detector(world: BattleWorld, pos: Vector2, observer_team:
 			for u: Unit in arr:
 				if u._side == my_side and u.is_alive and u.position.distance_squared_to(pos) <= r2:
 					return true
-	for b in world.buildings:
-		if b._side == my_side and b.is_alive and b.position.distance_squared_to(pos) <= r2:
-			return true
+	var b_grid := spatial.b_grid
+	for y in range(y0, y1 + 1):
+		var row := y * SpatialIndex.GRID_W
+		for x in range(x0, x1 + 1):
+			var barr = b_grid[row + x]
+			if barr == null: continue
+			for b: Building in barr:
+				if b._side == my_side and b.is_alive and b.position.distance_squared_to(pos) <= r2:
+					return true
 	return false
 
 static func get_nearby_prism_towers(world: BattleWorld, source_tower: Building, link_range: float) -> Array[Building]:
@@ -256,18 +274,17 @@ static func get_nearby_prism_towers(world: BattleWorld, source_tower: Building, 
 static func play_weapon_audio(world: BattleWorld, proj_type: String, attacker: EntityBase, muzzle_pos: Vector2) -> void:
 	if AudioSynth.muted or SILENT_PROJ.has(proj_type):
 		return
-	if attacker.team != GameData.Team.PLAYER and not world.fog_of_war.is_world_visible(muzzle_pos):
-		return
+	var ignore_fog: bool = attacker.team == GameData.Team.PLAYER
 	if proj_type == "bullet":
-		AudioSynth.play("bullet", -6.0)
+		AudioSynth.play_at(world, "bullet", muzzle_pos, -6.0, 0.06, ignore_fog)
 	elif ROCKET_SFX_PROJ.has(proj_type):
-		AudioSynth.play("rocket", -3.0)
+		AudioSynth.play_at(world, "rocket", muzzle_pos, -3.0, 0.05, ignore_fog)
 	elif PRISM_SFX_PROJ.has(proj_type):
-		AudioSynth.play("prism", -2.0)
+		AudioSynth.play_at(world, "prism", muzzle_pos, -2.0, 0.05, ignore_fog)
 	elif proj_type == "tesla":
-		AudioSynth.play("tesla", -2.0)
+		AudioSynth.play_at(world, "tesla", muzzle_pos, -2.0, 0.06, ignore_fog)
 	else:
-		AudioSynth.play("cannon", -3.0)
+		AudioSynth.play_at(world, "cannon", muzzle_pos, -3.0, 0.05, ignore_fog)
 
 static func fire_weapon(world: BattleWorld, attacker: EntityBase, target: EntityBase, weapon: Dictionary, muzzle_pos: Vector2, dmg_override: float = -1.0) -> void:
 	if attacker == null or target == null or not target.is_alive or world.allied(attacker.team, target.team) or not target.can_be_hit_by(weapon):
@@ -426,21 +443,33 @@ static func apply_area_damage(world: BattleWorld, center: Vector2, splash_rad: f
 
 	var hit_buildings: Array[Building] = []
 	var wall_reach := maxf(18.0, splash_rad * 0.5)
-	for b in world.buildings:
-		if not b.is_alive or b.team == GameData.Team.NEUTRAL:
-			continue
-		var same_side := b._side == atk_side
-		var dist := center.distance_to(b.position)
-		if same_side:
-			if force_fire and b.entity_id == "wall" and dist <= b.radius + wall_reach:
-				hit_buildings.append(b)
-		elif dist - b.radius * 0.65 <= splash_rad:
-			hit_buildings.append(b)
+	var b_search := maxf(splash_rad, wall_reach) + world.spatial.max_building_radius
+	var bx0: int = maxi(0, floori((center.x - b_search) * SpatialIndex.INV_BUCKET))
+	var by0: int = maxi(0, floori((center.y - b_search) * SpatialIndex.INV_BUCKET))
+	var bx1: int = mini(SpatialIndex.GRID_W - 1, floori((center.x + b_search) * SpatialIndex.INV_BUCKET))
+	var by1: int = mini(SpatialIndex.GRID_H - 1, floori((center.y + b_search) * SpatialIndex.INV_BUCKET))
+	var b_grid := world.spatial.b_grid
+	for by in range(by0, by1 + 1):
+		var brow := by * SpatialIndex.GRID_W
+		for bx in range(bx0, bx1 + 1):
+			var barr = b_grid[brow + bx]
+			if barr == null: continue
+			for b: Building in barr:
+				if not b.is_alive or b.team == GameData.Team.NEUTRAL:
+					continue
+				var same_side := b._side == atk_side
+				var dist := center.distance_to(b.position)
+				if same_side:
+					if force_fire and b.entity_id == "wall" and dist <= b.radius + wall_reach:
+						hit_buildings.append(b)
+				elif dist - b.radius * 0.65 <= splash_rad:
+					hit_buildings.append(b)
 	for b in hit_buildings:
 		if not is_instance_valid(b) or not b.is_alive: continue
 		var d: float = maxf(0.0, center.distance_to(b.position) - b.radius * 0.65)
 		var falloff: float = lerpf(1.0, 0.45, clampf(d * inv_splash, 0.0, 1.0))
-		b.take_damage(base_dmg * falloff, dmg_type, attacker_team, attacker_ref)
+		var dmg_team: int = b.team if (force_fire and b._side == atk_side and b.entity_id == "wall") else attacker_team
+		b.take_damage(base_dmg * falloff, dmg_type, dmg_team, attacker_ref)
 
 	var bmap := world.battle_map
 	if bmap != null:

@@ -56,6 +56,9 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 	if not snapshot.entities is Array or snapshot.entities.size() != total: return false
 	var side := int(data.get("config", {}).get("map_size", BattleMap.W))
 	if not snapshot.grid is PackedInt32Array or snapshot.grid.size() != side * side: return false
+	var max_tile: int = GameData.TileType.size() - 1
+	for tile_val in snapshot.grid:
+		if tile_val < 0 or tile_val > max_tile: return false
 	if not snapshot.ai is Array or snapshot.ai.size() != data.team_state.size() - 1: return false
 	for i in snapshot.ai.size():
 		var ai = snapshot.ai[i]
@@ -222,7 +225,11 @@ static func apply_fields(node: Node, keys: Array, values: Dictionary) -> void:
 static func capture(world: Node) -> Dictionary:
 	var entries := []
 	var ids := {}
-	var all: Array = Array(world.buildings) + Array(world.units)
+	var all: Array = []
+	for b in world.buildings:
+		if is_instance_valid(b) and b.is_alive: all.append(b)
+	for u in world.units:
+		if is_instance_valid(u) and u.is_alive: all.append(u)
 	for i in all.size():
 		ids[all[i]] = i
 	for e in all:
@@ -234,7 +241,7 @@ static func capture(world: Node) -> Dictionary:
 		if e.entity_id == "airstrip": state.drop_left = e.drop_left
 		if e.is_unit():
 			if e.order_mode == Unit.OrderMode.SEEK_SERVICE and e.service_since >= 0.0: state.service_since = e.service_since
-			if e.controller != null:
+			if e.controller != null and ids.has(e.controller):
 				state.controller = ids[e.controller]
 				state.original_team = e.original_team
 			if not e.disguise.is_empty(): state.disguise = e.disguise
@@ -258,7 +265,10 @@ static func capture(world: Node) -> Dictionary:
 		entries.append(state)
 	var groups := {}
 	for key in world.control_groups:
-		groups[key] = world.control_groups[key].map(func(e): return ids[e])
+		var g_ids := []
+		for ent in world.control_groups[key]:
+			if ids.has(ent): g_ids.append(ids[ent])
+		groups[key] = g_ids
 	var projectiles := []
 	for shot in world.fx._projectiles:
 		var p: Dictionary = shot.duplicate()
@@ -267,10 +277,14 @@ static func capture(world: Node) -> Dictionary:
 		p.attacker = ids.get(p.attacker, -1)
 	# Keep the on-disk flight records compatible with existing v4 saves.
 	for plane in world.fx.planes.values():
+		if not ids.has(plane.carrier): continue
 		projectiles.append({"type": world.fx.sortie_phase(plane.carrier), "attacker": ids[plane.carrier],
 			"team": plane.carrier.team, "target": ids.get(plane.target, -1), "pos": plane.position, "end": plane.destination,
 			"damage": plane.damage, "force_fire": plane.force_fire, "plane_hp": plane.hp})
-	return {"entities": entries, "groups": groups, "selected": world.selected_entities.map(func(e): return ids[e]),
+	var sel_ids := []
+	for ent in world.selected_entities:
+		if ids.has(ent): sel_ids.append(ids[ent])
+	return {"entities": entries, "groups": groups, "selected": sel_ids,
 		"world": fields(world, WORLD), "ai": world.commanders.values().map(func(ai): return fields(ai, AI)), "regen": world.battle_map._ore_regen_timer,
 		"grid": world.battle_map.grid, "projectiles": projectiles, "storms": world.fx._storms, "nukes": world.fx._nukes,
 		"events": fields(world.events, EVENTS), "rng":world.events.rng.state, "speed": Engine.time_scale}
@@ -286,6 +300,9 @@ static func restore(world: Node, data: Dictionary) -> void:
 		if state.has("demolition"):
 			e.demolition = state.demolition
 			e.demolition.attacker = all[state.demolition.attacker]
+			e._wake_process()
+		if e.iron_curtain_timer > 0.0 or e.chrono_slow_timer > 0.0 or (e.vet_rank >= 2 and e.hp < e.max_hp):
+			e._wake_process()
 		if e.entity_id == "airstrip": e.drop_left = state.drop_left
 		if e.is_unit():
 			if state.has("service_since"): e.service_since = state.service_since

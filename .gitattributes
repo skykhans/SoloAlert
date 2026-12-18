@@ -1,0 +1,29 @@
+# Normalize line endings across tools and platforms
+* text=auto
+
+# Godot & source text files -> LF
+*.gd text eol=lf
+*.gdshader text eol=lf
+*.tscn text eol=lf
+*.tres text eol=lf
+*.cfg text eol=lf
+*.godot text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.iss text eol=crlf
+
+# Windows scripts -> CRLF
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Binary assets
+*.png binary
+*.wav binary
+*.ogg binary
+*.mp3 binary
+*.ico binary
+*.exe binary
+*.pck binary
+*.ttf binary
+*.otf binary

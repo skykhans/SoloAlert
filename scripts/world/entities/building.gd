@@ -20,14 +20,23 @@ var def_data: Dictionary = {}
 var _needs_power: bool = false
 var _is_facility: bool = false
 var _has_weapon: bool = false
+var _is_aa_intercept: bool = false
 var _provides: String = ""
 var _sprite: Sprite2D
 var _visual_size: Vector2
 var _repair_credit := 0.0
 var _turret_angle: float = 0.0
 var _smoke_timer: float = 0.0
+var _power_blink_cd: float = 0.0
 var _relay_frame := -1
 var _build_flash: float = 0.35
+var _b_bucket: int = -1
+var _b_bucket_idx: int = -1
+
+const _STAR_OFFSETS: PackedVector2Array = [
+	Vector2(0.0, -5.0), Vector2(1.352, -1.861), Vector2(4.755, -1.545), Vector2(2.187, 0.711), Vector2(2.939, 4.045),
+	Vector2(0.0, 2.3), Vector2(-2.939, 4.045), Vector2(-2.187, 0.711), Vector2(-4.755, -1.545), Vector2(-1.352, -1.861),
+]
 
 func is_building() -> bool:
 	return true
@@ -58,6 +67,7 @@ func setup(b_id: String, b_team: int, b_faction: String, origin: Vector2i, world
 	_needs_power = bool(def_data.get("requires_power", false)) or b_id == "radar" or b_id == "airfield"
 	_is_facility = Logistics.FACILITY_SET.has(b_id)
 	_has_weapon = def_data.has("weapon")
+	_is_aa_intercept = _has_weapon and bool(def_data["weapon"].get("air_only", false))
 	_provides = str(def_data.get("provides", ""))
 
 	var ts: int = GameData.TILE_SIZE
@@ -230,7 +240,12 @@ func _process(delta: float) -> void:
 		_process_defense_weapon(delta)
 
 	if not is_powered():
-		queue_redraw()
+		_power_blink_cd -= delta
+		if _power_blink_cd <= 0.0:
+			_power_blink_cd = 0.16
+			queue_redraw()
+	else:
+		_power_blink_cd = 0.0
 
 func _process_defense_weapon(delta: float) -> void:
 	if _relay_frame == Engine.get_process_frames(): return
@@ -240,7 +255,7 @@ func _process_defense_weapon(delta: float) -> void:
 	if _fire_cd > 0.0 or world_ref == null:
 		return
 	var w: Dictionary = def_data["weapon"]
-	if world_ref.fx.has_interceptables() and world_ref.fx.intercept(self, w):
+	if _is_aa_intercept and world_ref.fx.has_interceptables() and world_ref.fx.intercept(self, w):
 		_fire_cd += float(w.cooldown) * get_cooldown_mult()
 		return
 	var w_range: float = float(w["range"])
@@ -310,10 +325,9 @@ func _draw() -> void:
 	if is_primary:
 		var badge := Vector2(-hs.x * 0.66, roof + 11)
 		draw_circle(badge, 6.0, Color("121d28ce"))
-		var star := PackedVector2Array()
-		for i in 10:
-			star.append(badge + Vector2.from_angle(i * PI / 5 - PI / 2) * (5.0 if i % 2 == 0 else 2.3))
-		draw_colored_polygon(star, Color("ffcf48"))
+		draw_set_transform(badge)
+		draw_colored_polygon(_STAR_OFFSETS, Color("ffcf48"))
+		draw_set_transform(Vector2.ZERO)
 
 	if selected and team == GameData.Team.PLAYER and rally_point != position and supports_rally():
 		var local_rally: Vector2 = to_local(rally_point)

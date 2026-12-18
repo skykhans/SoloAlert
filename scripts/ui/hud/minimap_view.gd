@@ -41,7 +41,7 @@ func _build_luts(map_id: String) -> void:
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_PAUSABLE
-	custom_minimum_size = Vector2(246, 224)
+	custom_minimum_size = Vector2(224, 212)
 	clip_contents = true
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	mouse_filter = Control.MOUSE_FILTER_STOP
@@ -144,20 +144,30 @@ func _draw() -> void:
 		return
 
 	if not world_ref.is_radar_online(GameData.Team.PLAYER):
-		var t_ms := Time.get_ticks_msec() * 0.008
-		for y in range(0, int(size.y), 4):
-			var shade: float = 0.06 + 0.035 * sin(float(y) * 0.45 + t_ms)
-			draw_rect(Rect2(0, y, size.x, 2), Color(shade, shade + 0.015, shade + 0.03))
-		draw_arc(size * 0.5, 42.0, 0.0, TAU, 24, Color(0.55, 0.20, 0.18, 0.35), 1.5)
-		draw_string(_ui_font, Vector2(18, size.y * 0.46), "雷达离线 // NO RADAR", HORIZONTAL_ALIGNMENT_CENTER, size.x - 36, 14, Color(0.95, 0.36, 0.30))
+		var center := size * 0.5
+		var ink := Color("62b2a83d")
+		draw_rect(Rect2(Vector2.ZERO, size), Color("0a1c20"))
+		for i in range(-6,7):
+			var offset := i * 18.0
+			draw_line(center + Vector2(offset,-110), center + Vector2(offset,110), ink)
+			draw_line(center + Vector2(-112,offset), center + Vector2(112,offset), ink)
+		for radius in [36, 72, 100]: draw_arc(center, radius, 0, TAU, 96, ink, 1.5, true)
+		for i in 60:
+			var ray := Vector2.from_angle(i * TAU / 60)
+			draw_line(center + ray * (92 if i % 5 == 0 else 97), center + ray * 100, Color("85e1c788"), 1, true)
+		var seal := SpriteAtlas.get_faction_crest(world_ref.get_team_faction(0))
+		draw_texture_rect(seal, Rect2(center - Vector2(39,74), Vector2(78,78)), false, Color("ffffffd0"))
+		for y in range(0, int(size.y), 3): draw_line(Vector2(0,y), Vector2(size.x,y), Color("01070841"))
+		draw_rect(Rect2(0, center.y+8, size.x, 55), Color("061014df"))
+		draw_string(UITheme.get_bold_font(), Vector2(0,center.y+30), "雷 达 离 线", HORIZONTAL_ALIGNMENT_CENTER, size.x, 16, Color("ffbc62"))
 		var source := "空指部" if world_ref.get_team_faction(0) == "allied" else "雷达站"
-		var hint := "电力不足，请增加供电" if world_ref.has_tech_requirements(0, ["radar"]) else "需建造并供电 [%s]" % source
+		var hint := "电力不足，请增加供电" if world_ref.has_tech_requirements(0, ["radar"]) else "建造%s并供电" % source
 		if world_ref.team_state[0].blackout > 0.0:
 			hint = "电网遭渗透 · %d 秒" % ceili(world_ref.team_state[0].blackout)
 		elif world_ref.team_state[0].radar_jam > 0.0:
 			hint = "雷达受干扰 · %d 秒" % ceili(world_ref.team_state[0].radar_jam)
-		draw_string(_ui_font, Vector2(12, size.y * 0.57), hint, HORIZONTAL_ALIGNMENT_CENTER, size.x - 24, 12, Color(0.65, 0.72, 0.78))
-		draw_rect(Rect2(Vector2.ZERO, size), Color(0.28, 0.33, 0.40), false, 2.0)
+		draw_string(_ui_font, Vector2(12, center.y + 52), hint, HORIZONTAL_ALIGNMENT_CENTER, size.x - 24, 12, Color(0.65, 0.72, 0.78))
+		draw_rect(Rect2(Vector2.ZERO, size), Color("436664"), false, 2.0)
 		return
 
 	draw_texture_rect(_map_tex, Rect2(Vector2.ZERO, size), false)
@@ -218,7 +228,8 @@ func _draw() -> void:
 		var vp_size: Vector2 = world_ref.get_viewport_rect().size / world_ref.camera.zoom
 		var cam_pos: Vector2 = world_ref.camera.position
 		var tl: Vector2 = (cam_pos - vp_size * 0.5)
-		var vr := Rect2(Vector2(tl.x * sx, tl.y * sy), Vector2(vp_size.x * sx, vp_size.y * sy))
+		var field_width := vp_size.x - RTSCamera.SIDEBAR_WIDTH / world_ref.camera.zoom.x
+		var vr := Rect2(Vector2(tl.x * sx, tl.y * sy), Vector2(field_width * sx, vp_size.y * sy))
 		draw_rect(vr, Color(0.98, 0.98, 0.98, 0.92), false, 1.4)
 
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.26, 0.54, 0.72), false, 2.0)

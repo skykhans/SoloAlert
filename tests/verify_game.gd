@@ -15,6 +15,10 @@ func _ready() -> void:
 	call_deferred("_run_all")
 
 func _run_all() -> void:
+	if not OS.get_user_data_dir().replace("\\", "/").contains("/.godot/test-profile/"):
+		printerr("Refusing to write saves to the live user profile.")
+		get_tree().quit(2)
+		return
 	AudioSynth.set_muted(true)
 	var main_scene: PackedScene = load("res://scenes/main.tscn")
 	_assert(main_scene != null, "Main scene loads cleanly")

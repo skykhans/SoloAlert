@@ -5,7 +5,6 @@ extends RefCounted
 const _CARDINAL_I := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
 const _CARDINAL_I_AIR := [Vector2i.UP, Vector2i.LEFT, Vector2i.RIGHT, Vector2i.DOWN]
 const _CARDINAL_V := [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]
-const _WATER_LINE_CHECK := {"torpedo": true, "echo": true, "grip": true}
 
 var ai: SkirmishAI
 
@@ -493,7 +492,7 @@ func patrol_coast(ship: Unit, covering_landing: bool) -> void:
 		for point in route:
 			var distance := point.distance_to(target.position)
 			if distance > reach or distance < weapon.get("min_range", 0.0): continue
-			if _WATER_LINE_CHECK.has(weapon.proj_type) and not map.clear_water_line(point, target.position, target): continue
+			if GameData.WATER_LINE_PROJ.has(weapon.proj_type) and not map.clear_water_line(point, target.position, target): continue
 			ship.order_attack_move(point)
 			return
 	if covering_landing:
@@ -502,3 +501,16 @@ func patrol_coast(ship: Unit, covering_landing: bool) -> void:
 			if point.distance_to(ai._crossing.landing) > ship.get_active_weapon().range: continue
 			if ship.position.distance_to(point) > GameData.TILE_SIZE: ship.order_attack_move(point)
 			return
+	elif ship.order_mode == Unit.OrderMode.IDLE:
+		var w: BattleWorld = ai.world_ref
+		var enemy_teams: Array[int] = []
+		for team_idx in w.team_state:
+			if not w.allied(team_idx, ai.team) and w.remaining_bases(team_idx) > 0:
+				enemy_teams.append(team_idx)
+		if not enemy_teams.is_empty():
+			var pick_team: int = enemy_teams[ai._scout_index % enemy_teams.size()]
+			var goal: Vector2 = map.cell_to_world(w.spawn_points[pick_team])
+			var route := map.water_route(ship.position, goal, false)
+			if route.size() > 1:
+				ship.order_attack_move(route[mini(route.size() - 1, maxi(1, route.size() - 3))])
+				ai._scout_index += 1

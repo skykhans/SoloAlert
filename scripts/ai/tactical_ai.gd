@@ -34,6 +34,19 @@ func try_fire_superweapon() -> void:
 				best = pos
 				value = score
 				disrupt = ready
+		# Also consider dense visible enemy army/base clusters if no high-value known base is found
+		if not disrupt and value < 1400:
+			for c in ai._contacts:
+				if c.entity_id == "wall": continue
+				var pos: Vector2 = c.position
+				if pos.distance_squared_to(previous) < 9216.0: continue
+				var cluster_val: int = 0
+				for other in ai._contacts:
+					if other.entity_id != "wall" and pos.distance_squared_to(other.position) <= 22500.0:
+						cluster_val += other.cost if other is Building else int(other.def_data.get("cost", 300))
+				if cluster_val >= 1400 and cluster_val > value:
+					best = pos
+					value = cluster_val
 		if best != Vector2.INF and w.fire_power(t, id, best):
 			ai._known_bases.erase(best)
 			previous = best
@@ -90,8 +103,16 @@ func coordinate_army() -> void:
 	var best := -INF
 	var secondary: EntityBase
 	var secondary_value := -INF
+	var air_primary: EntityBase
+	var best_air := -INF
 	var site_threat_r2 := 520.0 * 520.0
 	var ally_threat_r2 := 380.0 * 380.0
+	var troops: Array[Unit] = w.get_team_units(t)
+	var sample_ground: Unit = null
+	for u in troops:
+		if not u.can_harvest and not u._is_naval and not u._is_air_def and not u.get_active_weapon().is_empty():
+			sample_ground = u
+			break
 	for target in ai._contacts:
 		if target.entity_id == "wall": continue
 		var tpos: Vector2 = target.position
@@ -114,6 +135,11 @@ func coordinate_army() -> void:
 					ally_attacker = target
 					break
 		var value := objective_value(target) - distance * 0.1
+		if value > best_air:
+			best_air = value
+			air_primary = target
+		if sample_ground != null and not can_reach(sample_ground, tpos):
+			continue
 		if value > best:
 			secondary = primary
 			secondary_value = best
@@ -127,13 +153,17 @@ func coordinate_army() -> void:
 		objective = primary.position
 		ai._last_seen = objective
 		ai._memory_time = 45.0
-	elif ai._memory_time > 0.0: objective = ai._last_seen
+	elif ai._memory_time > 0.0 and (sample_ground == null or can_reach(sample_ground, ai._last_seen)):
+		objective = ai._last_seen
 	var available: Array[Unit] = []
+	var wounded_home: Array[Unit] = []
 	var advance: Unit
+	var active_armor: Array[Unit] = []
 	var aircraft: Array[Unit] = []
-	var troops: Array[Unit] = w.get_team_units(t)
 	var reserved := reserved_vehicles(troops)
 	ai._naval.coordinate_fleet(troops)
+	var service_bay: Building = w.find_first_building(t, "service")
+	var hospital_site: Building = w.find_first_building(t, "hospital")
 	var harv_count := 0
 	for u in troops:
 		if u.can_harvest:
@@ -147,9 +177,17 @@ func coordinate_army() -> void:
 		if om == Unit.OrderMode.BOARD or om == Unit.OrderMode.CHARGE or om == Unit.OrderMode.SERVICE or om == Unit.OrderMode.SEEK_SERVICE: continue
 		if u.parasite_team >= 0 or u.chrono_lock > 0.0 or not u.demolition.is_empty() or u.get_active_weapon().is_empty(): continue
 		if u.get_hp_ratio() < 0.28:
+			var clinic: Building = hospital_site if u.is_infantry else service_bay
+			if clinic != null and clinic.is_alive and u.position.distance_squared_to(home) <= 44100.0:
+				var svc_pt: Vector2 = EntityBase.Logistics.service_point(clinic, u)
+				if svc_pt != Vector2.INF:
+					u.issue(Unit.OrderMode.SEEK_SERVICE, clinic)
+					continue
 			if om != Unit.OrderMode.MOVE and u.position.distance_squared_to(home) > 44100.0:
 				var retreat: Vector2 = w.battle_map.approach_point(u.position, home, 3.0 * GameData.TILE_SIZE)
 				if retreat != Vector2.INF: u.order_move(retreat)
+			elif u.position.distance_squared_to(home) <= 44100.0:
+				wounded_home.append(u)
 			continue
 		if u._is_desolator:
 			var close_enemies := 0
@@ -166,7 +204,31 @@ func coordinate_army() -> void:
 				if u.target_pos != threat: u.order_attack_move(threat)
 				continue
 		if om == Unit.OrderMode.IDLE or om == Unit.OrderMode.GUARD: available.append(u)
-		elif om == Unit.OrderMode.ATTACK_MOVE: advance = u
+		elif om == Unit.OrderMode.ATTACK_MOVE or om == Unit.OrderMode.ATTACK_TARGET:
+			if om == Unit.OrderMode.ATTACK_MOVE: advance = u
+			if not u.is_infantry and not u.is_air and u.iron_curtain_timer <= 0.0:
+				active_armor.append(u)
+	# Cast offensive Iron Curtain on friendly vehicles actually engaging enemies
+	if w.power_ready(t, "iron_curtain") and threat == Vector2.ZERO and not active_armor.is_empty() and not ai._contacts.is_empty():
+		var best_ic_pos := Vector2.ZERO
+		var best_ic_count := 0
+		var engage_r2 := 260.0 * 260.0
+		for u in active_armor:
+			var engaged := false
+			for c in ai._contacts:
+				if u.position.distance_squared_to(c.position) <= engage_r2:
+					engaged = true
+					break
+			if not engaged: continue
+			var count := 0
+			for ally_v in active_armor:
+				if u.position.distance_squared_to(ally_v.position) <= 140.0 * 140.0:
+					count += 1
+			if count > best_ic_count:
+				best_ic_count = count
+				best_ic_pos = u.position
+		if best_ic_count >= 2 or (best_ic_count == 1 and w.elapsed_time > 180.0):
+			w.fire_power(t, "iron_curtain", best_ic_pos)
 	if objective == Vector2.ZERO and threat == Vector2.ZERO:
 		var nearest := INF
 		for pos: Vector2 in ai._known_bases:
@@ -181,8 +243,9 @@ func coordinate_army() -> void:
 			if not reachable: continue
 			objective = pos
 			nearest = distance
-	var destination := threat if threat != Vector2.ZERO else (ally_attacker.position if ally_attacker != null else objective)
-	var air_mission: EntityBase = attacker if threat != Vector2.ZERO else (ally_attacker if ally_attacker != null else primary)
+	var air_objective := air_primary.position if air_primary != null else objective
+	var destination := threat if threat != Vector2.ZERO else (ally_attacker.position if ally_attacker != null else air_objective)
+	var air_mission: EntityBase = attacker if threat != Vector2.ZERO else (ally_attacker if ally_attacker != null else (air_primary if air_primary != null else primary))
 	if destination != Vector2.ZERO:
 		for site: Building in bases:
 			if not site.drop_ready(): continue
@@ -192,16 +255,28 @@ func coordinate_army() -> void:
 		for wing in aircraft:
 			if air_mission == null or wing.can_target(air_mission): wing.order_attack_move(destination)
 	if threat != Vector2.ZERO:
-		available.sort_custom(func(a: Unit, b: Unit): return a.position.distance_squared_to(threat) < b.position.distance_squared_to(threat))
-		var defenders := raiders * 2 if attacker != null else available.size()
-		for u in available:
+		var defense_pool: Array[Unit] = available.duplicate()
+		defense_pool.append_array(wounded_home)
+		defense_pool.sort_custom(func(a: Unit, b: Unit): return a.position.distance_squared_to(threat) < b.position.distance_squared_to(threat))
+		var defenders := raiders * 2 if attacker != null else defense_pool.size()
+		var committed := {}
+		for u in defense_pool:
 			if attacker != null and not u.can_target(attacker): continue
 			if can_reach(u, threat):
 				u.order_attack_move(threat)
+				committed[u] = true
 				defenders -= 1
 				if defenders == 0: break
 		w.fire_power(t, "iron_curtain", protected_site)
-		return
+		if attacker == null or raiders >= 3:
+			return
+		var leftovers: Array[Unit] = []
+		for u in available:
+			if not committed.has(u):
+				leftovers.append(u)
+		available = leftovers
+		if available.size() < 2:
+			return
 	if ally_attacker != null and available.size() >= 2:
 		var reinforcements := mini(3, available.size() / 2)
 		var remaining_avail: Array[Unit] = []
@@ -242,7 +317,8 @@ func coordinate_army() -> void:
 					break
 		return
 	if ai._attack_cd > 0.0 or objective == Vector2.ZERO: return
-	var needed := 2 if advance != null or w.elapsed_time > 120.0 else ai._wave_threshold
+	var late_wave: int = maxi(4 if ai.difficulty == "easy" else 6, ai._wave_threshold)
+	var needed: int = 2 if advance != null else (late_wave if w.elapsed_time > 240.0 else ai._wave_threshold)
 	if w.elapsed_time > 120.0 and harv_count == 0: needed = 1
 	if available.size() < needed: return
 	if primary != null:
@@ -265,14 +341,20 @@ func coordinate_army() -> void:
 			sent += 1
 		elif primary == null or u.can_target(primary):
 			main_force.append(u)
-	if not main_force.is_empty(): w.fire_power(t, "chronosphere", objective, main_force)
+	if not main_force.is_empty() and w.power_ready(t, "chronosphere"):
+		var chrono_squad: Array[Unit] = []
+		for u in main_force:
+			if not u.is_infantry and not u.is_air:
+				chrono_squad.append(u)
+		if chrono_squad.size() >= 3 or (chrono_squad.size() >= 2 and w.elapsed_time > 240.0):
+			w.fire_power(t, "chronosphere", objective, chrono_squad)
 	for u in main_force:
 		if not can_reach(u, objective): continue
 		u.order_attack_move(objective)
 		sent += 1
-		if not u.is_infantry and w.power_ready(t, "iron_curtain"):
-			w.fire_power(t, "iron_curtain", u.position)
-	if sent > 0: ai._attack_cd = 22.0 if ai.difficulty == "easy" else (14.0 if ai.difficulty == "normal" else 10.0)
+	if sent > 0:
+		var base_cd := 22.0 if ai.difficulty == "easy" else (14.0 if ai.difficulty == "normal" else 10.0)
+		ai._attack_cd = base_cd * ([1.0, 0.75, 1.25][ai.style])
 
 func spy_target(origin: Vector2) -> Building:
 	var w: BattleWorld = ai.world_ref

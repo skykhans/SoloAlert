@@ -1,39 +1,64 @@
 extends RefCounted
 ## Stateless helpers for BattleHUD power LED gauge, cameo build grid construction, radial overlay drawing, and slot refreshes.
 
+static func plate(x: int, y: int, width: int, height: int) -> StyleBoxTexture:
+	var box := StyleBoxTexture.new()
+	box.texture = UITheme.COMMAND
+	box.region_rect = Rect2(x, y, width, height)
+	box.set_content_margin_all(0)
+	return box
+
+static func apply_livery(hud: BattleHUD, faction: String) -> void:
+	var x := 0 if faction == "allied" else 304
+	var body := plate(x, 304, 304, 56)
+	body.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_TILE_FIT
+	hud._sidebar.add_theme_stylebox_override("panel", body)
+	var header := plate(x, 240, 304, 64)
+	header.content_margin_left = 9
+	header.content_margin_right = 21
+	header.content_margin_top = 10
+	header.content_margin_bottom = 10
+	hud._header.add_theme_stylebox_override("panel", header)
+	var radar := plate(x, 0, 304, 240)
+	radar.content_margin_left = 40
+	radar.content_margin_right = 40
+	radar.content_margin_top = 14
+	radar.content_margin_bottom = 14
+	hud._radar_frame.add_theme_stylebox_override("panel", radar)
+	var face := plate(x + 128,396,68,36)
+	var paint := plate(x + 128,360,68,36)
+	for button: Button in hud._tab_buttons.values():
+		button.add_theme_stylebox_override("normal", face)
+		button.add_theme_stylebox_override("pressed", paint)
+		button.add_theme_stylebox_override("hover_pressed", paint)
+	var tools := plate(x + 196,360,108,36)
+	var active := plate(x + 196,396,108,36)
+	for button in [hud._repair_btn, hud._sell_btn]:
+		button.add_theme_stylebox_override("normal", tools)
+		button.add_theme_stylebox_override("pressed", active)
+		button.add_theme_stylebox_override("hover_pressed", active)
+	hud._country_label.add_theme_color_override("font_color", Color("8ed3ff") if x == 0 else Color("ff9675"))
+
 static func draw_power_led(hud: BattleHUD) -> void:
 	var led := hud._power_led
-	var s: Vector2 = led.size
-	if s.y < 20.0:
-		return
-	var segs: int = 20
-	var pad_x: float = 5.0
-	var pad_y: float = 4.0
-	var seg_h: float = (s.y - pad_y * 2.0) / float(segs)
-	var max_scale: float = maxf(140.0, float(maxi(hud._pow_prod, hud._pow_cons)) * 1.15)
-	var lit_segs: int = int(round(clampf(float(hud._pow_prod) / max_scale, 0.0, 1.0) * float(segs)))
-	var cons_y: float = s.y - pad_y - clampf(float(hud._pow_cons) / max_scale, 0.0, 1.0) * (s.y - pad_y * 2.0)
-
-	var low_pow: bool = hud._pow_prod < hud._pow_cons
-	for i in range(segs):
-		var y_top: float = s.y - pad_y - float(i + 1) * seg_h + 1.0
-		var r := Rect2(pad_x, y_top, s.x - pad_x * 2.0, maxf(2.0, seg_h - 2.0))
-		var col := Color(0.12, 0.14, 0.17)
-		if i < lit_segs:
-			if low_pow:
-				col = Color(0.95, 0.24, 0.20)
-			elif hud._pow_prod < hud._pow_cons + 25:
-				col = Color(0.98, 0.78, 0.18)
-			else:
-				var frac: float = float(i) / float(segs)
-				col = Color("36bb9a").lerp(Color("c7f499"), frac)
-		led.draw_rect(r, col)
-
-	# Demand threshold marker line
-	led.draw_line(Vector2(2.0, cons_y), Vector2(s.x - 2.0, cons_y), Color(1.0, 0.95, 0.95), 2.0)
+	var scale := maxf(140.0, maxi(hud._pow_prod, hud._pow_cons) * 1.15)
+	var width := led.size.x - 28.0
+	var lit := roundi(hud._pow_prod / scale * 24)
+	var lamp := Color("ff5033") if hud._pow_prod < hud._pow_cons else Color("ffbd29") if hud._pow_prod < hud._pow_cons + 25 else Color("5fe5ab")
+	led.draw_colored_polygon([Vector2(12,2),Vector2(3,16),Vector2(10,16),Vector2(7,26),Vector2(18,11),Vector2(11,11)], Color("ffca4f"))
+	led.draw_style_box(UITheme.plate(UITheme.Plate.WELL), Rect2(21, 2, width + 7, 24))
+	for i in 24:
+		var x := 25.0 + floorf(width * i / 24.0)
+		var color := lamp if i < lit else Color("293737")
+		var length := floorf(width / 24.0) - 2
+		led.draw_rect(Rect2(x,6,length,16), color.darkened(0.35))
+		led.draw_rect(Rect2(x,7,length,10), color)
+		led.draw_rect(Rect2(x,8,length,2), color.lightened(0.25))
+	var demand := 25 + roundi(width * hud._pow_cons / scale)
+	led.draw_line(Vector2(demand,4),Vector2(demand,24),Color.WHITE,2)
 
 static func rebuild_grid_slots(hud: BattleHUD, roster: Dictionary) -> void:
-	hud._show_item_info(false)
+	hud._tooltip_label.hide()
 	var page: Dictionary = hud._pages[hud.active_tab]
 	page.roster = roster
 	for ch in page.grid.get_children():
@@ -53,30 +78,24 @@ static func rebuild_grid_slots(hud: BattleHUD, roster: Dictionary) -> void:
 static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) -> Dictionary:
 	var item_id: String = str(item_def["id"])
 	var btn := Button.new()
-	btn.custom_minimum_size = Vector2(96, 80)
+	btn.custom_minimum_size = Vector2(112, 89)
+	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn.clip_contents = true
 	btn.focus_mode = Control.FOCUS_NONE
-	btn.add_theme_stylebox_override("normal", UITheme.plate(UITheme.Plate.WELL))
+	btn.add_theme_stylebox_override("normal", UITheme.plate(UITheme.Plate.BUTTON))
 
 	var tex_rect := TextureRect.new()
 	tex_rect.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	tex_rect.offset_left = 3.0
 	tex_rect.offset_right = -3.0
 	tex_rect.offset_top = 3.0
-	tex_rect.offset_bottom = 59.0
+	tex_rect.offset_bottom = 69.0
+	tex_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	tex_rect.texture = SpriteAtlas.get_icon(item_id, fac, hud.world_ref.team_state[0].country)
 	tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	tex_rect.stretch_mode = TextureRect.STRETCH_SCALE
 	tex_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	btn.add_child(tex_rect)
-
-	# Bottom dark nameplate strip
-	var plate := ColorRect.new()
-	plate.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	plate.offset_top = -20.0
-	plate.color = Color("1d2626")
-	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	btn.add_child(plate)
 
 	var name_lbl := Label.new()
 	name_lbl.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
@@ -84,17 +103,19 @@ static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) 
 	name_lbl.text = str(item_def["name"])
 	name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	name_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	name_lbl.add_theme_font_size_override("font_size", 11)
+	name_lbl.add_theme_font_size_override("font_size", 13)
+	name_lbl.add_theme_constant_override("outline_size", 2)
+	name_lbl.add_theme_color_override("font_outline_color", Color("101719"))
 	name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	btn.add_child(name_lbl)
 
 	# Top-left gold cost tag
 	var cost_lbl := Label.new()
 	cost_lbl.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	cost_lbl.offset_left = 5.0
-	cost_lbl.offset_top = 3.0
+	cost_lbl.offset_left = 7.0
+	cost_lbl.offset_top = 4.0
 	cost_lbl.text = "$" + str(item_def["cost"])
-	cost_lbl.add_theme_font_size_override("font_size", 10)
+	cost_lbl.add_theme_font_size_override("font_size", 12)
 	cost_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.28))
 	cost_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.9))
 	cost_lbl.add_theme_constant_override("shadow_offset_x", 1)
@@ -147,16 +168,16 @@ static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) 
 			elif mb.button_index == MOUSE_BUTTON_RIGHT:
 				hud._on_slot_right_click(item_id, mb.shift_pressed)
 	)
-	btn.mouse_exited.connect(hud._show_item_info.bind(false))
+	btn.mouse_exited.connect(hud._tooltip_label.hide)
 	btn.mouse_entered.connect(func() -> void:
-		hud._show_item_info(true)
+		hud._tooltip_label.show()
 		var p_delta: int = int(item_def.get("power", 0))
 		var p_str: String = ""
 		if p_delta > 0:
 			p_str = " | 电力+%d" % p_delta
 		elif p_delta < 0:
 			p_str = " | 耗电%d" % (-p_delta)
-		hud._tooltip_label.text = "%s ($%d%s): %s" % [str(item_def["name"]), int(item_def["cost"]), p_str, str(item_def["desc"])]
+		hud._tooltip_label.text = "%s   $%d%s\n%s" % [str(item_def["name"]), int(item_def["cost"]), p_str, str(item_def["desc"])]
 		if item_id in hud.world_ref.team_state[0].stolen_plans:
 			hud._tooltip_label.text += "\n实验室蓝图 · 任意己方兵营均可训练"
 	)

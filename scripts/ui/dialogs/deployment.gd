@@ -2,6 +2,7 @@ extends AcceptDialog
 
 signal configured(seats: Array)
 const SPAWNS := ["西南", "东北", "西北", "东南", "西侧", "东侧", "北侧", "南侧"]
+var map_id: String
 var seats: Array = []
 var rows := []
 var count := OptionButton.new()
@@ -29,8 +30,21 @@ func _ready() -> void:
 	count.select(seats.size() - 2)
 	count.item_selected.connect(func(_index): validate())
 	list.add_child(count)
+	var labels := SPAWNS.duplicate()
+	match map_id:
+		"polar_sound": labels = ["西南", "东北", "西北", "东南", "西岸偏南", "东岸偏北", "西岸偏北", "东岸偏南"]
+		"split_coast", "tidal_bay": labels = ["西南", "东北", "西北", "东南", "南岸偏西", "北岸偏东", "北岸偏西", "南岸偏东"]
+	var countries: Array = GameData.COUNTRIES.allied + GameData.COUNTRIES.soviet
+	var names := countries.map(func(c): return ("盟军 · " if c in GameData.COUNTRIES.allied else "苏军 · ") + c)
+	var unused := countries.duplicate()
+	for seat in seats: unused.erase(seat.get("country", GameData.COUNTRIES[seat.faction][0]))
 	for i in 8:
-		var seat: Dictionary = seats[i] if i < seats.size() else {"faction": "allied" if i % 2 == 0 else "soviet", "side": i, "spawn": i, "style": i % 3}
+		var seat: Dictionary
+		if i < seats.size():
+			seat = seats[i]
+		else:
+			var country: String = unused.pop_front() if i % 2 == 0 else unused.pop_back()
+			seat = {"country":country, "side":i, "spawn":i, "style":i % 3}
 		var row := HBoxContainer.new()
 		row.custom_minimum_size = Vector2(620, 38)
 		list.add_child(row)
@@ -39,13 +53,12 @@ func _ready() -> void:
 		label.text = "玩家" if i == 0 else "电脑 %d" % i
 		label.add_theme_color_override("font_color", GameData.COLORS[i])
 		row.add_child(label)
-		var countries: Array = GameData.COUNTRIES.allied + GameData.COUNTRIES.soviet
-		var names := countries.map(func(c): return ("盟军 · " if c in GameData.COUNTRIES.allied else "苏军 · ") + c)
-		var selector := _options(row, names, countries.find(seat.get("country", GameData.COUNTRIES[seat.faction][0])))
+		var selected: String = seat.country if seat.has("country") else GameData.COUNTRIES[seat.faction][0]
+		var selector := _options(row, names, countries.find(selected))
 		for j in countries.size():
 			selector.get_popup().set_item_tooltip(j, GameData.country_description(countries[j]))
 		_options(row, ["队伍 1", "队伍 2", "队伍 3", "队伍 4", "队伍 5", "队伍 6", "队伍 7", "队伍 8"], seat.side)
-		_options(row, SPAWNS, seat.spawn)
+		_options(row, labels, seat.spawn)
 		_options(row, ["均衡", "快攻", "防守"] if i > 0 else ["手动"], seat.style).disabled = i == 0
 		rows.append(row)
 	list.add_child(warning)

@@ -110,7 +110,10 @@ func _remove_projectile_at(idx: int) -> void:
 	var p := _projectiles[idx]
 	if _is_interceptable_type(str(p["type"])):
 		_salvo_count = maxi(0, _salvo_count - 1)
-	_projectiles.remove_at(idx)
+	var last := _projectiles.size() - 1
+	if idx != last:
+		_projectiles[idx] = _projectiles[last]
+	_projectiles.pop_back()
 	if _proj_pool.size() < MAX_POOL:
 		p["target"] = null
 		p["attacker"] = null
@@ -304,7 +307,7 @@ func _over_water(pos: Vector2) -> bool:
 	return map.get_tile(map.world_to_cell(pos)) == GameData.TileType.WATER
 
 func spawn_explosion(pos: Vector2, radius: float, leave_crater: bool = false, airborne: bool = false) -> void:
-	AudioSynth.play("explosion", -4.0 if radius < 28.0 else 0.0)
+	AudioSynth.play_at(world_ref, "explosion", pos, -4.0 if radius < 28.0 else 0.0)
 	if airborne:
 		_spawn_burst(pos, radius * 2.6, 0.46, false)
 		return
@@ -351,6 +354,7 @@ func spawn_move_marker(pos: Vector2, is_attack: bool = false) -> void:
 
 func launch_nuke(target_pos: Vector2, attacker_team: int) -> void:
 	AudioSynth.play("alert", 1.0)
+	AudioSynth.play_eva("nuke_launched", true)
 	_nukes.append({
 		"target": target_pos,
 		"timer": 2.2,
@@ -367,12 +371,13 @@ func spawn_nuke_blast(pos: Vector2, rad: float) -> void:
 			"radius": rad * 0.45,
 			"life": 45.0,
 		})
-	AudioSynth.play("nuke", 2.0)
+	AudioSynth.play_at(world_ref, "nuke", pos, 1.5, 0.03, true)
 	if world_ref != null and world_ref.camera != null:
 		world_ref.camera.add_shake(18.0)
 
 func launch_weather_storm(target_pos: Vector2, attacker_team: int) -> void:
 	AudioSynth.play("alert", 1.0)
+	AudioSynth.play_eva("weather_storm", true)
 	_storms.append({
 		"center": target_pos,
 		"team": attacker_team,
@@ -388,15 +393,18 @@ func _process(delta: float) -> void:
 		_update_nukes(delta)
 	if not _storms.is_empty():
 		_update_storms(delta)
+	var craters_before := _craters.size()
 	_update_decay_lists(delta)
-	var has_visuals := (
+	var crater_changed := _craters.size() != craters_before
+	var has_active := (
 		not _projectiles.is_empty() or not _beams.is_empty() or not _explosions.is_empty()
-		or not _craters.is_empty() or not _smokes.is_empty() or not _popups.is_empty()
+		or not _smokes.is_empty() or not _popups.is_empty()
 		or not _move_markers.is_empty() or not _nukes.is_empty() or not _storms.is_empty()
 	)
-	if has_visuals or _had_visuals:
-		_had_visuals = has_visuals
-		_surface.queue_redraw()
+	if has_active or crater_changed or _had_visuals:
+		_had_visuals = has_active
+		if has_active:
+			_surface.queue_redraw()
 		queue_redraw()
 
 func _update_projectiles(delta: float) -> void:
@@ -498,15 +506,16 @@ func _update_storms(delta: float) -> void:
 		s["duration"] -= delta
 		s["bolt_timer"] -= delta
 		if float(s["bolt_timer"]) <= 0.0:
-			s["bolt_timer"] = 0.26
+			s["bolt_timer"] = 0.22
 			var angle: float = randf() * TAU
-			var dist: float = randf() * 175.0
+			var spread: float = 85.0 if float(s["duration"]) > 3.2 else 170.0
+			var dist: float = sqrt(randf()) * spread
 			var strike_pos: Vector2 = (s["center"] as Vector2) + Vector2.from_angle(angle) * dist
 			spawn_tesla_arc(strike_pos + Vector2(randf_range(-40.0, 40.0), -260.0), strike_pos, 4.0)
-			spawn_explosion(strike_pos, 32.0, true)
-			AudioSynth.play("tesla", 0.0)
+			spawn_explosion(strike_pos, 36.0, true)
+			AudioSynth.play_at(world_ref, "tesla", strike_pos, 0.0, 0.08, true)
 			if world_ref != null:
-				world_ref.apply_area_damage(strike_pos, 65.0, 230.0, "tesla", int(s["team"]))
+				world_ref.apply_area_damage(strike_pos, 78.0, 290.0, "tesla", int(s["team"]))
 		if float(s["duration"]) <= 0.0:
 			_storms.remove_at(i)
 

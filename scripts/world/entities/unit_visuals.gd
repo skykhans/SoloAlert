@@ -2,15 +2,14 @@ extends RefCounted
 ## Stateless unit sprite construction, fleet wake/rotor animation, muzzle projection, and tactical _draw rendering.
 
 static func build_sprites(u: Unit, world: Node) -> void:
+	u.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	u._hull_sprite = Sprite2D.new()
 	u._hull_sprite.texture = SpriteAtlas.get_unit_hull(u.entity_id, u.faction, u._is_wing and world.team_state[u.team].country == "韩国")
-	u._hull_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	if u._is_fleet:
 		var width: float = SpriteAtlas.FLEET_WIDTH[u.entity_id]
 		u._hull_sprite.hframes = 8
 		u._hull_sprite.vframes = 4
 		u._hull_sprite.scale = Vector2(width, width / RTSCamera.DEPTH) / (u._hull_sprite.texture.get_width() / 8)
-		u._hull_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		if u._is_naval:
 			u._sprite_lift = width * 0.145 if not u._is_submerged else 0.0
 			u._hull_sprite.offset.y = -u._sprite_lift / u._hull_sprite.scale.y
@@ -48,17 +47,14 @@ static func build_sprites(u: Unit, world: Node) -> void:
 		if u.entity_id == "cutter":
 			u._turret_sprite.hframes = 8
 			u._turret_sprite.vframes = 4
-			u._turret_sprite.texture_filter = u._hull_sprite.texture_filter
 			u._turret_sprite.scale = u._hull_sprite.scale * 0.52
 		elif u.entity_id in SpriteAtlas.MAIN_TANKS:
 			u._turret_sprite.hframes = 4
-			u._turret_sprite.texture_filter = u._hull_sprite.texture_filter
 			u._turret_sprite.scale = u._hull_sprite.scale
 			u._turret_sprite.offset = u._hull_sprite.offset
 		else:
 			u._turret_sprite.hframes = 8
 			u._turret_sprite.vframes = 4
-			u._turret_sprite.texture_filter = u._hull_sprite.texture_filter
 			u._turret_sprite.scale = u._hull_sprite.scale
 			u._turret_sprite.position.y = -u._sprite_lift - u._hull_sprite.scale.y * 10.0
 		u.add_child(u._turret_sprite)
@@ -66,6 +62,7 @@ static func build_sprites(u: Unit, world: Node) -> void:
 	if u.can_cloak:
 		u._disguise_sprite = Sprite2D.new()
 		u._disguise_sprite.texture = SpriteAtlas.get_misc("mirage_tree")
+		u._disguise_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 		u._disguise_sprite.position.y = -SpriteAtlas.TREE_LIFT
 		u._disguise_sprite.visible = false
 		u.add_child(u._disguise_sprite)
@@ -76,7 +73,6 @@ static func set_upright_sprite(u: Unit, width: float, lift := 0.18) -> void:
 	var pixels := u._hull_sprite.texture.get_height() / u._hull_sprite.vframes
 	u._hull_sprite.offset.y = -pixels * lift
 	u._hull_sprite.scale = Vector2(width, height) / pixels
-	u._hull_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 
 static func face_sprite(sprite: Sprite2D, angle: float) -> void:
 	if sprite.hframes == 8:
@@ -89,11 +85,7 @@ static func face_sprite(sprite: Sprite2D, angle: float) -> void:
 
 static func draw_rotor(rotor: Node2D) -> void:
 	rotor.draw_circle(Vector2.ZERO, 25, Color("c5deef25"))
-	for i in 4:
-		var dir := Vector2.from_angle(PI * 0.5 * i)
-		rotor.draw_line(dir, dir * 23, Color("18212daa"), 1.8)
-		rotor.draw_line(dir * 23, dir * 25, Color("ffcf69cc"), 1.8)
-	rotor.draw_circle(Vector2.ZERO, 1.7, Color("45505a"))
+	rotor.draw_texture_rect(SpriteAtlas.get_misc("rotor"), Rect2(-26, -26, 52, 52), false)
 
 # The orthographic renders span 12 model units. Use the rendered heading, including the independent gun mount.
 static func gun_mount(u: Unit, bow: Vector2) -> Vector2:
@@ -155,14 +147,16 @@ static func draw_unit(u: Unit) -> void:
 	if u.controller != null:
 		u.draw_arc(Vector2.ZERO, u.radius + 3.0, 0.0, TAU, 24, Color("d2a0ff"), 2.0)
 		u.draw_rect(Rect2(-5, -u.radius - 13, 10, 4), u.get_team_color())
-	# Ground shadow for air units (Rocketeer / Kirov)
 	if u.is_parachuting():
-		var canopy := Vector2(0, -u.air_altitude - 18)
-		u.draw_circle(Vector2.ZERO, u.radius, Color(0, 0, 0, 0.32))
+		var canopy := u._hull_sprite.position - Vector2(0, 44)
+		var cloth := SpriteAtlas.get_misc("canopy")
+		var size := Vector2(36, 36 / RTSCamera.DEPTH)
+		u.draw_texture_rect(cloth, Rect2(Vector2(u.air_altitude * 0.39, 0) - size * 0.5, size), false, Color("08101955"))
 		for side in [-1, 1]:
-			u.draw_line(canopy + Vector2(13 * side, 0), u._hull_sprite.position, Color("dfebef"), 1.0)
-		u.draw_arc(canopy, 9.0, PI, TAU, 20, u.get_team_color(), 9.0)
-		u.draw_line(canopy - Vector2(14, 0), canopy + Vector2(14, 0), Color.WHITE, 2.0)
+			var harness := u._hull_sprite.position + Vector2(3 * side, -12)
+			u.draw_line(canopy + Vector2(15 * side, 3), harness, Color("e9ddbd"), 0.9, true)
+			u.draw_line(canopy + Vector2(7 * side, 11), harness, Color("b7aa8d"), 0.8, true)
+		u.draw_texture_rect(cloth, Rect2(canopy - size * 0.5, size), false, Color.WHITE.lerp(u.get_team_color(), 0.45))
 	elif u._is_fleet:
 		var shadow := Vector2(u.air_altitude * 0.39 + 2.0, 2.0)
 		if u._wake != null: shadow = Vector2(u._sprite_lift * 0.26, -u._sprite_lift * 0.81)
@@ -183,11 +177,10 @@ static func draw_unit(u: Unit) -> void:
 		u.draw_circle(Vector2.ZERO, u.def_data.weapon.splash, Color(0.52, 1.0, 0.16, 0.16))
 		u.draw_arc(Vector2.ZERO, u.def_data.weapon.splash, 0, TAU, 48, Color("94e84e"), 1.5)
 	if u.deployed and u.entity_id == "gi":
-		for i in range(6):
-			var ang: float = float(i) * TAU / 6.0
-			var p := Vector2.from_angle(ang) * 11.0
-			u.draw_circle(p, 3.2, Color(0.68, 0.60, 0.42))
-			u.draw_circle(p, 2.0, Color(0.80, 0.72, 0.52))
+		var bags := SpriteAtlas.get_misc("sandbags")
+		var bounds := Rect2(-16, -16 / RTSCamera.DEPTH, 32, 32 / RTSCamera.DEPTH)
+		u.draw_texture_rect(bags, Rect2(bounds.position + Vector2(2, 2), bounds.size), false, Color("08101988"))
+		u.draw_texture_rect(bags, bounds, false)
 
 	# Harvester cargo bar
 	if u.can_harvest and (u.selected or u.cargo > 0):

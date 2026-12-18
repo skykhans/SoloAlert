@@ -14,21 +14,17 @@ const _WEAPON_NAMES := {
 }
 const _POWERED_TECH := {"sensor": true, "shroud_generator": true, "cloning_center": true, "ore_purifier": true}
 
-static func refresh(world_ref: BattleWorld, title_lbl: Label, detail_lbl: Label, deploy_btn: Button) -> void:
+static func refresh(world_ref: BattleWorld, title_lbl: Label, detail_lbl: Label, deploy_btn: Button) -> bool:
 	var sel: Array[EntityBase] = []
 	for e in world_ref.selected_entities:
 		if is_instance_valid(e) and e.is_alive:
 			sel.append(e)
-	if sel.is_empty():
-		title_lbl.text = "Ctrl + 数字编队 · 双按数字定位"
-		detail_lbl.text = "左键选择或下令，右键取消或拖动视角。生产图标左键排队，右键暂停或取消，Shift 批量生产。"
-		deploy_btn.disabled = true
-		return
-
+	if sel.is_empty(): return false
 	if sel.size() == 1:
 		_refresh_single(world_ref, sel[0], title_lbl, detail_lbl, deploy_btn)
 	else:
 		_refresh_multi(world_ref, sel, title_lbl, detail_lbl, deploy_btn)
+	return true
 
 static func _refresh_single(world_ref: BattleWorld, e: EntityBase, title_lbl: Label, detail_lbl: Label, deploy_btn: Button) -> void:
 	var team_tag: String = "中立" if e.team == GameData.Team.NEUTRAL else "己方" if e.team == 0 else ("盟友" if world_ref.allied(e.team, 0) else "敌方")

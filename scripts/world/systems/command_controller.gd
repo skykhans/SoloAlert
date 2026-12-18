@@ -44,7 +44,8 @@ func handle_world_input(event: InputEvent) -> void:
 		world.tactical_overlay.queue_redraw()
 
 func handle_hotkey(ev: InputEventKey) -> void:
-	var kc: int = Profile.command(ev.keycode)
+	var raw_key: int = ev.physical_keycode if ev.physical_keycode != 0 else ev.keycode
+	var kc: int = Profile.command(raw_key)
 	if kc >= KEY_0 and kc <= KEY_9:
 		var grp: int = kc - KEY_0
 		if ev.ctrl_pressed:
@@ -105,13 +106,14 @@ func command(kc: int) -> void:
 			AudioSynth.play("select")
 			world.hud_dirty.emit()
 		KEY_D:
-			for e in world.selected_entities.duplicate():
-				if e is Building and e.team == 0:
-					e.activate()
-					return
 			var deployed_any: bool = false
-			for u in get_selected_units():
-				if u.trigger_deploy():
+			var pre_units := get_selected_units()
+			for e in world.selected_entities.duplicate():
+				if e is Building and e.team == GameData.Team.PLAYER:
+					e.activate()
+					deployed_any = true
+			for u in pre_units:
+				if is_instance_valid(u) and u.is_alive and u.trigger_deploy():
 					deployed_any = true
 			if deployed_any:
 				world.hud_dirty.emit()
@@ -570,7 +572,7 @@ func try_order(world_pos: Vector2, clicked: EntityBase, append: bool) -> bool:
 		var full := 0
 		var hostile := clicked.team != GameData.Team.NEUTRAL and not world.allied(clicked.team, GameData.Team.PLAYER)
 		var serviceable := clicked.is_building() and clicked.entity_id != "outpost" and (
-			clicked.team == GameData.Team.NEUTRAL or (clicked.team == GameData.Team.PLAYER and (clicked.hp < clicked.max_hp or not clicked.demolition.is_empty())))
+			clicked.team == GameData.Team.NEUTRAL or (world.allied(clicked.team, GameData.Team.PLAYER) and (clicked.hp < clicked.max_hp or not clicked.demolition.is_empty())))
 		var service_mode := Unit.OrderMode.SERVICE if clicked is Unit else Unit.OrderMode.SEEK_SERVICE
 		var riders: Array[Unit] = []
 		if clicked.capacity > 0 and not hostile: riders = EntityBase.Logistics.incoming(clicked, GameData.Team.PLAYER)

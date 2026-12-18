@@ -18,7 +18,7 @@ static func size_for(id: String, players: int) -> int:
 
 # RGB encodes soil, road and water. Zero alpha marks cliff cells.
 const SURFACE := [Color.BLACK, Color.RED, Color.GREEN, Color.BLUE, Color.BLUE,
-	Color.TRANSPARENT, Color.RED, Color.RED, Color.BLACK]
+	Color(0,0,0,0), Color.RED, Color.RED, Color.BLACK]
 # Direct TileType -> TileSet column lookup (-1 = no overlay tile).
 const TILE_TO_COL := [-1, -1, -1, -1, 0, -1, 1, 2, 3]
 const CARDINALS := [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]
@@ -339,7 +339,7 @@ func find_path(from_world: Vector2, to_world: Vector2) -> PackedVector2Array:
 						best = score
 						end_cell = c
 			if best < INF: break
-	if not same_land(start_cell, end_cell): return PackedVector2Array()
+	if not can_walk_between(start_cell, end_cell): return PackedVector2Array()
 	if start_cell == end_cell: return PackedVector2Array([cell_to_world(end_cell)])
 	if _path_cache_ver != _nav_version:
 		_path_cache.clear()
@@ -349,7 +349,7 @@ func find_path(from_world: Vector2, to_world: Vector2) -> PackedVector2Array:
 	if cached != null:
 		return (cached as PackedVector2Array).duplicate()
 	var res: PackedVector2Array = astar.get_point_path(start_cell, end_cell)
-	if _path_cache.size() >= 512:
+	if _path_cache.size() >= 2048:
 		_path_cache.clear()
 	_path_cache[key] = res.duplicate()
 	return res
@@ -477,14 +477,17 @@ func _regrow_ore() -> void:
 				set_tile(spawner, GameData.TileType.ORE)
 				ore_amounts[spawner] = 8
 				continue
+		var regrown := false
 		for dy in range(-2, 3):
+			if regrown: break
 			for dx in range(-2, 3):
 				var c := spawner + Vector2i(dx, dy)
 				if in_bounds(c) and building_occ[c.y * side + c.x] == 0:
 					if grid[c.y * side + c.x] == GameData.TileType.DIRT and randf() < 0.16:
 						set_tile(c, GameData.TileType.ORE)
 						ore_amounts[c] = 8
-						return
+						regrown = true
+						break
 
 func _clamp_cell(c: Vector2i) -> Vector2i:
 	return Vector2i(clampi(c.x, 0, side - 1), clampi(c.y, 0, side - 1))
@@ -600,10 +603,10 @@ func _draw_shore_overlay() -> void:
 				_shore_overlay.draw_line(wp - Vector2(7, 5), wp + Vector2(7, 5), Color(0.68, 0.42, 0.18, 0.85), 2.0)
 			continue
 		for c: Vector2i in br.cells:
-			for side in CARDINALS:
-				if get_tile(c + side) != GameData.TileType.WATER: continue
-				var edge := cell_to_world(c) + Vector2(side) * (TS / 2 - 2)
-				var along := Vector2(side).orthogonal()
+			for direction in CARDINALS:
+				if get_tile(c + direction) != GameData.TileType.WATER: continue
+				var edge := cell_to_world(c) + Vector2(direction) * (TS / 2 - 2)
+				var along := Vector2(direction).orthogonal()
 				_shore_overlay.draw_line(edge - along * 16, edge + along * 16, Color("242b31"), 5)
 				for i in range(-16, 16, 8):
 					_shore_overlay.draw_line(edge + along * i, edge + along * (i + 4), Color("ffc44e"), 4)

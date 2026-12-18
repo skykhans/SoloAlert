@@ -254,7 +254,7 @@ func verify_routes() -> void:
 	runner.position = map.cell_to_world(Vector2i(18, 51))
 	check(index_valid(), "Teleport updates spatial index immediately")
 	# Isolate this crossing so a broken bridge cuts off all alternate routes.
-	for y in map.H:
+	for y in map.side:
 		var c := Vector2i(83 - y, y)
 		if c not in bridge.cells: map.set_tile(c, GameData.TileType.WATER)
 	var goal := map.cell_to_world(Vector2i(30, 64))
@@ -366,7 +366,7 @@ func verify_blocked_crossing() -> void:
 	EntityBase.Logistics.board(world.spawn_unit(1, "conscript", ferry.position), ferry)
 	var waiting := world.spawn_unit(1, "conscript", ferry.position)
 	waiting.issue(Unit.OrderMode.BOARD, ferry)
-	for x in BattleMap.W: map.set_tile(Vector2i(x, 49), GameData.TileType.CLIFF)
+	for x in map.side: map.set_tile(Vector2i(x, 49), GameData.TileType.CLIFF)
 	ai._manage_ferry()
 	check(ai._crossing.get("blocked", false) and waiting.order_mode == Unit.OrderMode.IDLE and ferry.passengers.size() == 1, "Lost route releases waiting troops and keeps passengers aboard")
 	var retry := ai._crossing_retry
@@ -378,7 +378,7 @@ func verify_blocked_crossing() -> void:
 	world.elapsed_time = retry
 	ai._manage_ferry()
 	check(ai._crossing.get("blocked", false) and ai._crossing_retry > retry, "A failed route search schedules another attempt")
-	for x in BattleMap.W: map.set_tile(Vector2i(x, 49), GameData.TileType.GRASS)
+	for x in map.side: map.set_tile(Vector2i(x, 49), GameData.TileType.GRASS)
 	world.elapsed_time = ai._crossing_retry
 	ai._manage_ferry()
 	check(ai._crossing.get("outbound", false) and ferry.order_mode == Unit.OrderMode.MOVE and ferry.passengers.size() == 1, "Restored corridor sends the original ferry on its way")

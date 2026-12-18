@@ -2,8 +2,9 @@ extends RefCounted
 ## AI economy recovery, building tech progression, unit composition, placement scoring, and MCV expansion.
 
 const _EXPANSION_DIRS := [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.UP]
-const _ALLIED_UPGRADES := ["ore_purifier", "shroud_generator"]
+const _ALLIED_UPGRADES := ["ore_purifier", "spy_satellite", "shroud_generator"]
 const _SOVIET_UPGRADES := ["cloning_center", "sensor"]
+const _SELL_FALLBACK := {"tech_center": true, "service": true, "shroud_generator": true, "sensor": true, "ore_purifier": true, "cloning_center": true, "spy_satellite": true, "radar": true, "airfield": true}
 const _ALLIED_POWERS := ["chronosphere", "weather_controller"]
 const _SOVIET_POWERS := ["iron_curtain", "nuclear_silo"]
 
@@ -41,7 +42,7 @@ func restore_mining() -> bool:
 			if not b.passengers.is_empty(): continue
 			if b.entity_id == "refinery" and excess > 0:
 				excess -= 1
-			elif b.entity_id != "tech_center" and b.def_data.tab != "defense":
+			elif not _SELL_FALLBACK.has(b.entity_id) and b.def_data.tab != "defense":
 				continue
 			sales.append(b)
 			funds += w.sale_value(b)
@@ -93,10 +94,16 @@ func plan_buildings() -> void:
 		w.enqueue_item(t, "war_factory")
 		return
 	if not w.has_building_type(t, "service") and w.can_queue_item(t, "service"):
+		var injured_vehicles := 0
 		for u in w._team_units_ref(t):
 			if u.parasite_team >= 0:
 				w.enqueue_item(t, "service")
 				return
+			if not u.is_infantry and not u._is_naval and not u.is_air and u.get_hp_ratio() < 0.55:
+				injured_vehicles += 1
+		if ai.difficulty != "easy" and injured_vehicles >= 2 and credits >= 800:
+			w.enqueue_item(t, "service")
+			return
 	if (ref_count < 2 or unserved_yard() != null) and credits >= 700 and w.can_queue_item(t, "refinery"):
 		w.enqueue_item(t, "refinery")
 		return
@@ -110,8 +117,8 @@ func plan_buildings() -> void:
 	var hi_def_id: String = "prism_tower" if yard.faction == "allied" else "tesla_coil"
 	if w.can_queue_item(t, "grand_cannon") and not w.has_building_type(t, "grand_cannon"):
 		hi_def_id = "grand_cannon"
-	var max_low_def: int = (2 if ai.difficulty == "easy" else 3) + [0, -1, 1][ai.style]
-	var max_hi_def: int = 1 if ai.difficulty == "easy" else (2 if ai.difficulty == "normal" else 3)
+	var max_low_def: int = maxi(1, (2 if ai.difficulty == "easy" else 3) + [0, -1, 1][ai.style])
+	var max_hi_def: int = maxi(1, (1 if ai.difficulty == "easy" else (2 if ai.difficulty == "normal" else 3)) + [0, -1, 1][ai.style])
 	var enemy_has_air: bool = enemy_has_air_units()
 	var max_aa_def: int = 2 if enemy_has_air else (1 if ai.difficulty != "easy" else 0)
 	if enemy_has_air and not w.has_building_type(t, aa_def_id) and w.can_queue_item(t, aa_def_id):
@@ -161,8 +168,15 @@ func plan_buildings() -> void:
 				if not w.has_building_type(t, id) and w.can_queue_item(t, id):
 					w.enqueue_item(t, id)
 					return
-		if wf_count < 2 and credits >= 1600 and w.can_queue_item(t, "war_factory"):
+		var wf_cap: int = 3 if (ai.difficulty == "brutal" and credits >= 2600) else 2
+		if wf_count < wf_cap and credits >= 1600 and w.can_queue_item(t, "war_factory"):
 			w.enqueue_item(t, "war_factory")
+			return
+		if bar_count < 2 and credits >= 2200 and ai.style != 2 and w.can_queue_item(t, "barracks"):
+			w.enqueue_item(t, "barracks")
+			return
+		if yard.faction == "allied" and w.count_building_type(t, "airfield") < 2 and credits >= 2600 and w.can_queue_item(t, "airfield"):
+			w.enqueue_item(t, "airfield")
 			return
 
 func plan_units() -> void:
@@ -179,7 +193,8 @@ func plan_units() -> void:
 	# Ensure Harvesters if refinery exists
 	var ref_count: int = w.count_building_type(t, "refinery")
 	var harv_count: int = w.count_unit_type(t, "harvester") + w.get_item_queue_count(t, "harvester")
-	var desired_harv: int = mini(3, ref_count + (1 if ai.difficulty == "brutal" else 0))
+	var harv_cap: int = 4 if w.battle_map.side >= BattleMap.LARGE else 3
+	var desired_harv: int = mini(harv_cap, ref_count + (1 if ai.difficulty == "brutal" else 0))
 
 	if needs_lift and credits < 1000 and harv_count >= desired_harv: return
 	if credits < 500 and harv_count >= desired_harv and (w.get_queue_size(t, "building") > 0 or w.get_item_queue_count(t, "mcv") > 0): return
@@ -308,18 +323,23 @@ func pick_vehicle(troops: Array[Unit] = []) -> String:
 			for u: Unit in list:
 				if ai._naval.can_embark(u, "transport_heli", ai._crossing.pickup): riders += 1
 				if riders >= 2: return "transport_heli"
+		var sea_focus: bool = not ai._crossing.is_empty() or enemy_naval
+		var cap_ship_limit: int = 2 if (sea_focus and w.get_credits(t) >= 2200) else 1
 		if enemy_naval:
 			for id in ["submarine", "dolphin", "squid"]:
-				if needs_unit(id): return id
+				var cnt: int = w.count_unit_type(t, id) + w.get_item_queue_count(t, id)
+				if w.can_queue_item(t, id) and cnt < (2 if sea_focus and w.get_credits(t) >= 1800 else 1): return id
 		if w.has_building_type(t, "dock") and w.count_unit_type(t, "cutter") > 0:
 			for ship in ["carrier", "missile_ship"]:
-				if needs_unit(ship) and w.get_credits(t) >= GameData.UNITS[ship].cost: return ship
+				var cnt: int = w.count_unit_type(t, ship) + w.get_item_queue_count(t, ship)
+				if w.can_queue_item(t, ship) and cnt < cap_ship_limit and w.get_credits(t) >= GameData.UNITS[ship].cost: return ship
 		if not ai._crossing.is_empty() and w.can_queue_item(t, "kirov") and w.count_unit_type(t, "kirov") < 2:
 			return "kirov"
 		for id in ["wing", "cutter"]:
 			if not w.can_queue_item(t, id): continue
 			var count: int = w.count_unit_type(t, id) + w.get_item_queue_count(t, id)
-			if count == 0 or (count < 3 and r < 0.18): return id
+			var limit: int = 4 if (id == "cutter" and sea_focus) or (id == "wing" and w.count_building_type(t, "airfield") >= 2) else 3
+			if count == 0 or (count < limit and r < 0.22): return id
 	var factory: Building = w.find_primary_building(t, "war_factory")
 	if factory == null: return ""
 	var enemy_air := aircraft > 0
@@ -360,48 +380,59 @@ func unserved_yard() -> Building:
 func find_build_spot(b_id: String) -> Vector2i:
 	var w: BattleWorld = ai.world_ref
 	var t: int = ai.team
-	var anchor: Building = unserved_yard() if b_id == "refinery" else null
-	if anchor == null: anchor = w.find_first_building(t, "con_yard")
-	if anchor == null: return Vector2i(-1, -1)
+	var anchors: Array[Building] = []
+	if b_id == "refinery":
+		var uyard := unserved_yard()
+		if uyard != null: anchors.append(uyard)
+	var main_yard: Building = w.find_first_building(t, "con_yard")
+	if main_yard != null and not anchors.has(main_yard):
+		anchors.append(main_yard)
+	for b: Building in w._team_buildings_ref(t):
+		if b.is_alive and b.entity_id != "outpost" and not anchors.has(b):
+			anchors.append(b)
+	if anchors.is_empty(): return Vector2i(-1, -1)
 	var map: BattleMap = w.battle_map
-	var center := map.world_to_cell(anchor.position)
 	var definition := GameData.get_building_def(b_id)
 	var is_def: bool = definition.get("tab", "") == "defense"
-	# Reserve a lane between structures for harvesters and factory exits.
-	var occupied: Array[Rect2i] = []
-	var near_r := float((GameData.BUILD_RADIUS_TILES + 6) * map.TS)
-	var near_r2 := near_r * near_r
-	for b in w.buildings:
-		if b.position.distance_squared_to(anchor.position) < near_r2:
-			occupied.append(Rect2i(b.grid_origin, b.grid_size).grow(1))
 	var target := ai._last_seen if ai._memory_time > 0 else map.get_world_size() * 0.5
-	var bias := anchor.position.direction_to(target)
-	var ore := map.find_nearest_ore_cell(anchor.position, 25) if b_id == "refinery" else Vector2i(-1, -1)
-	var best_cell := Vector2i(-1, -1)
-	var best_score: float = INF
 	var def_size: Vector2i = definition.size
-	for r in range(2, GameData.BUILD_RADIUS_TILES):
-		if r >= best_score + (5.5 if is_def else 0.0): break
-		for dy in range(-r, r + 1):
-			for dx in range(-r, r + 1):
-				if absi(dx) != r and absi(dy) != r: continue
-				var c := center + Vector2i(dx, dy)
-				var v := Vector2(dx, dy)
-				var score := v.length()
-				if is_def: score -= v.normalized().dot(bias) * 5.5
-				if ore.x >= 0: score += Vector2(c - ore).length() * 0.4
-				if score >= best_score: continue
-				var area := Rect2i(c, def_size)
-				var overlaps := false
-				for region in occupied:
-					if region.intersects(area):
-						overlaps = true
-						break
-				if overlaps: continue
-				if w.can_place_building(t, b_id, c):
-					best_score = score
-					best_cell = c
-	return best_cell
+	for anchor in anchors:
+		var center := map.world_to_cell(anchor.position)
+		# Reserve a lane between structures for harvesters and factory exits.
+		var occupied: Array[Rect2i] = []
+		var near_r := float((GameData.BUILD_RADIUS_TILES + 6) * map.TS)
+		var near_r2 := near_r * near_r
+		for b in w.buildings:
+			if b.position.distance_squared_to(anchor.position) < near_r2:
+				occupied.append(Rect2i(b.grid_origin, b.grid_size).grow(1))
+		var bias := anchor.position.direction_to(target)
+		var ore := map.find_nearest_ore_cell(anchor.position, 25) if b_id == "refinery" else Vector2i(-1, -1)
+		var best_cell := Vector2i(-1, -1)
+		var best_score: float = INF
+		for r in range(2, GameData.BUILD_RADIUS_TILES):
+			if r >= best_score + (5.5 if is_def else 0.0): break
+			for dy in range(-r, r + 1):
+				for dx in range(-r, r + 1):
+					if absi(dx) != r and absi(dy) != r: continue
+					var c := center + Vector2i(dx, dy)
+					var v := Vector2(dx, dy)
+					var score := v.length()
+					if is_def: score -= v.normalized().dot(bias) * 5.5
+					if ore.x >= 0: score += Vector2(c - ore).length() * 0.4
+					if score >= best_score: continue
+					var area := Rect2i(c, def_size)
+					var overlaps := false
+					for region in occupied:
+						if region.intersects(area):
+							overlaps = true
+							break
+					if overlaps: continue
+					if w.can_place_building(t, b_id, c):
+						best_score = score
+						best_cell = c
+		if best_cell.x >= 0:
+			return best_cell
+	return Vector2i(-1, -1)
 
 func enemy_has_air_units() -> bool:
 	for u in ai._contacts:
@@ -412,11 +443,12 @@ func enemy_has_air_units() -> bool:
 func should_build_expansion_mcv() -> bool:
 	var w: BattleWorld = ai.world_ref
 	var t: int = ai.team
-	if ai.difficulty == "easy" or not w.has_building_type(t, "con_yard"):
+	if w.count_unit_type(t, "mcv") > 0 or w.get_item_queue_count(t, "mcv") > 0:
 		return false
-	if w.count_building_type(t, "con_yard") >= 2 or w.count_unit_type(t, "mcv") > 0:
-		return false
-	if w.get_item_queue_count(t, "mcv") > 0:
+	# Always rebuild an MCV if the ConYard was destroyed while a War Factory still stands.
+	if not w.has_building_type(t, "con_yard"):
+		return w.has_building_type(t, "war_factory")
+	if ai.difficulty == "easy" or w.count_building_type(t, "con_yard") >= 2:
 		return false
 	var funded: bool = w.get_credits(t) >= 2300
 	var mining: bool = w.count_unit_type(t, "harvester") >= 2

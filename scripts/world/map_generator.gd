@@ -19,8 +19,9 @@ static func large_bases(id: String) -> Array:
 	if id in ["split_coast", "tidal_bay"]:
 		return [Vector2i(16,119), Vector2i(151,48), Vector2i(16,48), Vector2i(151,119),
 			Vector2i(61,119), Vector2i(106,48), Vector2i(61,48), Vector2i(106,119)]
+	var north := 65 if id == "twin_bridges" else 83
 	return [Vector2i(19,148), Vector2i(148,19), Vector2i(19,19), Vector2i(148,148),
-		Vector2i(19,83), Vector2i(148,84), Vector2i(83,19), Vector2i(84,148)]
+		Vector2i(19,83), Vector2i(148,84), Vector2i(north,19), Vector2i(167 - north,148)]
 
 static func large_sites(id: String) -> Dictionary:
 	var sites: Array = LARGE_SITES.get(id, [Vector2i(55,38), Vector2i(112,129), Vector2i(38,112), Vector2i(129,55), Vector2i(83,67)])
@@ -68,6 +69,7 @@ static func _generate_large(map: BattleMap, id: String, rng: RandomNumberGenerat
 		if strait: inland = Vector2i.DOWN if c.y > 83 else Vector2i.UP
 		var flank := Vector2i(-inland.y, inland.x)
 		var mine := c + inland * 10
+		if id == "iron_fortress" and i >= 4: mine -= flank * 5
 		var woods := c - flank * 9 + inland * 4
 		var ridge := c + flank * 10 + inland * 5
 		_paint_symmetric_blob(map, woods.x, woods.y, 4, GameData.TileType.TREE, 0.66, rng)
@@ -98,12 +100,22 @@ static func _generate_ocean(map: BattleMap, id: String, rng: RandomNumberGenerat
 				_raw_set(map, p, GameData.TileType.WATER)
 				_raw_set(map, Vector2i.ONE * (map.side - 1) - p, GameData.TileType.WATER)
 	if id == "tidal_bay":
+		# The western headland narrows into a causeway with two sheltered coves.
 		for y in range(49,119):
-			for x in range(9 + roundi(2.0 * cos(y * 0.26))):
+			var width := 10 + roundi(2.0 * cos(y * 0.26) + 22.0 * exp(-pow((y - 84.0) / 9.0, 2.0)))
+			for x in width:
 				_raw_set(map, Vector2i(x,y), GameData.TileType.GRASS)
+		_paint_road_line(map, Vector2i(5,27), Vector2i(5,140))
+		_paint_circle(map, Vector2i(16,83), 5, GameData.TileType.CLIFF)
+		paint_ore_patch(map, Vector2i(24,84), 3, GameData.TileType.GEM, rng)
+		for p in [Vector2i(55,74),Vector2i(111,93),Vector2i(135,74)]:
+			_paint_circle(map,p,5,GameData.TileType.GRASS)
+			_paint_circle(map,p+Vector2i(-2,1),4,GameData.TileType.CLIFF)
 	if id == "polar_sound":
 		for x in [8,159]: _paint_road_line(map, Vector2i(x,5), Vector2i(x,162))
-	var islands: Array = LARGE_SITES[id].slice(0, 4 if id == "coral_sea" else 2 if id == "polar_sound" else 0)
+	var islands: Array = []
+	if id in SEA_BASES:
+		islands = LARGE_SITES[id].slice(0, 4 if id == "coral_sea" else 2)
 	islands.append(Vector2i(83,83))
 	for center: Vector2i in islands:
 		var r := 10 if id == "polar_sound" else 6
@@ -129,7 +141,11 @@ static func _generate_inland(map: BattleMap, id: String, rng: RandomNumberGenera
 				_paint_road_line(map, Vector2i(a,38), Vector2i(a,129))
 				_paint_road_line(map, Vector2i(38,a), Vector2i(129,a))
 				for b in [38,129]:
-					_paint_circle(map, Vector2i(57 if a == 38 else 110,57 if b == 38 else 110), 15, GameData.TileType.CLIFF)
+					var peak := Vector2i(57 if a == 38 else 110,57 if b == 38 else 110)
+					_paint_circle(map, peak, 13, GameData.TileType.CLIFF)
+					for spur in [Vector2i(-9,3),Vector2i(4,-8),Vector2i(8,6)]:
+						_paint_circle(map, peak + spur, 7, GameData.TileType.CLIFF)
+					paint_ore_patch(map, Vector2i(a, b) + Vector2i(-5 if a == 38 else 5,0), 3, GameData.TileType.ORE, rng)
 		"ore_valley":
 			for x in [42,125]:
 				_paint_road_line(map, Vector2i(x,18), middle)
@@ -146,10 +162,10 @@ static func _generate_inland(map: BattleMap, id: String, rng: RandomNumberGenera
 					_paint_circle(map, Vector2i(j,a), 3, GameData.TileType.CLIFF)
 			_paint_road_line(map, Vector2i(14,84), Vector2i(153,84))
 			_paint_road_line(map, Vector2i(84,14), Vector2i(84,153))
-	for c in [Vector2i(40,62),Vector2i(69,27),Vector2i(105,67),Vector2i(25,107),Vector2i(98,135)]:
+	for c in [Vector2i(30,62),Vector2i(69,31),Vector2i(105,67),Vector2i(25,107),Vector2i(98,135)]:
 		_paint_symmetric_blob(map,c.x,c.y,5,GameData.TileType.TREE,0.61,rng)
-	_paint_symmetric_ore(map, Vector2i(58,82), 4, GameData.TileType.ORE, rng)
-	paint_ore_patch(map, middle + Vector2i(4,4), 5, GameData.TileType.GEM, rng)
+	_paint_symmetric_ore(map, Vector2i(61,65) if id != "ring_road" else Vector2i(60,81), 4, GameData.TileType.ORE, rng)
+	paint_ore_patch(map, middle + (Vector2i(0,8) if id == "ore_valley" else Vector2i(4,4)), 5, GameData.TileType.GEM, rng)
 
 static func _add_bridge(map: BattleMap, center: Vector2i, half: Vector2i) -> void:
 	var cells: Array[Vector2i] = []
@@ -287,6 +303,7 @@ static func _paint_symmetric_blob(map: BattleMap, cx: int, cy: int, rad: int, ti
 			if dx * dx + dy2 <= r2 and rng.randf() <= density:
 				var p1 := Vector2i(cx + dx, cy + dy)
 				var p2 := Vector2i(map.side - 1 - p1.x, map.side - 1 - p1.y)
+				if map.side == BattleMap.LARGE and map.get_tile(p1) not in [GameData.TileType.GRASS, GameData.TileType.DIRT]: continue
 				_raw_set(map, p1, tile_type)
 				_raw_set(map, p2, tile_type)
 

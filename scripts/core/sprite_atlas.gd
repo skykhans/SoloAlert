@@ -159,11 +159,17 @@ func get_icon(item_id: String, faction: String, country := "") -> Texture2D:
 	_icon_cache[key] = tex
 	return tex
 
-func get_misc(name_key: String) -> Texture2D:
-	return _misc_cache.get(name_key, null)
+# The last block of the vehicle sheet shares space between the wall and field equipment.
+const FIELD_PROPS := ["supply", "sandbags", "canopy", "rotor"]
 
-func _faction_accent(faction: String) -> Color:
-	return GameData.FACTIONS.get(faction, GameData.FACTIONS["allied"])["accent"]
+func get_misc(name_key: String) -> Texture2D:
+	if not _misc_cache.has(name_key):
+		var sheet := _get_sheet_image("ground")
+		for i in FIELD_PROPS.size():
+			var img := sheet.get_region(Rect2i(2688 + i * 128, 1600, 128, 128))
+			img.generate_mipmaps()
+			_misc_cache[FIELD_PROPS[i]] = ImageTexture.create_from_image(img)
+	return _misc_cache[name_key]
 
 # -----------------------------------------------------------------------------
 # Terrain TileSet Builder
@@ -250,7 +256,7 @@ const GROUND_TURRETS := {"ifv":10, "flak_track":11, "apocalypse_tank":12, "prism
 const IFV_MOUNTS := {"guard_dog":17, "spy":18, "detonate":19, "charge":20, "control":21,
 	"repair":22, "bullet":23, "sniper":24, "flak_trooper":25, "tesla":26, "chrono_beam":27, "radiation":28}
 
-const NAVAL_ICONS := ["carrier", "missile_ship", "aa_cruiser", "cutter", "ferry", "submarine", "red_cutter", "red_ferry"]
+const FLEET_ICONS := ["carrier", "missile_ship", "aa_cruiser", "cutter", "ferry", "submarine", "red_cutter", "red_ferry", "transport_heli"]
 
 # Each block has 8 x 4 views. Large models use 256px frames in the top half of the sheet.
 const LARGE_MODELS := ["carrier", "missile_ship", "aa_cruiser", "kirov"]
@@ -280,9 +286,9 @@ func _fleet_model_rect(model: String) -> Rect2i:
 	return Rect2i(index % 4 * 1024, 2048 + index / 4 * 512, 1024, 512)
 
 func _fleet_portrait_image(model: String) -> Image:
-	var index := NAVAL_ICONS.find(model)
+	var index := FLEET_ICONS.find(model)
 	if index >= 0:
-		return _get_sheet_image("naval_icons").get_region(Rect2i(index % 4 * 192, index / 4 * 192, 192, 192))
+		return _get_sheet_image("naval_icons").get_region(Rect2i(index % 3 * 192, index / 3 * 192, 192, 192))
 	var cache_key := "_fleet_" + model
 	if _unit_hull_cache.has(cache_key):
 		var tex: Texture2D = _unit_hull_cache[cache_key]
@@ -388,42 +394,14 @@ func _generate_unit_turret(unit_id: String, faction: String, mount: String) -> T
 # -----------------------------------------------------------------------------
 # Sidebar Cameo Icon & Faction Crest Generators
 # -----------------------------------------------------------------------------
-const CAMEO_W: int = 92
-const CAMEO_H: int = 56
+const CAMEO_W := 128
+const CAMEO_H := 72
 
 func _get_cameo_bg(faction: String) -> Image:
-	var key := "allied" if faction == "allied" else "soviet"
-	if _cameo_bg_cache.has(key):
-		return _cameo_bg_cache[key]
-	var bg_top := Color(0.11, 0.20, 0.34) if key == "allied" else Color(0.28, 0.11, 0.11)
-	var bg_bot := Color(0.06, 0.09, 0.14) if key == "allied" else Color(0.10, 0.06, 0.07)
-	var accent: Color = _faction_accent(key)
-	var out := Image.create(CAMEO_W, CAMEO_H, false, Image.FORMAT_RGBA8)
-
-	# Studio gradient + subtle tactical scanlines
-	for y in range(CAMEO_H):
-		var t: float = float(y) / float(CAMEO_H - 1)
-		var row_col: Color = bg_top.lerp(bg_bot, t)
-		if y % 3 == 0:
-			row_col = row_col.darkened(0.08)
-		out.fill_rect(Rect2i(0, y, CAMEO_W, 1), row_col)
-
-	# Radial studio glow behind subject
-	var cx: int = CAMEO_W / 2
-	var cy: int = CAMEO_H / 2 - 1
-	for py in range(maxi(0, cy - 22), mini(CAMEO_H, cy + 23)):
-		var dy2: float = float((py - cy) * (py - cy))
-		for px in range(maxi(0, cx - 28), mini(CAMEO_W, cx + 29)):
-			var d: float = sqrt(float((px - cx) * (px - cx)) * 0.65 + dy2)
-			if d < 22.0:
-				var k: float = (1.0 - d / 22.0) * 0.28
-				out.set_pixel(px, py, out.get_pixel(px, py).lerp(accent, k))
-
-	# Metallic frame + top specular rim
-	_draw_rect_outline(out, 0, 0, CAMEO_W, CAMEO_H, Color(0.32, 0.38, 0.48))
-	_fill_rect(out, 1, 1, CAMEO_W - 2, 2, Color(0.75, 0.82, 0.92, 0.45))
-	_cameo_bg_cache[key] = out
-	return out
+	if not _cameo_bg_cache.has(faction):
+		var region := Rect2i(0 if faction == "allied" else 304, 360, CAMEO_W, CAMEO_H)
+		_cameo_bg_cache[faction] = UITheme.COMMAND.get_image().get_region(region)
+	return _cameo_bg_cache[faction]
 
 func _make_cameo_icon_from_images(src_in: Image, ov_in: Image, faction: String, raised := false) -> Texture2D:
 	var out: Image = _get_cameo_bg(faction).duplicate()
@@ -452,7 +430,7 @@ func _make_cameo_icon_from_images(src_in: Image, ov_in: Image, faction: String, 
 		var tw: int = maxi(10, int(round(src.get_width() * scale)))
 		var th: int = maxi(10, int(round(src.get_height() * scale)))
 		src.resize(tw, th, Image.INTERPOLATE_LANCZOS)
-		var dx: int = (CAMEO_W - tw) / 2
+		var dx: int = (CAMEO_W - tw) / 2 + 4
 		var dy: int = (CAMEO_H - th) / 2
 		# Byte-level drop shadow (darkened by 0.55 => * 0.45)
 		var sdata := src.get_data()
@@ -499,12 +477,6 @@ func _fill_rect(img: Image, x: int, y: int, w: int, h: int, col: Color) -> void:
 	if x1 <= x0 or y1 <= y0:
 		return
 	img.fill_rect(Rect2i(x0, y0, x1 - x0, y1 - y0), col)
-
-func _draw_rect_outline(img: Image, x: int, y: int, w: int, h: int, col: Color) -> void:
-	_fill_rect(img, x, y, w, 1, col)
-	_fill_rect(img, x, y + h - 1, w, 1, col)
-	_fill_rect(img, x, y, 1, h, col)
-	_fill_rect(img, x + w - 1, y, 1, h, col)
 
 func _draw_bevel_rect(img: Image, x: int, y: int, w: int, h: int, col: Color) -> void:
 	_fill_rect(img, x, y, w, h, col)

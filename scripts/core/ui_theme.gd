@@ -5,6 +5,7 @@ extends RefCounted
 static var _shared_font: SystemFont = null
 static var _bold_font: FontVariation = null
 static var _display_font: FontVariation = null
+const COMMAND := preload("res://art/command.png")
 const CONSOLE := preload("res://art/console.png")
 enum Plate { FRAME, WELL, BUTTON, HOVER, ACTIVE, DISABLED, PRIMARY, HOT, DOWN, HEADER }
 static var _plates: Dictionary = {}

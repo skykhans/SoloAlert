@@ -239,9 +239,9 @@ const UNITS := {
 			"proj_type": "chrono_beam",
 			"speed": 0.0,
 			"splash": 0.0,
-			"can_hit_air": true,
+			"can_hit_air": false,
 		},
-		"desc": "远距离移动时闪现。连续命中单位时先减速、再冻结，第三击抹除。间隔超过2.4秒或铁幕保护会清除标记。",
+		"desc": "远距离移动时闪现，仅针对地面目标。连续命中单位时先减速、再冻结，第三击抹除。间隔超过2.4秒或铁幕保护会清除标记。",
 	},
 	# --- Soviet Infantry ---
 	"conscript": {
@@ -324,15 +324,15 @@ const UNITS := {
 		"id": "sniper", "name": "狙击手", "country": "英国", "faction": "allied", "tab": "infantry",
 		"cost": 480, "build_time": 5.2, "hp": 145, "speed": 88.0, "sight": 10,
 		"armor": "light", "radius": 9.0, "crushable": true, "requires": ["barracks", "radar"],
-		"weapon": {"damage": 145, "cooldown": 2.0, "range": 310.0, "damage_type": "bullet", "proj_type": "bullet", "speed": 460.0, "infantry_only": true},
-		"desc": "远距离精确射击，仅攻击地面步兵。",
+		"weapon": {"damage": 220, "cooldown": 2.0, "range": 325.0, "damage_type": "chrono", "proj_type": "bullet", "speed": 520.0, "infantry_only": true},
+		"desc": "超远距离精确狙杀，一击击杀各类地面步兵。",
 	},
 	"tank_destroyer": {
 		"id": "tank_destroyer", "name": "坦克杀手", "country": "德国", "faction": "allied", "tab": "vehicle",
-		"cost": 700, "build_time": 5.8, "hp": 460, "speed": 88.0, "sight": 8,
+		"cost": 750, "build_time": 6.2, "hp": 540, "speed": 86.0, "sight": 9,
 		"armor": "heavy", "radius": 13.0, "has_turret": false, "requires": ["war_factory", "radar"],
-		"weapon": {"damage": 72, "cooldown": 1.28, "range": 195.0, "damage_type": "cannon", "proj_type": "shell", "speed": 460.0, "vehicle_only": true},
-		"desc": "固定式反装甲炮，转动车身瞄准地面车辆。",
+		"weapon": {"damage": 135, "cooldown": 1.45, "range": 245.0, "damage_type": "cannon", "proj_type": "shell", "speed": 540.0, "vehicle_only": true},
+		"desc": "固定式重型反装甲炮，远射程高穿甲，专克敌方坦克与载具。",
 	},
 	"desolator": {
 		"id": "desolator", "name": "辐射工兵", "country": "伊拉克", "faction": "soviet", "tab": "infantry",
@@ -350,10 +350,10 @@ const UNITS := {
 	},
 	"demo_truck": {
 		"id": "demo_truck", "name": "自爆卡车", "country": "利比亚", "faction": "soviet", "tab": "vehicle",
-		"cost": 900, "build_time": 7.5, "hp": 320, "speed": 64.0, "sight": 9,
+		"cost": 900, "build_time": 7.5, "hp": 360, "speed": 82.0, "sight": 9,
 		"armor": "medium", "radius": 13.0, "has_turret": false, "requires": ["war_factory", "radar"],
-		"weapon": {"damage": 340, "cooldown": 3.4, "range": 34.0, "damage_type": "siege", "proj_type": "detonate", "splash": 54.0},
-		"desc": "接近目标或被击毁时引爆车载装药。",
+		"weapon": {"damage": 780, "cooldown": 3.4, "range": 38.0, "damage_type": "siege", "proj_type": "detonate", "splash": 120.0},
+		"desc": "高速载弹突击车，接近目标或被击毁时引爆高当量战术核装药，重创建筑与装甲集群。",
 	},
 	"demolition": {
 		"id": "demolition", "name": "爆破兵", "faction": "soviet", "tab": "infantry",

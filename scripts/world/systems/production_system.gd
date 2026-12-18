@@ -296,6 +296,7 @@ func process_queues(delta: float) -> void:
 					world.commands.place_wall_segment(t, built.wall_line)
 				elif t == GameData.Team.PLAYER:
 					AudioSynth.play("ready")
+					AudioSynth.play_eva("construction_complete")
 					world.status_message.emit("建造完成: %s (点击图标放置在地图上)" % GameData.faction_item(GameData.BUILDINGS[built.id], built.faction, world.team_state[t].country).name, Color(0.35, 0.95, 0.45))
 					world.hud_dirty.emit()
 
@@ -312,6 +313,7 @@ func process_queues(delta: float) -> void:
 				q.remove_at(0)
 				if t == GameData.Team.PLAYER:
 					AudioSynth.play("ready")
+					AudioSynth.play_eva("unit_ready")
 					world.hud_dirty.emit()
 
 func advance_queue_entry(t: int, entry: Dictionary, eff_delta: float) -> bool:
@@ -327,6 +329,8 @@ func advance_queue_entry(t: int, entry: Dictionary, eff_delta: float) -> bool:
 	if owed > 0:
 		var avail: int = world.get_credits(t)
 		if avail <= 0:
+			if t == GameData.Team.PLAYER:
+				AudioSynth.play_eva("insufficient_funds")
 			return false
 		if avail < owed:
 			world.team_state[t]["credits"] = 0
@@ -625,6 +629,7 @@ func sync_power_status(t: int, was_offline: bool) -> void:
 		if not sufficient and not world._low_power_warned:
 			world._low_power_warned = true
 			AudioSynth.play("low_power")
+			AudioSynth.play_eva("low_power", true)
 			world.status_message.emit("电力不足! 建造速度降低且高级防御/雷达已停机!", Color(1.0, 0.35, 0.25))
 		elif sufficient:
 			world._low_power_warned = false
@@ -632,5 +637,6 @@ func sync_power_status(t: int, was_offline: bool) -> void:
 		var radar_on: bool = world.is_radar_online(t)
 		if radar_on and not bool(world.team_state[t]["radar_was_online"]):
 			AudioSynth.play("radar_on")
+			AudioSynth.play_eva("radar_online")
 			world.status_message.emit("雷达系统已上线!", Color(0.35, 0.90, 1.0))
 		world.team_state[t]["radar_was_online"] = radar_on

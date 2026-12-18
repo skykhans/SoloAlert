@@ -227,6 +227,7 @@ func _build_ui() -> void:
 	left_vbox.add_child(deployment)
 	deployment.pressed.connect(func():
 		var dialog := preload("res://scripts/ui/dialogs/deployment.gd").new()
+		dialog.map_id = _map_id
 		dialog.seats = seats.duplicate(true)
 		dialog.configured.connect(func(result):
 			seats = result

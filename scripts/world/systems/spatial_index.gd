@@ -10,20 +10,62 @@ const GRID_H: int = GRID_W
 var buckets: Dictionary = {} # Vector2i -> Array (shared array references with `grid` for in-bounds cells)
 var grid: Array = [] # size GRID_W * GRID_H; entries are Array or null
 var side_mask: Array = [] # bit (1 << side) per bucket (Array = pass-by-ref, zero copy on read)
+var b_grid: Array = [] # size GRID_W * GRID_H; entries are Array[Building] or null
 var max_unit_radius: float = 0.0
+var max_building_radius: float = 0.0
 var _oob_count: int = 0
 
 func _init() -> void:
 	grid.resize(GRID_W * GRID_H)
 	side_mask.resize(GRID_W * GRID_H)
 	side_mask.fill(0)
+	b_grid.resize(GRID_W * GRID_H)
 
 func clear() -> void:
 	buckets.clear()
 	grid.fill(null)
 	side_mask.fill(0)
+	b_grid.fill(null)
 	max_unit_radius = 0.0
+	max_building_radius = 0.0
 	_oob_count = 0
+
+func index_building(b: Building) -> void:
+	if b._b_bucket >= 0:
+		return
+	var cx: int = clampi(floori(b.position.x * INV_BUCKET), 0, GRID_W - 1)
+	var cy: int = clampi(floori(b.position.y * INV_BUCKET), 0, GRID_H - 1)
+	var gi: int = cy * GRID_W + cx
+	var arr = b_grid[gi]
+	if arr == null:
+		arr = []
+		b_grid[gi] = arr
+	b._b_bucket = gi
+	b._b_bucket_idx = arr.size()
+	arr.append(b)
+	if b.radius > max_building_radius:
+		max_building_radius = b.radius
+
+func remove_building(b: Building) -> void:
+	var gi: int = b._b_bucket
+	if gi < 0:
+		return
+	var arr = b_grid[gi]
+	if arr != null:
+		var idx: int = b._b_bucket_idx
+		var last_idx: int = arr.size() - 1
+		if idx >= 0 and idx <= last_idx and arr[idx] == b:
+			if idx != last_idx:
+				var swapped: Building = arr[last_idx]
+				arr[idx] = swapped
+				swapped._b_bucket_idx = idx
+			arr.pop_back()
+		else:
+			arr.erase(b)
+		if arr.is_empty():
+			b_grid[gi] = null
+	b._b_bucket = -1
+	b._b_bucket_idx = -1
 
 static func _side_bit(side: int) -> int:
 	return (1 << side) if (side >= 0 and side < 30) else (1 << 30)

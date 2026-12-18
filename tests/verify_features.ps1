@@ -1,5 +1,14 @@
-param([string]$Godot = 'C:\Test\Godot_v4.7.2-stable_win64.exe', [string[]]$Tests = @('verify_game', 'verify_features', 'verify_p1'))
+param([string]$Godot = '', [string[]]$Tests = @('verify_game', 'verify_features', 'verify_p1', 'verify_improvements'))
 $ErrorActionPreference = 'Stop'
+if ([string]::IsNullOrWhiteSpace($Godot)) {
+    if (-not [string]::IsNullOrWhiteSpace($env:GODOT_EXE) -and (Test-Path -LiteralPath $env:GODOT_EXE)) {
+        $Godot = $env:GODOT_EXE
+    } elseif (Test-Path -LiteralPath 'C:\Test\Godot_v4.7.2-stable_win64_console.exe') {
+        $Godot = 'C:\Test\Godot_v4.7.2-stable_win64_console.exe'
+    } else {
+        $Godot = 'C:\Test\Godot_v4.7.2-stable_win64.exe'
+    }
+}
 $root = Split-Path -Parent $PSScriptRoot
 $oldAppData = $env:APPDATA
 $runDir = Join-Path $root ('.godot\test-profile\' + [guid]::NewGuid().ToString('N'))

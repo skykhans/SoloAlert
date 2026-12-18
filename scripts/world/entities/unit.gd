@@ -96,6 +96,10 @@ var parasite_hp: float = 0.0
 var parasite_rank: int = 0
 var parasite_xp: float = 0.0
 var _parasite_tick: float = 0.0
+var _fuel_dmg_acc: float = 0.0
+var _crush_cd: float = 0.0
+var _vis_cd: float = 0.0
+var _last_fog_vis: int = -1
 
 var _hull_sprite: Sprite2D
 var _sprite_lift := 0.0
@@ -403,7 +407,7 @@ func infest_with(drone: Unit) -> bool:
 	_parasite_tick = 0.55
 	if world_ref != null and world_ref.fx != null:
 		world_ref.fx.spawn_popup(global_position, "无人机寄生!", Color(1.0, 0.35, 0.25))
-		AudioSynth.play("tesla", -1.0)
+		AudioSynth.play_at(world_ref, "tesla", global_position, -1.0)
 	if team == GameData.Team.PLAYER and world_ref != null:
 		world_ref.notify_under_attack(self)
 	drone.is_alive = false
@@ -428,6 +432,8 @@ func _release_parasite(host_destroyed: bool) -> void:
 	if parasite_rank == 1: drone.max_hp = round(drone.base_max_hp * 1.25)
 	elif parasite_rank >= 2: drone.max_hp = round(drone.base_max_hp * 1.55)
 	drone.hp = parasite_hp
+	if parasite_rank >= 2 and drone.hp < drone.max_hp:
+		drone._wake_process()
 	_clear_parasite()
 	if host_destroyed: drone.gain_xp(120.0)
 	world_ref.fx.spawn_popup(global_position, "寄生体脱离", Color(1.0, 0.35, 0.25))
@@ -885,7 +891,12 @@ func _flight(delta: float) -> bool:
 	if fuel <= 0 or (airfield != null and fuel * move_speed <= position.distance_to(parking_position())): _begin_return(true)
 	if not returning: return false
 	if airfield == null:
-		if fuel <= 0: take_damage(delta * 12, "siege", team)
+		if fuel <= 0:
+			_fuel_dmg_acc += delta * 12.0
+			var chunk := floorf(_fuel_dmg_acc)
+			if chunk >= 1.0:
+				_fuel_dmg_acc -= chunk
+				take_damage(chunk, "siege", team)
 		return true
 	var pad := parking_position()
 	_hull_angle = rotate_toward(_hull_angle, position.angle_to_point(pad), delta * 9.0)
@@ -900,7 +911,7 @@ func _flight(delta: float) -> bool:
 	return true
 
 func _physics_process(delta: float) -> void:
-	if not is_alive or world_ref == null:
+	if not is_alive or is_queued_for_deletion() or world_ref == null:
 		return
 
 	if not _is_wing: advance_cooldown(delta)
@@ -956,7 +967,8 @@ func _physics_process(delta: float) -> void:
 	if is_parachuting():
 		_descend(delta)
 	elif _is_wing and _flight(delta):
-		queue_redraw()
+		if not landed or fuel < MAX_FUEL or _fire_cd > 0.0:
+			queue_redraw()
 	elif order_mode == OrderMode.SERVICE or order_mode == OrderMode.SEEK_SERVICE:
 		moved = _process_service(delta)
 	elif order_mode == OrderMode.CHARGE:
@@ -984,9 +996,15 @@ func _physics_process(delta: float) -> void:
 			if _cloak_idle_time >= 1.25:
 				_set_cloaked(true)
 
-	# Tank crushing enemy infantry
-	if can_crush and moved:
-		_check_crush_infantry()
+	# Tank crushing enemy infantry (throttled ~12.5Hz to cut per-tick broad-phase allocations)
+	if can_crush:
+		if moved:
+			_crush_cd -= delta
+			if _crush_cd <= 0.0:
+				_crush_cd = 0.08
+				_check_crush_infantry()
+		else:
+			_crush_cd = 0.0
 
 	if _is_fleet:
 		_update_fleet(delta, moved)
@@ -1003,27 +1021,40 @@ func _physics_process(delta: float) -> void:
 	# Fog visibility for enemy units
 	if _side != _player_side:
 		var vis: bool = _fog.is_world_visible(position) if _fog.fog_enabled else true
+		var vis_i := 1 if vis else 0
+		if vis_i != _last_fog_vis:
+			_last_fog_vis = vis_i
+			_vis_cd = 0.0
 		if _is_submerged:
-			var show_sub := vis and not hidden_from(0)
-			if visible != show_sub: visible = show_sub
+			_vis_cd -= delta
+			if _vis_cd <= 0.0:
+				_vis_cd = 0.09
+				var show_sub := vis and not hidden_from(0)
+				if visible != show_sub: visible = show_sub
 		elif not disguise.is_empty():
 			if visible != vis: visible = vis
-			var masked := 1 if (vis and hidden_from(0)) else 0
-			if masked != _last_vis_masked:
-				_last_vis_masked = masked
-				var texture := SpriteAtlas.get_unit_hull(disguise.id, disguise.faction) if masked == 1 else SpriteAtlas.get_unit_hull(entity_id, faction)
-				if _hull_sprite.texture != texture:
-					_hull_sprite.texture = texture
-					queue_redraw()
+			_vis_cd -= delta
+			if _vis_cd <= 0.0:
+				_vis_cd = 0.09
+				var masked := 1 if (vis and hidden_from(0)) else 0
+				if masked != _last_vis_masked:
+					_last_vis_masked = masked
+					var texture := SpriteAtlas.get_unit_hull(disguise.id, disguise.faction) if masked == 1 else SpriteAtlas.get_unit_hull(entity_id, faction)
+					if _hull_sprite.texture != texture:
+						_hull_sprite.texture = texture
+						queue_redraw()
 		elif cloaked and vis:
 			# Mirage tank appears like an innocent pine tree unless within close reveal range!
-			var detected: bool = world_ref.has_nearby_detector(position, GameData.Team.PLAYER, 105.0)
-			if _disguise_sprite != null:
-				_disguise_sprite.visible = not detected
-				_hull_sprite.visible = detected
-				if _turret_sprite != null:
-					_turret_sprite.visible = detected
-				visible = true
+			_vis_cd -= delta
+			if _vis_cd <= 0.0:
+				_vis_cd = 0.09
+				var detected: bool = world_ref.has_nearby_detector(position, GameData.Team.PLAYER, 105.0)
+				if _disguise_sprite != null:
+					_disguise_sprite.visible = not detected
+					_hull_sprite.visible = detected
+					if _turret_sprite != null:
+						_turret_sprite.visible = detected
+					visible = true
 		else:
 			if visible != vis: visible = vis
 			if _disguise_sprite != null and _disguise_sprite.visible:
@@ -1087,11 +1118,14 @@ func _process_engineer(delta: float) -> bool:
 			if not b.demolition.is_empty(): b.disarm()
 			b.heal(b.max_hp)
 			world_ref.fx.spawn_popup(b.global_position, "已完全修复!", Color(0.35, 1.0, 0.45))
-			AudioSynth.play("ready")
+			AudioSynth.play_at(world_ref, "repair", b.global_position, 0.0, 0.05, team == GameData.Team.PLAYER)
 		else:
+			var prev_owner := b.team
 			world_ref.capture_building(b, team)
 			world_ref.fx.spawn_popup(b.global_position, "占领成功!", Color(1.0, 0.85, 0.25))
-			AudioSynth.play("ready")
+			AudioSynth.play_at(world_ref, "ready", b.global_position, 0.0, 0.05, team == GameData.Team.PLAYER or prev_owner == GameData.Team.PLAYER)
+			if team == GameData.Team.PLAYER or prev_owner == GameData.Team.PLAYER:
+				AudioSynth.play_eva("building_captured")
 		is_alive = false
 		died.emit(self, team)
 		return false
@@ -1351,13 +1385,13 @@ func _step_along_path(delta: float) -> bool:
 					return false
 		if not _map.is_walkable_xy(floori(waypoint.x * BattleMap.INV_TS), floori(waypoint.y * BattleMap.INV_TS)) or not _move_direct(forward, delta, rem):
 			path.clear()
-			_repath_timer = 0.0
+			_repath_timer = 0.25
 			return false
 		return true
 	if not _passable(waypoint) or not _move_direct(forward, delta, rem):
 		# The route changed under this unit (bridge, new building).
 		path.clear()
-		_repath_timer = 0.0
+		_repath_timer = 0.25
 		return false
 	return true
 

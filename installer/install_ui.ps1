@@ -20,6 +20,15 @@ function Invoke-InstallFiles {
         [scriptblock]$OnProgress
     )
 
+    if ([string]::IsNullOrWhiteSpace($TargetDir)) {
+        throw "安装路径不能为空。"
+    }
+    $running = Get-Process -Name "SoloAlert" -ErrorAction SilentlyContinue
+    if ($running) {
+        if ($OnProgress) { & $OnProgress 8 "正在关闭运行中的 SoloAlert..." }
+        $running | Stop-Process -Force -ErrorAction Stop
+        Start-Sleep -Milliseconds 400
+    }
     if ($OnProgress) { & $OnProgress 15 "正在创建安装目录..." }
     New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
 
@@ -95,6 +104,10 @@ if ($Silent) {
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+try {
+    Add-Type -Namespace Win32 -Name NativeDpi -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();' -ErrorAction SilentlyContinue
+    [Win32.NativeDpi]::SetProcessDPIAware() | Out-Null
+} catch {}
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
 $form = New-Object System.Windows.Forms.Form
@@ -232,6 +245,8 @@ $installBtn.Add_Click({
         [System.Windows.Forms.MessageBox]::Show("安装失败: $($_.Exception.Message)", "错误", "OK", "Error") | Out-Null
         $installBtn.Enabled = $true
         $cancelBtn.Enabled = $true
+        $browseBtn.Enabled = $true
+        $dirBox.Enabled = $true
     }
 })
 

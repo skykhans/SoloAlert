@@ -7,6 +7,9 @@ var next_drop := 45.0
 var rng := RandomNumberGenerator.new()
 var tick_left := 0.0
 
+func _ready() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+
 func reset(map_seed: int) -> void:
 	rng.seed = map_seed
 	crates.clear()
@@ -52,7 +55,7 @@ func tick(delta: float) -> void:
 func _draw() -> void:
 	for item in crates:
 		var pos: Vector2 = item.pos
-		draw_circle(pos, 20, Color(1, 0.75, 0, 0.3))
-		draw_rect(Rect2(pos - Vector2(11, 9), Vector2(22, 18)), Color("905733"))
-		draw_rect(Rect2(pos - Vector2(11, 9), Vector2(22, 18)), Color.GOLD, false, 2)
-		draw_line(pos - Vector2(0, 9), pos + Vector2(0, 9), Color.GOLD, 3)
+		var crate := SpriteAtlas.get_misc("supply")
+		var size := Vector2(32, 32 / RTSCamera.DEPTH)
+		draw_texture_rect(crate, Rect2(pos + Vector2(4, 1) - size * 0.5, size), false, Color("08101988"))
+		draw_texture_rect(crate, Rect2(pos - Vector2(0, 5) - size * 0.5, size), false)

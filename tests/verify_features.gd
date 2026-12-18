@@ -73,14 +73,21 @@ func run() -> void:
 		await get_tree().process_frame
 		check(w.commanders.size() == 7 and w.buildings.size() == 13 and w.units.size() == 24 and w.count_building_type(8, "airstrip") == 1, "Eight bases and a neutral airstrip · " + map.id)
 		check(w.allied(0, 2) and w.fog_of_war.is_cell_visible(w.spawn_points[2]), "Allied vision · " + map.id)
-	check(controls_fit(hud) and hud.command_buttons[KEY_A].text.contains(OS.get_keycode_string(free_key)), "Battle HUD fits and shows custom key")
+		verify_large_map(map.id)
+	check(BattleMap.size_for("ring_road", 4) == 84 and BattleMap.size_for("ring_road", 5) == 168 and BattleMap.size_for("coral_sea", 2) == 168, "Map scale follows game size and naval layout")
+	check(controls_fit(hud) and hud._repair_btn.text.contains(Profile.key_name(KEY_K)), "Battle HUD fits and shows the repair shortcut")
 	var left_edge := hud.get_viewport_rect().size.x - RTSCamera.SIDEBAR_WIDTH
-	check(hud.command_buttons.values().all(func(b): return b.global_position.x >= left_edge) and hud._country_label.global_position.x >= left_edge and hud._selection_title.global_position.x >= left_edge, "All persistent commands and selection info stay inside sidebar")
+	check(hud._sidebar.global_position.x == left_edge and hud._pages.main.scroll.get_global_rect().end.y >= hud.size.y - 15 and not hud._selection_panel.visible, "Production runs to the bottom with no idle command block")
 	var icon: Button = hud._item_slots[0].btn
 	icon.mouse_entered.emit()
-	check(hud._tooltip_label.visible and not hud._selection_panel.visible, "Build details replace unit info on hover")
+	check(hud._tooltip_label.visible and not hud._selection_panel.visible, "Build details appear on hover")
 	icon.mouse_exited.emit()
-	check(not hud._tooltip_label.visible and hud._selection_panel.visible, "Unit info returns after hover")
+	check(not hud._tooltip_label.visible and not hud._selection_panel.visible, "Leaving a build icon clears the hover readout")
+	w.selected_entities.assign([w.get_team_units(0)[0]])
+	hud._refresh_hud()
+	check(hud._selection_panel.visible and hud._cmd_deploy_btn.visible, "Selected infantry expose their deploy action")
+	w.selected_entities.clear()
+	hud._refresh_hud()
 	var power: Button = hud._item_slots.filter(func(slot): return slot.id == "power_plant")[0].btn
 	var point := power.get_global_rect().get_center()
 	var cash := w.get_credits(0)
@@ -203,6 +210,36 @@ func run() -> void:
 	await get_tree().process_frame
 	print("Feature failures: ", failures)
 	get_tree().quit(int(failures > 0))
+
+func verify_large_map(id: String) -> void:
+	var map := w.battle_map
+	var min_distance := INF
+	var served := true
+	for c in w.spawn_points:
+		for other in w.spawn_points:
+			if c != other: min_distance = minf(min_distance, c.distance_to(other))
+		var mine := map.find_nearest_ore_cell(map.cell_to_world(c), 15)
+		served = served and mine.x >= 0 and map.can_walk_between(map.find_nearest_walkable(c), mine)
+	check(map.side == 168 and min_distance >= 45 and served, "Separated bases with accessible ore · " + id)
+	if id not in ["coral_sea", "polar_sound", "split_coast", "tidal_bay"]: return
+	if id in ["coral_sea", "polar_sound"]:
+		check(map.grid.count(GameData.TileType.WATER) > map.grid.size() / 2, "Open sea covers most of the map · " + id)
+	var exits: Array[Vector2] = []
+	for t in 8:
+		var base := w.spawn_points[t]
+		for dy in range(-10,11):
+			for dx in range(-10,11):
+				var p := base + Vector2i(dx,dy)
+				if w.can_place_building(t, "dock", p):
+					exits.append(map.cell_to_world(map.water_exit(p)))
+					break
+			if exits.size() > t: break
+		if exits.size() <= t: break
+	var connected := exits.size() == 8
+	for dest in exits.slice(1):
+		var route := map.water_route(exits[0], dest, false)
+		connected = connected and not route.is_empty() and route[-1] == dest
+	check(connected, "All eight starting docks share a navigable sea · " + id)
 
 func controls_fit(root: Control) -> bool:
 	for button in root.find_children("*", "BaseButton", true, false):
@@ -675,11 +712,13 @@ func verify_sidebar() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
 	w.place_building(0, "power_plant", Vector2i(6, 62), true)
 	w.place_building(0, "barracks", Vector2i(12, 62), true)
+	# A captured second yard expands the roster beyond the five visible rows.
+	w.place_building(0, "con_yard", Vector2i(25, 62), true, "soviet")
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var scroll: ScrollContainer = hud._pages.main.scroll
 	var zoom := w.camera.zoom
-	mouse_at_pixel(scroll.get_global_rect().get_center(), MOUSE_BUTTON_WHEEL_DOWN)
+	mouse_at_pixel(hud._item_slots[2].btn.get_global_rect().get_center(), MOUSE_BUTTON_WHEEL_DOWN)
 	var offset := scroll.scroll_vertical
 	var first: Button = hud._item_slots.front().btn
 	press_key(KEY_Q)

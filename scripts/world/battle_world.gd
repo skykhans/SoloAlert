@@ -435,6 +435,8 @@ func _register_building(b: Building) -> void:
 		_bldg_counts[t] = counts
 	counts[b.entity_id] = int(counts.get(b.entity_id, 0)) + 1
 	b._registered = true
+	if b._b_bucket < 0:
+		spatial.index_building(b)
 
 func _unregister_building_from(b: Building, t: int) -> void:
 	if _buildings_by_team.has(t):
@@ -461,7 +463,9 @@ func _unregister_entity(ent: EntityBase) -> void:
 		return
 	ent._registered = false
 	if ent.is_building():
-		_unregister_building_from(ent as Building, ent.team)
+		var b := ent as Building
+		_unregister_building_from(b, b.team)
+		spatial.remove_building(b)
 	else:
 		_unregister_unit_from(ent as Unit, ent.team)
 
@@ -774,28 +778,34 @@ func _apply_support(t: int, id: String, target_pos: Vector2, squad: Array[Unit])
 			moved.check_control_link()
 			if moved.controller != null: moved.controller.check_control_link()
 		fx.spawn_popup(target_pos, "超时空传送!", Color(0.45, 0.94, 1.0))
-		AudioSynth.play("prism", 1.0)
+		AudioSynth.play_at(self, "prism", target_pos, 1.0, 0.05, true)
+		if t == GameData.Team.PLAYER: AudioSynth.play_eva("chronosphere", true)
 	else:
 		var rad2: float = 140.0 * 140.0
 		for u in nearby_units(target_pos, 140.0):
-			if u.team == t and u.is_alive and not u.is_infantry and u.position.distance_squared_to(target_pos) <= rad2:
+			if not u.is_alive or u.is_infantry or u.position.distance_squared_to(target_pos) > rad2:
+				continue
+			if u.controller != null and (u.team == t or u.original_team == t):
+				u.controller.release_control()
+			if u.team == t:
 				u.iron_curtain_timer = 14.0
 				u.chrono_slow_timer = 0.0
 				u.chrono_primed = false
 				u.chrono_lock = 0.0
 				if u.parasite_team >= 0: u.purge_parasite()
-				if u.controller != null: u.controller.release_control()
 				if u.grip_left > 0.0: u.break_grip()
 				if not u.demolition.is_empty(): u.disarm()
 				u._wake_process()
 				u.queue_redraw()
 		for b in _team_buildings_ref(t):
-			if b.is_alive and b.position.distance_squared_to(target_pos) <= rad2 + b.radius * b.radius:
+			var reach: float = 140.0 + b.radius
+			if b.is_alive and b.position.distance_squared_to(target_pos) <= reach * reach:
 				b.iron_curtain_timer = 14.0
 				if not b.demolition.is_empty(): b.disarm()
 				b.queue_redraw()
 		fx.spawn_popup(target_pos, "铁幕护盾激活 (14秒无敌)!", Color(1.0, 0.36, 0.30))
-		AudioSynth.play("tesla", 1.0)
+		AudioSynth.play_at(self, "tesla", target_pos, 1.0, 0.05, true)
+		if t == GameData.Team.PLAYER: AudioSynth.play_eva("iron_curtain", true)
 	return true
 
 func _process_superweapons(delta: float) -> void:
@@ -808,6 +818,8 @@ func _process_superweapons(delta: float) -> void:
 			elif has_pow and st.national_drop > 0.0:
 				st.national_drop = maxf(0.0, st.national_drop - delta)
 				if t == GameData.Team.PLAYER and st.national_drop == 0.0:
+					AudioSynth.play("ready")
+					AudioSynth.play_eva("reinforcements")
 					status_message.emit("空降部队就绪 · 选中空指部后按部署键", Color.LIGHT_GREEN)
 					hud_dirty.emit()
 		if not has_pow: continue
@@ -818,6 +830,7 @@ func _process_superweapons(delta: float) -> void:
 			timers[id] = maxf(0.0, timers[id] - delta)
 			if t == GameData.Team.PLAYER and timers[id] == 0.0:
 				AudioSynth.play("ready")
+				AudioSynth.play_eva("superweapon_ready")
 				status_message.emit("%s充能完毕" % GameData.BUILDINGS[id].name, Color.LIGHT_GREEN)
 				hud_dirty.emit()
 
@@ -868,11 +881,12 @@ func notify_under_attack(ent: EntityBase) -> void:
 	if _alert_notify_cd <= 0.0:
 		_alert_notify_cd = 6.5
 		AudioSynth.play("alert", 0.0)
+		AudioSynth.play_eva("base_under_attack", true)
 		status_message.emit("警报: 我方 [%s] 遭到攻击! 按 [%s] 立即定位" % [ent.display_name, Profile.key_name(KEY_SPACE)], Color(1.0, 0.34, 0.28))
 
 func _on_bridge_destroyed(_bridge_id: int, center: Vector2) -> void:
 	fx.spawn_explosion(center, 72.0, false)
-	AudioSynth.play("explosion", 1.0)
+	AudioSynth.play_at(self, "explosion", center, 1.0, 0.05, true)
 	status_message.emit("战术警报: 钢铁大桥已被炸毁! 地面通行中断 (工程师可修复)", Color(1.0, 0.62, 0.22))
 
 func _on_bridge_repaired(_bridge_id: int, center: Vector2) -> void:
@@ -914,6 +928,7 @@ func _forget_entity(ent: EntityBase) -> void:
 			grp.erase(ent)
 
 func _remove_entity(ent: EntityBase) -> void:
+	ent.is_alive = false
 	_forget_entity(ent)
 	_unregister_entity(ent)
 	if ent.is_building():
@@ -1061,11 +1076,13 @@ func _check_win_loss() -> void:
 		else: e_alive = true
 	if p_alive and not e_alive:
 		match_ended = true
-		AudioSynth.play("ready")
+		AudioSynth.play("victory_stinger")
+		AudioSynth.play_eva("victory", true)
 		match_finished.emit(true, _build_summary(true))
 	elif not p_alive:
 		match_ended = true
-		AudioSynth.play("alert")
+		AudioSynth.play("defeat_stinger")
+		AudioSynth.play_eva("defeat", true)
 		match_finished.emit(false, _build_summary(false))
 
 func _sum_alliance_stats(ally_with_player: bool) -> Dictionary:
