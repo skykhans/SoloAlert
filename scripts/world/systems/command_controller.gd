@@ -44,8 +44,7 @@ func handle_world_input(event: InputEvent) -> void:
 		world.tactical_overlay.queue_redraw()
 
 func handle_hotkey(ev: InputEventKey) -> void:
-	var raw_key: int = ev.physical_keycode if ev.physical_keycode != 0 else ev.keycode
-	var kc: int = Profile.command(raw_key)
+	var kc: int = Profile.command(ev.keycode)
 	if kc >= KEY_0 and kc <= KEY_9:
 		var grp: int = kc - KEY_0
 		if ev.ctrl_pressed:

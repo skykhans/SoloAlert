@@ -119,6 +119,7 @@ static func known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
 	if not cfg is Dictionary: return false
 	var seats = cfg.get("seats", [])
 	if not seats is Array: return false
+	var used_spawns := {}
 	for key in data.team_state:
 		var state = data.team_state[key]
 		if not state is Dictionary: return false
@@ -143,6 +144,10 @@ static func known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
 			if idx < 0 or idx >= seats.size() or not seats[idx] is Dictionary: return false
 			var seat: Dictionary = seats[idx]
 			if seat.get("faction", "") != state.faction or (state.has("country") and seat.get("country", state.country) != state.country): return false
+			var spawn = seat.get("spawn")
+			if not Snapshot._finite_number(spawn) or spawn < 0 or spawn >= GameData.Team.NEUTRAL or spawn != int(spawn): return false
+			if used_spawns.has(int(spawn)): return false
+			used_spawns[int(spawn)] = true
 		if state.get("ready_building", "") != "":
 			var ready: Dictionary = GameData.BUILDINGS.get(state.ready_building, {})
 			if ready.get("tab") not in ["main", "defense"]: return false

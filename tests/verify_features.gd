@@ -31,26 +31,41 @@ func run() -> void:
 	var lobby := main._lobby_screen
 	await get_tree().process_frame
 	check(controls_fit(lobby), "Lobby fits design viewport")
-	var deploy := preload("res://scripts/ui/dialogs/deployment.gd").new()
-	deploy.seats = lobby.seats.duplicate(true)
-	lobby.add_child(deploy)
-	deploy.popup_centered()
-	deploy.count.select(6)
-	deploy.validate()
+	lobby._show_setup(true)
+	var roster := lobby._roster
+	var rows := roster.rows
 	await get_tree().process_frame
-	check(deploy.get_visible_rect().size.y >= deploy.rows.back().get_global_rect().end.y and deploy.size.y < 900, "Eight deployment rows fit dialog")
-	check(deploy.seats.size() == 8 and not deploy.get_ok_button().disabled, "Eight seats configurable")
-	deploy.rows[2].get_child(3).select(1)
-	deploy.validate()
-	check(deploy.get_ok_button().disabled, "Duplicate spawns rejected")
-	deploy.rows[2].get_child(3).select(2)
-	deploy.rows[2].get_child(2).select(0)
-	deploy.rows[0].get_child(1).select(4)
-	deploy.rows[1].get_child(1).select(6)
-	deploy.validate()
-	check(deploy.rows[0].get_child(1).tooltip_text.contains("黑鹰战机") and deploy.rows[1].get_child(1).tooltip_text.contains("辐射工兵") and deploy.rows[0].get_child(1).get_popup().get_item_tooltip(5).contains("磁暴坦克"), "Deployment shows national specialties")
-	var seats := deploy.seats.duplicate(true)
-	deploy.hide()
+	var panel_rect: Rect2 = lobby._setup.get_child(0).get_global_rect()
+	_select(rows[1].team, 0)
+	check(lobby._start_btn.disabled, "A single team cannot start a skirmish")
+	_select(rows[1].team, 1)
+	_set_opponents(lobby, 7)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(controls_fit(lobby) and rows[7].row.is_visible_in_tree() and rows[7].row.get_viewport() == lobby.get_viewport(), "Eight seats fit directly on the skirmish page")
+	check(roster.seats.size() == 8 and not lobby._start_btn.disabled, "Eight seats configurable")
+	_select(rows[2].spawn, 1)
+	check(roster.seats[1].spawn == 2 and roster.seats[2].spawn == 1 and rows[1].spawn.selected == 2, "Occupied spawns swap without duplicates")
+	_select(rows[2].spawn, 2)
+	_select(rows[2].team, 0)
+	_select(rows[7].style, 2)
+	_select(lobby._map_picker, 2)
+	await get_tree().process_frame
+	check(rows[7].spawn.text == "南岸偏东" and lobby._setup.get_child(0).get_global_rect() == panel_rect, "Changing map and count keeps the roster in place and updates spawn names")
+	_select(lobby._map_picker, 0)
+	_select(rows[0].country, 4)
+	_select(rows[1].country, 6)
+	check(rows[0].country.tooltip_text.contains("黑鹰战机") and rows[1].country.tooltip_text.contains("辐射工兵") and rows[0].country.get_popup().get_item_tooltip(5).contains("磁暴坦克"), "Roster shows national specialties")
+	var seats := roster.seats.duplicate(true)
+	_set_opponents(lobby, 1)
+	_set_opponents(lobby, 7)
+	check(roster.seats == seats, "Reducing then restoring the roster keeps every seat's choices")
+	_select(rows[0].country, 0)
+	_select(rows[1].country, 5)
+	_select(rows[2].team, 2)
+	_select(rows[7].style, 1)
+	_set_opponents(lobby, 1)
+	lobby._show_setup(false)
 	var dialog := preload("res://scripts/ui/dialogs/settings.gd").new()
 	lobby.add_child(dialog)
 	dialog.popup_centered()
@@ -150,6 +165,7 @@ func run() -> void:
 	hud._set_paused(true)
 	await get_tree().process_frame
 	check(get_tree().paused and controls_fit(hud), "Pause menu fits viewport")
+	verify_audio_controls()
 	var load_button: Button = hud._pause_overlay.find_children("*", "Button", true, false).filter(func(b): return b.text == "读取战局")[0]
 	load_button.pressed.emit()
 	var picker := hud.get_child(-1) as AcceptDialog
@@ -219,6 +235,31 @@ func run() -> void:
 	print("Feature failures: ", failures)
 	get_tree().quit(int(failures > 0))
 
+func verify_audio_controls() -> void:
+	var music: HSlider = hud._pause_overlay.find_child("music_volume", true, false)
+	var sfx: HSlider = hud._pause_overlay.find_child("sfx_volume", true, false)
+	var music_switch: CheckButton = music.get_parent().get_child(0)
+	var sfx_switch: CheckButton = sfx.get_parent().get_child(0)
+	var player := AudioSynth._bgm_player
+	music.value = 0.25
+	sfx.value = 0.5
+	check(AudioSynth.muted and not player.playing, "Channel sliders respect master mute")
+	hud._mute_btn.pressed.emit()
+	check(player.playing and player.stream == AudioSynth._ensure_stream("bgm_allied"), "Unmuting a match started muted plays its faction track")
+	var bgm := AudioServer.get_bus_index("BGM")
+	var effects := AudioServer.get_bus_index("SFX")
+	check(is_equal_approx(AudioServer.get_bus_volume_db(bgm), linear_to_db(0.25) - 7.0) and is_equal_approx(AudioServer.get_bus_volume_db(effects), linear_to_db(0.5)), "Music and effects have independent levels")
+	sfx_switch.button_pressed = false
+	check(player.playing and ["SFX", "UI", "EVA"].all(func(bus): return AudioServer.is_bus_mute(AudioServer.get_bus_index(bus))), "Disabling effects silences combat, clicks and speech only")
+	var disk := ConfigFile.new()
+	check(disk.load(Profile.FILE) == OK and disk.get_value("options", "music_volume") == 0.25 and disk.get_value("options", "sfx_volume") == 0.5 and not disk.get_value("options", "sfx"), "Channel levels and switches persist independently")
+	sfx_switch.button_pressed = true
+	music_switch.button_pressed = false
+	check(not player.playing and not AudioServer.is_bus_mute(effects), "Disabling music leaves effects on")
+	music_switch.button_pressed = true
+	check(player.playing and music.value == 0.25 and sfx.value == 0.5, "Re-enabling audio retains both levels")
+	hud._mute_btn.pressed.emit()
+
 func verify_large_map(id: String) -> void:
 	var map := w.battle_map
 	var min_distance := INF
@@ -258,25 +299,28 @@ func controls_fit(root: Control) -> bool:
 			return false
 	return true
 
+func _select(option: OptionButton, index: int) -> void:
+	option.select(index)
+	option.item_selected.emit(index)
+
+func _set_opponents(lobby: LobbyScreen, count: int) -> void:
+	var button: Button = lobby._setup.find_children("*", "Button", true, false).filter(func(b): return b.text == str(count) and not b is OptionButton)[0]
+	button.button_pressed = true
+	button.pressed.emit()
+
 func verify_skirmish() -> void:
 	main._show_lobby()
 	var lobby := main._lobby_screen
 	var buttons := lobby.find_children("*", "Button", true, false)
-	var setup: Button = buttons.filter(func(b): return b.text.contains("调整数量"))[0]
 	var skirmish: Button = buttons.filter(func(b): return b.text == "单人遭遇战")[0]
 	var play: Button = buttons.filter(func(b): return b.text.contains("立即出击"))[0]
 	lobby._show_setup(false)
 	check(skirmish.is_visible_in_tree() and not play.is_visible_in_tree(), "Main menu precedes match configuration")
 	skirmish.pressed.emit()
-	check(play.is_visible_in_tree() and lobby._countries[0].item_count == 9, "Skirmish opens setup with nine countries")
+	check(play.is_visible_in_tree() and lobby._roster.rows[0].country.item_count == 9, "Skirmish opens setup with nine countries")
 	for n in range(1, 8):
-		setup.pressed.emit()
-		var dialog = lobby.get_child(-1)
-		dialog.count.select(n - 1)
-		dialog.validate()
-		check(not dialog.get_ok_button().disabled and dialog.seats.size() == n + 1, "Configure %d local AI" % n)
-		dialog.confirmed.emit()
-		dialog.hide()
+		_set_opponents(lobby, n)
+		check(not play.disabled and lobby._roster.seats.size() == n + 1, "Configure %d local AI" % n)
 		play.pressed.emit()
 		check(w.count_unit_type(0, "mcv") == 1 and not w.can_queue_item(0, "power_plant"), "New skirmish starts with a mobile base")
 		var start := w.battle_map.cell_to_world(w.spawn_points[0])
@@ -292,6 +336,9 @@ func verify_skirmish() -> void:
 		check(w.count_unit_type(0, "mcv") == 1 and not w.has_building_type(0, "con_yard"), "Restart restores mobile deployment")
 		check(w.team_state.size() == n + 1 and w.commanders.size() == n, "Restart with %d local AI" % n)
 		hud.return_to_lobby_requested.emit()
+	main._start_match({"map_id":"tidal_bay", "seed":7331, "mobile_start":true, "seats":[
+		{"faction":"allied", "side":0, "spawn":0}, {"faction":"soviet", "side":1, "spawn":4}]})
+	check(w.has_building_type(8, "depot") and w.units.all(func(u): return w.battle_map.is_walkable_tile(w.battle_map.world_to_cell(u.position))), "Tidal Bay outpost leaves the southern starting squad free")
 	main._start_match({"map_id":"twin_bridges", "seed":2026})
 	var bridge: Dictionary = w.battle_map.bridges.front()
 	w.battle_map.damage_bridge_near(bridge.center, 100, 2000)
@@ -833,6 +880,13 @@ func verify_controls() -> void:
 	check(a.selected and b.selected and remote.selected, "Double type key extends to map")
 	press_key(KEY_0)
 	check(w.selected_entities == [a], "Group zero recalls original selection")
+	hud._switch_tab("vehicle")
+	var key := InputEventKey.new()
+	key.keycode = KEY_Q
+	key.physical_keycode = KEY_D
+	key.pressed = true
+	get_viewport().push_input(key, true)
+	check(hud.active_tab == "main" and not a.deployed, "Logical Q opens construction without also executing physical D")
 	press_key(KEY_1, false, true)
 	check(w.selected_entities == [a,b], "Shift group adds members without duplicates")
 	press_key(KEY_K)
@@ -2610,7 +2664,7 @@ func verify_legacy_save() -> void:
 	var migrated: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(w.SAVE_PATH))
 	check(not migrated.has("campaign") and not migrated.config.has("mode"), "New saves only contain skirmish state")
 	for kind in ["mode", "scripted", "seat_count", "seat_id", "captured", "passenger", "queue", "ready", "wrong_origin", "wrong_country", "queue_origin", "queue_cost", "queue_time", "unit_origin", "national_unit", "seat_country", "wall_line",
-		"selected", "group", "leader", "queued_target", "airfield", "projectile", "crossing", "speed", "path", "order_mode"]:
+		"selected", "group", "leader", "queued_target", "airfield", "projectile", "crossing", "speed", "path", "order_mode", "spawn", "duplicate_spawn"]:
 		var invalid := saved.duplicate(true)
 		var state: Dictionary = Marshalls.base64_to_variant(saved.snapshot)
 		var first: Dictionary = state.entities[saved.buildings.size()]
@@ -2650,7 +2704,9 @@ func verify_legacy_save() -> void:
 			"national_unit":
 				invalid.units[0].id = "tesla_tank"
 				invalid.units[0].faction = "soviet"
-			"seat_country": invalid.config.seats = [{"country":"法国", "faction":"allied"}, {"faction":"soviet"}]
+			"seat_country": invalid.config.seats = [{"country":"法国", "faction":"allied", "spawn":0}, {"faction":"soviet", "spawn":1}]
+			"spawn", "duplicate_spawn":
+				invalid.config.seats = [{"faction":"allied", "spawn":0}, {"faction":"soviet", "spawn":8 if kind == "spawn" else 0}]
 			"wall_line": invalid.team_state["0"].queues.infantry[0].wall_line = [[10,10]]
 		invalid.snapshot = Marshalls.variant_to_base64(state)
 		var contents := JSON.stringify(invalid)

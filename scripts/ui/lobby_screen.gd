@@ -5,7 +5,8 @@ extends Control
 signal start_game_requested(config: Dictionary)
 signal load_save_requested(path: String)
 
-var seats := [{"faction":"allied", "side":0, "spawn":0, "style":0}, {"faction":"soviet", "side":1, "spawn":1, "style":0}]
+var _roster := preload("res://scripts/ui/skirmish_roster.gd").new()
+var _start_btn := Button.new()
 var _map_id: String = "coral_sea"
 var _ai_diff: String = "normal"
 var _credits: int = 5000
@@ -13,9 +14,6 @@ var _fog_enabled: bool = true
 
 var _menu := CenterContainer.new()
 var _setup := CenterContainer.new()
-var _countries: Array[OptionButton] = []
-var _crests: Array[TextureRect] = []
-var _deployment := Button.new()
 var _map_picker := OptionButton.new()
 var _map_size := Label.new()
 var _map_desc := Label.new()
@@ -42,7 +40,7 @@ func set_backdrop_active(active: bool) -> void:
 			var cur_tex := _map_preview_rect.texture
 			_map_preview_cache.clear()
 			if cur_tex != null:
-				_map_preview_cache[_map_id + str(seats.map(func(seat): return seat.spawn))] = cur_tex
+				_map_preview_cache[_map_id + str(_roster.seats.map(func(seat): return seat.spawn))] = cur_tex
 
 func _build_ui() -> void:
 	_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -107,7 +105,7 @@ func _build_ui() -> void:
 	_setup.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_setup.hide()
 	add_child(_setup)
-	_setup.anchor_left = 0.40
+	_setup.anchor_left = 0.24
 	var panel := PanelContainer.new()
 	var casing: StyleBoxTexture = UITheme.plate(UITheme.Plate.FRAME).duplicate()
 	casing.set_content_margin_all(32)
@@ -118,32 +116,29 @@ func _build_ui() -> void:
 	panel.add_child(columns)
 
 	var rules := VBoxContainer.new()
-	rules.custom_minimum_size.x = 420
-	rules.add_theme_constant_override("separation", 14)
+	# Reserve the full roster height so the count buttons never move between clicks.
+	rules.custom_minimum_size.y = 600
+	rules.add_theme_constant_override("separation", 8)
 	columns.add_child(rules)
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 6)
+	top.custom_minimum_size.y = 42
+	rules.add_child(top)
 	var heading := Label.new()
 	heading.text = "单人遭遇战"
-	heading.custom_minimum_size.y = 42
-	heading.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	heading.add_theme_font_size_override("font_size", 30)
+	heading.custom_minimum_size.x = 202
+	heading.add_theme_font_size_override("font_size", 28)
 	heading.add_theme_color_override("font_color", Color("ffe4ac"))
-	rules.add_child(heading)
+	top.add_child(heading)
+	var count_label := Label.new()
+	count_label.text = "电脑数量"
+	count_label.custom_minimum_size.x = 78
+	count_label.add_theme_font_size_override("font_size", 16)
+	top.add_child(count_label)
+	_choices(top, {1:"1", 2:"2", 3:"3", 4:"4", 5:"5", 6:"6", 7:"7"}, 1, _roster.set_opponents)
 	rules.add_spacer(false)
-	_add_country(_rule_row(rules, "玩家"), 0)
-	_add_country(_rule_row(rules, "电脑 1"), 1)
-	_deployment.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_rule_row(rules, "参战设置").add_child(_deployment)
-	_deployment.pressed.connect(func():
-		var dialog := preload("res://scripts/ui/dialogs/deployment.gd").new()
-		dialog.map_id = _map_id
-		dialog.seats = seats.duplicate(true)
-		dialog.configured.connect(func(result):
-			seats = result
-			_refresh_selection_states()
-		)
-		UITheme.attach_dialog(self, dialog)
-		dialog.popup_centered()
-	)
+	rules.add_child(_roster)
+	_roster.changed.connect(_refresh_selection_states)
 	rules.add_spacer(false)
 	_choices(_rule_row(rules, "电脑难度"), {"easy":"简单", "normal":"标准", "brutal":"残酷"}, _ai_diff, func(id): _ai_diff = id)
 	_choices(_rule_row(rules, "初始资金"), {3000:"$3000", 5000:"$5000", 10000:"$10000"}, _credits, func(value): _credits = value)
@@ -164,6 +159,7 @@ func _build_ui() -> void:
 		if battlefield.id == _map_id: _map_picker.select(_map_picker.item_count - 1)
 	_map_picker.item_selected.connect(func(index):
 		_map_id = GameData.MAPS[index].id
+		_roster.set_map(_map_id)
 		AudioSynth.play("click")
 		_refresh_selection_states()
 	)
@@ -174,7 +170,7 @@ func _build_ui() -> void:
 	preview_frame.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.WELL))
 	maps.add_child(preview_frame)
 	_map_preview_rect = TextureRect.new()
-	_map_preview_rect.custom_minimum_size = Vector2(336, 336)
+	_map_preview_rect.custom_minimum_size = Vector2(408, 408)
 	_map_preview_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_map_preview_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	preview_frame.add_child(_map_preview_rect)
@@ -182,6 +178,7 @@ func _build_ui() -> void:
 	_map_desc.add_theme_font_size_override("font_size", 17)
 	_map_desc.add_theme_color_override("font_color", Color("becdd2"))
 	maps.add_child(_map_desc)
+	maps.add_spacer(false)
 
 	var manual := AcceptDialog.new()
 	manual.title = "操作指南"
@@ -213,21 +210,19 @@ func _build_ui() -> void:
 	cta_row.add_theme_constant_override("separation", 12)
 	rules.add_child(cta_row)
 
-	var start_btn := Button.new()
-	start_btn.text = "立即出击"
-	start_btn.custom_minimum_size.y = 50
-	start_btn.add_theme_font_size_override("font_size", 20)
-	UITheme.style_primary_cta(start_btn)
-	start_btn.pressed.connect(func() -> void:
+	_start_btn.custom_minimum_size.y = 50
+	_start_btn.add_theme_font_size_override("font_size", 20)
+	UITheme.style_primary_cta(_start_btn)
+	_start_btn.pressed.connect(func() -> void:
 		AudioSynth.play("ready")
 		start_game_requested.emit({
-			"seats": seats, "map_id": _map_id, "mobile_start": true, "ai_difficulty": _ai_diff,
+			"seats": _roster.seats, "map_id": _map_id, "mobile_start": true, "ai_difficulty": _ai_diff,
 			"starting_credits": _credits, "fog_enabled": _fog_enabled, "seed": randi(),
 		})
 	)
 	_menu_button(cta_row, "返回主菜单", _show_setup.bind(false)).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_menu_button(cta_row, "操作指南", manual.popup_centered).size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	maps.add_child(start_btn)
+	maps.add_child(_start_btn)
 
 func _guide_section(parent: Container, caption: String, text: String) -> void:
 	var heading := Label.new()
@@ -274,12 +269,12 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 func _rule_row(parent: Container, caption: String) -> HBoxContainer:
 	var row := HBoxContainer.new()
-	row.custom_minimum_size.y = 42
+	row.custom_minimum_size.y = 38
 	row.add_theme_constant_override("separation", 6)
 	parent.add_child(row)
 	var label := Label.new()
 	label.text = caption
-	label.custom_minimum_size.x = 94
+	label.custom_minimum_size.x = 78
 	label.add_theme_font_size_override("font_size", 17)
 	row.add_child(label)
 	return row
@@ -300,42 +295,17 @@ func _choices(row: HBoxContainer, values: Dictionary, current: Variant, select: 
 		)
 		row.add_child(button)
 
-func _add_country(parent: Container, index: int) -> void:
-	var crest := TextureRect.new()
-	crest.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	crest.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	crest.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	crest.custom_minimum_size.x = 42
-	_crests.append(crest)
-	parent.add_child(crest)
-	var options := OptionButton.new()
-	options.add_theme_font_size_override("font_size", 17)
-	options.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	for faction in GameData.COUNTRIES:
-		for country in GameData.COUNTRIES[faction]:
-			options.add_item(GameData.FACTIONS[faction].short_name + " · " + country)
-			options.set_item_metadata(options.item_count - 1, [country, faction])
-			options.get_popup().set_item_tooltip(options.item_count - 1, GameData.country_description(country))
-	options.item_selected.connect(func(i):
-		var choice: Array = options.get_item_metadata(i)
-		seats[index].country = choice[0]
-		seats[index].faction = choice[1]
-		_refresh_selection_states()
-	)
-	_countries.append(options)
-	parent.add_child(options)
-
 func refresh_save_button() -> void:
 	if _load_save_btn != null:
 		_load_save_btn.disabled = not BattleWorld.SLOTS.keys().any(func(path): return FileAccess.file_exists(path))
 
 func _get_map_preview(mid: String) -> Texture2D:
-	var key := mid + str(seats.map(func(seat): return seat.spawn))
+	var key := mid + str(_roster.seats.map(func(seat): return seat.spawn))
 	if _map_preview_cache.has(key):
 		return _map_preview_cache[key]
 	var bm := BattleMap.new()
-	bm.setup_map(mid, 1337, false, BattleMap.size_for(mid, seats.size()))
-	var spots := bm.prepare_spawns(seats, 1337, false)
+	bm.setup_map(mid, 1337, false, BattleMap.size_for(mid, _roster.seats.size()))
+	var spots := bm.prepare_spawns(_roster.seats, 1337, false)
 	var w := bm.side
 	var h := bm.side
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
@@ -382,19 +352,9 @@ func _get_map_preview(mid: String) -> Texture2D:
 	return tex
 
 func _refresh_selection_states() -> void:
-	for seat in seats:
-		var countries: Array = GameData.COUNTRIES[seat.faction]
-		if seat.get("country") not in countries: seat.country = countries[0]
-	for i in _countries.size():
-		var options := _countries[i]
-		for j in options.item_count:
-			if options.get_item_metadata(j)[0] == seats[i].country:
-				options.select(j)
-				break
-		options.tooltip_text = GameData.country_description(seats[i].country)
-		_crests[i].texture = SpriteAtlas.get_faction_crest(seats[i].faction)
-		_crests[i].tooltip_text = GameData.FACTIONS[seats[i].faction].desc
-	_deployment.text = "%d 名电脑    ·    调整数量与队伍" % (seats.size() - 1)
+	var seats := _roster.seats
+	_start_btn.disabled = seats.all(func(seat): return seat.side == seats[0].side)
+	_start_btn.text = "至少需要两个队伍" if _start_btn.disabled else "立即出击"
 	var side := BattleMap.size_for(_map_id, seats.size())
 	_map_size.text = "%d × %d   ·   %d 方" % [side, side, seats.size()]
 	_map_preview_rect.texture = _get_map_preview(_map_id)
