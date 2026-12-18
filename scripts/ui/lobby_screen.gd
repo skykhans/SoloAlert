@@ -12,15 +12,15 @@ var _ai_diff: String = "normal"
 var _credits: int = 5000
 var _fog_enabled: bool = true
 
-var _menu := CenterContainer.new()
-var _setup := CenterContainer.new()
+@onready var _menu: CenterContainer = %Menu
+@onready var _setup: CenterContainer = %Setup
 var _map_picker := OptionButton.new()
 var _map_size := Label.new()
 var _map_desc := Label.new()
-var _map_preview_rect: TextureRect
+@onready var _map_preview_rect: TextureRect = %Preview
 var _map_preview_cache: Dictionary = {}
 var _load_save_btn: Button
-var _backdrop := TextureRect.new()
+@onready var _backdrop: TextureRect = %Backdrop
 
 const _BACKDROP_PATH := "res://art/armored_dawn.png"
 
@@ -43,25 +43,15 @@ func set_backdrop_active(active: bool) -> void:
 				_map_preview_cache[_map_id + str(_roster.seats.map(func(seat): return seat.spawn))] = cur_tex
 
 func _build_ui() -> void:
-	_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	_backdrop.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(_backdrop)
+	var casing: StyleBoxTexture = UITheme.plate(UITheme.Plate.FRAME).duplicate()
+	casing.set_content_margin_all(32)
+	%Frame.add_theme_stylebox_override("panel", casing)
+	_build_menu(%Actions)
+	_build_rules(%Rules)
+	_build_map_selector(%Maps)
+	_build_actions(%Rules, %Maps, _build_manual())
 
-	_menu.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_menu.anchor_left = 0.54
-	add_child(_menu)
-	var actions := VBoxContainer.new()
-	actions.custom_minimum_size.x = 416
-	actions.add_theme_constant_override("separation", 14)
-	var console := PanelContainer.new()
-	_menu.add_child(console)
-	var pad := MarginContainer.new()
-	for margin in ["margin_left", "margin_top", "margin_right", "margin_bottom"]:
-		pad.add_theme_constant_override(margin, 28)
-	console.add_child(pad)
-	pad.add_child(actions)
+func _build_menu(actions: VBoxContainer) -> void:
 	var title := Label.new()
 	title.text = "孤军警戒"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -102,24 +92,8 @@ func _build_ui() -> void:
 	, 2)
 	_menu_button(actions, "退出游戏", get_tree().quit, 3)
 	refresh_save_button()
-	_setup.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_setup.hide()
-	add_child(_setup)
-	_setup.anchor_left = 0.24
-	var panel := PanelContainer.new()
-	var casing: StyleBoxTexture = UITheme.plate(UITheme.Plate.FRAME).duplicate()
-	casing.set_content_margin_all(32)
-	panel.add_theme_stylebox_override("panel", casing)
-	_setup.add_child(panel)
-	var columns := HBoxContainer.new()
-	columns.add_theme_constant_override("separation", 32)
-	panel.add_child(columns)
 
-	var rules := VBoxContainer.new()
-	# Reserve the full roster height so the count buttons never move between clicks.
-	rules.custom_minimum_size.y = 600
-	rules.add_theme_constant_override("separation", 8)
-	columns.add_child(rules)
+func _build_rules(rules: VBoxContainer) -> void:
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 6)
 	top.custom_minimum_size.y = 42
@@ -145,12 +119,8 @@ func _build_ui() -> void:
 	_choices(_rule_row(rules, "战争迷雾"), {true:"开启", false:"关闭"}, _fog_enabled, func(enabled): _fog_enabled = enabled)
 	rules.add_spacer(false)
 
-	var maps := VBoxContainer.new()
-	maps.add_theme_constant_override("separation", 12)
-	columns.add_child(maps)
-	var selector := HBoxContainer.new()
-	selector.add_theme_constant_override("separation", 16)
-	maps.add_child(selector)
+func _build_map_selector(maps: VBoxContainer) -> void:
+	var selector: HBoxContainer = %Selector
 	_map_picker.custom_minimum_size.y = 42
 	_map_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_map_picker.add_theme_font_size_override("font_size", 18)
@@ -166,20 +136,14 @@ func _build_ui() -> void:
 	selector.add_child(_map_picker)
 	_map_size.add_theme_color_override("font_color", Color("f2c883"))
 	selector.add_child(_map_size)
-	var preview_frame := PanelContainer.new()
-	preview_frame.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.WELL))
-	maps.add_child(preview_frame)
-	_map_preview_rect = TextureRect.new()
-	_map_preview_rect.custom_minimum_size = Vector2(408, 408)
-	_map_preview_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_map_preview_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	preview_frame.add_child(_map_preview_rect)
+	%PreviewFrame.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.WELL))
 	_map_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_map_desc.add_theme_font_size_override("font_size", 17)
 	_map_desc.add_theme_color_override("font_color", Color("becdd2"))
 	maps.add_child(_map_desc)
 	maps.add_spacer(false)
 
+func _build_manual() -> AcceptDialog:
 	var manual := AcceptDialog.new()
 	manual.title = "操作指南"
 	manual.ok_button_text = "关闭指南"
@@ -205,7 +169,9 @@ func _build_ui() -> void:
 		"• [恐怖机器人] 可寄生地面载具，可通过维修厂、科技前哨站或工程师步兵车清除。\n" +
 		"• 单位击杀晋升 ★老兵/★★★精英。[光棱塔] 相邻增伤，[航空/船厂] 立体作战。"
 	)
+	return manual
 
+func _build_actions(rules: VBoxContainer, maps: VBoxContainer, manual: AcceptDialog) -> void:
 	var cta_row := HBoxContainer.new()
 	cta_row.add_theme_constant_override("separation", 12)
 	rules.add_child(cta_row)

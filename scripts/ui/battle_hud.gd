@@ -13,10 +13,10 @@ var active_tab: String = "main"
 var _pages := {}
 
 # Sidebar widgets
-var _sidebar: PanelContainer
-var _header: PanelContainer
-var _radar_frame: PanelContainer
-var _support_row: HBoxContainer
+@onready var _sidebar: PanelContainer = %Sidebar
+@onready var _header: PanelContainer = %Header
+@onready var _radar_frame: PanelContainer = %Radar
+@onready var _support_row: HBoxContainer = %Support
 var _crest_rect: TextureRect
 var _credits_label: Label
 var _timer_label: Label
@@ -25,7 +25,7 @@ var _minimap: MinimapView
 var _repair_btn: Button
 var _sell_btn: Button
 var _power_buttons := {}
-var _power_meter: Control
+@onready var _power_meter: Control = %Meter
 var _tab_buttons: Dictionary = {}
 var _tooltip_label: Label
 
@@ -133,19 +133,16 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				_switch_tab("vehicle")
 
 func _build_ui() -> void:
-	_sidebar = PanelContainer.new()
-	_sidebar.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
-	_sidebar.offset_left = -RTSCamera.SIDEBAR_WIDTH
-	_sidebar.mouse_filter = Control.MOUSE_FILTER_STOP
-	add_child(_sidebar)
-	var stack := VBoxContainer.new()
-	stack.add_theme_constant_override("separation", 0)
-	_sidebar.add_child(stack)
-	_header = PanelContainer.new()
-	stack.add_child(_header)
-	var top_row := HBoxContainer.new()
-	top_row.add_theme_constant_override("separation", 5)
-	_header.add_child(top_row)
+	_build_header(%TopRow)
+	_minimap = MinimapView.new()
+	_radar_frame.add_child(_minimap)
+	_build_tools(%Tools)
+	_build_production(%Tabs, %Production)
+	_build_support()
+	_build_readouts(%Readouts)
+	MatchOverlays.build_all(self)
+
+func _build_header(top_row: HBoxContainer) -> void:
 	_crest_rect = TextureRect.new()
 	_crest_rect.custom_minimum_size = Vector2(44, 44)
 	_crest_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -162,7 +159,7 @@ func _build_ui() -> void:
 	top_row.add_child(_credits_label)
 
 	_timer_label = Label.new()
-	_timer_label.text = "00:00"
+	_timer_label.tooltip_text = "剩余时间 · 到时按队伍积分结算"
 	_timer_label.add_theme_font_size_override("font_size", 13)
 	_timer_label.add_theme_color_override("font_color", Color(0.68, 0.78, 0.88))
 	top_row.add_child(_timer_label)
@@ -188,25 +185,7 @@ func _build_ui() -> void:
 	)
 	top_row.add_child(menu_btn)
 
-	_radar_frame = PanelContainer.new()
-	stack.add_child(_radar_frame)
-	_minimap = MinimapView.new()
-	_radar_frame.add_child(_minimap)
-	var inset := MarginContainer.new()
-	inset.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	inset.add_theme_constant_override("margin_left", 14)
-	inset.add_theme_constant_override("margin_right", 14)
-	inset.add_theme_constant_override("margin_bottom", 8)
-	stack.add_child(inset)
-	var sb_vbox := VBoxContainer.new()
-	sb_vbox.add_theme_constant_override("separation", 4)
-	inset.add_child(sb_vbox)
-
-	# Repair and sell
-	var tools_row := HBoxContainer.new()
-	tools_row.add_theme_constant_override("separation", 4)
-	sb_vbox.add_child(tools_row)
-
+func _build_tools(tools_row: HBoxContainer) -> void:
 	_country_label = Label.new()
 	_country_label.custom_minimum_size.x = 62
 	_country_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -229,16 +208,10 @@ func _build_ui() -> void:
 		if action == KEY_K: _repair_btn = tool
 		else: _sell_btn = tool
 
-	_power_meter = Control.new()
-	_power_meter.custom_minimum_size.y = 28
 	_power_meter.draw.connect(BuildSidebar.draw_power_meter.bind(self))
 	_power_meter.tooltip_text = "用电 / 发电  ·  指针标示用电，亮格标示发电"
-	sb_vbox.add_child(_power_meter)
 
-	# 4 Classic Production Tabs
-	var tab_row := HBoxContainer.new()
-	tab_row.add_theme_constant_override("separation", 3)
-	sb_vbox.add_child(tab_row)
+func _build_production(tab_row: HBoxContainer, production: PanelContainer) -> void:
 	for t_id in ["main", "defense", "infantry", "vehicle"]:
 		var tb := Button.new()
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -251,10 +224,7 @@ func _build_ui() -> void:
 		tab_row.add_child(tb)
 		_tab_buttons[t_id] = tb
 
-	var production := PanelContainer.new()
-	production.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	production.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.WELL))
-	sb_vbox.add_child(production)
 	for tab in _tab_buttons:
 		var scroll := ScrollContainer.new()
 		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -269,12 +239,7 @@ func _build_ui() -> void:
 		var slots: Array[Dictionary] = []
 		_pages[tab] = {"scroll": scroll, "grid": grid, "slots": slots, "roster": null}
 
-	# Superweapon + Tactical Support Row
-	_support_row = HBoxContainer.new()
-	_support_row.custom_minimum_size.y = 42
-	_support_row.add_theme_constant_override("separation", 4)
-	sb_vbox.add_child(_support_row)
-
+func _build_support() -> void:
 	for id in GameData.POWER_COOLDOWNS:
 		var button := Button.new()
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -285,15 +250,7 @@ func _build_ui() -> void:
 		_support_row.add_child(button)
 		_power_buttons[id] = button
 
-	# Let the container shrink each readout to its text and keep it inside the battlefield.
-	var readouts := MarginContainer.new()
-	readouts.set_anchors_preset(Control.PRESET_FULL_RECT)
-	readouts.offset_left = 14
-	readouts.offset_right = -RTSCamera.SIDEBAR_WIDTH - 14
-	readouts.offset_top = 12
-	readouts.offset_bottom = -14
-	readouts.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(readouts)
+func _build_readouts(readouts: MarginContainer) -> void:
 	_alert_label = Label.new()
 	_alert_label.custom_maximum_size.x = 720
 	_alert_label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -341,9 +298,6 @@ func _build_ui() -> void:
 		label.add_theme_font_size_override("font_size", 14)
 	_selection_panel.hide()
 	_tooltip_label.hide()
-
-	# End-game and pause dialogs
-	MatchOverlays.build_all(self)
 
 func _switch_tab(tab_id: String, reset := false) -> void:
 	if reset:

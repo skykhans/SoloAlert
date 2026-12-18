@@ -10,3 +10,82 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_bh")
+
+[node name="Sidebar" type="PanelContainer" parent="."]
+unique_name_in_owner = true
+layout_mode = 1
+anchor_left = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -304.0
+grow_horizontal = 0
+
+[node name="Stack" type="VBoxContainer" parent="Sidebar"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 0
+
+[node name="Header" type="PanelContainer" parent="Sidebar/Stack"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="TopRow" type="HBoxContainer" parent="Sidebar/Stack/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="Radar" type="PanelContainer" parent="Sidebar/Stack"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Inset" type="MarginContainer" parent="Sidebar/Stack"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/margin_left = 14
+theme_override_constants/margin_right = 14
+theme_override_constants/margin_bottom = 8
+
+[node name="Controls" type="VBoxContainer" parent="Sidebar/Stack/Inset"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="Tools" type="HBoxContainer" parent="Sidebar/Stack/Inset/Controls"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="Meter" type="Control" parent="Sidebar/Stack/Inset/Controls"]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(0, 28)
+
+[node name="Tabs" type="HBoxContainer" parent="Sidebar/Stack/Inset/Controls"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 3
+
+[node name="Production" type="PanelContainer" parent="Sidebar/Stack/Inset/Controls"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="Support" type="HBoxContainer" parent="Sidebar/Stack/Inset/Controls"]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(0, 42)
+theme_override_constants/separation = 4
+
+[node name="Readouts" type="MarginContainer" parent="."]
+unique_name_in_owner = true
+layout_mode = 1
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+offset_left = 14.0
+offset_top = 12.0
+offset_right = -318.0
+offset_bottom = -14.0
+mouse_filter = 2
