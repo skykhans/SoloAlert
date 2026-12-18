@@ -1,0 +1,582 @@
+extends "res://tests/lib/feature_test_base.gd"
+
+func run_suite() -> void:
+	await verify_lobby_and_hud()
+	await verify_sidebar()
+	verify_controls()
+	await verify_frame_input()
+	verify_timing()
+
+func verify_lobby_and_hud() -> void:
+	var lobby := main._lobby_screen
+	await get_tree().process_frame
+	check(controls_fit(lobby), "Lobby fits design viewport")
+	lobby._show_setup(true)
+	var roster := lobby._roster
+	var rows := roster.rows
+	await get_tree().process_frame
+	var panel_rect: Rect2 = lobby._setup.get_child(0).get_global_rect()
+	_select(rows[1].team, 0)
+	check(lobby._start_btn.disabled, "A single team cannot start a skirmish")
+	_select(rows[1].team, 1)
+	_set_opponents(lobby, 7)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(controls_fit(lobby) and rows[7].row.is_visible_in_tree() and rows[7].row.get_viewport() == lobby.get_viewport(), "Eight seats fit directly on the skirmish page")
+	check(roster.seats.size() == 8 and not lobby._start_btn.disabled, "Eight seats configurable")
+	_select(rows[2].spawn, 1)
+	check(roster.seats[1].spawn == 2 and roster.seats[2].spawn == 1 and rows[1].spawn.selected == 2, "Occupied spawns swap without duplicates")
+	_select(rows[2].spawn, 2)
+	_select(rows[2].team, 0)
+	_select(rows[7].style, 2)
+	_select(lobby._map_picker, 2)
+	await get_tree().process_frame
+	check(rows[7].spawn.text == "南岸偏东" and lobby._setup.get_child(0).get_global_rect() == panel_rect, "Changing map and count keeps the roster in place and updates spawn names")
+	_select(lobby._map_picker, 0)
+	_select(rows[0].country, 4)
+	_select(rows[1].country, 6)
+	check(rows[0].country.tooltip_text.contains("黑鹰战机") and rows[1].country.tooltip_text.contains("辐射工兵") and rows[0].country.get_popup().get_item_tooltip(5).contains("磁暴坦克"), "Roster shows national specialties")
+	var seats := roster.seats.duplicate(true)
+	_set_opponents(lobby, 1)
+	_set_opponents(lobby, 7)
+	check(roster.seats == seats, "Reducing then restoring the roster keeps every seat's choices")
+	_select(rows[0].country, 0)
+	_select(rows[1].country, 5)
+	_select(rows[2].team, 2)
+	_select(rows[7].style, 1)
+	_set_opponents(lobby, 1)
+	lobby._show_setup(false)
+	var dialog := preload("res://scripts/ui/dialogs/settings.gd").new()
+	lobby.add_child(dialog)
+	dialog.popup_centered()
+	var key_button: Button = dialog.find_children("*", "Button", true, false).filter(func(b): return b.get_meta("action", 0) == KEY_A)[0]
+	key_button.pressed.emit()
+	var key := InputEventKey.new()
+	key.pressed = true
+	key.keycode = KEY_S
+	dialog._input(key)
+	check(dialog.waiting == key_button and not dialog.draft.has(KEY_A), "Reject conflicting key assignments")
+	var free_key: int = range(KEY_A, KEY_Z + 1).filter(func(k): return not Profile.COMMANDS.has(k))[0]
+	key.keycode = free_key
+	dialog._input(key)
+	dialog.confirmed.emit()
+	dialog.hide()
+	var disk := ConfigFile.new()
+	check(disk.load(Profile.FILE) == OK and disk.get_value("options", "keys")[KEY_A] == free_key and Profile.command(free_key) == KEY_A and Profile.command(KEY_A) == 0, "Key reassignment persists")
+	for map in GameData.MAPS:
+		main._start_match({"map_id":map.id, "seed":7331, "seats":seats, "ai_difficulty":"brutal"})
+		await get_tree().process_frame
+		check(w.commanders.size() == 7 and w.buildings.size() == 13 and w.units.size() == 24 and w.count_building_type(8, "airstrip") == 1, "Eight bases and a neutral airstrip · " + map.id)
+		check(w.allied(0, 2) and w.fog_of_war.is_cell_visible(w.spawn_points[2]), "Allied vision · " + map.id)
+		verify_large_map(map.id)
+	check(BattleMap.size_for("ring_road", 4) == 84 and BattleMap.size_for("ring_road", 5) == 168 and BattleMap.size_for("coral_sea", 2) == 168, "Map scale follows game size and naval layout")
+	check(controls_fit(hud) and hud._repair_btn.text.contains(Profile.key_name(KEY_K)), "Battle HUD fits and shows the repair shortcut")
+	var left_edge := hud.get_viewport_rect().size.x - RTSCamera.SIDEBAR_WIDTH
+	check(hud._sidebar.global_position.x == left_edge and hud._pages.main.scroll.get_global_rect().end.y >= hud.size.y - 15 and not hud._selection_panel.visible, "Production runs to the bottom with no idle command block")
+	hud._on_status_message("雷达系统已上线".repeat(20), Color.WHITE)
+	await get_tree().process_frame
+	var banner := hud._alert_label
+	check(banner.get_line_count() > 1 and banner.get_global_rect().end.x < left_edge, "Long reports wrap before the sidebar")
+	hud._on_status_message("雷达系统已上线", Color.WHITE)
+	await get_tree().process_frame
+	var ink := banner.get_theme_font("font").get_string_size(banner.text, HORIZONTAL_ALIGNMENT_LEFT, -1, banner.get_theme_font_size("font_size"))
+	check(banner.get_line_count() == 1 and absf(banner.size.x - ink.x - banner.get_theme_stylebox("normal").get_minimum_size().x) <= 1, "Short reports shrink back to text and frame padding")
+	var icon: Button = hud._item_slots[0].btn
+	icon.mouse_entered.emit()
+	check(hud._tooltip_label.visible and not hud._selection_panel.visible, "Build details appear on hover")
+	icon.mouse_exited.emit()
+	check(not hud._tooltip_label.visible and not hud._selection_panel.visible, "Leaving a build icon clears the hover readout")
+	w.selected_entities.assign([w.get_team_units(0)[0]])
+	hud._refresh_hud()
+	check(hud._selection_panel.visible and hud._cmd_deploy_btn.visible, "Selected infantry expose their deploy action")
+	w.selected_entities.clear()
+	hud._refresh_hud()
+	var power: Button = hud._item_slots.filter(func(slot): return slot.id == "power_plant")[0].btn
+	var point := power.get_global_rect().get_center()
+	var cash := w.get_credits(0)
+	mouse_at_pixel(point)
+	w._process_queues(0.5)
+	var paid := cash - w.get_credits(0)
+	check(paid > 0 and w.get_item_queue_count(0, "power_plant") == 1 and not w._box_selecting, "Sidebar click queues production without selecting the field")
+	mouse_at_pixel(point, MOUSE_BUTTON_RIGHT)
+	w._process_queues(0.5)
+	check(w.get_active_queue_entry(0, "building").get("paused", false) and w.get_credits(0) == cash - paid, "First right click holds production and spending")
+	mouse_at_pixel(point, MOUSE_BUTTON_RIGHT)
+	check(w.get_queue_size(0, "building") == 0 and w.get_credits(0) == cash, "Second right click cancels and refunds paid credits")
+	mouse_at_pixel(hud._repair_btn.get_global_rect().get_center())
+	check(w.cursor_mode == BattleWorld.CursorMode.REPAIR, "Repair button and hotkey activate the same tool")
+	mouse_at_pixel(hud._sell_btn.get_global_rect().get_center())
+	check(w.cursor_mode == BattleWorld.CursorMode.SELL and not hud._repair_btn.button_pressed, "Sell button replaces repair without issuing a map order")
+	w.cancel_action()
+	var friend := w.get_team_units(2)[0]
+	friend.take_damage(100, "siege", 0)
+	check(friend.hp == friend.max_hp and w.find_best_target(friend.position, 100, 0, true) == null, "No targeting or damage across alliance")
+	var ai := w.commanders[3] as SkirmishAI
+	ai._observe()
+	check(ai._contacts.is_empty(), "Unscouted bases hidden from AI")
+	var scout := w.get_team_units(3)[0]
+	scout.position = w.buildings[0].position + Vector2(70, 0)
+	ai._observe()
+	check(w.buildings[0] in ai._contacts, "Scout reveals enemy")
+	for controller in w.commanders.values(): controller._tick_ai()
+	w._process_queues(10.0)
+	for controller in w.commanders.values(): controller._tick_ai()
+	check(w.get_team_buildings(7).size() > 1, "Last AI can build")
+	var squad := w.get_team_units(0)
+	var tank := w.spawn_unit(0, "ifv", squad[0].position + Vector2(0, 64))
+	squad.append(tank)
+	w.control_groups[1] = squad
+	w._select_control_group(1)
+	w.formation = 3
+	w.handle_click(Vector2(1300, 1150))
+	w.handle_click(Vector2(1450, 1150), true)
+	check(tank.pace == squad[0].move_speed and tank.orders.size() == 1 and tank.target_pos - squad[0].target_pos == tank.position - squad[0].position, "Mixed formation and queued waypoint")
+	squad[1].issue(Unit.OrderMode.FOLLOW, tank)
+	squad[2].issue(Unit.OrderMode.PATROL, squad[2].position + Vector2(90, 0))
+	var engineer := w.spawn_unit(0, "engineer", tank.position)
+	engineer.order_attack(w.buildings[1])
+	tank.iron_curtain_timer = 8.0
+	w.fx.launch_weather_storm(friend.position, 1)
+	w._next_autosave = 0.0
+	w._process(0.01)
+	check(FileAccess.file_exists(w.AUTO_PATH), "Automatic save")
+	check(w.save_match(w.SAVE_PATH) and w.save_match(w.SAVE_PATH), "Manual slot can be overwritten")
+	main._start_match({"seed": 111})
+	hud._set_paused(true)
+	await get_tree().process_frame
+	check(get_tree().paused and controls_fit(hud), "Pause menu fits viewport")
+	verify_audio_controls()
+	var load_button: Button = hud._pause_overlay.find_children("*", "Button", true, false).filter(func(b): return b.text == "读取战局")[0]
+	load_button.pressed.emit()
+	var picker := hud.get_child(-1) as AcceptDialog
+	var auto_slot: Button = picker.find_children("*", "Button", true, false).filter(func(b): return b.text.begins_with("自动存档"))[0]
+	check(picker.visible and not auto_slot.disabled and auto_slot.text.contains("$"), "Save previews open while paused")
+	auto_slot.pressed.emit()
+	check(not get_tree().paused and not hud._pause_overlay.visible, "Loading from pause resumes battle")
+	check(w.team_state[0].country == "韩国" and w.team_state[1].country == "伊拉克", "Countries and standard rules persist")
+	check(w.commanders.size() == 7 and w.control_groups[1].size() == 4 and w.selected_entities.size() == 4, "Restores all seats and groups")
+	squad = w.get_team_units(0)
+	check(squad[1].leader == squad[3] and squad[3].orders.size() == 1 and squad[2].order_mode == Unit.OrderMode.PATROL, "Restores patrol, follow and queue")
+	check(squad[4].target_entity == w.buildings[1] and squad[3].iron_curtain_timer == 8.0 and w.fx._storms.size() == 1, "Restores engineer, shield and active effects")
+	main._restart_match()
+	check(w.match_config.seed == 7331 and w.commanders.size() == 7 and w.elapsed_time == 0, "Restart uses loaded setup")
+	for b in w.buildings.duplicate():
+		if b.team != 2: b.take_damage(99999, "siege", 2 if b.team != 0 else 1)
+	w._check_win_loss()
+	check(w.match_ended and hud._end_title.text.contains("VICTORY"), "Living ally can win")
+	main._show_lobby()
+
+func verify_large_map(id: String) -> void:
+	var map := w.battle_map
+	var min_distance := INF
+	var served := true
+	for c in w.spawn_points:
+		for other in w.spawn_points:
+			if c != other: min_distance = minf(min_distance, c.distance_to(other))
+		var mine := map.find_nearest_ore_cell(map.cell_to_world(c), 15)
+		served = served and mine.x >= 0 and map.can_walk_between(map.find_nearest_walkable(c), mine)
+	check(map.side == 168 and min_distance >= 45 and served, "Separated bases with accessible ore · " + id)
+	if id not in ["coral_sea", "polar_sound", "split_coast", "tidal_bay"]: return
+	if id in ["coral_sea", "polar_sound"]:
+		check(map.grid.count(GameData.TileType.WATER) > map.grid.size() / 2, "Open sea covers most of the map · " + id)
+	var exits: Array[Vector2] = []
+	for t in 8:
+		var base := w.spawn_points[t]
+		for dy in range(-10,11):
+			for dx in range(-10,11):
+				var p := base + Vector2i(dx,dy)
+				if w.can_place_building(t, "dock", p):
+					exits.append(map.cell_to_world(map.water_exit(p)))
+					break
+			if exits.size() > t: break
+		if exits.size() <= t: break
+	var connected := exits.size() == 8
+	for dest in exits.slice(1):
+		var route := map.water_route(exits[0], dest, false)
+		connected = connected and not route.is_empty() and route[-1] == dest
+	check(connected, "All eight starting docks share a navigable sea · " + id)
+
+func verify_sidebar() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
+	w.place_building(0, "power_plant", Vector2i(6, 62), true)
+	w.place_building(0, "barracks", Vector2i(12, 62), true)
+	# A captured second yard expands the roster beyond the five visible rows.
+	w.place_building(0, "con_yard", Vector2i(25, 62), true, "soviet")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var scroll: ScrollContainer = hud._pages.main.scroll
+	var zoom := w.camera.zoom
+	mouse_at_pixel(hud._item_slots[2].btn.get_global_rect().get_center(), MOUSE_BUTTON_WHEEL_DOWN)
+	var offset := scroll.scroll_vertical
+	var first: Button = hud._item_slots.front().btn
+	press_key(KEY_Q)
+	check(offset > 0 and scroll.scroll_vertical == offset and hud._item_slots.front().btn == first and w.camera.zoom == zoom, "Scroll over icons stays in sidebar and same tab keeps position")
+	press_key(KEY_E)
+	await get_tree().process_frame
+	check(hud.active_tab == "infantry" and hud._pages.infantry.scroll.scroll_vertical == 0, "Infantry starts at its own top row")
+	press_key(KEY_Q)
+	await get_tree().process_frame
+	check(hud.active_tab == "main" and scroll.scroll_vertical == offset and hud._item_slots.front().btn == first, "Returning to a longer tab restores its scroll offset")
+	press_key(KEY_R)
+	press_key(KEY_W)
+	press_key(KEY_E)
+	await get_tree().process_frame
+	check(hud.active_tab == "infantry" and hud._pages.infantry.scroll.scroll_vertical == 0 and hud._item_slots.all(func(slot): return slot.def.tab == "infantry"), "Rapid tab changes keep only the last category")
+	var icon: Dictionary = hud._item_slots.filter(func(slot): return slot.id == "gi")[0]
+	var point: Vector2 = icon.btn.get_global_rect().get_center()
+	var cash := w.get_credits(0)
+	mouse_at_pixel(point, MOUSE_BUTTON_LEFT, Vector2.ZERO, true)
+	check(w.get_item_queue_count(0, "gi") == 5 and icon.badge.text == "x5", "Shift click queues five and shows one batch count")
+	w._process_queues(0.3)
+	var paid := cash - w.get_credits(0)
+	mouse_at_pixel(point, MOUSE_BUTTON_RIGHT)
+	mouse_at_pixel(point, MOUSE_BUTTON_RIGHT, Vector2.ZERO, true)
+	var active := w.get_active_queue_entry(0, "infantry")
+	check(paid > 0 and active.get("paused", false) and w.get_queue_size(0, "infantry") == 1 and icon.badge.text == "暂停" and w.get_credits(0) == cash - paid, "Short batch stops at paid order without cancelling it")
+	mouse_at_pixel(point, MOUSE_BUTTON_LEFT, Vector2.ZERO, true)
+	check(not active.get("paused", true) and w.get_queue_size(0, "infantry") == 1 and active.get("paid") == paid, "Shift resume does not append unintended orders")
+	w.enqueue_item(0, "engineer")
+	w.enqueue_item(0, "gi")
+	mouse_at_pixel(point, MOUSE_BUTTON_RIGHT, Vector2.ZERO, true)
+	check(w.get_queue_size(0, "infantry") == 2 and w.get_item_queue_count(0, "engineer") == 1 and active.get("paused", false), "Bulk cancellation skips other unit types")
+	w._add_to_selection(w.get_team_units(0)[0])
+	press_key(KEY_0, true)
+	check(w.save_match() and w.load_match(), "Paused mixed queue and group zero round trip")
+	hud.bind_world(w)
+	check(hud.active_tab == "main" and scroll.scroll_vertical == 0, "Binding a loaded match resets the sidebar")
+	press_key(KEY_E)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	w._clear_selection()
+	press_key(KEY_0)
+	var soldier := w.get_team_units(0)[0]
+	var dest := soldier.position + Vector2(120, 0)
+	w.handle_click(dest)
+	check(w.selected_entities == [soldier] and soldier.order_mode == Unit.OrderMode.MOVE, "Restored group can receive commands immediately")
+	w._process_queues(2)
+	check(w.get_credits(0) == cash - paid and w.get_active_queue_entry(0, "infantry").get("paused", false), "Paused batch stays frozen after load")
+	mouse_at_pixel(point, MOUSE_BUTTON_RIGHT, Vector2.ZERO, true)
+	check(w.get_credits(0) == cash and w.get_active_queue_entry(0, "infantry").get("id") == "engineer", "Next batch gesture refunds once and preserves unrelated order")
+	w.enqueue_item(0, "gi", true)
+	w.enqueue_item(0, "gi", true)
+	w.enqueue_item(0, "gi", true)
+	check(w.get_queue_size(0, "infantry") == 12 and not w.enqueue_item(0, "gi", true), "Bulk production respects remaining queue capacity")
+	w.place_building(0, "airfield", Vector2i(18, 62), true)
+	check(w.enqueue_item(0, "wing", true) and w.get_item_queue_count(0, "wing") == GameData.AIR_SLOTS and not w.enqueue_item(0, "wing", true), "Batch cannot reserve more than available aircraft slots")
+
+	w.enqueue_item(0, "power_plant")
+	w.team_state[0].credits = 37
+	w._process_queues(1.0)
+	var payments := 0
+	for track in ["building", "infantry", "vehicle"]:
+		payments += int(w.get_active_queue_entry(0, track).paid)
+	check(payments == 37 and w.get_credits(0) == 0, "Three concurrent queues never overdraw the available balance")
+	var engineer: Dictionary = hud._item_slots.filter(func(slot): return slot.id == "engineer")[0]
+	check(engineer.badge.text == "缺资金", "Empty balance shows a production warning")
+	w.add_credits(0, 1000)
+	w._process_queues(0.5)
+	var spent := 0
+	for track in ["building", "infantry", "vehicle"]:
+		var entry := w.get_active_queue_entry(0, track)
+		spent += int(entry.paid)
+		check(entry.paid > 0, "Queue resumes when funded · " + track)
+	check(spent + w.get_credits(0) == 1037, "Resumed orders conserve total credits")
+	for track in ["building", "infantry", "vehicle"]: w.cancel_queue(0, track)
+	check(w.get_credits(0) == 1037, "All tracks refund only the amounts paid")
+
+func verify_controls() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
+	var center := Vector2(1344,1344)
+	var cam := w.camera
+	cam.jump_to(center)
+	var anchor := center + Vector2(-180, 80)
+	var pixel := w.get_canvas_transform() * anchor
+	mouse_order(anchor, MOUSE_BUTTON_WHEEL_UP)
+	check(cam.zoom.x > 1 and pixel.distance_to(w.get_canvas_transform() * anchor) < 0.1, "Zoom holds cursor anchor")
+	var a := w.spawn_unit(0, "gi", center)
+	var b := w.spawn_unit(0, "gi", center + Vector2(60, 0))
+	var remote := w.spawn_unit(0, "gi", Vector2(120, 120))
+	mouse_order(a.position)
+	check(w.selected_entities == [a], "Mouse event position selects one unit after zoom")
+	mouse_order(a.position)
+	check(w.selected_entities.size() == 2 and b.selected and not remote.selected, "Double click selects only on-screen peers")
+	mouse_order(b.position, MOUSE_BUTTON_LEFT, Vector2.ZERO, true)
+	check(w.selected_entities == [a], "Shift removes selected unit")
+	mouse_order(b.position, MOUSE_BUTTON_LEFT, Vector2.ZERO, true)
+	check(a.selected and b.selected, "Shift adds an unselected peer")
+	press_key(KEY_1, true)
+	mouse_order(a.position)
+	press_key(KEY_0, true)
+	press_key(KEY_T)
+	check(a.selected and b.selected and not remote.selected, "Type key selects on-screen peers")
+	press_key(KEY_T)
+	check(a.selected and b.selected and remote.selected, "Double type key extends to map")
+	press_key(KEY_0)
+	check(w.selected_entities == [a], "Group zero recalls original selection")
+	hud._switch_tab("vehicle")
+	var key := InputEventKey.new()
+	key.keycode = KEY_Q
+	key.physical_keycode = KEY_D
+	key.pressed = true
+	get_viewport().push_input(key, true)
+	check(hud.active_tab == "main" and not a.deployed, "Logical Q opens construction without also executing physical D")
+	press_key(KEY_1, false, true)
+	check(w.selected_entities == [a,b], "Shift group adds members without duplicates")
+	press_key(KEY_K)
+	check(w.cursor_mode == BattleWorld.CursorMode.REPAIR and hud._repair_btn.button_pressed, "Repair shortcut activates sidebar tool")
+	press_key(KEY_L)
+	check(w.cursor_mode == BattleWorld.CursorMode.SELL and hud._sell_btn.button_pressed and not hud._repair_btn.button_pressed, "Sell replaces repair")
+	press_key(KEY_L)
+	check(w.cursor_mode == BattleWorld.CursorMode.NORMAL and not hud._sell_btn.button_pressed, "Repeated tool key cancels mode")
+	mouse_order(anchor, MOUSE_BUTTON_RIGHT)
+	cam.jump_to(center + Vector2(160, 0))
+	press_key(KEY_1)
+	check(a.selected and b.selected and cam.position == center + Vector2(160, 0), "Control group recall leaves camera in place")
+	press_key(KEY_1)
+	check(cam.position == (a.position + b.position) / 2.0, "Double tap centers on the group midpoint")
+	mouse_order(anchor)
+	mouse_order(anchor + Vector2(0, 100), MOUSE_BUTTON_LEFT, Vector2.ZERO, true)
+	check(a.orders.size() == 1 and b.orders.size() == 1, "Shift queues a second move for both units")
+	press_key(KEY_S)
+	check(a.orders.is_empty() and b.orders.is_empty() and b.order_mode == Unit.OrderMode.IDLE, "Stop clears pending orders")
+	mouse_order(a.position)
+	mouse_order(anchor)
+	check(a.order_mode == Unit.OrderMode.MOVE and a.selected, "Left click issues move without deselecting")
+	mouse_order(center - Vector2(15, 15), MOUSE_BUTTON_LEFT, Vector2(115, 35))
+	check(a.selected and b.selected and b.order_mode == Unit.OrderMode.IDLE, "Dragging selects without issuing a move")
+	var opponent := w.spawn_unit(1, "conscript", center + Vector2(120, 0))
+	mouse_order(opponent.position)
+	check(a.target_entity == opponent and b.target_entity == opponent, "Left click issues group attack")
+	mouse_order(anchor, MOUSE_BUTTON_LEFT, Vector2.ZERO, false, true)
+	check(a.order_mode == Unit.OrderMode.ATTACK_GROUND, "Control click forces ground attack")
+	w.command(KEY_A)
+	mouse_order(anchor, MOUSE_BUTTON_RIGHT)
+	check(w.cursor_mode == BattleWorld.CursorMode.NORMAL and a.selected, "Right click cancels targeting first")
+	mouse_order(anchor, MOUSE_BUTTON_RIGHT)
+	check(w.selected_entities.is_empty() and not a.selected, "Right click clears selection")
+	var overlapping := w.spawn_unit(0, "engineer", center + Vector2(9,0))
+	mouse_order(overlapping.position)
+	check(w.selected_entities == [overlapping], "Nearest unit wins overlapping selection circles")
+	var edge := Vector2(get_viewport().get_visible_rect().size.x - RTSCamera.SIDEBAR_WIDTH, 300)
+	var inverse := w.get_canvas_transform().affine_inverse()
+	var visible_unit := w.spawn_unit(0, "engineer", inverse * (edge - Vector2(35,0)))
+	var hidden_unit := w.spawn_unit(0, "engineer", inverse * (edge + Vector2(35,0)))
+	mouse_order(inverse * (edge - Vector2(55,15)), MOUSE_BUTTON_LEFT, Vector2(128,30))
+	check(visible_unit.selected and not hidden_unit.selected and not w._box_selecting, "Drag ends at the sidebar without selecting obscured units")
+	var drag := Vector2(55, -34)
+	var drag_start := cam.position
+	mouse_order(center, MOUSE_BUTTON_MIDDLE, drag)
+	check((cam.position - drag_start).is_equal_approx(-drag / cam.zoom) and not cam._middle_dragging, "Middle drag follows screen pixels at zoom")
+	cam.jump_to(center)
+	mouse_order(center, MOUSE_BUTTON_RIGHT, drag)
+	check((cam.position - center).is_equal_approx(-drag / cam.zoom) and visible_unit.selected, "Right drag pans without losing selection")
+	mouse_order(center, MOUSE_BUTTON_RIGHT, Vector2(2, 1))
+	check(w.selected_entities.is_empty(), "Right click tolerates small pointer motion")
+	press_key(KEY_H)
+	var yard := w.find_first_building(0, "con_yard")
+	check(w.selected_entities == [yard] and Rect2(Vector2.ZERO, get_viewport().get_visible_rect().size - Vector2(RTSCamera.SIDEBAR_WIDTH,0)).has_point(w.get_canvas_transform() * yard.position) and cam.position != center, "Home selects and moves to construction yard")
+	cam.jump_to(center)
+	w.enqueue_item(0, "power_plant")
+	w._process_queues(30)
+	w.set_cursor_mode(BattleWorld.CursorMode.PLACE_BUILDING)
+	mouse_order(anchor, MOUSE_BUTTON_RIGHT)
+	check(w.get_ready_building(0) == "power_plant" and w.cursor_mode == BattleWorld.CursorMode.NORMAL, "Cancel placement retains fully paid building")
+	w.cancel_queue(0, "building")
+	press_key(KEY_P)
+	check(w.cursor_mode == BattleWorld.CursorMode.NORMAL, "A building alone does not enter patrol targeting")
+	w._clear_selection()
+	w._add_to_selection(a)
+	var held := InputEventMouseButton.new()
+	held.button_index = MOUSE_BUTTON_LEFT
+	held.position = w.get_canvas_transform() * anchor
+	held.pressed = true
+	get_viewport().push_input(held, true)
+	press_key(KEY_P)
+	held.pressed = false
+	get_viewport().push_input(held, true)
+	check(w.cursor_mode == BattleWorld.CursorMode.PATROL and not w._box_selecting and a.selected, "Mode switch cancels unfinished drag")
+	press_key(KEY_G)
+	check(w.cursor_mode == BattleWorld.CursorMode.NORMAL and a.order_mode == Unit.OrderMode.GUARD, "Guard exits patrol targeting")
+	press_key(KEY_C)
+	press_key(KEY_S)
+	check(w.cursor_mode == BattleWorld.CursorMode.NORMAL and a.order_mode == Unit.OrderMode.IDLE, "Stop exits forced fire targeting")
+	var plant := w.place_building(0, "power_plant", Vector2i(6, 62), true)
+	w.place_building(0, "airfield", Vector2i(12, 62), true)
+	w.place_building(0, "barracks", Vector2i(16, 62), true)
+	var radar := hud._minimap
+	var point := radar.get_global_rect().get_center() + Vector2(22, 12)
+	var pan := Vector2(-16, 7)
+	mouse_order(w.get_canvas_transform().affine_inverse() * point, MOUSE_BUTTON_LEFT, pan)
+	check(cam.position.distance_to(radar._local_to_world(point + pan - radar.global_position)) < 1 and not radar._dragging, "Powered minimap drag pans and releases")
+	mouse_order(w.get_canvas_transform().affine_inverse() * point, MOUSE_BUTTON_RIGHT)
+	check(a.order_mode == Unit.OrderMode.MOVE and a.selected, "Minimap right click issues an order")
+	var before_target := cam.position
+	w.set_cursor_mode(BattleWorld.CursorMode.ATTACK_MOVE)
+	mouse_at_pixel(point)
+	check(a.order_mode == Unit.OrderMode.ATTACK_MOVE and cam.position == before_target and not radar._dragging, "Minimap targets attack move without panning")
+	w.set_cursor_mode(BattleWorld.CursorMode.PATROL)
+	mouse_at_pixel(point, MOUSE_BUTTON_RIGHT)
+	check(w.cursor_mode == BattleWorld.CursorMode.NORMAL and a.order_mode == Unit.OrderMode.ATTACK_MOVE and a.selected, "Radar right click cancels targeting only")
+	press_key(KEY_S)
+	for button in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_RIGHT]:
+		held.button_index = button
+		held.pressed = true
+		get_viewport().push_input(held, true)
+		check({MOUSE_BUTTON_LEFT:w._box_selecting, MOUSE_BUTTON_MIDDLE:cam._middle_dragging, MOUSE_BUTTON_RIGHT:cam._right_down}[button], "Drag starts before pause %d" % button)
+		hud._set_paused(true)
+		var tab_before := hud.active_tab
+		press_key(KEY_Q if tab_before != "main" else KEY_R)
+		check(hud.active_tab == tab_before and not w._box_selecting and not cam._middle_dragging and not cam._right_down, "Pause clears pointer gestures and locks production tabs %d" % button)
+		hud._set_paused(false)
+		held.pressed = false
+		get_viewport().push_input(held, true)
+		check(a.selected and a.order_mode == Unit.OrderMode.IDLE, "Releasing after resume issues no order %d" % button)
+	held.button_index = MOUSE_BUTTON_LEFT
+	held.position = point
+	held.pressed = true
+	get_viewport().push_input(held, true)
+	check(radar._dragging, "Radar drag starts before pause")
+	hud._set_paused(true)
+	check(not radar._dragging, "Pause ends radar drag")
+	hud._set_paused(false)
+	held.pressed = false
+	get_viewport().push_input(held, true)
+	var old_position := cam.position
+	w.sell_building(plant)
+	for button in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]: mouse_order(w.get_canvas_transform().affine_inverse() * point, button)
+	check(not w.is_radar_online(0) and cam.position == old_position and a.order_mode == Unit.OrderMode.IDLE, "Offline radar ignores movement and orders")
+	cam.edge_scroll_enabled = false
+	Input.action_press("cam_right")
+	for speed in [1.0, 1.5, 2.0]:
+		Engine.time_scale = speed
+		cam.jump_to(center)
+		cam._process(0.1 * speed)
+		check(is_equal_approx((cam.position.x - center.x) * cam.zoom.x, 0.1 * RTSCamera.PAN_SPEED), "Real-time pan at %sx" % speed)
+	Input.action_release("cam_right")
+	cam.edge_scroll_enabled = true
+	Engine.time_scale = 1.0
+	for size in [Vector2(1280, 720), Vector2(1600, 900), Vector2(2560, 1080)]:
+		var mid: Vector2 = size / 2
+		var valid := true
+		for dir in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN, Vector2.ONE]:
+			var border: Vector2 = mid + dir * mid
+			valid = valid and RTSCamera.edge_direction(border, size) == dir and RTSCamera.edge_direction(border + dir, size) == Vector2.ZERO and RTSCamera.edge_direction(border - dir * RTSCamera.EDGE_MARGIN, size) == Vector2.ZERO
+		var view := SubViewport.new()
+		view.size = Vector2i(size)
+		add_child(view)
+		var camera := RTSCamera.new()
+		view.add_child(camera)
+		camera.configure_bounds(w.battle_map.get_world_size())
+		camera.jump_to(Vector2.ZERO)
+		valid = valid and camera.position.is_equal_approx(mid)
+		camera.jump_to(camera.world_bounds)
+		valid = valid and (view.canvas_transform * camera.world_bounds).is_equal_approx(size - Vector2(RTSCamera.SIDEBAR_WIDTH, 0))
+		camera.zoom = Vector2.ONE * RTSCamera.MIN_ZOOM
+		camera.jump_to(Vector2.ZERO)
+		if size.x - RTSCamera.SIDEBAR_WIDTH > camera.world_bounds.x * camera.zoom.x:
+			valid = valid and is_equal_approx((view.canvas_transform * (camera.world_bounds / 2)).x, (size.x - RTSCamera.SIDEBAR_WIDTH) / 2)
+		view.free()
+		check(valid, "Scroll margins, map corners and zoom bounds at %s" % size)
+	verify_move_timing()
+
+func verify_move_timing() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
+	for y in range(45, 49):
+		for x in range(28, 41): w.battle_map.set_tile(Vector2i(x, y), GameData.TileType.DIRT)
+	var start := w.battle_map.cell_to_world(Vector2i(30, 47))
+	var target := start + Vector2(256, 0)
+	w.camera.jump_to(start)
+	var unit := w.spawn_unit(0, "grizzly_tank", start)
+	unit._hull_angle = PI / 2
+	mouse_order(start)
+	mouse_order(target)
+	check(not w.fx._move_markers.is_empty() and w.fx._move_markers.back().pos.is_equal_approx(target), "Move marker in same input dispatch")
+	unit._physics_process(1.0 / 60)
+	check(unit.position.x > start.x, "Movement starts in first physics step")
+	var ticks := 1
+	while ticks < 60 and absf(unit._hull_angle) > 0.001:
+		unit._physics_process(1.0 / 60)
+		ticks += 1
+	var stopped := unit.position
+	press_key(KEY_S)
+	for i in 12: unit._physics_process(1.0 / 60)
+	check(ticks == 11 and unit.position == stopped, "Quarter turn and zero stopping drift")
+	print("TIMING turn_ticks=", ticks, " drift=", stopped.distance_to(unit.position))
+
+func verify_frame_input() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
+	var start := w.battle_map.cell_to_world(Vector2i(30, 47))
+	for x in range(28, 41): w.battle_map.set_tile(Vector2i(x,47), GameData.TileType.DIRT)
+	w.camera.edge_scroll_enabled = false
+	w.camera.jump_to(start)
+	var unit := w.spawn_unit(0, "grizzly_tank", start)
+	mouse_order(start)
+	var speed := Engine.time_scale
+	for factor in [1.0, 1.5, 2.0]:
+		Engine.time_scale = factor
+		await get_tree().physics_frame
+		var before := unit.position
+		mouse_order(start + Vector2(128, 0))
+		mouse_order(start + Vector2(192, 0))
+		await get_tree().physics_frame
+		check(unit.position.x > before.x and unit.target_pos.is_equal_approx(start + Vector2(192, 0)) and unit.orders.is_empty(), "Latest click moves on the next engine physics frame at %sx" % factor)
+		var stop := unit.position
+		press_key(KEY_S)
+		await get_tree().physics_frame
+		check(unit.position == stop and unit.order_mode == Unit.OrderMode.IDLE, "Stop has no extra engine frame of movement at %sx" % factor)
+	Engine.time_scale = speed
+
+func verify_timing() -> void:
+	for fps in [20, 30, 60, 120]:
+		main._start_match({"map_id":"ore_valley", "seed":2026})
+		var yard := w.find_first_building(0, "con_yard")
+		var cash := w.get_credits(0)
+		yard.hp -= 48.0
+		yard.is_repairing = true
+		for frame in fps: yard._process(1.0 / fps)
+		check(w.get_credits(0) == cash - 12 and yard.hp == yard.max_hp and not yard.is_repairing, "Equal repair cost at %d Hz" % fps)
+		var soldier := w.spawn_unit(0, "gi", Vector2(1200, 1100))
+		soldier.order_attack_ground(soldier.position + Vector2(80, 0))
+		for frame in 10 * fps: soldier._physics_process(1.0 / fps)
+		check(w.fx._projectiles.size() == ceili(10.0 / soldier.get_active_weapon().cooldown), "Sustained attack cadence at %d Hz" % fps)
+	var hq := w.find_first_building(0, "con_yard")
+	var before := w.get_credits(0)
+	hq.hp -= 4.0
+	hq.is_repairing = true
+	hq._process(1.0 / 48)
+	w.save_match()
+	w.load_match()
+	hq = w.find_first_building(0, "con_yard")
+	hq._process(3.0 / 48)
+	check(hq.hp == hq.max_hp and w.get_credits(0) == before - 1, "Load preserves prepaid repair amount")
+	var saved: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(w.SAVE_PATH))
+	saved.units[0].id = "obsolete_unit"
+	var file := FileAccess.open(w.SAVE_PATH, FileAccess.WRITE)
+	file.store_string(JSON.stringify(saved))
+	file.close()
+	check(not w.load_match() and w.find_first_building(0, "con_yard") == hq and not hq.is_queued_for_deletion(), "Incompatible roster leaves current match intact")
+
+func verify_audio_controls() -> void:
+	var music: HSlider = hud._pause_overlay.find_child("music_volume", true, false)
+	var sfx: HSlider = hud._pause_overlay.find_child("sfx_volume", true, false)
+	var music_switch: CheckButton = music.get_parent().get_child(0)
+	var sfx_switch: CheckButton = sfx.get_parent().get_child(0)
+	var player := AudioSynth._bgm_player
+	music.value = 0.25
+	sfx.value = 0.5
+	check(AudioSynth.muted and not player.playing, "Channel sliders respect master mute")
+	hud._mute_btn.pressed.emit()
+	check(player.playing and player.stream == AudioSynth._ensure_stream("bgm_allied"), "Unmuting a match started muted plays its faction track")
+	var bgm := AudioServer.get_bus_index("BGM")
+	var effects := AudioServer.get_bus_index("SFX")
+	check(is_equal_approx(AudioServer.get_bus_volume_db(bgm), linear_to_db(0.25) - 7.0) and is_equal_approx(AudioServer.get_bus_volume_db(effects), linear_to_db(0.5)), "Music and effects have independent levels")
+	sfx_switch.button_pressed = false
+	check(player.playing and ["SFX", "UI", "EVA"].all(func(bus): return AudioServer.is_bus_mute(AudioServer.get_bus_index(bus))), "Disabling effects silences combat, clicks and speech only")
+	var disk := ConfigFile.new()
+	check(disk.load(Profile.FILE) == OK and disk.get_value("options", "music_volume") == 0.25 and disk.get_value("options", "sfx_volume") == 0.5 and not disk.get_value("options", "sfx"), "Channel levels and switches persist independently")
+	sfx_switch.button_pressed = true
+	music_switch.button_pressed = false
+	check(not player.playing and not AudioServer.is_bus_mute(effects), "Disabling music leaves effects on")
+	music_switch.button_pressed = true
+	check(player.playing and music.value == 0.25 and sfx.value == 0.5, "Re-enabling audio retains both levels")
+	hud._mute_btn.pressed.emit()

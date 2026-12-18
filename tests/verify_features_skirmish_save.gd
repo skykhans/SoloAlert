@@ -1,0 +1,181 @@
+extends "res://tests/lib/feature_test_base.gd"
+
+func run_suite() -> void:
+	verify_skirmish()
+	verify_legacy_save()
+	verify_time_limit()
+
+func verify_time_limit() -> void:
+	main._start_match({"map_id":"ring_road", "seed":3029, "seats":[
+		{"side":0,"spawn":0,"faction":"allied"}, {"side":1,"spawn":1,"faction":"soviet"},
+		{"side":0,"spawn":2,"faction":"allied"}, {"side":2,"spawn":3,"faction":"soviet"}]})
+	w.team_state[0].stats.units_killed = 5
+	w.team_state[2].stats.credits_earned = 1500
+	w.team_state[1].stats.buildings_destroyed = 1
+	w.team_state[3].stats.buildings_destroyed = 1
+	w.elapsed_time = BattleWorld.MATCH_LIMIT - 1
+	w._check_win_loss()
+	check(not w.match_ended and w.save_match() and w.load_match(), "Save and resume before match limit")
+	w.elapsed_time += 1
+	w._check_win_loss()
+	check(w.match_ended and hud._end_title.text == "积分胜利", "Score combines allies and ranks each opposing side separately")
+	main._start_match({"map_id":"ring_road", "seed":3029})
+	check(w.leading_side({0:1, 1:2}) == 1, "More remaining bases break equal scores")
+	w.elapsed_time = BattleWorld.MATCH_LIMIT
+	w._check_win_loss()
+	check(w.match_ended and hud._end_title.text == "积分平局", "Equal score and bases end in a draw")
+	main._restart_match()
+	w.team_state[1].stats.units_killed = 1
+	w.elapsed_time = BattleWorld.MATCH_LIMIT
+	w._check_win_loss()
+	check(w.match_ended and hud._end_title.text == "积分落败", "Opponent wins on points at time limit")
+
+func verify_skirmish() -> void:
+	main._show_lobby()
+	var lobby := main._lobby_screen
+	var buttons := lobby.find_children("*", "Button", true, false)
+	var skirmish: Button = buttons.filter(func(b): return b.text == "单人遭遇战")[0]
+	var play: Button = buttons.filter(func(b): return b.text.contains("立即出击"))[0]
+	lobby._show_setup(false)
+	check(skirmish.is_visible_in_tree() and not play.is_visible_in_tree(), "Main menu precedes match configuration")
+	skirmish.pressed.emit()
+	check(play.is_visible_in_tree() and lobby._roster.rows[0].country.item_count == 9, "Skirmish opens setup with nine countries")
+	for n in range(1, 8):
+		_set_opponents(lobby, n)
+		check(not play.disabled and lobby._roster.seats.size() == n + 1, "Configure %d local AI" % n)
+		play.pressed.emit()
+		check(w.count_unit_type(0, "mcv") == 1 and not w.can_queue_item(0, "power_plant"), "New skirmish starts with a mobile base")
+		var start := w.battle_map.cell_to_world(w.spawn_points[0])
+		w.handle_click(start)
+		check(w.selected_entities.size() == 1 and w.selected_entities[0].entity_id == "mcv", "First click selects the mobile base")
+		w.handle_click(start)
+		check(w.has_building_type(0, "con_yard") and w.can_queue_item(0, "power_plant") and w.selected_entities == [w.find_first_building(0, "con_yard")], "Second click deploys and selects the yard")
+		for commander in w.commanders.values(): commander._tick_ai()
+		check(range(1, n + 1).all(func(t): return w.has_building_type(t, "con_yard")), "Each AI deploys its starting base")
+		check(w.commanders.size() == n and not w.commanders.has(0) and range(1, n + 1).all(func(i): return w.commanders[i].team == i and w.commanders[i].difficulty == w.match_config.ai_difficulty), "Only seat zero is human with %d AI" % n)
+		check(w.save_match() and w.load_match() and w.commanders.size() == n, "Load %d local AI" % n)
+		main._restart_match()
+		check(w.count_unit_type(0, "mcv") == 1 and not w.has_building_type(0, "con_yard"), "Restart restores mobile deployment")
+		check(w.team_state.size() == n + 1 and w.commanders.size() == n, "Restart with %d local AI" % n)
+		hud.return_to_lobby_requested.emit()
+	main._start_match({"map_id":"tidal_bay", "seed":7331, "mobile_start":true, "seats":[
+		{"faction":"allied", "side":0, "spawn":0}, {"faction":"soviet", "side":1, "spawn":4}]})
+	check(w.has_building_type(8, "depot") and w.units.all(func(u): return w.battle_map.is_walkable_tile(w.battle_map.world_to_cell(u.position))), "Tidal Bay outpost leaves the southern starting squad free")
+	main._start_match({"map_id":"twin_bridges", "seed":2026})
+	var bridge: Dictionary = w.battle_map.bridges.front()
+	w.battle_map.damage_bridge_near(bridge.center, 100, 2000)
+	var engineer := w.spawn_unit(0, "engineer", bridge.center + Vector2(0, 90))
+	engineer.issue(Unit.OrderMode.REPAIR_BRIDGE, bridge.id)
+	w.elapsed_time = 36
+	w.save_match()
+	w.load_match()
+	engineer = w.units.back()
+	engineer._physics_process(0.1)
+	check(w.battle_map.bridges.front().intact and not engineer.is_alive and w.elapsed_time == 36, "Bridge repair and battle clock resume after loading")
+	w.place_building(1, "wall", Vector2i(45, 10), true)
+	for b in w.get_team_buildings(1):
+		if b.entity_id != "wall": b.take_damage(99999, "siege", 0)
+	w._check_win_loss()
+	check(w.match_ended and hud._end_title.text.contains("VICTORY"), "Walls alone cannot prevent victory")
+	main._restart_match()
+	for b in w.get_team_buildings(0): b.take_damage(99999, "siege", 1)
+	w._check_win_loss()
+	check(w.match_ended and hud._end_title.text.contains("DEFEAT"), "Losing all bases ends battle")
+
+func verify_legacy_save() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
+	var house := w.find_first_building(8, "outpost")
+	var house_cell := house.grid_origin
+	var car := w.spawn_unit(0, "ifv", Vector2(850,1500))
+	EntityBase.Logistics.board(w.spawn_unit(0, "engineer", car.position), car)
+	w._add_to_selection(car)
+	w.control_groups[2] = [car]
+	var soldier := w.get_team_units(0)[0]
+	var enemy := w.get_team_units(1)[0]
+	soldier.order_attack(enemy)
+	soldier.issue(Unit.OrderMode.ATTACK_TARGET, enemy, true)
+	w.fx.spawn_projectile(soldier.position, enemy, enemy.position, soldier.get_active_weapon(), 0, -1, soldier)
+	var bar := w.place_building(1, "barracks", Vector2i(55, 24), true)
+	w.capture_building(bar, 0)
+	w.enqueue_item(0, "conscript")
+	w.save_match()
+	var saved: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(w.SAVE_PATH))
+	var snapshot: Dictionary = Marshalls.base64_to_variant(saved.snapshot)
+	saved.version = 2
+	var previous_balance := w.get_credits(0)
+	saved.team_state["0"].queues.building.append({"id":"radar", "faction":"allied", "cost":800, "duration":7.0, "progress":0.25, "paid":200, "paused":false})
+	saved.buildings[w.buildings.find(house)].id = "institute"
+	saved.buildings[w.buildings.find(bar)].faction = "allied"
+	snapshot.entities[w.buildings.find(bar)].orig_faction = "soviet"
+	saved.snapshot = Marshalls.variant_to_base64(snapshot)
+	saved.team_state["0"].queues.infantry[0].erase("faction")
+	saved.config.mode = "skirmish"
+	saved.campaign = {"active":false}
+	saved.team_state["0"].research = "old"
+	var original := JSON.stringify(saved)
+	var file := FileAccess.open(w.SAVE_PATH, FileAccess.WRITE)
+	file.store_string(original)
+	file.close()
+	check(w.load_match() and FileAccess.get_file_as_string(w.SAVE_PATH) == original, "Load legacy neutral building without rewriting save")
+	check(w.get_credits(0) == previous_balance + 200 and w.get_queue_size(0, "building") == 0, "A legacy allied radar order returns only its paid balance")
+	check(w.find_first_building(8, "outpost").grid_origin == house_cell and not w.team_state[0].has("research"), "Civilian building replaces retired neutral site in place")
+	check(w.control_groups[2][0] == w.selected_entities[0] and w.selected_entities[0].is_repair_vehicle() and w.get_team_units(0)[0].target_entity == w.get_team_units(1)[0], "Migration preserves groups, selection, passengers and target indices")
+	w._process_queues(60)
+	check(w.units.back().entity_id == "conscript" and w.units.back().faction == "soviet", "Legacy captured facility restores production origin")
+	check(w.save_match() and w.load_match(), "Migrated save can be saved and loaded again")
+	soldier = w.get_team_units(0)[0]
+	enemy = w.get_team_units(1)[0]
+	check(soldier.orders[0].value == enemy and w.fx._projectiles[0].attacker == soldier and w.fx._projectiles[0].target == enemy, "Queued target and projectile references survive migration twice")
+	var migrated: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(w.SAVE_PATH))
+	check(not migrated.has("campaign") and not migrated.config.has("mode"), "New saves only contain skirmish state")
+	for kind in ["mode", "scripted", "seat_count", "seat_id", "captured", "passenger", "queue", "ready", "wrong_origin", "wrong_country", "queue_origin", "queue_cost", "queue_time", "unit_origin", "national_unit", "seat_country", "wall_line",
+		"selected", "group", "leader", "queued_target", "airfield", "projectile", "crossing", "speed", "path", "order_mode", "spawn", "duplicate_spawn"]:
+		var invalid := saved.duplicate(true)
+		var state: Dictionary = Marshalls.base64_to_variant(saved.snapshot)
+		var first: Dictionary = state.entities[saved.buildings.size()]
+		match kind:
+			"selected": state.selected[0] = state.entities.size()
+			"group": state.groups[2][0] = -1
+			"leader": first.leader = saved.buildings.size()
+			"queued_target": first.orders[0].ref = -2
+			"airfield": first.airfield = 0
+			"projectile": state.projectiles[0].attacker = state.entities.size()
+			"crossing": state.ai[0]._crossing = {"enemy":0, "pickup":Vector2.ZERO, "landing":Vector2.INF, "goal":Vector2.ZERO, "deadline":0.0, "outbound":true}
+			"speed": state.speed = 0.0
+			"path": first.path = PackedVector2Array([Vector2.INF])
+			"order_mode": invalid.units[0].order_mode = 1.5
+			"mode": invalid.config.mode = "tutorial"
+			"scripted": invalid.campaign.active = true
+			"seat_count": invalid.config.seats = [{}]
+			"seat_id":
+				invalid.team_state["8"] = invalid.team_state["1"]
+				invalid.team_state.erase("1")
+			"captured":
+				for b in invalid.buildings:
+					if b.id == "institute": b.team = 0
+			"passenger":
+				for entity in state.entities:
+					if not entity.passengers.is_empty(): entity.passengers[0].id = "obsolete_unit"
+			"queue": invalid.team_state["0"].queues.infantry[0].id = "obsolete_unit"
+			"ready": invalid.team_state["0"].ready_building = "outpost"
+			"wrong_origin":
+				invalid.team_state["0"].ready_building = "sentry_gun"
+				invalid.team_state["0"].ready_faction = "allied"
+			"wrong_country": invalid.team_state["0"].country = "古巴"
+			"queue_origin": invalid.team_state["0"].queues.infantry[0].faction = "allied"
+			"queue_cost": invalid.team_state["0"].queues.infantry[0].cost = 0
+			"queue_time": invalid.team_state["0"].queues.infantry[0].duration = 0
+			"unit_origin": invalid.units[0].faction = "soviet"
+			"national_unit":
+				invalid.units[0].id = "tesla_tank"
+				invalid.units[0].faction = "soviet"
+			"seat_country": invalid.config.seats = [{"country":"法国", "faction":"allied", "spawn":0}, {"faction":"soviet", "spawn":1}]
+			"spawn", "duplicate_spawn":
+				invalid.config.seats = [{"faction":"allied", "spawn":0}, {"faction":"soviet", "spawn":8 if kind == "spawn" else 0}]
+			"wall_line": invalid.team_state["0"].queues.infantry[0].wall_line = [[10,10]]
+		invalid.snapshot = Marshalls.variant_to_base64(state)
+		var contents := JSON.stringify(invalid)
+		file = FileAccess.open(w.SAVE_PATH, FileAccess.WRITE)
+		file.store_string(contents)
+		file.close()
+		check(not w.load_match() and FileAccess.get_file_as_string(w.SAVE_PATH) == contents and w.get_team_units(0)[0] == soldier, "Incompatible %s preserves file and live match" % kind)

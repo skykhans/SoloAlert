@@ -7,13 +7,19 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '_common.ps1')
 $Godot = Resolve-GodotExe $Godot
 $root = Split-Path -Parent $PSScriptRoot
+$suites = foreach ($test in $Tests) {
+    if ($test -eq 'verify_features') {
+        Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'verify_features_*.tscn' | Sort-Object Name | Select-Object -ExpandProperty BaseName
+    } else { $test }
+}
+if (-not $suites) { throw 'No test scenes selected' }
 $oldAppData = $env:APPDATA
 $runDir = Join-Path $root ('.godot\test-profile\' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $runDir -ErrorAction Stop | Out-Null
 $failed = @()
 try {
     $env:APPDATA = $runDir
-    foreach ($test in $Tests) {
+    foreach ($test in $suites) {
         if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot "$test.tscn"))) { throw "Unknown test scene: $test" }
         $log = Join-Path $runDir "$test.log"
         $argsList = @('--headless', '--audio-driver', 'Dummy', '--max-fps', '30', '--path', "`"$root`"", '--quit-after', '1800', "res://tests/$test.tscn")
@@ -30,7 +36,7 @@ try {
         if ($status -ne 'PASS') { $failed += $test }
     }
     if ($failed.Count -gt 0) { throw ('Failed: ' + ($failed -join ', ')) }
-    'All suites passed: ' + ($Tests -join ', ')
+    'All suites passed: ' + ($suites -join ', ')
 } finally {
     $env:APPDATA = $oldAppData
     if ($proc -and -not $proc.HasExited) { $proc.Kill(); $proc.WaitForExit() }
