@@ -13,6 +13,20 @@ func run_suite() -> void:
 	verify_specialist_unload()
 	verify_cannon_range()
 	verify_backup_power()
+	await verify_detonation_after_attacker_loss()
+
+func verify_detonation_after_attacker_loss() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":3032, "fog_enabled":false})
+	var pos := Vector2(1300, 1200)
+	var truck := w.spawn_unit(0, "demo_truck", pos)
+	var attacker := w.spawn_unit(1, "gi", pos + Vector2(150, 0))
+	truck.take_damage(20, "bullet", 1, attacker)
+	w._remove_entity(attacker)
+	await get_tree().process_frame
+	check(not is_instance_valid(attacker), "The previous attacker left the scene before detonation")
+	var target := w.spawn_unit(1, "rhino_tank", pos + Vector2(30, 0))
+	truck._aim_and_fire(target, truck.get_active_weapon(), 1.0)
+	check(not truck.is_alive and target.hp < target.max_hp, "Self-detonation deals splash damage after the previous attacker is freed")
 
 func verify_orders() -> void:
 	main._start_match({"seed": 512})

@@ -976,6 +976,7 @@ func _aim_and_fire_pos(aim_pos: Vector2, w: Dictionary, delta: float, target: En
 				_fx.spawn_beam(tip, tip + Vector2.from_angle(active_ang) * 6.0, Color("ffce66"), 3.0)
 			var dmg: float = base_dmg * _vet_dmg_mult
 			if (use_cached and _aw_is_detonate) or (not use_cached and w.proj_type == "detonate"):
+				last_attacker = null  # A previous hit did not cause this detonation.
 				_destroy(team)
 				return
 			if target != null:
