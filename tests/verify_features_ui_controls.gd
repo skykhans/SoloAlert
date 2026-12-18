@@ -173,9 +173,12 @@ func verify_lobby_and_hud() -> void:
 	for map in GameData.MAPS:
 		main._start_match({"map_id":map.id, "seed":7331, "seats":seats, "ai_difficulty":"brutal"})
 		await get_tree().process_frame
-		check(w.commanders.size() == 7 and w.buildings.size() == ({"ring_road":27, "metro":67}.get(map.id, 19)) and w.units.size() == 24 and w.count_building_type(8, "airstrip") == 1, "Eight bases and a neutral airstrip · " + map.id)
+		check(w.commanders.size() == 7 and w.buildings.size() == {"ring_road":27, "metro":67}.get(map.id, 19) and w.units.size() == 24 and w.count_building_type(8, "airstrip") == 1, "Eight bases and a neutral airstrip · " + map.id)
 		check(w.allied(0, 2) and w.fog_of_war.is_cell_visible(w.spawn_points[2]), "Allied vision · " + map.id)
 		_check_large_map(map.id)
+	# The formation test below requires unobstructed ground at its fixed waypoints.
+	main._start_match({"map_id":"iron_fortress", "seed":7331, "seats":seats, "ai_difficulty":"brutal"})
+	await get_tree().process_frame
 	check(BattleMap.size_for("ring_road", 4) == 84 and BattleMap.size_for("ring_road", 5) == 168 and BattleMap.size_for("coral_sea", 2) == 168, "Map scale follows game size and naval layout")
 	check(controls_fit(hud) and hud._repair_btn.text.contains(Profile.key_name(KEY_K)), "Battle HUD fits and shows the repair shortcut")
 	var left_edge := hud.get_viewport_rect().size.x - RTSCamera.SIDEBAR_WIDTH

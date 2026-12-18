@@ -123,14 +123,14 @@ func setup_map(selected_map_id: String, seed_val: int = 1337, build_nav := true,
 		_shore_overlay.queue_redraw()
 
 func base_locations() -> Array:
-	var spots := [player_spawn, enemy_spawn, Vector2i(10, 10), Vector2i(73, 73), Vector2i(10, 41), Vector2i(73, 42), Vector2i(41, 10), Vector2i(42, 73)]
-	if side == LARGE:
-		spots = MapGenerator.large_bases(map_id)
-	elif map_id == "split_coast":
-		spots = [player_spawn, enemy_spawn, Vector2i(10, 26), Vector2i(73, 57), Vector2i(31, 57), Vector2i(52, 26), Vector2i(31, 26), Vector2i(52, 57)]
-	elif map_id == "tidal_bay":
-		spots = [player_spawn, enemy_spawn, Vector2i(12, 18), Vector2i(71, 65), Vector2i(34, 64), Vector2i(49, 19), Vector2i(30, 10), Vector2i(53, 73)]
-	return spots
+	if side == LARGE: return MapGenerator.large_bases(map_id)
+	if map_id == "split_coast":
+		return [player_spawn, enemy_spawn, Vector2i(10, 26), Vector2i(73, 57), Vector2i(31, 57), Vector2i(52, 26), Vector2i(31, 26), Vector2i(52, 57)]
+	if map_id == "tidal_bay":
+		return [player_spawn, enemy_spawn, Vector2i(12, 18), Vector2i(71, 65), Vector2i(34, 64), Vector2i(49, 19), Vector2i(30, 10), Vector2i(53, 73)]
+	var sw := Vector2i(10, 73) if map_id in MapGenerator.REGIONS else player_spawn
+	var ne := Vector2i(73, 10) if map_id in MapGenerator.REGIONS else enemy_spawn
+	return [sw, ne, Vector2i(10, 10), Vector2i(73, 73), Vector2i(10, 41), Vector2i(73, 42), Vector2i(41, 10), Vector2i(42, 73)]
 
 func prepare_spawns(seats: Array, map_seed: int, build_nav := true) -> Array[Vector2i]:
 	var spots := base_locations()
@@ -218,6 +218,7 @@ func is_buildable_tile(c: Vector2i) -> bool:
 	return t == GameData.TileType.GRASS or t == GameData.TileType.DIRT or t == GameData.TileType.ROAD or t == GameData.TileType.HIGHLAND
 
 func nearest_buildable(origin: Vector2i, size: Vector2i, radius: int, occupied: Dictionary, mirrored := false) -> Vector2i:
+	var keep_roads_clear := map_id in MapGenerator.REGIONS or map_id == "iron_fortress"
 	for r in range(radius + 1):
 		for dy in range(-r, r + 1):
 			for dx in range(-r, r + 1):
@@ -229,10 +230,10 @@ func nearest_buildable(origin: Vector2i, size: Vector2i, radius: int, occupied: 
 						var tile := cell + Vector2i(x, y)
 						if mirrored:
 							var opposite := Vector2i.ONE * (side - 1) - tile
-							if occupied.has(opposite) or not is_buildable_tile(opposite):
+							if occupied.has(opposite) or not is_buildable_tile(opposite) or (keep_roads_clear and get_tile(opposite) == GameData.TileType.ROAD):
 								clear = false
 								break
-						if occupied.has(tile) or not is_buildable_tile(tile) or (map_id in MapGenerator.REGIONS and get_tile(tile) == GameData.TileType.ROAD):
+						if occupied.has(tile) or not is_buildable_tile(tile) or (keep_roads_clear and get_tile(tile) == GameData.TileType.ROAD):
 							clear = false
 							break
 					if not clear: break
@@ -611,12 +612,17 @@ func _rebuild_astar() -> void:
 func _paint_cell(c: Vector2i, t: int) -> void:
 	_surface.set_pixelv(c, SURFACE[t])
 	_terrain_mask.set_pixelv(c, TERRAIN_MASK[t - GameData.TileType.MARSH] if t >= GameData.TileType.MARSH else Color(0,0,0,0))
-	var column: int = TILE_TO_COL[t]
-	if column >= 0:
-		var variant := absi(hash(c)) % SpriteAtlas.VARIANTS
-		tile_layer.set_cell(c, 0, Vector2i(column, variant))
+	if TILE_TO_COL[t] >= 0:
+		_paint_object(c, t)
 	else:
 		tile_layer.erase_cell(c)
+
+func _paint_object(c: Vector2i, t: int) -> void:
+	var variant := absi(hash(c)) % SpriteAtlas.VARIANTS
+	if t == GameData.TileType.TREE and map_id in ["mangrove", "oasis"]:
+		# Broadleaf variants and their mirrored counterparts in the field atlas.
+		variant = 3 + 4 * (variant % 2)
+	tile_layer.set_cell(c, 0, Vector2i(TILE_TO_COL[t], variant))
 
 func _sync_all_tiles() -> void:
 	if tile_layer == null:
@@ -642,9 +648,7 @@ func _sync_all_tiles() -> void:
 			_surface.set_pixel(x, y, SURFACE[t])
 			if t >= GameData.TileType.MARSH:
 				_terrain_mask.set_pixel(x, y, TERRAIN_MASK[t - GameData.TileType.MARSH])
-			var column: int = TILE_TO_COL[t]
-			if column >= 0:
-				tile_layer.set_cell(c, 0, Vector2i(column, absi(hash(c)) % SpriteAtlas.VARIANTS))
+			if TILE_TO_COL[t] >= 0: _paint_object(c, t)
 	queue_redraw()
 
 func _draw() -> void:

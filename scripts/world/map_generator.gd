@@ -92,8 +92,6 @@ static func _generate_regions(map: BattleMap, id: String, rng: RandomNumberGener
 			_raw_set(map, p, tile)
 			_raw_set(map, edge - p, tile)
 
-	map.player_spawn = Vector2i(10,73)
-	map.enemy_spawn = Vector2i(73,10)
 	var bases := map.base_locations()
 	map.player_spawn = bases[0]
 	map.enemy_spawn = bases[1]
@@ -101,13 +99,12 @@ static func _generate_regions(map: BattleMap, id: String, rng: RandomNumberGener
 		clear_spawn_zone(map, base)
 	for i in range(0, 8, 2):
 		var base: Vector2i = bases[i]
-		var axis := Vector2i.RIGHT if i < 6 else Vector2i.DOWN
-		var offset := axis * (11 if scale == 1 else -11)
+		var offset := Vector2i.RIGHT * (11 if scale == 1 else -11)
 		if i >= 4:
 			offset = Vector2i(6,-10) if i == 4 else Vector2i(10,6)
 		_mirror_mine(map, base + offset, 3 + scale, T.ORE, rng)
 		if scale == 2:
-			_mirror_mine(map, base + (axis * 13 if i < 4 else -offset), 3, T.ORE, rng)
+			_mirror_mine(map, base + (Vector2i(13,0) if i < 4 else -offset), 3, T.ORE, rng)
 	var gem := Vector2i(36,36)
 	var ore := Vector2i(26,46)
 	match id:
@@ -131,19 +128,19 @@ static func _generate_regions(map: BattleMap, id: String, rng: RandomNumberGener
 
 static func _mirror_mine(map: BattleMap, center: Vector2i, radius: int, kind: int, rng: RandomNumberGenerator) -> void:
 	var edge := Vector2i.ONE * (map.side - 1)
-	for y in range(-radius, radius + 1):
-		for x in range(-radius, radius + 1):
-			var cell := center + Vector2i(x, y)
-			if x*x + y*y <= radius*radius and map.get_tile(cell) != T.ROAD:
-				_raw_set(map, cell, T.DIRT)
-	paint_ore_patch(map, center, radius, kind, rng)
+	map.ore_spawners.append(center)
 	map.ore_spawners.append(edge - center)
 	for y in range(-radius, radius + 1):
 		for x in range(-radius, radius + 1):
-			if x*x + y*y > radius*radius: continue
+			var d2 := x*x + y*y
+			if d2 > radius*radius: continue
 			var cell := center + Vector2i(x, y)
-			_raw_set(map, edge - cell, map.get_tile(cell))
-			if map.ore_amounts.has(cell):
+			var tile := kind if d2 <= 2 or rng.randf() < 0.72 else T.DIRT
+			if map.get_tile(cell) == T.ROAD: continue
+			_raw_set(map, cell, tile)
+			_raw_set(map, edge - cell, tile)
+			if tile == kind:
+				map.ore_amounts[cell] = 14 if kind == T.ORE else 12
 				map.ore_amounts[edge - cell] = map.ore_amounts[cell]
 
 static func _region_tile(id: String, q: Vector2, fold: float, rng: RandomNumberGenerator) -> int:
@@ -415,24 +412,22 @@ static func _generate_iron_fortress(map: BattleMap, rng: RandomNumberGenerator) 
 	map.player_spawn = Vector2i(11, 71)
 	map.enemy_spawn = Vector2i(72, 12)
 
+	# Two ridges across the advance. The old ridge ran under the diagonal road.
 	for y in range(6, map.side - 6):
 		for x in range(6, map.side - 6):
-			var diag: int = x + y - (map.side - 1)
-			if absi(diag) <= 2:
-				var d_mid: int = absi(x - 42)
-				var d_top: int = absi(x - 18)
-				var d_bot: int = absi(x - 65)
-				if d_mid > 5 and d_top > 4 and d_bot > 4:
-					_raw_set(map, Vector2i(x, y), GameData.TileType.CLIFF)
+			var along := absi(x + y - (map.side - 1))
+			var ridge := 19.0 + 2.6 * sin(along * 0.36)
+			if absf(absi(x-y) - ridge) < 3.6 and along > 6 and absi(along - 31) > 5 and along < 50:
+				_raw_set(map, Vector2i(x, y), T.CLIFF)
 
 	_paint_road_line(map, map.player_spawn, Vector2i(42, 42))
 	_paint_road_line(map, Vector2i(42, 42), map.enemy_spawn)
 	_paint_road_line(map, Vector2i(18, 65), Vector2i(65, 18))
 
-	paint_ore_patch(map, Vector2i(42, 42), 3, GameData.TileType.GEM, rng)
-	_paint_symmetric_ore(map, Vector2i(18, 66), 4, GameData.TileType.ORE, rng)
-	_paint_symmetric_ore(map, Vector2i(10, 48), 3, GameData.TileType.GEM, rng)
-	_paint_symmetric_blob(map, 28, 56, 3, GameData.TileType.TREE, 0.55, rng)
+	_mirror_mine(map, Vector2i(38, 38), 2, T.GEM, rng)
+	_mirror_mine(map, Vector2i(21, 69), 4, T.ORE, rng)
+	_mirror_mine(map, Vector2i(10, 48), 3, T.GEM, rng)
+	_paint_symmetric_blob(map, 22, 51, 3, T.TREE, 0.55, rng)
 
 static func _paint_symmetric_blob(map: BattleMap, cx: int, cy: int, rad: int, tile_type: int, density: float, rng: RandomNumberGenerator) -> void:
 	var r2 := rad * rad

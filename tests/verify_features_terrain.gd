@@ -26,7 +26,7 @@ func verify_preview() -> void:
 		for size in [BattleMap.W, BattleMap.LARGE]:
 			var map := BattleMap.new()
 			map.setup_map(id, 1337, false, size)
-			check(map.grid.has(T.HIGHLAND), "Playable elevated ground on %s / %d" % [id, size])
+			check(map.grid.has(T.HIGHLAND) and map.grid.has(T.CLIFF), "Playable elevated ground on %s / %d" % [id, size])
 			map.free()
 
 func verify_fields() -> void:
