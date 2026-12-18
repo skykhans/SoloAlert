@@ -1,4 +1,5 @@
 extends Node2D
+## Manages periodic supply crate drops and ground unit pickup effects.
 
 var world: BattleWorld
 var crates: Array = []
@@ -15,27 +16,37 @@ func reset(map_seed: int) -> void:
 
 func tick(delta: float) -> void:
 	tick_left -= delta
-	if tick_left > 0: return
+	if tick_left > 0.0:
+		return
 	tick_left = 0.25
-	var t := world.elapsed_time
-	if t >= next_drop:
+	var dirty := false
+	if world.elapsed_time >= next_drop:
 		next_drop += 65.0
 		var cell := world.battle_map.find_nearest_walkable(Vector2i(rng.randi_range(16, 68), rng.randi_range(16, 68)), 14)
 		if world.battle_map.is_walkable_tile(cell):
-			if crates.size() == 4: crates.pop_front()
-			crates.append({"pos": world.battle_map.cell_to_world(cell), "kind":rng.randi_range(0, 2)})
-			world.status_message.emit("补给箱抵达地图 (%d, %d)，派地面单位拾取" % [cell.x,cell.y], Color.GOLD)
-	for item in crates.duplicate():
-		for unit in world.units:
-			if unit.is_air or item.pos.distance_to(unit.position) > 36: continue
-			match int(item.kind):
-				0: world.add_credits(unit.team, 500)
-				1: unit.heal(unit.max_hp)
-				2: unit.iron_curtain_timer = 12.0
-			world.fx.spawn_popup(item.pos, ["+$500", "维修完成", "护盾 12 秒"][item.kind], Color.GOLD)
-			crates.erase(item)
-			break
-	queue_redraw()
+			if crates.size() == 4:
+				crates.pop_front()
+			crates.append({"pos": world.battle_map.cell_to_world(cell), "kind": rng.randi_range(0, 2)})
+			world.status_message.emit("补给箱抵达地图 (%d, %d)，派地面单位拾取" % [cell.x, cell.y], Color.GOLD)
+			dirty = true
+	if not crates.is_empty():
+		var pickup_r2 := 36.0 * 36.0
+		for i in range(crates.size() - 1, -1, -1):
+			var item: Dictionary = crates[i]
+			var cpos: Vector2 = item.pos
+			for unit in world.nearby_units(cpos, 36.0):
+				if unit.is_air or cpos.distance_squared_to(unit.position) > pickup_r2:
+					continue
+				match int(item.kind):
+					0: world.add_credits(unit.team, 500)
+					1: unit.heal(unit.max_hp)
+					2: unit.iron_curtain_timer = 12.0
+				world.fx.spawn_popup(cpos, ["+$500", "维修完成", "护盾 12 秒"][item.kind], Color.GOLD)
+				crates.remove_at(i)
+				dirty = true
+				break
+	if dirty:
+		queue_redraw()
 
 func _draw() -> void:
 	for item in crates:
@@ -43,4 +54,4 @@ func _draw() -> void:
 		draw_circle(pos, 20, Color(1, 0.75, 0, 0.3))
 		draw_rect(Rect2(pos - Vector2(11, 9), Vector2(22, 18)), Color("905733"))
 		draw_rect(Rect2(pos - Vector2(11, 9), Vector2(22, 18)), Color.GOLD, false, 2)
-		draw_line(pos - Vector2(0,9), pos + Vector2(0,9), Color.GOLD, 3)
+		draw_line(pos - Vector2(0, 9), pos + Vector2(0, 9), Color.GOLD, 3)

@@ -1,10 +1,12 @@
 class_name FogOfWar
 extends Node2D
-## Grid-based 3-state Fog of War (Unexplored / Shroud / Visible) with smooth bilinear overlay.
+## Grid-based 3-state Fog of War (Unexplored / Shroud / Visible) with R8 shader overlay and span-cached reveal.
 
 const W: int = GameData.MAP_WIDTH
 const H: int = GameData.MAP_HEIGHT
 const TS: int = GameData.TILE_SIZE
+const INV_TS: float = 1.0 / float(TS)
+const CELLS: int = W * H
 
 enum Vis {
 	UNEXPLORED = 0,
@@ -12,17 +14,26 @@ enum Vis {
 	VISIBLE = 2,
 }
 
+static var _circle_spans: Dictionary = {} # radius -> PackedInt32Array of dx_max for dy in [-r..r]
+
 var fog_enabled: bool = true
 var state: PackedByteArray = PackedByteArray()
+var version: int = 0
 var _img: Image
 var _tex: ImageTexture
 var _sprite: Sprite2D
+var _source_max_sight: PackedByteArray = PackedByteArray()
+var _active_cells: PackedInt32Array = PackedInt32Array()
+var _prev_state: PackedByteArray = PackedByteArray()
 
 func _ready() -> void:
-	state.resize(W * H)
+	state.resize(CELLS)
 	state.fill(Vis.UNEXPLORED)
-	_img = Image.create(W, H, false, Image.FORMAT_RGBA8)
-	_img.fill(Color(0.02, 0.03, 0.05, 0.96))
+	_prev_state = state.duplicate()
+	_source_max_sight.resize(CELLS)
+	_source_max_sight.fill(0)
+
+	_img = Image.create_from_data(W, H, false, Image.FORMAT_R8, state)
 	_tex = ImageTexture.create_from_image(_img)
 
 	_sprite = Sprite2D.new()
@@ -30,52 +41,125 @@ func _ready() -> void:
 	_sprite.texture = _tex
 	_sprite.scale = Vector2(TS, TS)
 	_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://art/shaders/fog.gdshader")
+	_sprite.material = mat
 	add_child(_sprite)
+
+static func _get_spans(radius: int) -> PackedInt32Array:
+	if _circle_spans.has(radius):
+		return _circle_spans[radius]
+	var spans := PackedInt32Array()
+	spans.resize(radius * 2 + 1)
+	var r2 := radius * radius
+	for i in range(radius * 2 + 1):
+		var dy := i - radius
+		spans[i] = int(sqrt(float(r2 - dy * dy)))
+	_circle_spans[radius] = spans
+	return spans
 
 func set_fog_enabled(enabled: bool) -> void:
 	fog_enabled = enabled
 	visible = enabled
 	if not enabled:
 		state.fill(Vis.VISIBLE)
+		version += 1
 	else:
 		state.fill(Vis.UNEXPLORED)
-		_sync_image()
+		_sync_image(true)
 
 func reset_fog() -> void:
 	if fog_enabled:
 		state.fill(Vis.UNEXPLORED)
-		_sync_image()
+		_sync_image(true)
 	else:
 		state.fill(Vis.VISIBLE)
+		version += 1
 
 func reveal_circle(center_cell: Vector2i, radius_tiles: int, visibility := Vis.VISIBLE) -> void:
 	if not fog_enabled:
 		return
-	var r2: int = radius_tiles * radius_tiles
-	var y0: int = maxi(0, center_cell.y - radius_tiles)
-	var y1: int = mini(H - 1, center_cell.y + radius_tiles)
-	var x0: int = maxi(0, center_cell.x - radius_tiles)
-	var x1: int = mini(W - 1, center_cell.x + radius_tiles)
+	var spans := _get_spans(radius_tiles)
+	var cx := center_cell.x
+	var cy := center_cell.y
+	var y0 := maxi(0, cy - radius_tiles)
+	var y1 := mini(H - 1, cy + radius_tiles)
 	for y in range(y0, y1 + 1):
-		var dy: int = y - center_cell.y
+		var dx_max: int = spans[y - cy + radius_tiles]
+		var x0 := maxi(0, cx - dx_max)
+		var x1 := mini(W - 1, cx + dx_max)
+		var row := y * W
 		for x in range(x0, x1 + 1):
-			var dx: int = x - center_cell.x
-			if dx * dx + dy * dy <= r2:
-				state[y * W + x] = visibility
+			state[row + x] = visibility
+
+func _begin_recompute(satellite: bool, jammers: Array) -> void:
+	if satellite:
+		state.fill(Vis.VISIBLE)
+	else:
+		for i in CELLS:
+			if state[i] == Vis.VISIBLE:
+				state[i] = Vis.SHROUD
+	for jammer in jammers:
+		reveal_circle(jammer.cell, jammer.sight, Vis.UNEXPLORED)
 
 func recompute(sources: Array, satellite := false, jammers: Array = []) -> void:
 	if not fog_enabled:
 		return
-	if satellite:
-		state.fill(Vis.VISIBLE)
-	else:
-		for i in range(W * H):
-			if state[i] == Vis.VISIBLE: state[i] = Vis.SHROUD
-	for jammer in jammers:
-		reveal_circle(jammer.cell, jammer.sight, Vis.UNEXPLORED)
+	_begin_recompute(satellite, jammers)
 	if not satellite or not jammers.is_empty():
+		_active_cells.clear()
 		for src in sources:
-			reveal_circle(src.cell, src.sight)
+			var c: Vector2i = src.cell
+			if c.x < 0 or c.x >= W or c.y < 0 or c.y >= H:
+				continue
+			var idx := c.y * W + c.x
+			var sight: int = src.sight
+			if _source_max_sight[idx] == 0:
+				_active_cells.append(idx)
+				_source_max_sight[idx] = sight
+			elif sight > _source_max_sight[idx]:
+				_source_max_sight[idx] = sight
+		for idx in _active_cells:
+			var sight: int = _source_max_sight[idx]
+			_source_max_sight[idx] = 0
+			reveal_circle(Vector2i(idx % W, idx / W), sight)
+	_sync_image()
+
+## Zero-Dictionary fast path used by BattleWorld._update_fog().
+func recompute_from_entities(buildings: Array[Building], units: Array[Unit], world: Node, satellite: bool, jammers: Array) -> void:
+	if not fog_enabled:
+		return
+	_begin_recompute(satellite, jammers)
+	if not satellite or not jammers.is_empty():
+		_active_cells.clear()
+		for b in buildings:
+			if b.is_alive and world.allied(b.team, 0):
+				var cx := floori(b.position.x * INV_TS)
+				var cy := floori(b.position.y * INV_TS)
+				if cx >= 0 and cx < W and cy >= 0 and cy < H:
+					var idx := cy * W + cx
+					var sight := b.sight_range
+					if _source_max_sight[idx] == 0:
+						_active_cells.append(idx)
+						_source_max_sight[idx] = sight
+					elif sight > _source_max_sight[idx]:
+						_source_max_sight[idx] = sight
+		for u in units:
+			if u.is_alive and world.allied(u.team, 0):
+				var cx := floori(u.position.x * INV_TS)
+				var cy := floori(u.position.y * INV_TS)
+				if cx >= 0 and cx < W and cy >= 0 and cy < H:
+					var idx := cy * W + cx
+					var sight := u.sight_range
+					if _source_max_sight[idx] == 0:
+						_active_cells.append(idx)
+						_source_max_sight[idx] = sight
+					elif sight > _source_max_sight[idx]:
+						_source_max_sight[idx] = sight
+		for idx in _active_cells:
+			var sight: int = _source_max_sight[idx]
+			_source_max_sight[idx] = 0
+			reveal_circle(Vector2i(idx % W, idx / W), sight)
 	_sync_image()
 
 func is_cell_visible(c: Vector2i) -> bool:
@@ -93,8 +177,13 @@ func is_cell_explored(c: Vector2i) -> bool:
 	return state[c.y * W + c.x] != Vis.UNEXPLORED
 
 func is_world_visible(pos: Vector2) -> bool:
-	var c := Vector2i(floori(pos.x / float(TS)), floori(pos.y / float(TS)))
-	return is_cell_visible(c)
+	if not fog_enabled:
+		return true
+	var cx := floori(pos.x * INV_TS)
+	var cy := floori(pos.y * INV_TS)
+	if cx < 0 or cx >= W or cy < 0 or cy >= H:
+		return false
+	return state[cy * W + cx] == Vis.VISIBLE
 
 func get_cell_vis(x: int, y: int) -> int:
 	if not fog_enabled:
@@ -103,14 +192,10 @@ func get_cell_vis(x: int, y: int) -> int:
 		return Vis.UNEXPLORED
 	return state[y * W + x]
 
-func _sync_image() -> void:
-	for y in range(H):
-		for x in range(W):
-			var v: int = state[y * W + x]
-			if v == Vis.VISIBLE:
-				_img.set_pixel(x, y, Color(0.0, 0.0, 0.0, 0.0))
-			elif v == Vis.SHROUD:
-				_img.set_pixel(x, y, Color(0.02, 0.03, 0.05, 0.56))
-			else:
-				_img.set_pixel(x, y, Color(0.01, 0.02, 0.03, 0.96))
+func _sync_image(force := false) -> void:
+	if not force and state == _prev_state:
+		return
+	_prev_state = state.duplicate()
+	version += 1
+	_img.set_data(W, H, false, Image.FORMAT_R8, state)
 	_tex.update(_img)

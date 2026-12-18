@@ -2,6 +2,8 @@ class_name Building
 extends EntityBase
 ## Represents a placed structure: economy, production, radar, superweapon, or active defense turret.
 
+const RALLY_STRUCTURES := {"barracks": true, "war_factory": true, "dock": true, "airfield": true, "cloning_center": true}
+
 var oil_timer := 5.0
 var drop_left := GameData.SUPPORT_COOLDOWN
 var servicing_count := 0
@@ -15,6 +17,10 @@ var is_repairing: bool = false
 var rally_point: Vector2 = Vector2.ZERO
 var def_data: Dictionary = {}
 
+var _needs_power: bool = false
+var _is_facility: bool = false
+var _has_weapon: bool = false
+var _provides: String = ""
 var _sprite: Sprite2D
 var _visual_size: Vector2
 var _repair_credit := 0.0
@@ -27,13 +33,13 @@ func is_building() -> bool:
 	return true
 
 func can_gain_xp() -> bool:
-	return def_data.has("weapon")
+	return _has_weapon
 
 func setup(b_id: String, b_team: int, b_faction: String, origin: Vector2i, world: Node) -> void:
 	entity_id = b_id
+	world_ref = world
 	team = b_team
 	faction = b_faction
-	world_ref = world
 	def_data = GameData.faction_item(GameData.BUILDINGS[b_id], faction, "")
 	capacity = def_data.get("capacity", 0)
 	display_name = str(def_data.get("name", b_id))
@@ -48,6 +54,11 @@ func setup(b_id: String, b_team: int, b_faction: String, origin: Vector2i, world
 	sight_range = int(def_data.get("sight", 6))
 	armor_type = str(def_data.get("armor", "building"))
 	radius = float(maxi(grid_size.x, grid_size.y) * GameData.TILE_SIZE) * 0.45
+
+	_needs_power = bool(def_data.get("requires_power", false)) or b_id == "radar" or b_id == "airfield"
+	_is_facility = Logistics.FACILITY_SET.has(b_id)
+	_has_weapon = def_data.has("weapon")
+	_provides = str(def_data.get("provides", ""))
 
 	var ts: int = GameData.TILE_SIZE
 	position = Vector2(origin.x * ts + grid_size.x * ts * 0.5, origin.y * ts + grid_size.y * ts * 0.5)
@@ -65,19 +76,20 @@ func setup(b_id: String, b_team: int, b_faction: String, origin: Vector2i, world
 func unload_queue() -> Array[Unit]:
 	var waiting: Array[Unit] = []
 	var reach := radius + 32.0
+	var reach2 := reach * reach
 	for u: Unit in world_ref.nearby_units(position, reach):
 		if u.order_mode != Unit.OrderMode.RETURN_ORE or u.target_refinery != self or u.unload_since < 0.0: continue
-		if u.team != team or not u.is_alive or u.chrono_lock > 0.0 or u.position.distance_to(position) > reach: continue
+		if u.team != team or not u.is_alive or u.chrono_lock > 0.0 or u.position.distance_squared_to(position) > reach2: continue
 		waiting.append(u)
 	waiting.sort_custom(func(a: Unit, b: Unit):
 		return a.unload_since < b.unload_since if a.unload_since != b.unload_since else a.get_index() < b.get_index())
 	return waiting
 
 func supports_rally() -> bool:
-	return entity_id in ["barracks", "war_factory", "dock", "airfield", "cloning_center"]
+	return RALLY_STRUCTURES.has(entity_id)
 
 func _reset_rally_point() -> void:
-	rally_point = position if entity_id in ["airfield", "dock"] else position + Vector2(0, get_pixel_half_size().y + 38.0)
+	rally_point = position if (entity_id == "airfield" or entity_id == "dock") else position + Vector2(0, get_pixel_half_size().y + 38.0)
 
 func capture_by(new_team: int) -> void:
 	team = new_team
@@ -96,14 +108,14 @@ func get_pixel_half_size() -> Vector2:
 
 func get_selection_rect() -> Rect2:
 	var hs: Vector2 = get_pixel_half_size()
-	return Rect2(global_position + Vector2(-hs.x, hs.y - _visual_size.y), _visual_size)
+	return Rect2(position + Vector2(-hs.x, hs.y - _visual_size.y), _visual_size)
 
 func hit_test(point: Vector2) -> bool:
 	var hs := get_pixel_half_size()
-	return Rect2(global_position - hs, hs * 2).has_point(point) or (get_selection_rect().has_point(point) and _sprite.is_pixel_opaque(_sprite.to_local(point)))
+	return Rect2(position - hs, hs * 2).has_point(point) or (get_selection_rect().has_point(point) and _sprite.is_pixel_opaque(_sprite.to_local(point)))
 
 func is_powered() -> bool:
-	if not bool(def_data.get("requires_power", false)) and entity_id not in ["radar", "airfield"]:
+	if not _needs_power:
 		return true
 	if world_ref == null or world_ref.has_sufficient_power(team): return true
 	return entity_id == "tesla_coil" and charging_trooper() != null
@@ -154,8 +166,9 @@ func _process(delta: float) -> void:
 		return
 
 	if team == GameData.Team.NEUTRAL: return
-	servicing_count = Logistics.service(self, delta)
-	if entity_id == "airstrip" and drop_left > 0:
+	if _is_facility:
+		servicing_count = Logistics.service(self, delta)
+	if entity_id == "airstrip" and drop_left > 0.0:
 		drop_left = maxf(0.0, drop_left - delta)
 		if drop_left == 0.0 and team == GameData.Team.PLAYER:
 			world_ref.status_message.emit("科技机场空降就绪 · 选中机场后按部署键", Color.LIGHT_GREEN)
@@ -187,10 +200,9 @@ func _process(delta: float) -> void:
 			_sprite.position.y = (get_pixel_half_size().y * 2.0 - _visual_size.y * s) * 0.5
 
 	if is_repairing:
-		# One credit buys four HP. Keep unused HP across frames and pauses.
 		var requested := minf(max_hp - hp, 48.0 * delta)
-		var cost := maxi(0, ceili((requested - _repair_credit) / 4.0 - 0.000001))
-		var paid := mini(cost, world_ref.get_credits(team))
+		var cost_req := maxi(0, ceili((requested - _repair_credit) / 4.0 - 0.000001))
+		var paid := mini(cost_req, world_ref.get_credits(team))
 		if paid > 0:
 			world_ref.spend_credits(team, paid)
 			_repair_credit += 4.0 * paid
@@ -200,23 +212,24 @@ func _process(delta: float) -> void:
 		if is_equal_approx(hp, max_hp):
 			hp = max_hp
 			is_repairing = false
-		elif paid < cost:
+		elif paid < cost_req:
 			is_repairing = false
 
 	# Damage smoke
-	if get_hp_ratio() < 0.55:
+	var hp_ratio := get_hp_ratio()
+	if hp_ratio < 0.55:
 		_smoke_timer -= delta
 		if _smoke_timer <= 0.0:
-			_smoke_timer = 0.22 if get_hp_ratio() < 0.25 else 0.48
+			_smoke_timer = 0.22 if hp_ratio < 0.25 else 0.48
 			if world_ref != null and world_ref.fx != null:
 				var off := Vector2(randf_range(-radius * 0.5, radius * 0.5), randf_range(-radius * 0.5, radius * 0.5))
-				world_ref.fx.spawn_smoke(global_position + off, get_hp_ratio() < 0.25)
+				world_ref.fx.spawn_smoke(position + off, hp_ratio < 0.25)
 
 	# Active turret defense logic
-	if def_data.has("weapon"):
+	if _has_weapon:
 		_process_defense_weapon(delta)
 
-	if selected or is_repairing or not is_powered():
+	if not is_powered():
 		queue_redraw()
 
 func _process_defense_weapon(delta: float) -> void:
@@ -227,15 +240,15 @@ func _process_defense_weapon(delta: float) -> void:
 	if _fire_cd > 0.0 or world_ref == null:
 		return
 	var w: Dictionary = def_data["weapon"]
-	if world_ref.fx.intercept(self, w):
+	if world_ref.fx.has_interceptables() and world_ref.fx.intercept(self, w):
 		_fire_cd += float(w.cooldown) * get_cooldown_mult()
 		return
 	var w_range: float = float(w["range"])
-	var target: EntityBase = world_ref.find_best_target(global_position, w_range, team, true, w)
+	var target: EntityBase = world_ref.find_best_target(position, w_range, team, true, w)
 	if target == null:
 		return
 
-	_turret_angle = global_position.angle_to_point(target.global_position)
+	_turret_angle = position.angle_to_point(target.position)
 	_fire_cd += float(w["cooldown"]) * get_cooldown_mult()
 	var dmg: float = float(w["damage"]) * get_damage_mult()
 	if entity_id == "tesla_coil" and world_ref.has_sufficient_power(team):
@@ -250,18 +263,18 @@ func _process_defense_weapon(delta: float) -> void:
 		for h_tower in helpers:
 			h_tower._relay_frame = Engine.get_process_frames()
 			h_tower._fire_cd = h_tower.def_data.weapon.cooldown * h_tower.get_cooldown_mult()
-			h_tower._turret_angle = h_tower.global_position.angle_to_point(global_position)
+			h_tower._turret_angle = h_tower.position.angle_to_point(position)
 			h_tower.queue_redraw()
 			world_ref.fx.spawn_beam(h_tower._emitter(), _emitter(), Color(0.55, 0.92, 1.0), 2.5)
 
 	var muzzle := _emitter()
-	if entity_id not in ["prism_tower", "tesla_coil"]:
+	if entity_id != "prism_tower" and entity_id != "tesla_coil":
 		muzzle += Vector2.from_angle(_turret_angle) * radius * 0.65
 	world_ref.fire_weapon(self, target, w, muzzle, dmg)
 	queue_redraw()
 
 func _emitter() -> Vector2:
-	return global_position + Vector2(0, get_pixel_half_size().y - _visual_size.y * (0.8 if entity_id in ["prism_tower", "tesla_coil"] else 0.55))
+	return position + Vector2(0, get_pixel_half_size().y - _visual_size.y * (0.8 if (entity_id == "prism_tower" or entity_id == "tesla_coil") else 0.55))
 
 func _on_destroyed(attacker_team: int) -> void:
 	if not passengers.is_empty() and world_ref != null:
@@ -270,21 +283,18 @@ func _on_destroyed(attacker_team: int) -> void:
 		Logistics.unload(self)
 		Logistics.lose_passengers(self, attacker_team)
 	if world_ref != null and world_ref.fx != null:
-		world_ref.fx.spawn_explosion(global_position, radius * 1.45, true)
+		world_ref.fx.spawn_explosion(position, radius * 1.45, true)
 		if bool(def_data.get("explode_on_death", false)):
-			# Nuclear reactor meltdown!
-			world_ref.fx.spawn_nuke_blast(global_position, 175.0)
-			world_ref.apply_area_damage(global_position, 175.0, 420.0, "siege", attacker_team)
+			world_ref.fx.spawn_nuke_blast(position, 175.0)
+			world_ref.apply_area_damage(position, 175.0, 420.0, "siege", attacker_team)
 
 func _draw() -> void:
 	var hs: Vector2 = get_pixel_half_size()
-	# Project the actual silhouette from the foundation towards the right.
 	var ground := Transform2D(Vector2.RIGHT, Vector2(-0.48, 0.38), Vector2(0, hs.y))
 	draw_set_transform_matrix(ground)
 	draw_texture_rect(_sprite.texture, Rect2(Vector2(-hs.x, -_visual_size.y), _visual_size), false, Color(0.03, 0.05, 0.09, 0.47))
 	draw_set_transform(Vector2.ZERO)
 	var roof := hs.y - _visual_size.y
-	# Low power warning badge
 	if not is_powered():
 		draw_circle(Vector2(0, roof + 8), 7.0, Color(0.1, 0.1, 0.1, 0.85))
 		var pulse: float = 0.6 + 0.4 * sin(Time.get_ticks_msec() * 0.01)
@@ -292,13 +302,11 @@ func _draw() -> void:
 		draw_line(Vector2(-3, roof + 8), Vector2(2, roof + 8), Color(1.0, 0.85, 0.1, pulse), 2.0)
 		draw_line(Vector2(2, roof + 8), Vector2(-2, roof + 14), Color(1.0, 0.85, 0.1, pulse), 2.0)
 
-	# Repair icon badge
 	if is_repairing:
 		draw_circle(Vector2(hs.x - 9, roof + 9), 7.0, Color(0.1, 0.4, 0.15, 0.9))
 		draw_line(Vector2(hs.x - 13, roof + 9), Vector2(hs.x - 5, roof + 9), Color(0.4, 1.0, 0.5), 2.5)
 		draw_line(Vector2(hs.x - 9, roof + 5), Vector2(hs.x - 9, roof + 13), Color(0.4, 1.0, 0.5), 2.5)
 
-	# Primary building star badge
 	if is_primary:
 		var badge := Vector2(-hs.x * 0.66, roof + 11)
 		draw_circle(badge, 6.0, Color("121d28ce"))
@@ -307,7 +315,6 @@ func _draw() -> void:
 			star.append(badge + Vector2.from_angle(i * PI / 5 - PI / 2) * (5.0 if i % 2 == 0 else 2.3))
 		draw_colored_polygon(star, Color("ffcf48"))
 
-	# Rally point line when selected
 	if selected and team == GameData.Team.PLAYER and rally_point != position and supports_rally():
 		var local_rally: Vector2 = to_local(rally_point)
 		draw_dashed_line(Vector2.ZERO, local_rally, Color(0.35, 0.95, 0.45, 0.85), 1.5, 6.0)

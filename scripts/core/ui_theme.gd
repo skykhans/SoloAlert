@@ -1,21 +1,51 @@
 class_name UITheme
 extends RefCounted
-## Builds the Red Alert metallic command-console UI Theme, 3D bevel styles, and CJK SystemFont.
+## Builds the Red Alert metallic command-console UI Theme, 3D bevel styles, and shared CJK SystemFont.
+
+static var _shared_font: SystemFont = null
+static var _bold_font: FontVariation = null
+static var _display_font: FontVariation = null
+static var _slot_styles: Dictionary = {}
 
 static func get_system_font() -> SystemFont:
-	var sys_font := SystemFont.new()
-	sys_font.font_names = PackedStringArray([
-		"Microsoft YaHei UI",
-		"Microsoft YaHei",
-		"PingFang SC",
-		"Noto Sans CJK SC",
-		"SimHei",
-		"Segoe UI",
-		"Arial"
-	])
-	sys_font.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
-	sys_font.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_AUTO
-	return sys_font
+	if _shared_font == null:
+		var sys_font := SystemFont.new()
+		sys_font.font_names = PackedStringArray([
+			"Microsoft YaHei UI",
+			"PingFang SC",
+			"Noto Sans CJK SC",
+			"Segoe UI",
+		])
+		sys_font.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+		sys_font.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_AUTO
+		_shared_font = sys_font
+	return _shared_font
+
+static func get_bold_font() -> FontVariation:
+	if _bold_font == null:
+		var fv := FontVariation.new()
+		fv.base_font = get_system_font()
+		fv.variation_embolden = 0.25
+		_bold_font = fv
+	return _bold_font
+
+static func get_display_font() -> FontVariation:
+	if _display_font == null:
+		var fv := FontVariation.new()
+		fv.base_font = get_system_font()
+		fv.variation_embolden = 0.35
+		fv.spacing_glyph = 6
+		_display_font = fv
+	return _display_font
+
+static func get_cameo_slot_styles() -> Dictionary:
+	if _slot_styles.is_empty():
+		_slot_styles = {
+			"normal": make_button_style(Color(0.11, 0.13, 0.17), Color(0.32, 0.38, 0.48), 1),
+			"hover": make_button_style(Color(0.16, 0.20, 0.26), Color(0.98, 0.80, 0.24), 2),
+			"disabled": make_button_style(Color(0.06, 0.07, 0.09, 0.92), Color(0.18, 0.20, 0.24), 1),
+		}
+	return _slot_styles
 
 static func make_bevel_panel(bg: Color = Color(0.095, 0.112, 0.140, 0.97), border: Color = Color(0.34, 0.40, 0.48), radius: int = 3) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()

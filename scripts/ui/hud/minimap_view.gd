@@ -8,38 +8,72 @@ const TERRAIN_COLORS := [
 	Color("534f4d"), Color("ffd244"), Color("ee80ff"), Color("1a372e"),
 ]
 
+const _UNEXPLORED_COLOR := Color(0.025, 0.035, 0.048)
+
+static var _color_lut: PackedInt32Array = PackedInt32Array()
+static var _unit_dot_colors: PackedColorArray = PackedColorArray()
+
 var world_ref: BattleWorld = null
 var _map_img: Image
 var _map_tex: ImageTexture
+var _pixels: PackedByteArray
+var _last_map_ver: int = -1
+var _last_fog_ver: int = -1
+var _last_fog_enabled: bool = true
 var _refresh_timer: float = 0.0
 var _sweep_angle: float = 0.0
 var _dragging: bool = false
 var _ui_font: Font
 
+static func _ensure_luts() -> void:
+	if not _color_lut.is_empty():
+		return
+	var tile_count := TERRAIN_COLORS.size()
+	_color_lut.resize(3 * tile_count)
+	var unexp := _UNEXPLORED_COLOR.to_abgr32()
+	for t in range(tile_count):
+		var base: Color = TERRAIN_COLORS[t]
+		_color_lut[t] = unexp
+		_color_lut[tile_count + t] = base.darkened(0.48).to_abgr32()
+		_color_lut[2 * tile_count + t] = base.to_abgr32()
+	_unit_dot_colors.resize(GameData.COLORS.size())
+	for i in range(GameData.COLORS.size()):
+		_unit_dot_colors[i] = (GameData.COLORS[i] as Color).lightened(0.28)
+
 func _ready() -> void:
+	_ensure_luts()
 	process_mode = Node.PROCESS_MODE_PAUSABLE
 	custom_minimum_size = Vector2(246, 224)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_ui_font = UITheme.get_system_font()
-	_map_img = Image.create(GameData.MAP_WIDTH, GameData.MAP_HEIGHT, false, Image.FORMAT_RGBA8)
+	var w := GameData.MAP_WIDTH
+	var h := GameData.MAP_HEIGHT
+	_pixels = PackedByteArray()
+	_pixels.resize(w * h * 4)
+	_map_img = Image.create(w, h, false, Image.FORMAT_RGBA8)
 	_map_img.fill(Color(0.05, 0.07, 0.09))
 	_map_tex = ImageTexture.create_from_image(_map_img)
 
 func set_world(w: BattleWorld) -> void:
 	world_ref = w
 	_dragging = false
-	_refresh_pixels()
+	_last_map_ver = -1
+	_last_fog_ver = -1
+	_refresh_pixels(true)
 
 func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
 	_sweep_angle = fmod(_sweep_angle + delta * 1.5, TAU)
 	_refresh_timer += delta
 	if _refresh_timer >= 0.16:
 		_refresh_timer = 0.0
-		_refresh_pixels()
+		if world_ref != null and not world_ref.team_state.is_empty() and world_ref.is_radar_online(GameData.Team.PLAYER):
+			_refresh_pixels()
 	queue_redraw()
 
 func _notification(what: int) -> void:
-	if what in [NOTIFICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT]:
+	if what == NOTIFICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		_dragging = false
 
 func _gui_input(event: InputEvent) -> void:
@@ -74,25 +108,36 @@ func _pan_camera_to_local(local_pos: Vector2) -> void:
 		world_ref.camera.jump_to(_local_to_world(local_pos))
 		queue_redraw()
 
-func _refresh_pixels() -> void:
+func _refresh_pixels(force := false) -> void:
 	if world_ref == null or world_ref.battle_map == null or world_ref.fog_of_war == null:
 		return
 	var bmap: BattleMap = world_ref.battle_map
 	var fog: FogOfWar = world_ref.fog_of_war
+	var fog_on: bool = fog.fog_enabled
+	if not force and bmap.version == _last_map_ver and fog.version == _last_fog_ver and fog_on == _last_fog_enabled:
+		return
+	_last_map_ver = bmap.version
+	_last_fog_ver = fog.version
+	_last_fog_enabled = fog_on
+
 	var w: int = GameData.MAP_WIDTH
 	var h: int = GameData.MAP_HEIGHT
+	var total: int = w * h
+	var grid := bmap.grid
+	var fog_state: PackedByteArray = fog.state
+	var lut: PackedInt32Array = _color_lut
+	var stride: int = TERRAIN_COLORS.size()
+	if grid.size() < total or fog_state.size() < total:
+		return
 
-	for y in range(h):
-		for x in range(w):
-			var vis: int = fog.get_cell_vis(x, y)
-			if vis == FogOfWar.Vis.UNEXPLORED:
-				_map_img.set_pixel(x, y, Color(0.025, 0.035, 0.048))
-				continue
-			var t: int = bmap.get_tile(Vector2i(x, y))
-			var col: Color = TERRAIN_COLORS[t]
-			if vis == FogOfWar.Vis.SHROUD:
-				col = col.darkened(0.48)
-			_map_img.set_pixel(x, y, col)
+	if fog_on:
+		for i in range(total):
+			_pixels.encode_u32(i << 2, lut[fog_state[i] * stride + grid[i]])
+	else:
+		var vis_off: int = 2 * stride
+		for i in range(total):
+			_pixels.encode_u32(i << 2, lut[vis_off + grid[i]])
+	_map_img.set_data(w, h, false, Image.FORMAT_RGBA8, _pixels)
 	_map_tex.update(_map_img)
 
 func _draw() -> void:
@@ -101,8 +146,9 @@ func _draw() -> void:
 		return
 
 	if not world_ref.is_radar_online(GameData.Team.PLAYER):
+		var t_ms := Time.get_ticks_msec() * 0.008
 		for y in range(0, int(size.y), 4):
-			var shade: float = 0.06 + 0.035 * sin(float(y) * 0.45 + Time.get_ticks_msec() * 0.008)
+			var shade: float = 0.06 + 0.035 * sin(float(y) * 0.45 + t_ms)
 			draw_rect(Rect2(0, y, size.x, 2), Color(shade, shade + 0.015, shade + 0.03))
 		draw_arc(size * 0.5, 42.0, 0.0, TAU, 24, Color(0.55, 0.20, 0.18, 0.35), 1.5)
 		draw_string(_ui_font, Vector2(18, size.y * 0.46), "雷达离线 // NO RADAR", HORIZONTAL_ALIGNMENT_CENTER, size.x - 36, 14, Color(0.95, 0.36, 0.30))
@@ -119,31 +165,36 @@ func _draw() -> void:
 	draw_texture_rect(_map_tex, Rect2(Vector2.ZERO, size), false)
 	var sx: float = size.x / float(GameData.MAP_WIDTH * GameData.TILE_SIZE)
 	var sy: float = size.y / float(GameData.MAP_HEIGHT * GameData.TILE_SIZE)
+	var tile_sx: float = GameData.TILE_SIZE * sx
+	var tile_sy: float = GameData.TILE_SIZE * sy
 
 	# Draw buildings
 	for b in world_ref.buildings:
-		if not is_instance_valid(b) or not b.is_alive or not b.visible:
+		if not b.is_alive or not b.visible:
 			continue
-		var col: Color = b.get_team_color()
 		var r := Rect2(
-			Vector2(b.grid_origin.x * GameData.TILE_SIZE * sx, b.grid_origin.y * GameData.TILE_SIZE * sy),
-			Vector2(maxf(3.0, b.grid_size.x * GameData.TILE_SIZE * sx), maxf(3.0, b.grid_size.y * GameData.TILE_SIZE * sy))
+			Vector2(b.grid_origin.x * tile_sx, b.grid_origin.y * tile_sy),
+			Vector2(maxf(3.0, b.grid_size.x * tile_sx), maxf(3.0, b.grid_size.y * tile_sy))
 		)
-		draw_rect(r, col)
+		draw_rect(r, b.get_team_color())
 
 	# Draw units
+	var dot_size := Vector2(3.0, 3.0)
+	var dot_colors := _unit_dot_colors
+	var dot_n := dot_colors.size()
 	for u in world_ref.units:
-		if not is_instance_valid(u) or not u.is_alive or not u.visible:
+		if not u.is_alive or not u.visible:
 			continue
-		var color: Color = u.get_team_color()
-		if u.hidden_from(0):
+		var team_idx: int = u.team
+		if (u.cloaked or u._is_submerged or not u.disguise.is_empty()) and u.hidden_from(0):
 			if u.disguise.is_empty(): continue
-			color = GameData.COLORS[u.disguise.team]
-		var p := Vector2(u.global_position.x * sx, u.global_position.y * sy)
-		draw_rect(Rect2(p - Vector2(1.5, 1.5), Vector2(3.0, 3.0)), color.lightened(0.28))
+			team_idx = int(u.disguise.team)
+		var dot_col: Color = dot_colors[team_idx] if (team_idx >= 0 and team_idx < dot_n) else u.get_team_color().lightened(0.28)
+		var upos := u.position
+		draw_rect(Rect2(Vector2(upos.x * sx - 1.5, upos.y * sy - 1.5), dot_size), dot_col)
 
 	for item in world_ref.events.crates:
-		draw_circle(item.pos * Vector2(sx,sy), 2.5, Color.GOLD)
+		draw_circle(Vector2(item.pos.x * sx, item.pos.y * sy), 2.5, Color.GOLD)
 	# Subtle rotating radar scan beam
 	var center := size * 0.5
 	var scan_len: float = size.length() * 0.55

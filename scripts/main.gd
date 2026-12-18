@@ -11,6 +11,9 @@ var _battle_world: BattleWorld
 var _battle_hud: BattleHUD
 var _lobby_screen: LobbyScreen
 var _ui_layer: CanvasLayer
+var _last_cursor_pos: Vector2 = Vector2.INF
+var _last_cursor_mode: int = -1
+var _cursor_accum: float = 0.0
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -47,9 +50,16 @@ func _ready() -> void:
 	_lobby_screen.load_save_requested.connect(_load_saved_match)
 	_ui_layer.add_child(_lobby_screen)
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if _battle_world.visible and get_viewport().gui_get_hovered_control() == _world_viewport_catcher:
-		_world_viewport_catcher.mouse_default_cursor_shape = _battle_world.battlefield_cursor(_battle_world.get_global_mouse_position())
+		var mpos := _battle_world.get_global_mouse_position()
+		var cmode := _battle_world.cursor_mode
+		_cursor_accum += delta
+		if cmode != _last_cursor_mode or mpos.distance_squared_to(_last_cursor_pos) >= 1.0 or _cursor_accum >= 0.12:
+			_last_cursor_pos = mpos
+			_last_cursor_mode = cmode
+			_cursor_accum = 0.0
+			_world_viewport_catcher.mouse_default_cursor_shape = _battle_world.battlefield_cursor(mpos)
 
 func _on_world_gui_input(event: InputEvent) -> void:
 	if _battle_world != null and _battle_world.visible:
@@ -63,12 +73,14 @@ func _start_match(config: Dictionary) -> void:
 	get_tree().paused = false
 	Engine.time_scale = 1.0
 	_lobby_screen.visible = false
+	_lobby_screen.set_backdrop_active(false)
 	_battle_world.visible = true
 	_battle_world.process_mode = Node.PROCESS_MODE_PAUSABLE
 	_world_viewport_catcher.visible = true
 	_battle_hud.visible = true
 	_battle_world.start_match(config)
 	_battle_hud.bind_world(_battle_world)
+	SpriteAtlas.release_source_sheets()
 	if config.get("mobile_start", false):
 		_battle_world.status_message.emit("选中基地车，再点车身或按部署键展开建造厂", Color.SKY_BLUE)
 	AudioSynth.start_battle_bgm()
@@ -80,12 +92,14 @@ func _load_saved_match(path: String) -> void:
 	get_tree().paused = false
 	Engine.time_scale = 1.0
 	_lobby_screen.visible = false
+	_lobby_screen.set_backdrop_active(false)
 	_battle_world.visible = true
 	_battle_world.process_mode = Node.PROCESS_MODE_PAUSABLE
 	_world_viewport_catcher.visible = true
 	_battle_hud.visible = true
 	if _battle_world.load_match(path):
 		_battle_hud.bind_world(_battle_world)
+		SpriteAtlas.release_source_sheets()
 		AudioSynth.start_battle_bgm()
 	else:
 		_show_lobby()
@@ -105,6 +119,7 @@ func _show_lobby() -> void:
 	_battle_world.process_mode = Node.PROCESS_MODE_DISABLED
 	_world_viewport_catcher.visible = false
 	_battle_hud.visible = false
+	_lobby_screen.set_backdrop_active(true)
 	_lobby_screen.visible = true
 	_lobby_screen.refresh_save_button()
 	_lobby_screen._refresh_selection_states()

@@ -31,7 +31,7 @@ func run() -> void:
 	var lobby := main._lobby_screen
 	await get_tree().process_frame
 	check(controls_fit(lobby), "Lobby fits design viewport")
-	var deploy := preload("res://scripts/ui/deployment.gd").new()
+	var deploy := preload("res://scripts/ui/dialogs/deployment.gd").new()
 	deploy.seats = lobby.seats.duplicate(true)
 	lobby.add_child(deploy)
 	deploy.popup_centered()
@@ -51,7 +51,7 @@ func run() -> void:
 	check(deploy.rows[0].get_child(1).tooltip_text.contains("黑鹰战机") and deploy.rows[1].get_child(1).tooltip_text.contains("辐射工兵") and deploy.rows[0].get_child(1).get_popup().get_item_tooltip(5).contains("磁暴坦克"), "Deployment shows national specialties")
 	var seats := deploy.seats.duplicate(true)
 	deploy.hide()
-	var dialog := preload("res://scripts/ui/settings.gd").new()
+	var dialog := preload("res://scripts/ui/dialogs/settings.gd").new()
 	lobby.add_child(dialog)
 	dialog.popup_centered()
 	var key_button: Button = dialog.find_children("*", "Button", true, false).filter(func(b): return b.get_meta("action", 0) == KEY_A)[0]

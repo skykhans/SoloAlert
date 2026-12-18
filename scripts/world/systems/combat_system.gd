@@ -1,0 +1,462 @@
+class_name CombatSystem
+extends RefCounted
+## Combat resolution, ring-pruned target acquisition, weapon firing, detectors, and area damage.
+
+const AREA_BRIDGE_TYPES := {"siege": true, "cannon": true, "c4": true, "rocket": true}
+const FORCE_BRIDGE_TYPES := {"prism": true, "tesla": true}
+const DIRECT_MELEE_PROJ := {"bite": true, "grip": true, "echo": true, "radiation": true}
+const SILENT_PROJ := {"bite": true, "grip": true, "echo": true, "charge": true}
+const ROCKET_SFX_PROJ := {"rocket": true, "v3_missile": true, "salvo": true, "air_strike": true}
+const PRISM_SFX_PROJ := {"prism": true, "heat_ray": true, "control": true}
+
+static func spotted(world: BattleWorld, target: EntityBase, observer: int) -> bool:
+	if target is Unit and target.hidden_from(observer):
+		return false
+	if not world.fog_of_war.fog_enabled:
+		return true
+	if world.allied(observer, 0):
+		return world.fog_of_war.is_world_visible(target.position)
+	return world.commanders[observer].has_contact(target)
+
+static func find_best_target(world: BattleWorld, from_pos: Vector2, max_range: float, my_team: int, prefer_units: bool, weapon: Dictionary = {}, shooter: Unit = null) -> EntityBase:
+	var best: EntityBase = null
+	var best_score: float = INF
+	var r2: float = max_range * max_range
+	var fx: float = from_pos.x
+	var fy: float = from_pos.y
+	var my_side: int = world.team_side(my_team)
+	var unit_weight: float = 0.75 if prefer_units else 0.90
+	var pref_veh: bool = bool(weapon.get("prefer_vehicles", false))
+	var min_score_factor: float = unit_weight * (0.25 if pref_veh else 1.0)
+	var shooter_idle: bool = shooter != null and shooter.order_mode == Unit.OrderMode.IDLE
+	var multi_weapon: bool = shooter != null and shooter._has_alt_weapon
+	var fog_on: bool = world.fog_of_war.fog_enabled
+	var obs_is_player_ally: bool = world.allied(my_team, 0)
+	var ai_contact_set: Dictionary = {} if (not fog_on or obs_is_player_ally) else world.commanders[my_team].get_contact_set()
+	var fog := world.fog_of_war
+
+	# Pre-extract single-weapon flags once outside the spatial loop.
+	var w_min: float = float(weapon.get("min_range", 0.0))
+	var w_min2: float = w_min * w_min
+	var w_reach: float = float(weapon.get("range", max_range))
+	var w_reach2: float = w_reach * w_reach
+	var w_can_air: bool = bool(weapon.get("can_hit_air", false))
+	var w_air_only: bool = bool(weapon.get("air_only", false))
+	var w_inf_only: bool = bool(weapon.get("infantry_only", false))
+	var w_veh_only: bool = bool(weapon.get("vehicle_only", false))
+	var w_naval_only: bool = bool(weapon.get("naval_only", false))
+	var w_anti_sub: bool = bool(weapon.get("anti_sub", false))
+	var w_proj: String = str(weapon.get("proj_type", ""))
+	var w_special_proj: bool = w_proj == "control" or w_proj == "charge"
+	var w_needs_water_line: bool = GameData.WATER_LINE_PROJ.has(w_proj)
+
+	# Expanding Chebyshev ring traversal with per-bucket alliance bitmask skipping & chase lower-bound pruning.
+	var spatial := world.spatial
+	var grid := spatial.grid
+	var sm := spatial.side_mask
+	var enemy_mask: int = ~(1 << my_side) if (my_side >= 0 and my_side < 30) else -1
+	var cx: int = clampi(floori(fx * SpatialIndex.INV_BUCKET), 0, SpatialIndex.GRID_W - 1)
+	var cy: int = clampi(floori(fy * SpatialIndex.INV_BUCKET), 0, SpatialIndex.GRID_H - 1)
+	var lo_x: int = maxi(0, floori((fx - max_range) * SpatialIndex.INV_BUCKET))
+	var lo_y: int = maxi(0, floori((fy - max_range) * SpatialIndex.INV_BUCKET))
+	var hi_x: int = mini(SpatialIndex.GRID_W - 1, floori((fx + max_range) * SpatialIndex.INV_BUCKET))
+	var hi_y: int = mini(SpatialIndex.GRID_H - 1, floori((fy + max_range) * SpatialIndex.INV_BUCKET))
+	var max_ring: int = maxi(maxi(cx - lo_x, hi_x - cx), maxi(cy - lo_y, hi_y - cy))
+
+	for ring in range(max_ring + 1):
+		if ring > 0 and best != null:
+			var ring_min_d: float = float(ring - 1) * SpatialIndex.BUCKET_SIZE
+			var ring_lb: float = ring_min_d * ring_min_d * min_score_factor
+			if shooter != null and not multi_weapon and ring_min_d > w_reach:
+				ring_lb += r2 * 2.0
+			if ring_lb >= best_score:
+				break
+		var ry0: int = maxi(lo_y, cy - ring)
+		var ry1: int = mini(hi_y, cy + ring)
+		var rx0: int = maxi(lo_x, cx - ring)
+		var rx1: int = mini(hi_x, cx + ring)
+		for y in range(ry0, ry1 + 1):
+			var on_y_edge := (y == cy - ring or y == cy + ring)
+			var row := y * SpatialIndex.GRID_W
+			var x := rx0
+			while x <= rx1:
+				var gi := row + x
+				if (sm[gi] & enemy_mask) != 0:
+					var arr: Array = grid[gi]
+					for u: Unit in arr:
+						if u._side == my_side or not u.is_alive:
+							continue
+						var upos: Vector2 = u.position
+						var dx: float = upos.x - fx
+						var dy: float = upos.y - fy
+						var d2: float = dx * dx + dy * dy
+						if d2 > r2:
+							continue
+						if d2 * min_score_factor >= best_score:
+							continue
+						var needs_chase: bool
+						if multi_weapon:
+							var active := shooter.get_active_weapon(u)
+							var active_min: float = active.get("min_range", 0.0)
+							if d2 < active_min * active_min:
+								continue
+							var reach: float = active.get("range", max_range)
+							needs_chase = d2 > reach * reach
+							if needs_chase and shooter_idle:
+								continue
+							if not u.can_be_hit_by(active) or not shooter.has_firing_line(u, active):
+								continue
+						else:
+							if d2 < w_min2:
+								continue
+							needs_chase = shooter != null and d2 > w_reach2
+							if needs_chase and shooter_idle:
+								continue
+							# Fast inline weapon compatibility check
+							if u.is_air:
+								if not w_can_air: continue
+							else:
+								if w_air_only: continue
+								if w_inf_only and not u.is_infantry: continue
+								if w_veh_only and (u.is_infantry or u._is_naval or u._is_air_def): continue
+								if w_special_proj:
+									if not u.can_be_hit_by(weapon): continue
+								elif u._is_submerged:
+									if not w_anti_sub: continue
+								elif w_naval_only:
+									if not u._is_naval or world.battle_map.get_tile(world.battle_map.world_to_cell(upos)) != GameData.TileType.WATER:
+										continue
+							if w_needs_water_line and shooter != null and not world.battle_map.clear_water_line(shooter.position, upos, u):
+								continue
+						var sc: float = d2 * unit_weight
+						if pref_veh and u.can_be_infested_by(my_team):
+							sc *= 0.25
+						if needs_chase:
+							sc += r2 * 2.0
+						if sc >= best_score:
+							continue
+						# Visibility & cloak check last (only for units that actually beat best_score!)
+						if (u.cloaked or u._is_submerged or not u.disguise.is_empty()) and u.hidden_from(my_team):
+							continue
+						if fog_on:
+							if obs_is_player_ally:
+								if not fog.is_world_visible(upos): continue
+							elif not ai_contact_set.has(u):
+								continue
+						best_score = sc
+						best = u
+				if on_y_edge or ring == 0:
+					x += 1
+				elif x == rx0 and rx1 > rx0:
+					x = rx1
+				else:
+					break
+
+	if w_air_only or w_inf_only:
+		return best
+
+	var b_weight: float = 1.25 if prefer_units else 1.0
+	for b in world.buildings:
+		if not b.is_alive or b.team == GameData.Team.NEUTRAL or b._side == my_side:
+			continue
+		if not b.can_be_hit_by(weapon):
+			continue
+		var bpos: Vector2 = b.position
+		var center_dist: float = from_pos.distance_to(bpos)
+		var dist: float = center_dist - b.radius
+		if dist > max_range:
+			continue
+		if w_min > 0.0 and center_dist < w_min:
+			continue
+		var needs_chase: bool = shooter != null and dist > w_reach
+		if needs_chase and shooter_idle:
+			continue
+		var sc: float = dist * dist * b_weight
+		if needs_chase:
+			sc += r2 * 2.0
+		if sc >= best_score:
+			continue
+		if fog_on:
+			if obs_is_player_ally:
+				if not fog.is_world_visible(bpos): continue
+			elif not ai_contact_set.has(b):
+				continue
+		if w_needs_water_line and shooter != null and not world.battle_map.clear_water_line(shooter.position, bpos, b):
+			continue
+		best_score = sc
+		best = b
+	return best
+
+static func specialist_detects(world: BattleWorld, target: Unit, observer: int, sensor: String) -> bool:
+	var radius: float = float(GameData.UNITS.guard_dog.sight if sensor == "detect_spy" else GameData.UNITS.dolphin.sight) * GameData.TILE_SIZE
+	var my_side: int = world.team_side(observer)
+	var tpos: Vector2 = target.position
+	var spatial := world.spatial
+	var x0: int = maxi(0, floori((tpos.x - radius) * SpatialIndex.INV_BUCKET))
+	var y0: int = maxi(0, floori((tpos.y - radius) * SpatialIndex.INV_BUCKET))
+	var x1: int = mini(SpatialIndex.GRID_W - 1, floori((tpos.x + radius) * SpatialIndex.INV_BUCKET))
+	var y1: int = mini(SpatialIndex.GRID_H - 1, floori((tpos.y + radius) * SpatialIndex.INV_BUCKET))
+	var grid := spatial.grid
+	var is_sonar := sensor == "sonar"
+	for y in range(y0, y1 + 1):
+		var row := y * SpatialIndex.GRID_W
+		for x in range(x0, x1 + 1):
+			var arr = grid[row + x]
+			if arr == null: continue
+			for detector: Unit in arr:
+				if detector._side != my_side or not detector.is_alive or detector.chrono_lock > 0.0: continue
+				if not detector.def_data.get(sensor, false): continue
+				var det_r := float(detector.sight_range * GameData.TILE_SIZE)
+				if detector.position.distance_squared_to(tpos) > det_r * det_r: continue
+				if is_sonar and not world.battle_map.clear_water_line(detector.position, tpos, target): continue
+				return true
+	return false
+
+static func has_nearby_detector(world: BattleWorld, pos: Vector2, observer_team: int, detect_range: float) -> bool:
+	var r2: float = detect_range * detect_range
+	var my_side: int = world.team_side(observer_team)
+	var spatial := world.spatial
+	var x0: int = maxi(0, floori((pos.x - detect_range) * SpatialIndex.INV_BUCKET))
+	var y0: int = maxi(0, floori((pos.y - detect_range) * SpatialIndex.INV_BUCKET))
+	var x1: int = mini(SpatialIndex.GRID_W - 1, floori((pos.x + detect_range) * SpatialIndex.INV_BUCKET))
+	var y1: int = mini(SpatialIndex.GRID_H - 1, floori((pos.y + detect_range) * SpatialIndex.INV_BUCKET))
+	var grid := spatial.grid
+	for y in range(y0, y1 + 1):
+		var row := y * SpatialIndex.GRID_W
+		for x in range(x0, x1 + 1):
+			var arr = grid[row + x]
+			if arr == null: continue
+			for u: Unit in arr:
+				if u._side == my_side and u.is_alive and u.position.distance_squared_to(pos) <= r2:
+					return true
+	for b in world.buildings:
+		if b._side == my_side and b.is_alive and b.position.distance_squared_to(pos) <= r2:
+			return true
+	return false
+
+static func get_nearby_prism_towers(world: BattleWorld, source_tower: Building, link_range: float) -> Array[Building]:
+	var res: Array[Building] = []
+	var origin := source_tower.position
+	var r2 := link_range * link_range
+	for b in world.buildings:
+		if b != source_tower and b.is_alive and b.team == source_tower.team:
+			if b.entity_id == "prism_tower" and b._fire_cd <= 0.0 and not b.is_queued_for_deletion() and b.is_powered():
+				if b.position.distance_squared_to(origin) <= r2:
+					res.append(b)
+	res.sort_custom(func(a: Building, b: Building):
+		var da := origin.distance_squared_to(a.position)
+		var db := origin.distance_squared_to(b.position)
+		return da < db if da != db else a.get_index() < b.get_index())
+	if res.size() > 3:
+		res.resize(3)
+	return res
+
+static func play_weapon_audio(world: BattleWorld, proj_type: String, attacker: EntityBase, muzzle_pos: Vector2) -> void:
+	if AudioSynth.muted or SILENT_PROJ.has(proj_type):
+		return
+	if attacker.team != GameData.Team.PLAYER and not world.fog_of_war.is_world_visible(muzzle_pos):
+		return
+	if proj_type == "bullet":
+		AudioSynth.play("bullet", -6.0)
+	elif ROCKET_SFX_PROJ.has(proj_type):
+		AudioSynth.play("rocket", -3.0)
+	elif PRISM_SFX_PROJ.has(proj_type):
+		AudioSynth.play("prism", -2.0)
+	elif proj_type == "tesla":
+		AudioSynth.play("tesla", -2.0)
+	else:
+		AudioSynth.play("cannon", -3.0)
+
+static func fire_weapon(world: BattleWorld, attacker: EntityBase, target: EntityBase, weapon: Dictionary, muzzle_pos: Vector2, dmg_override: float = -1.0) -> void:
+	if attacker == null or target == null or not target.is_alive or world.allied(attacker.team, target.team) or not target.can_be_hit_by(weapon):
+		return
+	var dmg: float = dmg_override if dmg_override > 0.0 else float(weapon.get("damage", 20.0))
+	var dmg_type: String = str(weapon.get("damage_type", "cannon"))
+	var proj_type: String = str(weapon.get("proj_type", "shell"))
+	var splash: float = float(weapon.get("splash", 0.0))
+
+	play_weapon_audio(world, proj_type, attacker, muzzle_pos)
+
+	if proj_type == "control":
+		(attacker as Unit).take_control(target as Unit)
+		return
+	if proj_type == "charge":
+		target.plant_charge(attacker, dmg)
+		return
+
+	if DIRECT_MELEE_PROJ.has(proj_type):
+		var tint := Color("ffd6a1")
+		if proj_type == "radiation": tint = Color("94e84e")
+		elif proj_type == "grip":
+			tint = Color("df8af2")
+			if target.iron_curtain_timer <= 0.0 and attacker.sonar_mark <= 0.0:
+				(target as Unit).grip_left = weapon.cooldown
+				(target as Unit).gripped_by = attacker
+		elif proj_type == "echo":
+			tint = Color("68f9fb")
+			if target.iron_curtain_timer <= 0.0:
+				var contact := target as Unit
+				contact.sonar_mark = weapon.reveal_time
+				if is_instance_valid(contact.target_entity) and contact.target_entity is Unit:
+					var victim := contact.target_entity as Unit
+					if victim.gripped_by == contact: victim.break_grip()
+		world.fx.spawn_beam(muzzle_pos, target.position, tint, 2.0)
+		target.take_damage(dmg, dmg_type, attacker.team, attacker)
+		return
+
+	if proj_type == "prism" or proj_type == "heat_ray" or proj_type == "chrono_beam":
+		var beam_col := Color(0.55, 0.94, 1.0) if proj_type == "prism" else (Color(0.35, 0.95, 1.0) if proj_type == "chrono_beam" else Color(1.0, 0.55, 0.18))
+		var tpos := target.position
+		world.fx.spawn_beam(muzzle_pos, tpos, beam_col, 3.0)
+		if proj_type == "chrono_beam" and target is Unit and target.iron_curtain_timer <= 0.0:
+			if target.chrono_slow_timer > 0.0 and not target.is_parachuting():
+				if target.chrono_primed:
+					target.erase_from_time(attacker)
+					return
+				target.chrono_primed = true
+				target.chrono_lock = weapon.cooldown
+			target.chrono_slow_timer = 2.4
+		if splash > 1.0:
+			apply_area_damage(world, tpos, splash, dmg, dmg_type, attacker.team, attacker, bool(weapon.get("can_hit_air", false)))
+		else:
+			target.take_damage(dmg, dmg_type, attacker.team, attacker)
+		var splits: int = int(weapon.get("chain_splits", 0))
+		if splits > 0:
+			var candidates: Array[Unit] = []
+			for u in world.nearby_units(tpos, 110.0):
+				if u == target or not u.is_alive or world.allied(u.team, attacker.team): continue
+				if tpos.distance_squared_to(u.position) > 110.0 * 110.0: continue
+				if u.can_be_hit_by(weapon) and spotted(world, u, attacker.team): candidates.append(u)
+			candidates.sort_custom(func(a: Unit, b: Unit):
+				var da := tpos.distance_squared_to(a.position)
+				var db := tpos.distance_squared_to(b.position)
+				return da < db if da != db else a.get_index() < b.get_index())
+			for u in candidates:
+				if splits == 0: break
+				if not u.is_alive or world.allied(u.team, attacker.team): continue
+				world.fx.spawn_beam(tpos, u.position, Color(0.65, 0.96, 1.0), 1.8)
+				u.take_damage(dmg * 0.50, dmg_type, attacker.team, attacker)
+				splits -= 1
+		return
+	elif proj_type == "tesla":
+		var tpos := target.position
+		world.fx.spawn_tesla_arc(muzzle_pos, tpos, 3.0)
+		if splash > 1.0:
+			apply_area_damage(world, tpos, splash, dmg, dmg_type, attacker.team, attacker, bool(weapon.get("can_hit_air", false)))
+		else:
+			target.take_damage(dmg, dmg_type, attacker.team, attacker)
+		return
+	_launch_rounds(world, attacker, target, target.position, weapon, muzzle_pos, dmg)
+
+static func fire_weapon_at_pos(world: BattleWorld, attacker: EntityBase, target_pos: Vector2, weapon: Dictionary, muzzle_pos: Vector2, dmg_override: float = -1.0) -> void:
+	if attacker == null or not attacker.is_alive or not GameData.can_force_fire(weapon):
+		return
+	var dmg: float = dmg_override if dmg_override > 0.0 else float(weapon.get("damage", 20.0))
+	var dmg_type: String = str(weapon.get("damage_type", "cannon"))
+	var proj_type: String = str(weapon.get("proj_type", "shell"))
+	var splash: float = float(weapon.get("splash", 0.0))
+	var eff_splash: float = maxf(splash, 18.0)
+
+	play_weapon_audio(world, proj_type, attacker, muzzle_pos)
+
+	if proj_type == "prism" or proj_type == "heat_ray" or proj_type == "chrono_beam":
+		var beam_col := Color(0.55, 0.94, 1.0) if proj_type == "prism" else (Color(0.35, 0.95, 1.0) if proj_type == "chrono_beam" else Color(1.0, 0.55, 0.18))
+		world.fx.spawn_beam(muzzle_pos, target_pos, beam_col, 3.0)
+		apply_area_damage(world, target_pos, eff_splash, dmg, dmg_type, attacker.team, attacker, bool(weapon.get("can_hit_air", false)), true)
+		return
+	elif proj_type == "tesla":
+		world.fx.spawn_tesla_arc(muzzle_pos, target_pos, 3.0)
+		apply_area_damage(world, target_pos, eff_splash, dmg, dmg_type, attacker.team, attacker, bool(weapon.get("can_hit_air", false)), true)
+		return
+	_launch_rounds(world, attacker, null, target_pos, weapon, muzzle_pos, dmg)
+
+static func _launch_rounds(world: BattleWorld, attacker: EntityBase, target: EntityBase, point: Vector2, weapon: Dictionary, muzzle: Vector2, damage: float) -> void:
+	var proj_type: String = weapon.proj_type
+	if proj_type == "air_strike":
+		if not world.fx.has_sortie(attacker):
+			world.fx.launch_sortie(attacker, muzzle, target, point, damage, target == null)
+		return
+	if proj_type == "dual_shell" or proj_type == "salvo":
+		var perp := muzzle.direction_to(point).orthogonal() * 5.0
+		world.fx.spawn_projectile(muzzle - perp, target, point - perp, weapon, attacker.team, damage * 0.55, attacker, target == null)
+		world.fx.spawn_projectile(muzzle + perp, target, point + perp, weapon, attacker.team, damage * 0.55, attacker, target == null)
+	else:
+		world.fx.spawn_projectile(muzzle, target, point, weapon, attacker.team, damage, attacker, target == null)
+
+static func apply_area_damage(world: BattleWorld, center: Vector2, splash_rad: float, base_dmg: float, dmg_type: String, attacker_team: int, attacker_ref: EntityBase = null, hit_air: bool = false, force_fire: bool = false, air_only := false) -> void:
+	var atk_side := world.team_side(attacker_team)
+	var inv_splash := 1.0 / maxf(1.0, splash_rad)
+	if hit_air and not world.fx.planes.is_empty():
+		for plane in world.fx.planes.values():
+			if world.allied(plane.carrier.team, attacker_team): continue
+			var distance: float = center.distance_to(plane.position)
+			if distance <= splash_rad:
+				world.fx.hit_plane(plane, base_dmg * lerpf(1.0, 0.4, distance * inv_splash))
+
+	# Collect impacted units first so death removals never mutate buckets mid-iteration.
+	var spatial := world.spatial
+	var search_r := splash_rad + spatial.max_unit_radius
+	var x0: int = maxi(0, floori((center.x - search_r) * SpatialIndex.INV_BUCKET))
+	var y0: int = maxi(0, floori((center.y - search_r) * SpatialIndex.INV_BUCKET))
+	var x1: int = mini(SpatialIndex.GRID_W - 1, floori((center.x + search_r) * SpatialIndex.INV_BUCKET))
+	var y1: int = mini(SpatialIndex.GRID_H - 1, floori((center.y + search_r) * SpatialIndex.INV_BUCKET))
+	var grid := spatial.grid
+	var hit_units: Array[Unit] = []
+	for y in range(y0, y1 + 1):
+		var row := y * SpatialIndex.GRID_W
+		for x in range(x0, x1 + 1):
+			var arr = grid[row + x]
+			if arr == null: continue
+			for u: Unit in arr:
+				if not u.is_alive or u._side == atk_side or u._is_submerged: continue
+				if (u.is_air and not hit_air) or (air_only and not u.is_air): continue
+				var reach := splash_rad + u.radius
+				if center.distance_squared_to(u.position) <= reach * reach:
+					hit_units.append(u)
+	for u in hit_units:
+		if not is_instance_valid(u) or not u.is_alive: continue
+		var d: float = center.distance_to(u.position)
+		var falloff: float = lerpf(1.0, 0.40, clampf(d * inv_splash, 0.0, 1.0))
+		u.take_damage(base_dmg * falloff, dmg_type, attacker_team, attacker_ref)
+
+	if air_only:
+		return
+
+	var hit_buildings: Array[Building] = []
+	var wall_reach := maxf(18.0, splash_rad * 0.5)
+	for b in world.buildings:
+		if not b.is_alive or b.team == GameData.Team.NEUTRAL:
+			continue
+		var same_side := b._side == atk_side
+		var dist := center.distance_to(b.position)
+		if same_side:
+			if force_fire and b.entity_id == "wall" and dist <= b.radius + wall_reach:
+				hit_buildings.append(b)
+		elif dist - b.radius * 0.65 <= splash_rad:
+			hit_buildings.append(b)
+	for b in hit_buildings:
+		if not is_instance_valid(b) or not b.is_alive: continue
+		var d: float = maxf(0.0, center.distance_to(b.position) - b.radius * 0.65)
+		var falloff: float = lerpf(1.0, 0.45, clampf(d * inv_splash, 0.0, 1.0))
+		b.take_damage(base_dmg * falloff, dmg_type, attacker_team, attacker_ref)
+
+	var bmap := world.battle_map
+	if bmap != null:
+		var is_heavy_dmg := AREA_BRIDGE_TYPES.has(dmg_type)
+		if not bmap.bridges.is_empty() and (is_heavy_dmg or (force_fire and FORCE_BRIDGE_TYPES.has(dmg_type))):
+			bmap.damage_bridge_near(center, splash_rad, base_dmg * 0.55)
+		if force_fire or is_heavy_dmg:
+			var cell := bmap.world_to_cell(center)
+			var radius := ceili(splash_rad * BattleMap.INV_TS)
+			var splash2 := splash_rad * splash_rad
+			for y in range(-radius, radius + 1):
+				var cy := cell.y + y
+				if cy < 0 or cy >= BattleMap.H: continue
+				var row := cy * BattleMap.W
+				for x in range(-radius, radius + 1):
+					var cx := cell.x + x
+					if cx < 0 or cx >= BattleMap.W: continue
+					if bmap.grid[row + cx] == GameData.TileType.TREE:
+						var c := Vector2i(cx, cy)
+						if bmap.cell_to_world(c).distance_squared_to(center) <= splash2:
+							bmap.destroy_tree(c)

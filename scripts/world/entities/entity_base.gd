@@ -4,12 +4,20 @@ extends Node2D
 
 signal died(entity: EntityBase, killer_team: int)
 
-const Logistics := preload("res://scripts/world/logistics.gd")
+const Logistics := preload("res://scripts/world/entities/logistics.gd")
 var passengers: Array = []
 var capacity := 0
 var entity_id: String = ""
 var display_name: String = ""
-var team: int = GameData.Team.PLAYER
+var team: int = GameData.Team.PLAYER:
+	set(value):
+		team = value
+		if world_ref != null:
+			_side = world_ref.team_side(value)
+			if is_unit() and self._bucket_idx >= 0:
+				world_ref.spatial.refresh_unit_side(self)
+var _side: int = -1
+var _obs_stamp: int = 0
 var faction: String = "allied"
 var base_max_hp: float = 100.0
 var max_hp: float = 100.0
@@ -21,17 +29,46 @@ var is_alive: bool = true
 var radius: float = 16.0
 var world_ref: Node = null
 
-var vet_rank: int = 0
+var vet_rank: int = 0:
+	set(value):
+		vet_rank = value
+		if value >= 2:
+			_vet_dmg_mult = 1.55
+			_vet_cd_mult = 0.65
+			_vet_speed_mult = 1.25
+		elif value == 1:
+			_vet_dmg_mult = 1.25
+			_vet_cd_mult = 0.85
+			_vet_speed_mult = 1.15
+		else:
+			_vet_dmg_mult = 1.0
+			_vet_cd_mult = 1.0
+			_vet_speed_mult = 1.0
+var _vet_dmg_mult: float = 1.0
+var _vet_cd_mult: float = 1.0
+var _vet_speed_mult: float = 1.0
 var xp: float = 0.0
 var xp_reward: float = 150.0
 var last_attacker: EntityBase = null
-var iron_curtain_timer: float = 0.0
-var chrono_slow_timer: float = 0.0
+var iron_curtain_timer: float = 0.0:
+	set(value):
+		iron_curtain_timer = value
+		if value > 0.0:
+			_wake_process()
+var chrono_slow_timer: float = 0.0:
+	set(value):
+		chrono_slow_timer = value
+		if value > 0.0:
+			_wake_process()
 var chrono_primed := false
 var demolition: Dictionary = {}
 
 var _hit_flash: float = 0.0
 var _fire_cd := 0.0
+
+func _wake_process() -> void:
+	if not is_processing():
+		set_process(true)
 
 func advance_cooldown(delta: float) -> void:
 	# Carry only the fraction of the tick in which the cooldown expired.
@@ -46,13 +83,15 @@ func is_unit() -> bool:
 
 func can_be_hit_by(weapon: Dictionary) -> bool:
 	if weapon.get("air_only", false) or weapon.get("infantry_only", false) or weapon.get("vehicle_only", false): return false
-	if weapon.get("proj_type") == "charge":
+	var pt: String = weapon.get("proj_type", "")
+	if pt == "charge":
 		return team != GameData.Team.NEUTRAL and iron_curtain_timer <= 0.0 and demolition.is_empty()
-	if weapon.get("proj_type") in ["grip", "echo", "control"]: return false
+	if GameData.NON_BUILDING_PROJ.has(pt): return false
 	return not weapon.get("naval_only", false) or entity_id == "dock"
 
 func plant_charge(attacker: EntityBase, damage: float) -> void:
 	demolition = {"left": GameData.UNITS.demolition.weapon.fuse, "damage": damage, "team": attacker.team, "attacker": attacker}
+	_wake_process()
 	if team == GameData.Team.PLAYER:
 		world_ref.notify_under_attack(self)
 		var response := "派工程师拆除" if is_building() else "立即维修"
@@ -83,21 +122,13 @@ func get_team_color() -> Color:
 	return GameData.COLORS[team]
 
 func get_damage_mult() -> float:
-	if vet_rank == 1:
-		return 1.25
-	elif vet_rank >= 2:
-		return 1.55
-	return 1.0
+	return _vet_dmg_mult
 
 func get_cooldown_mult() -> float:
-	if vet_rank == 1:
-		return 0.85
-	elif vet_rank >= 2:
-		return 0.65
-	return 1.0
+	return _vet_cd_mult
 
 func get_speed_mult() -> float:
-	return 1.25 if vet_rank >= 2 else (1.15 if vet_rank == 1 else 1.0)
+	return _vet_speed_mult
 
 func gain_xp(amount: float) -> void:
 	if not is_alive or not can_gain_xp() or amount <= 0.0:
@@ -110,7 +141,7 @@ func gain_xp(amount: float) -> void:
 		max_hp = new_max
 		hp = minf(max_hp, hp + bonus)
 		if world_ref != null and world_ref.fx != null:
-			world_ref.fx.spawn_popup(global_position + Vector2(0, -14), "★ 晋升老兵!", Color(1.0, 0.88, 0.25))
+			world_ref.fx.spawn_popup(position + Vector2(0, -14), "★ 晋升老兵!", Color(1.0, 0.88, 0.25))
 		queue_redraw()
 	if vet_rank == 1 and xp >= 1000.0:
 		vet_rank = 2
@@ -118,8 +149,9 @@ func gain_xp(amount: float) -> void:
 		var bonus2: float = maxf(0.0, new_max2 - max_hp)
 		max_hp = new_max2
 		hp = minf(max_hp, hp + bonus2)
+		_wake_process()
 		if world_ref != null and world_ref.fx != null:
-			world_ref.fx.spawn_popup(global_position + Vector2(0, -18), "★★★ 晋升精英!", Color(1.0, 0.95, 0.40))
+			world_ref.fx.spawn_popup(position + Vector2(0, -18), "★★★ 晋升精英!", Color(1.0, 0.95, 0.40))
 		if team == GameData.Team.PLAYER:
 			AudioSynth.play("ready", -2.0)
 		queue_redraw()
@@ -131,6 +163,7 @@ func take_damage(amount: float, damage_type: String, attacker_team: int, attacke
 		return
 	if iron_curtain_timer > 0.0:
 		_hit_flash = 0.08
+		_wake_process()
 		queue_redraw()
 		return
 	var mult: float = GameData.get_damage_multiplier(damage_type, armor_type)
@@ -140,6 +173,7 @@ func take_damage(amount: float, damage_type: String, attacker_team: int, attacke
 	last_attacker = attacker_ref
 	hp -= final_dmg
 	_hit_flash = 0.12
+	_wake_process()
 	if team == GameData.Team.PLAYER and world_ref != null and not world_ref.allied(team, attacker_team):
 		world_ref.notify_under_attack(self)
 	queue_redraw()
@@ -169,20 +203,30 @@ func get_hp_ratio() -> float:
 	return clampf(hp / max_hp, 0.0, 1.0)
 
 func _process(delta: float) -> void:
-	if is_alive and not demolition.is_empty(): _tick_charge(delta)
+	var active := false
+	if is_alive and not demolition.is_empty():
+		_tick_charge(delta)
+		active = active or not demolition.is_empty()
 	if iron_curtain_timer > 0.0:
 		iron_curtain_timer = maxf(0.0, iron_curtain_timer - delta)
 		queue_redraw()
+		active = active or iron_curtain_timer > 0.0
 	if chrono_slow_timer > 0.0:
 		chrono_slow_timer = maxf(0.0, chrono_slow_timer - delta)
 		if chrono_slow_timer == 0.0:
 			chrono_primed = false
 			queue_redraw()
+		else:
+			active = true
 	if is_alive and vet_rank >= 2 and hp < max_hp:
 		heal(5.0 * delta)
+		active = true
 	if _hit_flash > 0.0:
 		_hit_flash = maxf(0.0, _hit_flash - delta)
 		modulate = Color(1.45, 1.25, 1.25) if _hit_flash > 0.0 else Color.WHITE
+		active = active or _hit_flash > 0.0
+	if not active and is_unit():
+		set_process(false)
 
 func _on_destroyed(_attacker_team: int) -> void:
 	pass
@@ -233,7 +277,6 @@ func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
 		for i in range(1, segments):
 			draw_rect(Rect2(bx + roundf(bw * i / segments), by, 1, bh), Color(0, 0, 0, 0.55))
 
-		# Veteran / Elite star markers above bar
 		if vet_rank > 0:
 			var star_count: int = 1 if vet_rank == 1 else 3
 			var star_col := Color(1.0, 0.88, 0.22) if vet_rank == 1 else Color(1.0, 0.48, 0.16)

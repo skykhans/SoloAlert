@@ -27,13 +27,27 @@ var _crest_enemy_rect: TextureRect
 var _load_save_btn: Button
 var _backdrop := TextureRect.new()
 
+const _BACKDROP_PATH := "res://art/armored_dawn.png"
+
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	_build_ui()
+	set_backdrop_active(true)
 	_refresh_selection_states()
 
+func set_backdrop_active(active: bool) -> void:
+	if active:
+		if _backdrop.texture == null:
+			_backdrop.texture = ResourceLoader.load(_BACKDROP_PATH, "", ResourceLoader.CACHE_MODE_IGNORE)
+	else:
+		_backdrop.texture = null
+		if _map_preview_cache.size() > 1:
+			var cur_tex := _map_preview_rect.texture
+			_map_preview_cache.clear()
+			if cur_tex != null:
+				_map_preview_cache[_map_id + str(seats.map(func(seat): return seat.spawn))] = cur_tex
+
 func _build_ui() -> void:
-	_backdrop.texture = preload("res://art/armored_dawn.png")
 	_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	_backdrop.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
@@ -48,12 +62,8 @@ func _build_ui() -> void:
 	actions.add_theme_constant_override("separation", 14)
 	_menu.add_child(actions)
 	var title := Label.new()
-	var bold := UITheme.get_system_font()
-	bold.font_weight = 900
-	var display := FontVariation.new()
-	display.base_font = bold
-	display.variation_embolden = 0.18
-	display.spacing_glyph = 6
+	var bold := UITheme.get_bold_font()
+	var display := UITheme.get_display_font()
 	title.text = "孤军警戒"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_override("font", display)
@@ -82,10 +92,10 @@ func _build_ui() -> void:
 	var skirmish := _menu_button(actions, "单人遭遇战", _show_setup.bind(true))
 	UITheme.style_primary_cta(skirmish)
 	_load_save_btn = _menu_button(actions, "读取战局", func():
-		preload("res://scripts/ui/save_slots.gd").open(self, false, load_save_requested.emit)
+		preload("res://scripts/ui/dialogs/save_slots.gd").open(self, false, load_save_requested.emit)
 	)
 	_menu_button(actions, "画面与按键", func():
-		var dialog := preload("res://scripts/ui/settings.gd").new()
+		var dialog := preload("res://scripts/ui/dialogs/settings.gd").new()
 		add_child(dialog)
 		dialog.popup_centered()
 	)
@@ -203,7 +213,7 @@ func _build_ui() -> void:
 	deployment.custom_minimum_size.y = 34
 	left_vbox.add_child(deployment)
 	deployment.pressed.connect(func():
-		var dialog := preload("res://scripts/ui/deployment.gd").new()
+		var dialog := preload("res://scripts/ui/dialogs/deployment.gd").new()
 		dialog.seats = seats.duplicate(true)
 		dialog.configured.connect(func(result):
 			seats = result
@@ -425,8 +435,8 @@ func _get_map_preview(mid: String) -> Texture2D:
 	if _map_preview_cache.has(key):
 		return _map_preview_cache[key]
 	var bm := BattleMap.new()
-	bm.setup_map(mid, 1337)
-	var spots := bm.prepare_spawns(seats, 1337)
+	bm.setup_map(mid, 1337, false)
+	var spots := bm.prepare_spawns(seats, 1337, false)
 	var w: int = GameData.MAP_WIDTH
 	var h: int = GameData.MAP_HEIGHT
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)

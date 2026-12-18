@@ -1,6 +1,8 @@
 extends RefCounted
+## Transport boarding, garrison unloading, naval launch, and facility/repair vehicle logistics.
 
 const FACILITIES := ["hospital", "service", "depot", "dock"]
+const FACILITY_SET := {"hospital": true, "service": true, "depot": true, "dock": true}
 const DEPOT_RANGE := 180.0
 const BAY_RANGE := 2.0 * GameData.TILE_SIZE
 const VEHICLE_RANGE := 100.0
@@ -9,7 +11,7 @@ const FACILITY_RATE := 32.0
 const PASSENGER_TIMERS := ["iron_curtain_timer", "chrono_slow_timer", "_blink_cd", "_fire_cd"]
 
 static func can_carry(host_id: String, rider: Dictionary) -> bool:
-	if host_id == "outpost": return rider.id in ["gi", "conscript"]
+	if host_id == "outpost": return rider.id == "gi" or rider.id == "conscript"
 	if rider.get("is_air", false) or rider.get("capacity", 0) > 0: return false
 	return rider.tab == "infantry" or (host_id == "ferry" and rider.id != "mcv" and rider.get("producer") != "dock")
 
@@ -23,7 +25,6 @@ static func compatible(host: EntityBase, unit: Unit) -> bool:
 	if host.entity_id == "transport_heli" and not host.world_ref.battle_map.is_walkable_tile(host.world_ref.battle_map.world_to_cell(host.position)): return false
 	return not unit.is_air and unit.parasite_team < 0 and can_carry(host.entity_id, unit.def_data)
 
-# Reservations are derived from orders so stop, death and loading need no separate ledger.
 static func incoming(host: EntityBase, team: int) -> Array[Unit]:
 	var riders: Array[Unit] = []
 	for u: Unit in host.world_ref.units:
@@ -61,10 +62,10 @@ static func board(unit: Unit, host: EntityBase) -> bool:
 static func has_space(world: BattleWorld, cell: Vector2i, radius := 0.0) -> bool:
 	if not world.battle_map.is_walkable_tile(cell): return false
 	var pos := world.battle_map.cell_to_world(cell)
-	for unit in world.nearby_units(pos, maxf(24.0, radius + world._max_unit_radius)):
+	for unit in world.nearby_units(pos, maxf(24.0, radius + world.spatial.max_unit_radius)):
 		if unit.is_air and not unit.is_parachuting(): continue
 		var clearance := radius + unit.radius if radius > 0.0 else 24.0
-		if unit.position.distance_to(pos) < clearance: return false
+		if unit.position.distance_squared_to(pos) < clearance * clearance: return false
 	return true
 
 static func exit_cells(building: Building) -> Array[Vector2i]:
@@ -83,20 +84,19 @@ static func launch_position(dock: Building, radius: float) -> Vector2:
 	var cells: Array[Vector2i] = []
 	for cell in exit_cells(dock):
 		if map.water_passable(cell, false): cells.append(cell)
-	# Expand only through connected water. A blocked quay cannot launch over a sandbar.
 	var start := 0
 	for layer in 3:
 		var end := cells.size()
 		for i in range(start, end):
 			var pos := map.cell_to_world(cells[i])
 			var free := true
-			for ship in world.nearby_units(pos, radius + world._max_unit_radius):
-				if ship.is_naval() and ship.position.distance_to(pos) < radius + ship.radius:
+			for ship in world.nearby_units(pos, radius + world.spatial.max_unit_radius):
+				if ship.is_naval() and ship.position.distance_squared_to(pos) < (radius + ship.radius) * (radius + ship.radius):
 					free = false
 					break
 			if free: return pos
 			if layer == 2: continue
-			for direction in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+			for direction in BattleMap.CARDINALS:
 				var next: Vector2i = cells[i] + direction
 				if next not in cells and map.water_passable(next, false): cells.append(next)
 		start = end
@@ -133,7 +133,7 @@ static func unload(host: EntityBase, destination := Vector2.ZERO) -> void:
 	if host.passengers.is_empty() or (host is Unit and host.chrono_lock > 0.0): return
 	var world: BattleWorld = host.world_ref
 	var map := world.battle_map
-	var center := map.world_to_cell(host.global_position)
+	var center := map.world_to_cell(host.position)
 	if host.entity_id == "transport_heli" and not map.is_walkable_tile(center):
 		if host.team == GameData.Team.PLAYER: world.status_message.emit("请飞到可通行的陆地上空卸客", Color.ORANGE)
 		return
@@ -182,13 +182,13 @@ static func lose_passengers(host: EntityBase, attacker_team: int) -> void:
 	host.passengers.clear()
 
 static func needs_service(unit: Unit) -> bool:
-	return unit.is_alive and not unit.is_air and not unit.def_data.get("is_air", false) and not unit.def_data.get("marine_animal", false) and (unit.hp < unit.max_hp or unit.parasite_team >= 0 or not unit.demolition.is_empty())
+	return unit.is_alive and not unit.is_air and not unit._is_air_def and not unit.def_data.get("marine_animal", false) and (unit.hp < unit.max_hp or unit.parasite_team >= 0 or not unit.demolition.is_empty())
 
 static func can_service(source: EntityBase, unit: Unit) -> bool:
 	if source == unit or not source.is_alive or source.team != unit.team or not needs_service(unit): return false
 	if unit.is_naval() or source.entity_id == "dock": return unit.is_naval() and source.entity_id == "dock"
 	if source is Unit: return source.is_repair_vehicle() and not unit.is_infantry
-	return source.entity_id in FACILITIES and unit.is_infantry == (source.entity_id == "hospital")
+	return FACILITY_SET.has(source.entity_id) and unit.is_infantry == (source.entity_id == "hospital")
 
 static func service_range(source: EntityBase) -> float:
 	if source is Unit: return VEHICLE_RANGE
@@ -215,7 +215,8 @@ static func at_facility(source: Building, unit: Unit) -> bool:
 	if source.entity_id == "dock":
 		var map: BattleMap = source.world_ref.battle_map
 		if not map.water_passable(map.world_to_cell(unit.position), false): return false
-	return source.position.distance_to(unit.position) <= service_range(source)
+	var r := service_range(source)
+	return source.position.distance_squared_to(unit.position) <= r * r
 
 static func nearest_service(unit: Unit, candidates: Array) -> EntityBase:
 	var best: EntityBase
@@ -238,17 +239,18 @@ static func service(source: EntityBase, delta: float) -> int:
 	if source is Unit and source.order_mode == Unit.OrderMode.SERVICE:
 		if not is_instance_valid(source.target_entity): return 0
 		var target: EntityBase = source.target_entity
-		if target is Unit and can_service(source, target) and source.position.distance_to(target.position) <= VEHICLE_RANGE:
+		if target is Unit and can_service(source, target) and source.position.distance_squared_to(target.position) <= VEHICLE_RANGE * VEHICLE_RANGE:
 			_restore(target, VEHICLE_RATE * delta)
 			return 1
 		return 0
-	if source.is_building() and source.entity_id not in FACILITIES: return 0
+	if source.is_building() and not FACILITY_SET.has(source.entity_id): return 0
 	var radius := service_range(source)
+	var r2 := radius * radius
 	var count := 0
 	var bay := source as Building if source.entity_id != "depot" else null
 	if bay != null: bay.servicing_unit = null
 	for u: Unit in source.world_ref.nearby_units(source.position, radius):
-		if not can_service(source, u) or source.position.distance_to(u.position) > radius: continue
+		if not can_service(source, u) or source.position.distance_squared_to(u.position) > r2: continue
 		if bay != null:
 			if u.order_mode != Unit.OrderMode.SEEK_SERVICE or u.target_entity != bay or not at_facility(bay, u): continue
 			if u.service_since < 0.0: u.service_since = bay.world_ref.elapsed_time

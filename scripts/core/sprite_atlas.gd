@@ -1,23 +1,41 @@
 extends Node
 ## Cached battlefield sprites and production icons share the same faction artwork.
+## Source sprite sheets are loaded on demand and released once sliced to keep RAM low.
 
 const VARIANTS := 8
 const TERRAIN_OBJECTS := [GameData.TileType.BRIDGE, GameData.TileType.ORE, GameData.TileType.GEM, GameData.TileType.TREE]
 const TILE_PX: int = GameData.TILE_SIZE
 
+const SHEET_PATHS := {
+	"industry": "res://art/industry.png",
+	"facilities": "res://art/facilities.png",
+	"field_units": "res://art/field_units.png",
+	"armor_field": "res://art/armor_field.png",
+	"specialists": "res://art/specialists.png",
+	"fleet": "res://art/fleet.png",
+	"naval_icons": "res://art/naval_icons.png",
+}
+
 var armor_material := ShaderMaterial.new()
+var wake_material := ShaderMaterial.new()
 var tileset: TileSet
+var _terrain_grain: ImageTexture
 var _building_cache: Dictionary = {}
 var _unit_hull_cache: Dictionary = {}
 var _unit_turret_cache: Dictionary = {}
 var _icon_cache: Dictionary = {}
 var _misc_cache: Dictionary = {}
 var _crest_cache: Dictionary = {}
+var _cameo_bg_cache: Dictionary = {}
+var _sheet_images: Dictionary = {}
+var _purge_scheduled: bool = false
 
 func _ready() -> void:
-	armor_material.shader = preload("res://art/armor.gdshader")
+	armor_material.shader = preload("res://art/shaders/armor.gdshader")
+	wake_material.shader = preload("res://art/shaders/wake.gdshader")
 	_build_terrain_tileset()
 	_build_crests()
+	release_source_sheets()
 
 func _exit_tree() -> void:
 	_building_cache.clear()
@@ -26,25 +44,74 @@ func _exit_tree() -> void:
 	_icon_cache.clear()
 	_misc_cache.clear()
 	_crest_cache.clear()
+	_cameo_bg_cache.clear()
+	_sheet_images.clear()
+	_terrain_grain = null
 	tileset = null
+
+func release_source_sheets() -> void:
+	_sheet_images.clear()
+	_purge_scheduled = false
+
+func _get_sheet_image(sheet_id: String) -> Image:
+	if _sheet_images.has(sheet_id):
+		return _sheet_images[sheet_id]
+	# Drop prior small sheets before decoding the large fleet sheet so peak RAM never stacks.
+	if sheet_id == "fleet":
+		_sheet_images.clear()
+	var path: String = SHEET_PATHS[sheet_id]
+	var img: Image
+	if FileAccess.file_exists(path):
+		var bytes := FileAccess.get_file_as_bytes(path)
+		if not bytes.is_empty():
+			var decoded := Image.new()
+			if decoded.load_png_from_buffer(bytes) == OK:
+				img = decoded
+	if img == null:
+		var tex: Texture2D = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
+		img = tex.get_image()
+	_sheet_images[sheet_id] = img
+	if not _purge_scheduled:
+		_purge_scheduled = true
+		call_deferred("release_source_sheets")
+	return img
+
+func get_terrain_grain() -> ImageTexture:
+	if _terrain_grain == null:
+		var noise := FastNoiseLite.new()
+		noise.frequency = 0.05
+		_terrain_grain = ImageTexture.create_from_image(noise.get_seamless_image(256, 256))
+	return _terrain_grain
 
 func get_faction_crest(faction: String) -> Texture2D:
 	return _crest_cache.get(faction, null)
 
 func get_building_texture(building_id: String, faction: String) -> Texture2D:
-	var key := building_id + "_" + faction
+	var norm_fac := "soviet" if faction == "soviet" else "allied"
+	var key := building_id + "_" + norm_fac
 	if not _building_cache.has(key):
-		_building_cache[key] = _generate_building_texture(building_id, faction)
+		_building_cache[key] = _generate_building_texture(building_id, norm_fac)
 	return _building_cache[key]
 
 func get_unit_hull(unit_id: String, faction: String, black_eagle := false) -> Texture2D:
-	var key := unit_id + "_" + faction + ("_black_eagle" if black_eagle else "")
+	var key: String
+	if unit_id in TANKS:
+		key = "_tank_hull_" + ("soviet" if faction == "soviet" else "allied")
+	elif unit_id in FLEET_WIDTH:
+		key = "_fleet_" + _fleet_model(unit_id, faction, black_eagle)
+	else:
+		var norm_fac := "soviet" if faction == "soviet" else "allied"
+		key = unit_id + "_" + norm_fac
 	if not _unit_hull_cache.has(key):
 		_unit_hull_cache[key] = _generate_unit_hull(unit_id, faction, black_eagle)
 	return _unit_hull_cache[key]
 
 func get_unit_turret(unit_id: String, faction: String, mount := "") -> Texture2D:
-	var key := unit_id + "_" + faction + "_" + mount
+	var key: String
+	if unit_id in MAIN_TANKS:
+		key = "_main_tank_turret_" + ("soviet" if faction == "soviet" else "allied")
+	else:
+		key = unit_id + "_" + faction + "_" + mount
 	if not _unit_turret_cache.has(key):
 		_unit_turret_cache[key] = _generate_unit_turret(unit_id, faction, mount)
 	return _unit_turret_cache[key]
@@ -55,17 +122,26 @@ func get_icon(item_id: String, faction: String, country := "") -> Texture2D:
 	if _icon_cache.has(key):
 		return _icon_cache[key]
 	var tex: Texture2D
-	var bg_top := Color(0.11, 0.20, 0.34) if faction == "allied" else Color(0.28, 0.11, 0.11)
-	var bg_bot := Color(0.06, 0.09, 0.14) if faction == "allied" else Color(0.10, 0.06, 0.07)
 	if GameData.BUILDINGS.has(item_id):
-		tex = _make_cameo_icon(get_building_texture(item_id, faction), null, bg_top, bg_bot, _faction_accent(faction))
+		var b_img := get_building_texture(item_id, faction).get_image()
+		tex = _make_cameo_icon_from_images(b_img, null, faction)
 	elif GameData.UNITS.has(item_id):
-		var hull := get_unit_hull(item_id, faction, black_eagle)
-		var turret := get_unit_turret(item_id, faction)
-		if item_id in TRUCKS or item_id in TANKS:
-			hull = _portrait_frame(hull)
-			if item_id in MAIN_TANKS: turret = _portrait_frame(turret)
-		tex = _make_cameo_icon(hull, turret, bg_top, bg_bot, _faction_accent(faction))
+		var hull_img: Image
+		var turret_img: Image = null
+		if item_id in FLEET_WIDTH:
+			hull_img = _fleet_portrait_image(_fleet_model(item_id, faction, black_eagle))
+		else:
+			var hull := get_unit_hull(item_id, faction, black_eagle)
+			var turret := get_unit_turret(item_id, faction)
+			if item_id in TRUCKS or item_id in TANKS:
+				hull_img = hull.get_image().get_region(Rect2i(80, 0, 80, 80))
+				if turret != null:
+					turret_img = turret.get_image().get_region(Rect2i(80, 0, 80, 80)) if item_id in MAIN_TANKS else turret.get_image()
+			else:
+				hull_img = hull.get_image()
+				if turret != null:
+					turret_img = turret.get_image()
+		tex = _make_cameo_icon_from_images(hull_img, turret_img, faction)
 	else:
 		tex = _make_solid_tex(92, 54, Color(0.2, 0.2, 0.2))
 	_icon_cache[key] = tex
@@ -89,7 +165,7 @@ const TREE_LIFT := 16
 func _build_terrain_tileset() -> void:
 	var count := TERRAIN_OBJECTS.size()
 	var atlas := Image.create(count * REGION.x, VARIANTS * REGION.y, false, Image.FORMAT_RGBA8)
-	var field := ARMOR_FIELD.get_image()
+	var field := _get_sheet_image("armor_field")
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261216
 	for col in count:
@@ -134,9 +210,13 @@ func _terrain_object(field: Image, kind: int, variant: int, rng: RandomNumberGen
 	var center := Vector2i(32 + rng.randi_range(-3, 3), 32 + rng.randi_range(-3, 3))
 	var foot := center + Vector2i(4, int(height * (0.38 if tree else 0.21)))
 	for y in range(-7, 8):
+		var fy := float(y) / 7.0
+		var fy2 := fy * fy
 		for x in range(-18, 19):
-			var density := 1.0 - Vector2(x / 18.0, y / 7.0).length_squared()
-			if density > 0: tile.set_pixelv(foot + Vector2i(x,y), Color(0.03, 0.05, 0.06, density * 0.8))
+			var fx := float(x) / 18.0
+			var density := 1.0 - (fx * fx + fy2)
+			if density > 0.0:
+				tile.set_pixel(foot.x + x, foot.y + y, Color(0.03, 0.05, 0.06, density * 0.8))
 	tile.blend_rect(obj, Rect2i(Vector2i.ZERO, obj.get_size()), center - obj.get_size() / 2)
 	return tile
 
@@ -150,28 +230,75 @@ const FACILITIES := ["outpost", "oil", "hospital", "depot", "airstrip", "spy_sat
 const CREW := {"gi":8, "conscript":8, "engineer":9, "tesla_trooper":10, "sky_trooper":11,
 	"tanya":12, "sniper":13, "spy":14, "guard_dog":15}
 const TRUCKS := ["mcv", "harvester"]
-const SPECIALISTS := preload("res://art/specialists.png")
 const SUPPORT := ["chrono_legion", "flak_trooper", "desolator", "terrorist", "demolition", "psion",
 	"ifv", "flak_track", "tank_destroyer", "demo_truck", "v3_launcher", "terror_drone"]
 const SPECIAL_TURRETS := ["apocalypse_tank", "prism_tank", "tesla_tank", "mirage_tank"]
 const MAIN_TANKS := ["grizzly_tank", "rhino_tank"]
 const TANKS := MAIN_TANKS + SPECIAL_TURRETS
-const ARMOR_FIELD := preload("res://art/armor_field.png")
-const FIELD_UNITS := preload("res://art/field_units.png")
+
+const NAVAL_ICONS := ["carrier", "missile_ship", "aa_cruiser", "cutter", "ferry", "submarine", "red_cutter", "red_ferry"]
+
+# Each block has 8 x 4 views. Large models use 256px frames in the top half of the sheet.
+const LARGE_MODELS := ["carrier", "missile_ship", "aa_cruiser", "kirov"]
+const SMALL_MODELS := ["cutter", "ferry", "submarine", "dolphin", "squid", "wing", "black_eagle",
+	"transport_heli", "red_cutter", "red_ferry", "naval_gun", "red_gun"]
+const HEADINGS := 32
+const FLEET_WIDTH := {"carrier":138.0, "missile_ship":112.0, "aa_cruiser":92.0, "cutter":74.0,
+	"ferry":69.0, "submarine":76.0, "dolphin":33.0, "squid":48.0,
+	"wing":44.0, "transport_heli":61.0, "kirov":100.0}
+
+func heading(angle: float) -> int:
+	return posmod(roundi(angle * HEADINGS / TAU), HEADINGS)
+
+func fleet_frame(index: int, pixels: int) -> Rect2:
+	return Rect2(Vector2(index % 8, index / 8) * pixels, Vector2.ONE * pixels)
+
+func _fleet_model(unit_id: String, faction: String, black_eagle: bool) -> String:
+	if black_eagle: return "black_eagle"
+	if faction == "soviet" and unit_id in ["cutter", "ferry"]: return "red_" + unit_id
+	return unit_id
+
+func _fleet_model_rect(model: String) -> Rect2i:
+	var index := LARGE_MODELS.find(model)
+	if index >= 0:
+		return Rect2i(index % 2 * 2048, index / 2 * 1024, 2048, 1024)
+	index = SMALL_MODELS.find(model)
+	return Rect2i(index % 4 * 1024, 2048 + index / 4 * 512, 1024, 512)
+
+func _fleet_portrait_image(model: String) -> Image:
+	var index := NAVAL_ICONS.find(model)
+	if index >= 0:
+		return _get_sheet_image("naval_icons").get_region(Rect2i(index % 4 * 192, index / 4 * 192, 192, 192))
+	var rect := _fleet_model_rect(model)
+	var frame := Rect2i(fleet_frame(3, rect.size.x / 8))
+	var cache_key := "_fleet_" + model
+	if _unit_hull_cache.has(cache_key):
+		return (_unit_hull_cache[cache_key] as Texture2D).get_image().get_region(frame)
+	frame.position += rect.position
+	return _get_sheet_image("fleet").get_region(frame)
 
 func _cell(sheet: Image, index: int, faction: String, pixels: int) -> Image:
 	var size := Vector2(sheet.get_size()) / 4.0
 	var origin := (Vector2(index % 4, index / 4) * size).round()
 	var img := sheet.get_region(Rect2i(origin, size.floor()).grow(-2))
-	img.convert(Image.FORMAT_RGBA8)
+	if img.get_format() != Image.FORMAT_RGBA8:
+		img.convert(Image.FORMAT_RGBA8)
 	img.resize(pixels, pixels, Image.INTERPOLATE_LANCZOS)
 	# Shift the blue enamel only. Keep the luminance, windows, steel and warning lights.
 	if faction == "soviet":
-		for y in pixels:
-			for x in pixels:
-				var c := img.get_pixel(x, y)
-				if c.b > c.g * 1.18 and c.b > c.r * 1.35 and c.g < 0.63:
-					img.set_pixel(x, y, Color(c.b, c.r, c.r * 0.9, c.a))
+		var data := img.get_data()
+		var n := data.size()
+		var i := 0
+		while i < n:
+			var r: int = data[i]
+			var g: int = data[i + 1]
+			var b: int = data[i + 2]
+			if g < 161 and b * 100 > g * 118 and b * 100 > r * 135:
+				data[i] = b
+				data[i + 1] = r
+				data[i + 2] = (r * 9) / 10
+			i += 4
+		img.set_data(pixels, pixels, false, Image.FORMAT_RGBA8, data)
 	img.fix_alpha_edges()
 	return img
 
@@ -181,14 +308,11 @@ func _generate_building_texture(building_id: String, faction: String) -> Texture
 		img = Image.create(32, 32, false, Image.FORMAT_RGBA8)
 		for y in [3, 12, 21]: _draw_bevel_rect(img, 2, y, 28, 8, Color("717a84"))
 	elif building_id in INDUSTRY:
-		img = _cell(preload("res://art/industry.png").get_image(), INDUSTRY.find(building_id), faction, 192)
+		img = _cell(_get_sheet_image("industry"), INDUSTRY.find(building_id), faction, 192)
 	else:
-		img = _cell(preload("res://art/facilities.png").get_image(), FACILITIES.find(building_id), faction, 192)
+		img = _cell(_get_sheet_image("facilities"), FACILITIES.find(building_id), faction, 192)
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
-
-func _portrait_frame(strip: Texture2D) -> ImageTexture:
-	return ImageTexture.create_from_image(strip.get_image().get_region(Rect2i(80, 0, 80, 80)))
 
 func _direction_strip(sheet: Image, row: int, faction: String) -> ImageTexture:
 	var strip := Image.create(320, 80, false, Image.FORMAT_RGBA8)
@@ -198,161 +322,45 @@ func _direction_strip(sheet: Image, row: int, faction: String) -> ImageTexture:
 	strip.generate_mipmaps()
 	return ImageTexture.create_from_image(strip)
 
+func _fleet_texture(model: String) -> Texture2D:
+	var sheet := _get_sheet_image("fleet")
+	var img := sheet.get_region(_fleet_model_rect(model))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
 func _generate_unit_hull(unit_id: String, faction: String, black_eagle: bool) -> Texture2D:
-	var tc: Color = _faction_color(faction)
+	if unit_id in FLEET_WIDTH:
+		return _fleet_texture(_fleet_model(unit_id, faction, black_eagle))
 	if unit_id in TRUCKS:
-		return _direction_strip(FIELD_UNITS.get_image(), TRUCKS.find(unit_id), faction)
+		return _direction_strip(_get_sheet_image("field_units"), TRUCKS.find(unit_id), faction)
 	if unit_id in TANKS:
-		return _direction_strip(ARMOR_FIELD.get_image(), 0, faction)
-	if unit_id in CREW or unit_id in SUPPORT:
-		var img: Image
-		if unit_id in CREW:
-			img = _cell(FIELD_UNITS.get_image(), CREW[unit_id], faction, 64)
-		else:
-			var size := 64 if GameData.UNITS[unit_id].tab == "infantry" else 36
-			if unit_id in ["ifv", "flak_track"]: size = 64
-			if unit_id == "terror_drone": size = 25
-			img = _cell(SPECIALISTS.get_image(), SUPPORT.find(unit_id), faction, size)
-		img.generate_mipmaps()
-		return ImageTexture.create_from_image(img)
-
-	if unit_id == "kirov":
-		# Iconic giant Soviet Zeppelin (56x34)
-		var k_img := Image.create(56, 34, false, Image.FORMAT_RGBA8)
-		for py in range(4, 30):
-			for px in range(4, 52):
-				var nx: float = (float(px) - 28.0) / 23.0
-				var ny: float = (float(py) - 17.0) / 11.5
-				if nx * nx + ny * ny <= 1.0:
-					var shade: float = 1.0 - absf(ny) * 0.35
-					var hull_c := Color(0.42 * shade, 0.44 * shade, 0.47 * shade)
-					if px > 38:
-						hull_c = tc.lightened(0.05) # Red nose
-					elif absf(ny) < 0.22:
-						hull_c = Color(0.55, 0.57, 0.60)
-					k_img.set_pixel(px, py, hull_c)
-		# Tail fins & star stripe
-		_fill_rect(k_img, 4, 3, 9, 7, tc)
-		_fill_rect(k_img, 4, 24, 9, 7, tc)
-		_fill_circle(k_img, 24, 17, 5, tc)
-		_fill_circle(k_img, 24, 17, 2, Color(0.98, 0.84, 0.24))
-		# Gondola shadow
-		_fill_rect(k_img, 20, 15, 14, 4, Color(0.20, 0.22, 0.26))
-		return ImageTexture.create_from_image(k_img)
-
-	if unit_id == "transport_heli":
-		var heli := Image.create(48, 48, false, Image.FORMAT_RGBA8)
-		_draw_bevel_rect(heli, 3, 22, 26, 5, tc)
-		_fill_rect(heli, 5, 17, 4, 15, Color("bbc9d0"))
-		_fill_circle(heli, 33, 24, 9, Color("6c868d"))
-		_draw_bevel_rect(heli, 18, 15, 17, 19, tc)
-		_fill_rect(heli, 35, 19, 5, 11, Color("213a51"))
-		for y in [13, 33]: _draw_bevel_rect(heli, 19, y, 17, 3, Color("4c5964"))
-		_fill_rect(heli, 25, 3, 2, 42, Color("d4e7eb"))
-		_fill_rect(heli, 5, 23, 42, 2, Color("d4e7eb"))
-		_fill_circle(heli, 26, 24, 3, Color("222d35"))
-		return ImageTexture.create_from_image(heli)
-	if unit_id in ["dolphin", "squid"]:
-		var body := Image.create(36, 26, false, Image.FORMAT_RGBA8)
-		if unit_id == "dolphin":
-			for i in 6:
-				_fill_rect(body, 2 + i, 5 + i, 2, 16 - i * 2, Color("589cb5"))
-				_fill_rect(body, 16 + i, 3 + i, 2, 20 - i * 2, Color("66bfd0"))
-			for i in 5: _fill_rect(body, 6 + i * 3, 12 - i, 22 - i * 3, 2 + i * 2, Color("78bcd1"))
-			_fill_rect(body, 22, 11, 12, 4, Color("aedbea"))
-			_fill_rect(body, 16, 9, 4, 8, tc)
-			_fill_circle(body, 25, 10, 1, Color("142e40"))
-		else:
-			for y in [4, 10, 16, 22]:
-				for x in range(0, 21):
-					var offset := roundi(sin(x * 0.4) * 2.0)
-					_fill_rect(body, x, roundi(lerpf(y, 12, x / 21.0)) + offset, 2, 2, Color("c78bba"))
-			for i in 7: _fill_rect(body, 16 + i * 2, 5 + i, 7, 16 - i * 2, Color("934579"))
-			_fill_circle(body, 23, 13, 5, tc)
-			for y in [9, 17]: _fill_circle(body, 16, y, 2, Color("f9e5a4"))
-		return ImageTexture.create_from_image(body)
-	if unit_id in ["aa_cruiser", "submarine", "carrier", "missile_ship"]:
-		var ship := Image.create(52, 32, false, Image.FORMAT_RGBA8)
-		var width := 6 if unit_id == "submarine" else 10
-		for i in width:
-			_fill_rect(ship, 3, 16 - i, 47 - i, 2 * i + 1, Color("263f53") if unit_id == "submarine" else Color("637988"))
-		_draw_bevel_rect(ship, 11, 12, 15, 9, tc)
-		match unit_id:
-			"aa_cruiser":
-				for x in [27, 34]:
-					for y in [10, 16]:
-						_draw_bevel_rect(ship, x, y, 6, 5, Color("b8dce8"))
-				_fill_circle(ship, 16, 16, 4, Color("dcebed"))
-			"submarine":
-				_fill_rect(ship, 6, 7, 4, 19, Color("344d5f"))
-				_draw_bevel_rect(ship, 17, 14, 14, 5, Color("648798"))
-				_fill_rect(ship, 32, 15, 10, 3, Color("87b4c3"))
-			"carrier":
-				_draw_bevel_rect(ship, 2, 6, 45, 21, Color("424e5e"))
-				for x in range(4, 44, 7): _fill_rect(ship, x, 16, 4, 1, Color.WHITE)
-				for y in [8, 24]: _fill_rect(ship, 5, y, 39, 1, Color("e8cc76"))
-				_draw_bevel_rect(ship, 15, 4, 13, 7, tc)
-				_fill_rect(ship, 30, 12, 3, 10, Color("c7e1e8"))
-				_fill_rect(ship, 27, 16, 11, 2, Color("c7e1e8"))
-			"missile_ship":
-				for y in [8, 19]:
-					_draw_bevel_rect(ship, 22, y, 19, 6, Color("343f50"))
-					_fill_rect(ship, 25, y + 1, 14, 4, Color("ced9db"))
-					_fill_rect(ship, 37, y + 1, 4, 4, tc)
-		return ImageTexture.create_from_image(ship)
-
-	# Vehicles
-	var size := 36
-	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
-
-	# Drop shadow
-	_fill_rect(img, 5, 7, size - 10, size - 12, Color(0.0, 0.0, 0.0, 0.35))
-
-	match unit_id:
-		"wing":
-			for i in 13:
-				_fill_rect(img, 5 + i, 3 + i, 5, 30 - 2*i, tc)
-			_fill_rect(img, 4, 10, 4, 16, Color("93a5ac"))
-			_draw_bevel_rect(img, 5, 15, 27, 6, Color("bdcbd0"))
-			_fill_rect(img, 22, 16, 6, 4, Color("344a60"))
-			if black_eagle:
-				for i in 13: _fill_rect(img, 6 + i, 4 + i, 7, 28 - 2*i, Color("263340"))
-				_draw_bevel_rect(img, 4, 15, 28, 6, Color("384451"))
-				_fill_rect(img, 21, 16, 6, 4, Color("8edaf0"))
-				for y in [9, 23]: _fill_rect(img, 4, y, 7, 4, tc)
-		"ferry", "cutter":
-			for i in 7:
-				_fill_rect(img, 2, 10+i, 24+i, 16-2*i, Color("506575"))
-			_draw_bevel_rect(img, 5, 12, 18, 12, tc)
-			if unit_id == "ferry":
-				_draw_hazard_strip(img, 5, 16, 17, 4)
-				if faction == "soviet":
-					for y in [10, 23]: _draw_bevel_rect(img, 3, y, 24, 4, Color("774641"))
-				else:
-					for y in [11, 24]: _fill_circle(img, 6, y, 4, Color("a4b6c7"))
-			elif faction == "soviet":
-				for y in [9, 24]: _draw_bevel_rect(img, 3, y, 16, 4, Color("444352"))
-				_fill_circle(img, 9, 18, 4, Color("3a444e"))
-			else:
-				_fill_rect(img, 4, 13, 5, 10, Color("304051"))
-				for y in [14, 19]: _fill_rect(img, 4, y, 4, 3, Color("c4ccd0"))
-				_fill_circle(img, 13, 18, 4, Color("d8e5ee"))
-
+		return _direction_strip(_get_sheet_image("armor_field"), 0, faction)
+	var img: Image
+	if CREW.has(unit_id):
+		img = _cell(_get_sheet_image("field_units"), CREW[unit_id], faction, 64)
+	elif unit_id in SUPPORT:
+		var size := 64 if GameData.UNITS[unit_id].tab == "infantry" else 36
+		if unit_id == "ifv" or unit_id == "flak_track": size = 64
+		if unit_id == "terror_drone": size = 25
+		img = _cell(_get_sheet_image("specialists"), SUPPORT.find(unit_id), faction, size)
+	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
 func _generate_unit_turret(unit_id: String, faction: String, mount: String) -> Texture2D:
 	var def := GameData.faction_item(GameData.UNITS[unit_id], faction, "")
 	if unit_id in MAIN_TANKS:
-		return _direction_strip(ARMOR_FIELD.get_image(), 1, faction)
+		return _direction_strip(_get_sheet_image("armor_field"), 1, faction)
 	if not bool(def.get("has_turret", false)):
 		return null
+	if unit_id == "cutter":
+		return _fleet_texture("red_gun" if faction == "soviet" else "naval_gun")
 	var tc: Color = _faction_color(faction)
 	if unit_id == "flak_track" or (unit_id == "ifv" and mount == ""):
-		var turret := _cell(SPECIALISTS.get_image(), 12 if unit_id == "flak_track" else 15, faction, 32)
+		var turret := _cell(_get_sheet_image("specialists"), 12 if unit_id == "flak_track" else 15, faction, 32)
 		return ImageTexture.create_from_image(turret)
 	if unit_id in SPECIAL_TURRETS:
 		var pixels := 46 if unit_id == "apocalypse_tank" else 38
-		var turret := _cell(SPECIALISTS.get_image(), 12 + SPECIAL_TURRETS.find(unit_id), faction, pixels)
+		var turret := _cell(_get_sheet_image("specialists"), 12 + SPECIAL_TURRETS.find(unit_id), faction, pixels)
 		return ImageTexture.create_from_image(turret)
 	var size := 36
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
@@ -360,13 +368,6 @@ func _generate_unit_turret(unit_id: String, faction: String, mount: String) -> T
 	var cy: int = size / 2
 
 	match unit_id:
-		"cutter":
-			_fill_circle(img, cx, cy, 5, Color("aabcc5"))
-			_fill_circle(img, cx, cy, 3, tc)
-			if faction == "soviet":
-				for dy in [-3, 2]: _fill_rect(img, cx + 2, cy + dy, 11, 2, Color("212c36"))
-			else:
-				_fill_rect(img, cx + 2, cy - 1, 14, 3, Color("263b47"))
 		"harvester":
 			_fill_circle(img, cx, cy, 5, Color("323c48"))
 			_fill_circle(img, cx, cy, 3, tc)
@@ -419,60 +420,91 @@ func _generate_unit_turret(unit_id: String, faction: String, mount: String) -> T
 # -----------------------------------------------------------------------------
 # Sidebar Cameo Icon & Faction Crest Generators
 # -----------------------------------------------------------------------------
-func _make_cameo_icon(base_tex: Texture2D, overlay_tex: Texture2D, bg_top: Color, bg_bot: Color, accent: Color) -> Texture2D:
-	var iw: int = 92
-	var ih: int = 56
-	var out := Image.create(iw, ih, false, Image.FORMAT_RGBA8)
+const CAMEO_W: int = 92
+const CAMEO_H: int = 56
+
+func _get_cameo_bg(faction: String) -> Image:
+	var key := "allied" if faction == "allied" else "soviet"
+	if _cameo_bg_cache.has(key):
+		return _cameo_bg_cache[key]
+	var bg_top := Color(0.11, 0.20, 0.34) if key == "allied" else Color(0.28, 0.11, 0.11)
+	var bg_bot := Color(0.06, 0.09, 0.14) if key == "allied" else Color(0.10, 0.06, 0.07)
+	var accent: Color = _faction_accent(key)
+	var out := Image.create(CAMEO_W, CAMEO_H, false, Image.FORMAT_RGBA8)
 
 	# Studio gradient + subtle tactical scanlines
-	for y in range(ih):
-		var t: float = float(y) / float(ih - 1)
+	for y in range(CAMEO_H):
+		var t: float = float(y) / float(CAMEO_H - 1)
 		var row_col: Color = bg_top.lerp(bg_bot, t)
 		if y % 3 == 0:
 			row_col = row_col.darkened(0.08)
-		for x in range(iw):
-			out.set_pixel(x, y, row_col)
+		out.fill_rect(Rect2i(0, y, CAMEO_W, 1), row_col)
 
 	# Radial studio glow behind subject
-	var cx: int = iw / 2
-	var cy: int = ih / 2 - 1
-	for py in range(maxi(0, cy - 22), mini(ih, cy + 23)):
-		for px in range(maxi(0, cx - 28), mini(iw, cx + 29)):
-			var d: float = sqrt(float((px - cx) * (px - cx)) * 0.65 + float((py - cy) * (py - cy)))
+	var cx: int = CAMEO_W / 2
+	var cy: int = CAMEO_H / 2 - 1
+	for py in range(maxi(0, cy - 22), mini(CAMEO_H, cy + 23)):
+		var dy2: float = float((py - cy) * (py - cy))
+		for px in range(maxi(0, cx - 28), mini(CAMEO_W, cx + 29)):
+			var d: float = sqrt(float((px - cx) * (px - cx)) * 0.65 + dy2)
 			if d < 22.0:
 				var k: float = (1.0 - d / 22.0) * 0.28
 				out.set_pixel(px, py, out.get_pixel(px, py).lerp(accent, k))
 
 	# Metallic frame + top specular rim
-	_draw_rect_outline(out, 0, 0, iw, ih, Color(0.32, 0.38, 0.48))
-	_fill_rect(out, 1, 1, iw - 2, 2, Color(0.75, 0.82, 0.92, 0.45))
+	_draw_rect_outline(out, 0, 0, CAMEO_W, CAMEO_H, Color(0.32, 0.38, 0.48))
+	_fill_rect(out, 1, 1, CAMEO_W - 2, 2, Color(0.75, 0.82, 0.92, 0.45))
+	_cameo_bg_cache[key] = out
+	return out
 
-	if base_tex != null:
-		var src := base_tex.get_image()
-		if overlay_tex != null:
-			var ov := overlay_tex.get_image()
+func _make_cameo_icon_from_images(src_in: Image, ov_in: Image, faction: String) -> Texture2D:
+	var out: Image = _get_cameo_bg(faction).duplicate()
+	if src_in != null:
+		var src := src_in
+		if src.has_mipmaps():
+			src = src.duplicate()
+			src.clear_mipmaps()
+		if src.get_format() != Image.FORMAT_RGBA8:
+			src.convert(Image.FORMAT_RGBA8)
+		if ov_in != null:
+			var ov := ov_in
+			if ov.has_mipmaps():
+				ov = ov.duplicate()
+				ov.clear_mipmaps()
+			if ov.get_format() != Image.FORMAT_RGBA8:
+				ov.convert(Image.FORMAT_RGBA8)
 			var offset := (src.get_size() - ov.get_size()) / 2
 			if src.get_width() >= 64 and ov.get_width() != 80:
 				ov.resize(ov.get_width() * 2, ov.get_height() * 2, Image.INTERPOLATE_LANCZOS)
 				offset = (src.get_size() - ov.get_size()) / 2 - Vector2i(0, 8)
 			src.blend_rect(ov, Rect2i(Vector2i.ZERO, ov.get_size()), offset)
-		src = src.get_region(src.get_used_rect())
-		var scale: float = minf(float(iw - 14) / float(src.get_width()), float(ih - 10) / float(src.get_height()))
+		var used := src.get_used_rect()
+		if used.size.x > 0 and used.size.y > 0:
+			src = src.get_region(used)
+		var scale: float = minf(float(CAMEO_W - 14) / float(src.get_width()), float(CAMEO_H - 10) / float(src.get_height()))
 		var tw: int = maxi(10, int(round(src.get_width() * scale)))
 		var th: int = maxi(10, int(round(src.get_height() * scale)))
 		src.resize(tw, th, Image.INTERPOLATE_LANCZOS)
-		var dx: int = (iw - tw) / 2
-		var dy: int = (ih - th) / 2
-		# Drop shadow
+		var dx: int = (CAMEO_W - tw) / 2
+		var dy: int = (CAMEO_H - th) / 2
+		# Byte-level drop shadow (darkened by 0.55 => * 0.45)
+		var sdata := src.get_data()
+		var odata := out.get_data()
 		for py in range(th):
+			var sy: int = dy + py + 2
+			if sy >= CAMEO_H: break
+			var srow := py * tw * 4
+			var orow := sy * CAMEO_W * 4
 			for px in range(tw):
-				if src.get_pixel(px, py).a > 0.3:
+				if sdata[srow + px * 4 + 3] > 76:
 					var sx: int = dx + px + 2
-					var sy: int = dy + py + 2
-					if sx < iw and sy < ih:
-						out.set_pixel(sx, sy, out.get_pixel(sx, sy).darkened(0.55))
+					if sx < CAMEO_W:
+						var oi := orow + sx * 4
+						odata[oi] = (odata[oi] * 45) / 100
+						odata[oi + 1] = (odata[oi + 1] * 45) / 100
+						odata[oi + 2] = (odata[oi + 2] * 45) / 100
+		out.set_data(CAMEO_W, CAMEO_H, false, Image.FORMAT_RGBA8, odata)
 		out.blend_rect(src, Rect2i(0, 0, tw, th), Vector2i(dx, dy))
-
 	return ImageTexture.create_from_image(out)
 
 func _build_crests() -> void:
@@ -481,7 +513,6 @@ func _build_crests() -> void:
 	_fill_circle(a_img, 24, 24, 21, Color(0.10, 0.24, 0.46))
 	_fill_circle(a_img, 24, 24, 18, Color(0.18, 0.46, 0.88))
 	_fill_circle(a_img, 24, 24, 15, Color(0.08, 0.14, 0.26))
-	# Wing bars + shield core
 	_fill_rect(a_img, 10, 17, 28, 4, Color(0.62, 0.86, 1.0))
 	_fill_rect(a_img, 13, 22, 22, 4, Color(0.42, 0.72, 0.98))
 	_fill_rect(a_img, 17, 27, 14, 5, Color(0.95, 0.82, 0.28))
@@ -493,15 +524,14 @@ func _build_crests() -> void:
 	_fill_circle(s_img, 24, 24, 21, Color(0.42, 0.08, 0.08))
 	_fill_circle(s_img, 24, 24, 18, Color(0.86, 0.18, 0.16))
 	_fill_circle(s_img, 24, 24, 15, Color(0.18, 0.05, 0.06))
-	# 5-point star rasterization
-	var pts: Array[Vector2] = []
+	var pts := PackedVector2Array()
 	for i in range(10):
 		var ang: float = -PI * 0.5 + float(i) * PI / 5.0
 		var r: float = 13.0 if (i % 2 == 0) else 5.4
 		pts.append(Vector2(24.0 + cos(ang) * r, 25.0 + sin(ang) * r))
 	for py in range(8, 42):
 		for px in range(8, 42):
-			if Geometry2D.is_point_in_polygon(Vector2(px + 0.5, py + 0.5), PackedVector2Array(pts)):
+			if Geometry2D.is_point_in_polygon(Vector2(px + 0.5, py + 0.5), pts):
 				s_img.set_pixel(px, py, Color(0.96, 0.22, 0.18))
 	_fill_circle(s_img, 24, 25, 4, Color(0.98, 0.82, 0.22))
 	_crest_cache["soviet"] = ImageTexture.create_from_image(s_img)
@@ -538,20 +568,14 @@ func _draw_bevel_rect(img: Image, x: int, y: int, w: int, h: int, col: Color) ->
 	_fill_rect(img, x, y + h - 2, w, 2, col.darkened(0.32))
 	_fill_rect(img, x + w - 2, y, 2, h, col.darkened(0.28))
 
-func _draw_hazard_strip(img: Image, x: int, y: int, w: int, h: int) -> void:
-	for px in range(x, x + w):
-		for py in range(y, y + h):
-			if px >= 0 and px < img.get_width() and py >= 0 and py < img.get_height():
-				var stripe: bool = ((px + py) / 4) % 2 == 0
-				img.set_pixel(px, py, Color(0.92, 0.72, 0.14) if stripe else Color(0.14, 0.14, 0.16))
-
 func _fill_circle(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
 	var iw: int = img.get_width()
 	var ih: int = img.get_height()
 	var r2: int = r * r
 	for py in range(maxi(0, cy - r), mini(ih, cy + r + 1)):
+		var dy: int = py - cy
+		var dy2: int = dy * dy
 		for px in range(maxi(0, cx - r), mini(iw, cx + r + 1)):
 			var dx: int = px - cx
-			var dy: int = py - cy
-			if dx * dx + dy * dy <= r2:
+			if dx * dx + dy2 <= r2:
 				img.set_pixel(px, py, col)
