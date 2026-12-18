@@ -187,8 +187,11 @@ func start_match(config: Dictionary) -> void:
 		sites = {"oil":Vector2i(40, 23), "hospital":Vector2i(59, 40), "depot":Vector2i(23, 42), "outpost":Vector2i(42, 59), "airstrip":Vector2i(41, 17)}
 	else:
 		sites.airstrip = Vector2i(39, 25) if map_id in ["split_coast", "tidal_bay"] else Vector2i(41, 17)
+	var occupied := {}
+	for unit in units:
+		occupied[battle_map.world_to_cell(unit.position)] = true
 	for id in sites:
-		var cell := battle_map.nearest_buildable(sites[id], GameData.BUILDINGS[id].size, 9)
+		var cell := battle_map.nearest_buildable(sites[id], GameData.BUILDINGS[id].size, 9, occupied)
 		if cell.x >= 0: place_building(GameData.Team.NEUTRAL, id, cell, true)
 
 	_setup_commanders(ai_diff)

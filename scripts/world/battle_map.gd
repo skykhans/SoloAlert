@@ -184,7 +184,7 @@ func is_buildable_tile(c: Vector2i) -> bool:
 	var t: int = grid[idx]
 	return t == GameData.TileType.GRASS or t == GameData.TileType.DIRT or t == GameData.TileType.ROAD
 
-func nearest_buildable(origin: Vector2i, size: Vector2i, radius: int) -> Vector2i:
+func nearest_buildable(origin: Vector2i, size: Vector2i, radius: int, occupied: Dictionary) -> Vector2i:
 	for r in range(radius + 1):
 		for dy in range(-r, r + 1):
 			for dx in range(-r, r + 1):
@@ -193,7 +193,8 @@ func nearest_buildable(origin: Vector2i, size: Vector2i, radius: int) -> Vector2
 				var clear := true
 				for y in size.y:
 					for x in size.x:
-						if not is_buildable_tile(cell + Vector2i(x, y)):
+						var tile := cell + Vector2i(x, y)
+						if occupied.has(tile) or not is_buildable_tile(tile):
 							clear = false
 							break
 					if not clear: break
