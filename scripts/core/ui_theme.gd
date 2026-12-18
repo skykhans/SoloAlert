@@ -1,42 +1,28 @@
 class_name UITheme
 extends RefCounted
-## Builds the Red Alert metallic command-console UI Theme, 3D bevel styles, and shared CJK SystemFont.
+## Shared lettering, metalwork and gauges for the command console.
 
-static var _shared_font: SystemFont = null
+const FONT := preload("res://art/fonts/Command.ttf")
+const INSTRUMENTS := preload("res://art/instruments.png")
 static var _bold_font: FontVariation = null
 static var _display_font: FontVariation = null
 const COMMAND := preload("res://art/command.png")
 const CONSOLE := preload("res://art/console.png")
-enum Plate { FRAME, WELL, BUTTON, HOVER, ACTIVE, DISABLED, PRIMARY, HOT, DOWN, HEADER }
+enum Plate { FRAME, WELL, BUTTON, HOVER, ACTIVE, DISABLED, PRIMARY, HOT, DOWN, HEADER, READOUT }
 static var _plates: Dictionary = {}
-
-static func get_system_font() -> SystemFont:
-	if _shared_font == null:
-		var sys_font := SystemFont.new()
-		sys_font.font_names = PackedStringArray([
-			"Microsoft YaHei UI",
-			"PingFang SC",
-			"Noto Sans CJK SC",
-			"Segoe UI",
-		])
-		sys_font.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
-		sys_font.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_AUTO
-		_shared_font = sys_font
-	return _shared_font
 
 static func get_bold_font() -> FontVariation:
 	if _bold_font == null:
 		var fv := FontVariation.new()
-		fv.base_font = get_system_font()
-		fv.variation_embolden = 0.25
+		fv.base_font = FONT
+		fv.variation_embolden = 0.22
 		_bold_font = fv
 	return _bold_font
 
 static func get_display_font() -> FontVariation:
 	if _display_font == null:
 		var fv := FontVariation.new()
-		fv.base_font = get_system_font()
-		fv.variation_embolden = 0.35
+		fv.base_font = FONT
 		fv.spacing_glyph = 6
 		_display_font = fv
 	return _display_font
@@ -44,17 +30,34 @@ static func get_display_font() -> FontVariation:
 # Nine-slice the metalwork so rivets and edge highlights keep their size at any resolution.
 static func plate(kind: Plate) -> StyleBoxTexture:
 	if _plates.has(kind): return _plates[kind]
-	var box := StyleBoxTexture.new()
-	box.texture = CONSOLE
-	var edge := 14 if kind == Plate.FRAME else 3 if kind == Plate.WELL else 12
-	box.region_rect = Rect2(0, kind * 96, 384, 96) if kind <= Plate.WELL else Rect2(0, 192 + (kind - 2) * 36, 384, 36)
-	box.set_texture_margin_all(edge)
-	box.set_content_margin_all(3 if kind <= Plate.WELL else 6)
+	var box: StyleBoxTexture
+	if kind == Plate.FRAME:
+		box = instrument(Rect2(0, 100, 160, 96), 16)
+		box.texture_margin_left = 40
+		box.texture_margin_right = 40
+	elif kind == Plate.READOUT:
+		box = instrument(Rect2(160, 100, 116, 48), 13)
+		box.content_margin_left = 17
+		box.content_margin_right = 17
+		box.content_margin_top = 10
+		box.content_margin_bottom = 10
+	else:
+		box = StyleBoxTexture.new()
+		box.texture = CONSOLE
+		box.region_rect = Rect2(0, 96, 384, 96) if kind == Plate.WELL else Rect2(0, 192 + (kind - 2) * 36, 384, 36)
+		box.set_texture_margin_all(3 if kind == Plate.WELL else 12)
+		box.set_content_margin_all(3 if kind == Plate.WELL else 6)
 	box.axis_stretch_horizontal = StyleBoxTexture.AXIS_STRETCH_MODE_TILE_FIT
-	if kind <= Plate.WELL:
+	if kind in [Plate.FRAME, Plate.WELL, Plate.READOUT]:
 		box.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_TILE_FIT
 	_plates[kind] = box
 	return box
+
+static func attach_dialog(parent: Control, dialog: AcceptDialog) -> void:
+	parent.add_child(dialog)
+	dialog.visibility_changed.connect(func():
+		parent.modulate = Color("505864") if dialog.visible else Color.WHITE
+	)
 
 static func style_primary_cta(btn: Button) -> void:
 	btn.add_theme_stylebox_override("normal", plate(Plate.PRIMARY))
@@ -63,12 +66,29 @@ static func style_primary_cta(btn: Button) -> void:
 	btn.add_theme_color_override("font_color", Color("fff4dc"))
 	btn.add_theme_font_override("font", get_bold_font())
 
+static func _icon(region: Rect2) -> AtlasTexture:
+	var icon := AtlasTexture.new()
+	icon.atlas = INSTRUMENTS
+	icon.region = region
+	icon.filter_clip = true
+	return icon
+
+static func instrument(region: Rect2, margin: int) -> StyleBoxTexture:
+	var box := StyleBoxTexture.new()
+	box.texture = INSTRUMENTS
+	box.region_rect = region
+	box.set_texture_margin_all(margin)
+	box.set_content_margin_all(margin)
+	return box
+
 static func create_theme() -> Theme:
 	var theme := Theme.new()
-	theme.default_font = get_system_font()
+	theme.default_font = FONT
 	theme.default_font_size = 14
-	for control in ["PanelContainer", "Panel", "PopupPanel", "PopupMenu"]:
+	for control in ["PanelContainer", "Panel"]:
 		theme.set_stylebox("panel", control, plate(Plate.FRAME))
+	for control in ["PopupPanel", "PopupMenu"]:
+		theme.set_stylebox("panel", control, plate(Plate.READOUT))
 	var dialog: StyleBoxTexture = plate(Plate.FRAME).duplicate()
 	dialog.set_content_margin_all(18)
 	theme.set_stylebox("panel", "AcceptDialog", dialog)
@@ -83,13 +103,29 @@ static func create_theme() -> Theme:
 	theme.set_constant("buttons_separation", "AcceptDialog", 16)
 	theme.set_constant("buttons_min_width", "AcceptDialog", 156)
 	theme.set_constant("buttons_min_height", "AcceptDialog", 40)
-	for style in ["slider", "grabber_area", "grabber_area_highlight"]:
-		var rail := StyleBoxFlat.new()
-		rail.set_content_margin_all(4)
-		rail.bg_color = Color("0e181b") if style == "slider" else Color("efa643")
-		rail.border_color = Color("080e10")
-		rail.set_border_width_all(1)
-		theme.set_stylebox(style, "HSlider", rail)
+	theme.set_icon("close", "Window", _icon(Rect2(199, 51, 20, 20)))
+	theme.set_icon("close_pressed", "Window", _icon(Rect2(219, 51, 20, 20)))
+	theme.set_constant("arrow_margin", "OptionButton", 10)
+	theme.set_icon("arrow", "OptionButton", _icon(Rect2(150, 62, 13, 11)))
+	theme.set_icon("checked", "CheckButton", _icon(Rect2(239, 28, 36, 22)))
+	theme.set_icon("unchecked", "CheckButton", _icon(Rect2(239, 50, 36, 22)))
+	# The slider itself indicates the state, leaving the switch caption on bare steel.
+	theme.set_stylebox("pressed", "CheckButton", plate(Plate.BUTTON))
+	theme.set_stylebox("hover_pressed", "CheckButton", plate(Plate.HOVER))
+	theme.set_icon("grabber", "HSlider", _icon(Rect2(199, 28, 20, 22)))
+	theme.set_icon("grabber_highlight", "HSlider", _icon(Rect2(219, 28, 20, 22)))
+	theme.set_stylebox("slider", "HSlider", instrument(Rect2(0, 62, 150, 12), 6))
+	var level := instrument(Rect2(0, 75, 150, 8), 4)
+	level.axis_stretch_horizontal = StyleBoxTexture.AXIS_STRETCH_MODE_TILE_FIT
+	for style in ["grabber_area", "grabber_area_highlight"]:
+		theme.set_stylebox(style, "HSlider", level)
+	theme.set_stylebox("scroll", "VScrollBar", instrument(Rect2(162, 28, 12, 44), 6))
+	for state in ["grabber", "grabber_highlight", "grabber_pressed"]:
+		var thumb := instrument(Rect2(174 if state == "grabber" else 186, 28, 12, 44), 5)
+		thumb.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_TILE_FIT
+		theme.set_stylebox(state, "VScrollBar", thumb)
+	theme.set_stylebox("panel", "TooltipPanel", plate(Plate.READOUT))
+	theme.set_color("font_color", "TooltipLabel", Color("ffe6ab"))
 	theme.set_stylebox("hover", "PopupMenu", plate(Plate.ACTIVE))
 	theme.set_constant("v_separation", "PopupMenu", 10)
 	var focus := StyleBoxFlat.new()
@@ -97,17 +133,21 @@ static func create_theme() -> Theme:
 	focus.border_color = Color("ffd188")
 	focus.set_border_width_all(1)
 	for control in ["Button", "OptionButton"]:
+		theme.set_font("font", control, get_bold_font())
 		theme.set_stylebox("normal", control, plate(Plate.BUTTON))
 		theme.set_stylebox("hover", control, plate(Plate.HOVER))
 		theme.set_stylebox("pressed", control, plate(Plate.ACTIVE))
 		theme.set_stylebox("hover_pressed", control, plate(Plate.ACTIVE))
 		theme.set_stylebox("disabled", control, plate(Plate.DISABLED))
 		theme.set_stylebox("focus", control, focus)
-		theme.set_color("font_color", control, Color("eee9d9"))
+		theme.set_color("font_color", control, Color("fff0cf"))
 		theme.set_color("font_hover_color", control, Color("ffda86"))
 		theme.set_color("font_pressed_color", control, Color("ffdf91"))
 		theme.set_color("font_disabled_color", control, Color("82908e"))
 		theme.set_constant("outline_size", control, 2)
-		theme.set_color("font_outline_color", control, Color("0b1013b0"))
-	theme.set_color("font_color", "Label", Color("e3e5db"))
+		theme.set_color("font_outline_color", control, Color("090d10e8"))
+	theme.set_color("font_color", "Label", Color("eae5d5"))
+	theme.set_color("font_shadow_color", "Label", Color("06090ad9"))
+	theme.set_constant("shadow_offset_x", "Label", 1)
+	theme.set_constant("shadow_offset_y", "Label", 1)
 	return theme

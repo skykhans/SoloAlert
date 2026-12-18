@@ -1,31 +1,9 @@
 extends RefCounted
-## Stateless builders for BattleHUD alert banner, end-game victory/defeat modal, and tactical pause/settings modal.
+## Stateless builders for BattleHUD end-game and tactical pause dialogs.
 
 static func build_all(hud: BattleHUD) -> void:
-	build_alert_banner(hud)
 	build_end_overlay(hud)
 	build_pause_overlay(hud)
-
-static func build_alert_banner(hud: BattleHUD) -> void:
-	hud._alert_panel = PanelContainer.new()
-	hud._alert_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	hud._alert_panel.offset_left = 14.0
-	hud._alert_panel.offset_top = 12.0
-	hud._alert_panel.offset_right = 560.0
-	hud._alert_panel.offset_bottom = 48.0
-	hud._alert_panel.visible = false
-	hud._alert_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud._alert_panel.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.HEADER))
-	hud.add_child(hud._alert_panel)
-
-	hud._alert_label = Label.new()
-	hud._alert_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hud._alert_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	hud._alert_label.add_theme_font_size_override("font_size", 14)
-	hud._alert_label.add_theme_font_override("font", UITheme.get_bold_font())
-	hud._alert_label.add_theme_constant_override("outline_size", 3)
-	hud._alert_label.add_theme_color_override("font_outline_color", Color("0c1014"))
-	hud._alert_panel.add_child(hud._alert_label)
 
 static func build_end_overlay(hud: BattleHUD) -> void:
 	hud._end_overlay = ColorRect.new()
@@ -60,23 +38,39 @@ static func build_end_overlay(hud: BattleHUD) -> void:
 	hud._end_title.add_theme_font_size_override("font_size", 28)
 	end_vbox.add_child(hud._end_title)
 
-	var stats_box := PanelContainer.new()
-	stats_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	stats_box.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.WELL))
-	end_vbox.add_child(stats_box)
-
-	hud._end_stats = Label.new()
-	hud._end_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hud._end_stats.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	hud._end_stats.add_theme_font_size_override("font_size", 15)
-	stats_box.add_child(hud._end_stats)
+	var stats := GridContainer.new()
+	stats.columns = 3
+	stats.add_theme_constant_override("h_separation", 6)
+	stats.add_theme_constant_override("v_separation", 6)
+	stats.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	end_vbox.add_child(stats)
+	for caption in ["交战时长", "指挥评分", "累计收入", "建造建筑", "训练单位", "敌方收入", "摧毁建筑", "歼敌数量", "战损"]:
+		var cell := PanelContainer.new()
+		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cell.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		cell.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.WELL))
+		stats.add_child(cell)
+		var pair := VBoxContainer.new()
+		pair.alignment = BoxContainer.ALIGNMENT_CENTER
+		cell.add_child(pair)
+		var label := Label.new()
+		label.text = caption
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.add_theme_color_override("font_color", Color("b5c4cb"))
+		pair.add_child(label)
+		var value := Label.new()
+		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		value.add_theme_font_size_override("font_size", 18)
+		value.add_theme_color_override("font_color", Color("ffda86"))
+		pair.add_child(value)
+		hud._end_stats.append(value)
 
 	var end_btns := HBoxContainer.new()
 	end_btns.add_theme_constant_override("separation", 14)
 	end_vbox.add_child(end_btns)
 
 	var replay_btn := Button.new()
-	replay_btn.text = "▶ 再来一局"
+	replay_btn.text = "再来一局"
 	replay_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	replay_btn.custom_minimum_size = Vector2(0, 44)
 	UITheme.style_primary_cta(replay_btn)
@@ -109,7 +103,7 @@ static func build_pause_overlay(hud: BattleHUD) -> void:
 	hud._pause_overlay.add_child(p_center)
 
 	var p_panel := PanelContainer.new()
-	p_panel.custom_minimum_size = Vector2(440, 445)
+	p_panel.custom_minimum_size.x = 440
 	p_panel.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.FRAME))
 	p_center.add_child(p_panel)
 
@@ -125,14 +119,14 @@ static func build_pause_overlay(hud: BattleHUD) -> void:
 	p_pad.add_child(pause_vbox)
 
 	var p_title := Label.new()
-	p_title.text = "战局暂停 · TACTICAL PAUSE"
+	p_title.text = "战局暂停"
 	p_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	p_title.add_theme_font_size_override("font_size", 22)
-	p_title.add_theme_color_override("font_color", Color(0.98, 0.84, 0.28))
+	p_title.add_theme_color_override("font_color", Color("ffe4ac"))
 	pause_vbox.add_child(p_title)
 
 	var spd_lbl := Label.new()
-	spd_lbl.text = "游戏倍速:"
+	spd_lbl.text = "游戏倍速"
 	pause_vbox.add_child(spd_lbl)
 
 	var spd_row := HBoxContainer.new()
@@ -152,7 +146,7 @@ static func build_pause_overlay(hud: BattleHUD) -> void:
 		hud._pause_speed_btns[sp_val] = sb
 
 	var vol_lbl := Label.new()
-	vol_lbl.text = "音效音量:"
+	vol_lbl.text = "音效音量"
 	pause_vbox.add_child(vol_lbl)
 
 	hud._vol_slider = HSlider.new()
@@ -168,32 +162,29 @@ static func build_pause_overlay(hud: BattleHUD) -> void:
 	)
 	pause_vbox.add_child(hud._vol_slider)
 
-	hud._pause_edge_btn = Button.new()
-	hud._pause_edge_btn.text = "鼠标贴边滚屏: 开启"
-	hud._pause_edge_btn.toggle_mode = true
+	var switches := HBoxContainer.new()
+	switches.add_theme_constant_override("separation", 10)
+	pause_vbox.add_child(switches)
+	hud._pause_edge_btn = CheckButton.new()
+	hud._pause_edge_btn.text = "贴边滚屏"
 	hud._pause_edge_btn.button_pressed = Profile.option("edge", true)
-	if not hud._pause_edge_btn.button_pressed:
-		hud._pause_edge_btn.text = "鼠标贴边滚屏: 关闭"
-	hud._pause_edge_btn.pressed.connect(func() -> void:
-		if hud.world_ref != null and hud.world_ref.camera != null:
-			hud.world_ref.camera.edge_scroll_enabled = hud._pause_edge_btn.button_pressed
-			Profile.put("edge", hud._pause_edge_btn.button_pressed)
-		hud._pause_edge_btn.text = "鼠标贴边滚屏: 开启" if hud._pause_edge_btn.button_pressed else "鼠标贴边滚屏: 关闭"
+	hud._pause_edge_btn.toggled.connect(func(enabled: bool):
+		hud.world_ref.camera.edge_scroll_enabled = enabled
+		Profile.put("edge", enabled)
 		AudioSynth.play("click")
 	)
-	pause_vbox.add_child(hud._pause_edge_btn)
-
-	var p_bgm_btn := Button.new()
-	p_bgm_btn.text = "背景音乐: 开启" if AudioSynth.bgm_enabled else "背景音乐: 关闭"
-	p_bgm_btn.toggle_mode = true
-	p_bgm_btn.button_pressed = AudioSynth.bgm_enabled
-	p_bgm_btn.pressed.connect(func() -> void:
-		AudioSynth.set_bgm_enabled(p_bgm_btn.button_pressed)
-		Profile.put("music", p_bgm_btn.button_pressed)
-		p_bgm_btn.text = "背景音乐: 开启" if p_bgm_btn.button_pressed else "背景音乐: 关闭"
+	var music := CheckButton.new()
+	music.text = "背景音乐"
+	music.button_pressed = AudioSynth.bgm_enabled
+	music.toggled.connect(func(enabled: bool):
+		AudioSynth.set_bgm_enabled(enabled)
+		Profile.put("music", enabled)
 		AudioSynth.play("click")
 	)
-	pause_vbox.add_child(p_bgm_btn)
+	for button in [hud._pause_edge_btn, music]:
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.custom_minimum_size.y = 36
+		switches.add_child(button)
 
 	var sl_row := HBoxContainer.new()
 	sl_row.add_theme_constant_override("separation", 10)
@@ -219,7 +210,7 @@ static func build_pause_overlay(hud: BattleHUD) -> void:
 		sl_row.add_child(button)
 
 	var resume_btn := Button.new()
-	resume_btn.text = "▶ 继续战斗 (Esc)"
+	resume_btn.text = "继续战斗    Esc"
 	resume_btn.custom_minimum_size = Vector2(0, 40)
 	UITheme.style_primary_cta(resume_btn)
 	resume_btn.pressed.connect(func() -> void:
@@ -260,12 +251,13 @@ static func show_match_finished(hud: BattleHUD, victory: bool, summary: Dictiona
 	var rem_s: int = secs % 60
 	var score: int = int(ps.get("units_killed", 0)) * 40 + int(ps.get("buildings_destroyed", 0)) * 250 + int(ps.get("credits_earned", 0)) / 25
 	hud._end_title.text = "对战胜利 · VICTORY!" if victory else "对战失败 · DEFEAT"
-	hud._end_title.add_theme_color_override("font_color", Color(0.35, 0.96, 0.45) if victory else Color(0.96, 0.25, 0.25))
-	hud._end_stats.text = (
-		"交战时长: %02d:%02d   |   指挥评分: %d\n\n" % [mins, rem_s, score] +
-		"建造建筑: %d   |   摧毁敌军建筑: %d\n" % [int(ps.get("buildings_built", 0)), int(ps.get("buildings_destroyed", 0))] +
-		"训练单位: %d   |   歼敌数量: %d   |   战损: %d\n" % [int(ps.get("units_built", 0)), int(ps.get("units_killed", 0)), int(ps.get("units_lost", 0))] +
-		"累计收入 $%d   |   敌方收入 $%d" % [int(ps.get("credits_earned", 0)), int(es.get("credits_earned", 0))]
-	)
+	hud._end_title.add_theme_color_override("font_color", Color("81ebd4") if victory else Color("ff805b"))
+	var values := [
+		"%02d:%02d" % [mins, rem_s], score, "$%d" % ps.get("credits_earned", 0),
+		ps.get("buildings_built", 0), ps.get("units_built", 0), "$%d" % es.get("credits_earned", 0),
+		ps.get("buildings_destroyed", 0), ps.get("units_killed", 0), ps.get("units_lost", 0),
+	]
+	for i in values.size():
+		hud._end_stats[i].text = str(values[i])
 	hud._end_overlay.visible = true
 	hud.get_tree().paused = true

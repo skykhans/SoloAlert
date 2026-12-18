@@ -5,7 +5,7 @@ static func open(parent: Control, saving: bool, action: Callable) -> void:
 	dialog.title = "保存战局 · 选择要写入的存档" if saving else "读取战局"
 	dialog.ok_button_text = "取消"
 	dialog.process_mode = Node.PROCESS_MODE_ALWAYS
-	parent.add_child(dialog)
+	UITheme.attach_dialog(parent, dialog)
 	dialog.visibility_changed.connect(func():
 		if not dialog.visible:
 			dialog.queue_free()

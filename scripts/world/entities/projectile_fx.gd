@@ -74,7 +74,6 @@ var _popups: Array[Dictionary] = []
 var _move_markers: Array[Dictionary] = []
 var _nukes: Array[Dictionary] = []
 var _storms: Array[Dictionary] = []
-var _ui_font: Font = ThemeDB.fallback_font
 var _had_visuals: bool = false
 var _surface := Node2D.new()
 var _salvo_count: int = 0
@@ -86,7 +85,6 @@ static var _empty_pts := PackedVector2Array()
 const MAX_POOL := 128
 
 func _ready() -> void:
-	_ui_font = UITheme.get_system_font()
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_surface.z_as_relative = false
 	_surface.z_index = world_ref.ground_entities.z_index - 1
@@ -704,4 +702,4 @@ func _draw() -> void:
 		var a: float = clampf(float(pop["life"]) / float(pop["max_life"]), 0.0, 1.0)
 		var col: Color = pop["color"]
 		col.a = a
-		draw_string(_ui_font, ppos + Vector2(-28, 0), str(pop["text"]), HORIZONTAL_ALIGNMENT_CENTER, -1, 13, col)
+		draw_string(UITheme.FONT, ppos + Vector2(-28, 0), str(pop["text"]), HORIZONTAL_ALIGNMENT_CENTER, -1, 13, col)

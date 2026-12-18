@@ -73,7 +73,7 @@ func _draw() -> void:
 				_draw_placement_tile(cell, valid)
 				blocked = blocked or not valid
 			var label := "路线受阻" if blocked else "%d 段 · 还需 $%d" % [line.size(), (line.size() - 1) * def.cost]
-			draw_string(world.fx._ui_font, mouse_world + Vector2(-55, -24), label, HORIZONTAL_ALIGNMENT_CENTER, 110, 14, Color.ORANGE_RED if blocked else Color.WHITE)
+			draw_string(UITheme.FONT, mouse_world + Vector2(-55, -24), label, HORIZONTAL_ALIGNMENT_CENTER, 110, 14, Color.ORANGE_RED if blocked else Color.WHITE)
 			return
 		var overall_ok: bool = world.can_place_building(GameData.Team.PLAYER, pending_build_id, origin)
 		for dy in range(sz.y):

@@ -23,7 +23,6 @@ var _last_fog_enabled: bool = true
 var _refresh_timer: float = 0.0
 var _sweep_angle: float = 0.0
 var _dragging: bool = false
-var _ui_font: Font
 
 func _build_luts(map_id: String) -> void:
 	var colors := terrain_colors(map_id)
@@ -45,7 +44,6 @@ func _ready() -> void:
 	clip_contents = true
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	_ui_font = UITheme.get_system_font()
 
 func set_world(w: BattleWorld) -> void:
 	world_ref = w
@@ -166,7 +164,7 @@ func _draw() -> void:
 			hint = "电网遭渗透 · %d 秒" % ceili(world_ref.team_state[0].blackout)
 		elif world_ref.team_state[0].radar_jam > 0.0:
 			hint = "雷达受干扰 · %d 秒" % ceili(world_ref.team_state[0].radar_jam)
-		draw_string(_ui_font, Vector2(12, center.y + 52), hint, HORIZONTAL_ALIGNMENT_CENTER, size.x - 24, 12, Color(0.65, 0.72, 0.78))
+		draw_string(UITheme.FONT, Vector2(12, center.y + 52), hint, HORIZONTAL_ALIGNMENT_CENTER, size.x - 24, 12, Color(0.65, 0.72, 0.78))
 		draw_rect(Rect2(Vector2.ZERO, size), Color("436664"), false, 2.0)
 		return
 

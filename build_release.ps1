@@ -96,6 +96,14 @@ try {
                 $content = [System.IO.File]::ReadAllText($src, [System.Text.Encoding]::UTF8)
                 [System.IO.File]::WriteAllText($dst, $content, $Utf8Bom)
             }
+            $assets = @('installer\install.xaml', 'art\armored_dawn.png', 'art\console.png', 'art\instruments.png', 'art\fonts\Command.ttf', 'art\fonts\OFL.txt')
+            $files = @('SoloAlert.exe', 'install_ui.ps1', 'uninstall.ps1')
+            foreach ($asset in $assets) {
+                Copy-Item -LiteralPath (Join-Path $ProjectRoot $asset) -Destination $SourceDir
+                $files += Split-Path -Leaf $asset
+            }
+            $fileNames = for ($i = 0; $i -lt $files.Count; $i++) { 'FILE{0}="{1}"' -f $i, $files[$i] }
+            $fileRefs = for ($i = 0; $i -lt $files.Count; $i++) { "%FILE$i%=" }
             $SedPath = Join-Path $StageDir "soloalert.sed"
             $SedContent = @"
 [Version]
@@ -115,24 +123,20 @@ DisplayLicense=%DisplayLicense%
 FinishMessage=%FinishMessage%
 TargetName=$SetupPath
 FriendlyName=SoloAlert v$AppVersion Setup
-AppLaunched=powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File install_ui.ps1
+AppLaunched=powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File install_ui.ps1 -AppVersion $AppVersion
 PostInstallCmd=<None>
-AdminQuietInstCmd=powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File install_ui.ps1 -Silent
-UserQuietInstCmd=powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File install_ui.ps1 -Silent
+AdminQuietInstCmd=powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File install_ui.ps1 -AppVersion $AppVersion -Silent
+UserQuietInstCmd=powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File install_ui.ps1 -AppVersion $AppVersion -Silent
 SourceFiles=SourceFiles
 [Strings]
 InstallPrompt=
 DisplayLicense=
 FinishMessage=
-FILE0="SoloAlert.exe"
-FILE1="install_ui.ps1"
-FILE2="uninstall.ps1"
+$( $fileNames -join "`r`n" )
 [SourceFiles]
 SourceFiles0=$SourceDir
 [SourceFiles0]
-%FILE0%=
-%FILE1%=
-%FILE2%=
+$( $fileRefs -join "`r`n" )
 "@
             [System.IO.File]::WriteAllText($SedPath, $SedContent, [System.Text.Encoding]::ASCII)
             $proc = Start-Process -FilePath "iexpress.exe" -ArgumentList "/N", "/Q", $SedPath -Wait -PassThru -WindowStyle Hidden

@@ -25,12 +25,11 @@ var _minimap: MinimapView
 var _repair_btn: Button
 var _sell_btn: Button
 var _power_buttons := {}
-var _power_led: Control
-var _power_label: Label
+var _power_meter: Control
 var _tab_buttons: Dictionary = {}
 var _tooltip_label: Label
 
-# Power state for custom LED bar
+# Cached output and demand
 var _pow_prod: int = 30
 var _pow_cons: int = 0
 
@@ -41,7 +40,6 @@ var _selection_detail: Label
 var _cmd_deploy_btn: Button
 
 # Top status alert
-var _alert_panel: PanelContainer
 var _alert_label: Label
 var _alert_timer: float = 0.0
 var _country_label: Label
@@ -49,7 +47,7 @@ var _country_label: Label
 # End-game & Pause modals
 var _end_overlay: ColorRect
 var _end_title: Label
-var _end_stats: Label
+var _end_stats: Array[Label] = []
 var _pause_overlay: ColorRect
 var _pause_speed_btns: Dictionary = {}
 var _pause_edge_btn: Button
@@ -83,14 +81,15 @@ func bind_world(w: BattleWorld) -> void:
 		world_ref.pause_requested.connect(_on_pause_requested)
 	for tab in _tab_buttons:
 		var action: int = {"main":KEY_Q,"defense":KEY_W,"infantry":KEY_E,"vehicle":KEY_R}[tab]
-		_tab_buttons[tab].text = Profile.COMMANDS[action] + " " + Profile.key_name(action)
+		_tab_buttons[tab].text = Profile.COMMANDS[action] + " " + Profile.key_name(action).replace("Space", "空格")
+		_tab_buttons[tab].add_theme_font_size_override("font_size", 13 if _tab_buttons[tab].text.length() > 4 else 16)
 	_repair_btn.text = "维修  %s" % Profile.key_name(KEY_K)
 	_sell_btn.text = "出售  %s" % Profile.key_name(KEY_L)
 	_cmd_deploy_btn.text = "部署  %s" % Profile.key_name(KEY_D)
 	w.camera.edge_scroll_enabled = _pause_edge_btn.button_pressed
 	_minimap.set_world(w)
 	_alert_timer = 0.0
-	_alert_panel.visible = false
+	_alert_label.visible = false
 	_end_overlay.visible = false
 	_set_paused(false)
 	_set_game_speed(Engine.time_scale)
@@ -107,7 +106,7 @@ func _process(delta: float) -> void:
 	if _alert_timer > 0.0:
 		_alert_timer -= delta
 		if _alert_timer <= 0.0:
-			_alert_panel.visible = false
+			_alert_label.visible = false
 	_refresh_accum += delta
 	if _refresh_accum >= 0.08:
 		_refresh_accum = 0.0
@@ -171,7 +170,7 @@ func _build_ui() -> void:
 	_mute_btn = Button.new()
 	_mute_btn.text = "静" if AudioSynth.muted else "声"
 	_mute_btn.custom_minimum_size = Vector2(28, 24)
-	_mute_btn.add_theme_font_size_override("font_size", 11)
+	_mute_btn.add_theme_font_size_override("font_size", 13)
 	_mute_btn.pressed.connect(func() -> void:
 		AudioSynth.set_muted(not AudioSynth.muted)
 		Profile.put("mute", AudioSynth.muted)
@@ -182,7 +181,7 @@ func _build_ui() -> void:
 	var menu_btn := Button.new()
 	menu_btn.text = "暂停"
 	menu_btn.custom_minimum_size = Vector2(40, 24)
-	menu_btn.add_theme_font_size_override("font_size", 11)
+	menu_btn.add_theme_font_size_override("font_size", 13)
 	menu_btn.pressed.connect(func() -> void:
 		_set_paused(not _pause_overlay.visible)
 		AudioSynth.play("click")
@@ -211,13 +210,16 @@ func _build_ui() -> void:
 	_country_label = Label.new()
 	_country_label.custom_minimum_size.x = 62
 	_country_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_country_label.add_theme_font_size_override("font_size", 13)
-	_country_label.add_theme_color_override("font_color", Color(0.65, 0.92, 1.0))
+	_country_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_country_label.add_theme_font_size_override("font_size", 16)
+	_country_label.add_theme_font_override("font", UITheme.get_bold_font())
+	_country_label.add_theme_stylebox_override("normal", UITheme.instrument(Rect2(151, 73, 62, 26), 4))
 	tools_row.add_child(_country_label)
 	for action in [KEY_K, KEY_L]:
 		var tool := Button.new()
 		tool.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tool.custom_minimum_size.y = 36
+		tool.add_theme_font_size_override("font_size", 16)
 		tool.toggle_mode = true
 		tool.pressed.connect(func():
 			world_ref.command(action)
@@ -227,19 +229,11 @@ func _build_ui() -> void:
 		if action == KEY_K: _repair_btn = tool
 		else: _sell_btn = tool
 
-	var power := HBoxContainer.new()
-	power.custom_minimum_size.y = 28
-	power.add_theme_constant_override("separation", 6)
-	sb_vbox.add_child(power)
-	_power_led = Control.new()
-	_power_led.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_power_led.draw.connect(_draw_power_led)
-	power.add_child(_power_led)
-	_power_label = Label.new()
-	_power_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_power_label.tooltip_text = "用电 / 发电"
-	_power_label.add_theme_font_size_override("font_size", 13)
-	power.add_child(_power_label)
+	_power_meter = Control.new()
+	_power_meter.custom_minimum_size.y = 28
+	_power_meter.draw.connect(BuildSidebar.draw_power_meter.bind(self))
+	_power_meter.tooltip_text = "用电 / 发电  ·  指针标示用电，亮格标示发电"
+	sb_vbox.add_child(_power_meter)
 
 	# 4 Classic Production Tabs
 	var tab_row := HBoxContainer.new()
@@ -249,7 +243,6 @@ func _build_ui() -> void:
 		var tb := Button.new()
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tb.custom_minimum_size = Vector2(0, 36)
-		tb.add_theme_font_size_override("font_size", 14)
 		tb.toggle_mode = true
 		tb.button_pressed = (t_id == active_tab)
 		tb.pressed.connect(func() -> void:
@@ -286,24 +279,38 @@ func _build_ui() -> void:
 		var button := Button.new()
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.custom_minimum_size = Vector2(0, 26)
-		button.add_theme_font_size_override("font_size", 11)
+		button.add_theme_font_size_override("font_size", 13)
 		button.visible = false
 		button.pressed.connect(func() -> void: world_ref.select_power(id))
 		_support_row.add_child(button)
 		_power_buttons[id] = button
 
-	# Contextual readout floats over the field without reserving production space.
+	# Let the container shrink each readout to its text and keep it inside the battlefield.
+	var readouts := MarginContainer.new()
+	readouts.set_anchors_preset(Control.PRESET_FULL_RECT)
+	readouts.offset_left = 14
+	readouts.offset_right = -RTSCamera.SIDEBAR_WIDTH - 14
+	readouts.offset_top = 12
+	readouts.offset_bottom = -14
+	readouts.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(readouts)
+	_alert_label = Label.new()
+	_alert_label.custom_maximum_size.x = 720
+	_alert_label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_alert_label.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	_alert_label.add_theme_font_override("font", UITheme.get_bold_font())
+	_alert_label.add_theme_stylebox_override("normal", UITheme.plate(UITheme.Plate.READOUT))
+	readouts.add_child(_alert_label)
+	_alert_label.hide()
 	_selection_panel = PanelContainer.new()
-	_selection_panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	_selection_panel.offset_left = 14
-	_selection_panel.offset_right = 492
-	_selection_panel.offset_top = -96
-	_selection_panel.offset_bottom = -14
-	_selection_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_selection_panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_selection_panel.size_flags_vertical = Control.SIZE_SHRINK_END
+	_selection_panel.custom_maximum_size.x = 478
 	_selection_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_selection_panel.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.HEADER))
-	add_child(_selection_panel)
+	_selection_panel.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.READOUT))
+	readouts.add_child(_selection_panel)
 	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 16)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_selection_panel.add_child(row)
 	var info := VBoxContainer.new()
@@ -312,6 +319,7 @@ func _build_ui() -> void:
 	info.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_child(info)
 	_selection_title = Label.new()
+	_selection_title.add_theme_font_override("font", UITheme.get_bold_font())
 	_selection_title.add_theme_color_override("font_color", Color("ffda86"))
 	info.add_child(_selection_title)
 	_selection_detail = Label.new()
@@ -322,27 +330,20 @@ func _build_ui() -> void:
 	_cmd_deploy_btn.pressed.connect(func(): world_ref.command(KEY_D))
 	row.add_child(_cmd_deploy_btn)
 	_tooltip_label = Label.new()
-	_tooltip_label.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_tooltip_label.offset_right = -RTSCamera.SIDEBAR_WIDTH - 8
-	_tooltip_label.offset_left = _tooltip_label.offset_right - 310
-	_tooltip_label.offset_bottom = -14
-	_tooltip_label.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	var tooltip: StyleBoxTexture = UITheme.plate(UITheme.Plate.FRAME).duplicate()
-	tooltip.set_content_margin_all(14)
-	_tooltip_label.add_theme_stylebox_override("normal", tooltip)
-	add_child(_tooltip_label)
-	for label in [_selection_title, _selection_detail, _tooltip_label]:
+	_tooltip_label.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_tooltip_label.size_flags_vertical = Control.SIZE_SHRINK_END
+	_tooltip_label.custom_maximum_size.x = 310
+	_tooltip_label.add_theme_stylebox_override("normal", UITheme.plate(UITheme.Plate.READOUT))
+	readouts.add_child(_tooltip_label)
+	for label in [_alert_label, _selection_title, _selection_detail, _tooltip_label]:
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		label.add_theme_font_size_override("font_size", 14)
 	_selection_panel.hide()
 	_tooltip_label.hide()
 
-	# 3-5. Alert Banner, End-Game Modal & Tactical Pause Modal
+	# End-game and pause dialogs
 	MatchOverlays.build_all(self)
-
-func _draw_power_led() -> void:
-	BuildSidebar.draw_power_led(self)
 
 func _switch_tab(tab_id: String, reset := false) -> void:
 	if reset:
@@ -412,7 +413,7 @@ func _set_game_speed(spd: float) -> void:
 func _on_status_message(text: String, color: Color) -> void:
 	_alert_label.text = text
 	_alert_label.add_theme_color_override("font_color", color.lightened(0.22))
-	_alert_panel.visible = true
+	_alert_label.visible = true
 	_alert_timer = 4.2
 
 func _on_match_finished(victory: bool, summary: Dictionary) -> void:
@@ -451,10 +452,7 @@ func _refresh_hud() -> void:
 	if new_prod != _pow_prod or new_cons != _pow_cons:
 		_pow_prod = new_prod
 		_pow_cons = new_cons
-		_power_label.text = "%d / %d" % [_pow_cons, _pow_prod]
-		var p_col := Color(0.25, 0.92, 0.35) if _pow_prod >= _pow_cons + 20 else (Color(0.98, 0.78, 0.16) if _pow_prod >= _pow_cons else Color(0.96, 0.24, 0.20))
-		_power_label.add_theme_color_override("font_color", p_col)
-		_power_led.queue_redraw()
+		_power_meter.queue_redraw()
 
 	BuildSidebar.refresh_slots(self)
 	_refresh_selection_panel()

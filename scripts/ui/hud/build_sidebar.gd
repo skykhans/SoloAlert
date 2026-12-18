@@ -1,5 +1,5 @@
 extends RefCounted
-## Stateless helpers for BattleHUD power LED gauge, cameo build grid construction, radial overlay drawing, and slot refreshes.
+## Stateless helpers for BattleHUD power meter, cameo build grid construction, radial overlay drawing, and slot refreshes.
 
 static func plate(x: int, y: int, width: int, height: int) -> StyleBoxTexture:
 	var box := StyleBoxTexture.new()
@@ -39,23 +39,24 @@ static func apply_livery(hud: BattleHUD, faction: String) -> void:
 		button.add_theme_stylebox_override("hover_pressed", active)
 	hud._country_label.add_theme_color_override("font_color", Color("8ed3ff") if x == 0 else Color("ff9675"))
 
-static func draw_power_led(hud: BattleHUD) -> void:
-	var led := hud._power_led
-	var scale := maxf(140.0, maxi(hud._pow_prod, hud._pow_cons) * 1.15)
-	var width := led.size.x - 28.0
-	var lit := roundi(hud._pow_prod / scale * 24)
-	var lamp := Color("ff5033") if hud._pow_prod < hud._pow_cons else Color("ffbd29") if hud._pow_prod < hud._pow_cons + 25 else Color("5fe5ab")
-	led.draw_colored_polygon([Vector2(12,2),Vector2(3,16),Vector2(10,16),Vector2(7,26),Vector2(18,11),Vector2(11,11)], Color("ffca4f"))
-	led.draw_style_box(UITheme.plate(UITheme.Plate.WELL), Rect2(21, 2, width + 7, 24))
-	for i in 24:
-		var x := 25.0 + floorf(width * i / 24.0)
-		var color := lamp if i < lit else Color("293737")
-		var length := floorf(width / 24.0) - 2
-		led.draw_rect(Rect2(x,6,length,16), color.darkened(0.35))
-		led.draw_rect(Rect2(x,7,length,10), color)
-		led.draw_rect(Rect2(x,8,length,2), color.lightened(0.25))
-	var demand := 25 + roundi(width * hud._pow_cons / scale)
-	led.draw_line(Vector2(demand,4),Vector2(demand,24),Color.WHITE,2)
+# The brass pointer and the 25 illuminated cells share a scale, even during an overload.
+static func draw_power_meter(hud: BattleHUD) -> void:
+	var meter := hud._power_meter
+	var output := hud._pow_prod
+	var demand := hud._pow_cons
+	var scale := maxf(140.0, maxi(output, demand) * 1.15)
+	var state := 2 if output < demand else 1 if output < demand + 20 else 0
+	var color: Color = [Color("81ebd4"), Color("ffd276"), Color("ff805b")][state]
+	var width := roundi(25 * output / scale) * 6
+	var needle := 32 + roundi(150 * demand / scale)
+	var sheet := UITheme.INSTRUMENTS
+	var panel := Rect2(0, 0, 276, 28)
+	meter.draw_texture_rect_region(sheet, panel, panel)
+	if width > 0:
+		meter.draw_texture_rect_region(sheet, Rect2(32, 10, width, 11), Rect2(0, 28 + 11 * state, width, 11))
+	meter.draw_texture_rect_region(sheet, Rect2(needle - 5, 4, 11, 20), Rect2(150, 28, 11, 20))
+	var text := "%d/%d" % [demand, output]
+	meter.draw_string(UITheme.FONT, Vector2(191, 19), text, HORIZONTAL_ALIGNMENT_CENTER, 80, 14 if text.length() < 9 else 12, color)
 
 static func rebuild_grid_slots(hud: BattleHUD, roster: Dictionary) -> void:
 	hud._tooltip_label.hide()
@@ -103,7 +104,7 @@ static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) 
 	name_lbl.text = str(item_def["name"])
 	name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	name_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	name_lbl.add_theme_font_size_override("font_size", 13)
+	name_lbl.add_theme_font_size_override("font_size", 15)
 	name_lbl.add_theme_constant_override("outline_size", 2)
 	name_lbl.add_theme_color_override("font_outline_color", Color("101719"))
 	name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -115,11 +116,10 @@ static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) 
 	cost_lbl.offset_left = 7.0
 	cost_lbl.offset_top = 4.0
 	cost_lbl.text = "$" + str(item_def["cost"])
-	cost_lbl.add_theme_font_size_override("font_size", 12)
-	cost_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.28))
-	cost_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.9))
-	cost_lbl.add_theme_constant_override("shadow_offset_x", 1)
-	cost_lbl.add_theme_constant_override("shadow_offset_y", 1)
+	cost_lbl.add_theme_font_size_override("font_size", 14)
+	cost_lbl.add_theme_color_override("font_color", Color("ffcf60"))
+	cost_lbl.add_theme_constant_override("outline_size", 3)
+	cost_lbl.add_theme_color_override("font_outline_color", Color("0e100f"))
 	cost_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	btn.add_child(cost_lbl)
 
@@ -151,11 +151,10 @@ static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) 
 	badge_lbl.offset_top = 3.0
 	badge_lbl.offset_right = -4.0
 	badge_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	badge_lbl.add_theme_font_size_override("font_size", 11)
-	badge_lbl.add_theme_color_override("font_color", Color(0.40, 1.0, 0.50))
-	badge_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.95))
-	badge_lbl.add_theme_constant_override("shadow_offset_x", 1)
-	badge_lbl.add_theme_constant_override("shadow_offset_y", 1)
+	badge_lbl.add_theme_font_size_override("font_size", 13)
+	badge_lbl.add_theme_color_override("font_color", Color("89ffd2"))
+	badge_lbl.add_theme_constant_override("outline_size", 3)
+	badge_lbl.add_theme_color_override("font_outline_color", Color("081213"))
 	badge_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	btn.add_child(badge_lbl)
 	slot_state["badge"] = badge_lbl

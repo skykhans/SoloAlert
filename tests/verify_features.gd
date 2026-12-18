@@ -78,6 +78,14 @@ func run() -> void:
 	check(controls_fit(hud) and hud._repair_btn.text.contains(Profile.key_name(KEY_K)), "Battle HUD fits and shows the repair shortcut")
 	var left_edge := hud.get_viewport_rect().size.x - RTSCamera.SIDEBAR_WIDTH
 	check(hud._sidebar.global_position.x == left_edge and hud._pages.main.scroll.get_global_rect().end.y >= hud.size.y - 15 and not hud._selection_panel.visible, "Production runs to the bottom with no idle command block")
+	hud._on_status_message("雷达系统已上线".repeat(20), Color.WHITE)
+	await get_tree().process_frame
+	var banner := hud._alert_label
+	check(banner.get_line_count() > 1 and banner.get_global_rect().end.x < left_edge, "Long reports wrap before the sidebar")
+	hud._on_status_message("雷达系统已上线", Color.WHITE)
+	await get_tree().process_frame
+	var ink := banner.get_theme_font("font").get_string_size(banner.text, HORIZONTAL_ALIGNMENT_LEFT, -1, banner.get_theme_font_size("font_size"))
+	check(banner.get_line_count() == 1 and absf(banner.size.x - ink.x - banner.get_theme_stylebox("normal").get_minimum_size().x) <= 1, "Short reports shrink back to text and frame padding")
 	var icon: Button = hud._item_slots[0].btn
 	icon.mouse_entered.emit()
 	check(hud._tooltip_label.visible and not hud._selection_panel.visible, "Build details appear on hover")

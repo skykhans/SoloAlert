@@ -19,7 +19,7 @@ func _options(parent: Control, items: Array, selected: int) -> OptionButton:
 	return box
 
 func _ready() -> void:
-	title = "选择国家与队伍 · 同队共享视野和胜负"
+	title = "参战设置"
 	ok_button_text = "确认部署"
 	add_cancel_button("取消")
 	UITheme.style_primary_cta(get_ok_button())
@@ -28,7 +28,12 @@ func _ready() -> void:
 	add_child(list)
 	for n in range(2, 9): count.add_item("1 名玩家 + %d 名电脑" % (n - 1))
 	count.select(seats.size() - 2)
-	count.item_selected.connect(func(_index): validate())
+	count.custom_minimum_size.y = 38
+	count.item_selected.connect(func(_index):
+		validate()
+		reset_size()
+		move_to_center()
+	)
 	list.add_child(count)
 	var labels := SPAWNS.duplicate()
 	match map_id:
@@ -83,7 +88,7 @@ func validate() -> void:
 		var country: String = (GameData.COUNTRIES.allied + GameData.COUNTRIES.soviet)[row.get_child(1).selected]
 		row.get_child(1).tooltip_text = GameData.country_description(country)
 		seats.append({"country":country, "faction": "allied" if country in GameData.COUNTRIES.allied else "soviet", "side": side, "spawn": slot, "style": row.get_child(4).selected})
-	warning.text = "各自成队即为自由混战"
+	warning.text = "同队共享视野和胜负，各自成队即为自由混战"
 	if taken.size() != seats.size(): warning.text = "出生点有重复，请调整"
 	elif sides.size() < 2: warning.text = "至少需要两个队伍"
 	get_ok_button().disabled = taken.size() != seats.size() or sides.size() < 2
