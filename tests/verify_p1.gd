@@ -371,6 +371,10 @@ func verify_task07_combat() -> void:
 		{"id": "prism_tank", "b": false, "dep": false, "rank": 0, "tgt": "rhino_tank", "dist": 200.0},
 		{"id": "apocalypse_tank", "b": false, "dep": false, "rank": 0, "tgt": "grizzly_tank", "dist": 150.0},
 		{"id": "v3_launcher", "b": false, "dep": false, "rank": 0, "tgt": "rhino_tank", "dist": 200.0},
+		{"id": "pillbox", "b": true, "dep": false, "rank": 0, "tgt": "conscript", "dist": 100.0},
+		{"id": "pillbox", "b": true, "dep": false, "rank": 0, "tgt": "rhino_tank", "dist": 100.0},
+		{"id": "sentry_gun", "b": true, "dep": false, "rank": 0, "tgt": "gi", "dist": 100.0},
+		{"id": "sentry_gun", "b": true, "dep": false, "rank": 0, "tgt": "grizzly_tank", "dist": 100.0},
 		{"id": "tesla_coil", "b": true, "dep": false, "rank": 0, "tgt": "grizzly_tank", "dist": 180.0},
 		{"id": "prism_tower", "b": true, "dep": false, "rank": 0, "tgt": "rhino_tank", "dist": 180.0},
 	]
@@ -380,10 +384,13 @@ func verify_task07_combat() -> void:
 		print("CADENCE|%s|dep=%s|r=%d|tgt=%s|hz=60|spd=1.0|reload=false|first=%.4f|ten_span=%.4f|per_hit=%.2f|rem=%.2f" % [
 			sc.id, str(sc.dep), sc.rank, sc.tgt, r.first_hit, r.ten_span, r.per_hit, r.rem_hp
 		])
+		if sc.id in ["pillbox", "sentry_gun"]:
+			var factor := 1.25 if sc.tgt in ["gi", "conscript"] else 0.18
+			check(is_equal_approx(r.per_hit, GameData.BUILDINGS[sc.id].weapon.damage * factor), "07 %s armor effectiveness against %s" % [sc.id, sc.tgt])
 		if r.hits != 10 or absf(r.ten_span - r.expected_span) > 0.05:
 			cadence_ok = false
 			printerr("Cadence mismatch for %s: hits=%d span=%.4f exp=%.4f" % [sc.id, r.hits, r.ten_span, r.expected_span])
-	check(cadence_ok, "07 10-attack cadence and damage verified across 12 unit/building/rank profiles")
+	check(cadence_ok, "07 10-attack cadence and damage verified across %d unit/building/rank profiles" % scenarios.size())
 
 	# Step-size (20/30/60/120 Hz), speed (1.0x/1.5x/2.0x), and mid-sequence save/load invariance
 	var inv_ok := true
@@ -892,12 +899,12 @@ func verify_task09_production_power() -> void:
 	check(not w.enqueue_item(0, "wing"), "09 9th wing rejected across 2 airfields (8 slots)")
 	var pre_af_cash := w.get_credits(0)
 	w._process_queues(2.0)
-	var paid_w0 := int(w.get_active_queue_entry(0, "vehicle").paid)
+	var paid_w0 := int(w.get_active_queue_entry(0, "air").paid)
 	af2.take_damage(99999.0, "siege", 1) # drops to 4 slots -> 2 existing + 2 kept, 4 excess cancelled
-	check(w.get_queue_size(0, "vehicle") == 2 and w.get_credits(0) == pre_af_cash - paid_w0,
+	check(w.get_queue_size(0, "air") == 2 and w.get_credits(0) == pre_af_cash - paid_w0,
 		"09 Losing 1 of 2 airfields retains exact remaining 2 queued slots without double-refund")
 	for _step in 30: w._process_queues(1.0)
-	check(w.count_unit_type(0, "wing") == 4 and w.get_queue_size(0, "vehicle") == 0,
+	check(w.count_unit_type(0, "wing") == 4 and w.get_queue_size(0, "air") == 0,
 		"09 Remaining 2 queued wings finish cleanly (exact 4 total, no duplicate spawn)")
 
 	# Dock rally point: water accepted by cutter, land ignored by cutter but accepted by ferry

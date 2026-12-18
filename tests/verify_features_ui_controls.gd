@@ -7,6 +7,36 @@ func run_suite() -> void:
 	verify_controls()
 	await verify_frame_input()
 	verify_timing()
+	verify_unit_effects()
+
+func verify_unit_effects() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
+	var yard := w.find_first_building(0, "con_yard")
+	var base := yard._sprite.position.y + yard._visual_size.y * 0.5
+	yard.reveal_construction()
+	yard._process(0.3)
+	check(yard._sprite.region_enabled and is_equal_approx(yard._sprite.position.y + yard._sprite.region_rect.size.y * yard._sprite.scale.y * 0.5, base), "Construction reveal preserves ground contact")
+	yard._process(0.3)
+	check(not yard._sprite.region_enabled, "Construction completes with full artwork")
+	var pos := yard.position + Vector2(100,0)
+	var tank := w.spawn_unit(0, "grizzly_tank", pos)
+	tank._update_facing(0.1, false)
+	tank.position += Vector2(16,0)
+	tank._update_facing(0.1, true)
+	check(w.fx._tracks.size() == 1, "Moving armor leaves tracks")
+	var soldier := w.spawn_unit(1, "conscript", tank.position + Vector2(90,0))
+	tank._aim_and_fire(soldier, tank.get_active_weapon(), 1.0)
+	tank._update_facing(0.05, false)
+	check(tank._turret_sprite.position != tank._turret_rest, "Firing starts recoil")
+	tank._update_facing(0.2, false)
+	check(tank._turret_sprite.position == tank._turret_rest, "Turret returns to its mount without drift")
+	soldier.take_damage(5, "bullet", 0)
+	soldier._update_facing(0.05, false)
+	check(absf(soldier._hull_sprite.rotation) > 1.0, "Hit infantry drop prone")
+	soldier.take_damage(9999, "bullet", 0)
+	check(w.fx._wrecks.size() == 1, "Visible casualty leaves a temporary ground effect")
+	w.fx._process(8.0)
+	check(w.fx._wrecks.is_empty() and w.fx._tracks.is_empty(), "Temporary ground effects expire")
 
 func click_menu(panel: Control, caption: String) -> void:
 	for button in panel.find_children("*", "Button", true, false):
@@ -86,7 +116,7 @@ func verify_lobby_and_hud() -> void:
 	for map in GameData.MAPS:
 		main._start_match({"map_id":map.id, "seed":7331, "seats":seats, "ai_difficulty":"brutal"})
 		await get_tree().process_frame
-		check(w.commanders.size() == 7 and w.buildings.size() == 13 and w.units.size() == 24 and w.count_building_type(8, "airstrip") == 1, "Eight bases and a neutral airstrip · " + map.id)
+		check(w.commanders.size() == 7 and w.buildings.size() == (27 if map.id == "ring_road" else 13) and w.units.size() == 24 and w.count_building_type(8, "airstrip") == 1, "Eight bases and a neutral airstrip · " + map.id)
 		check(w.allied(0, 2) and w.fog_of_war.is_cell_visible(w.spawn_points[2]), "Allied vision · " + map.id)
 		_check_large_map(map.id)
 	check(BattleMap.size_for("ring_road", 4) == 84 and BattleMap.size_for("ring_road", 5) == 168 and BattleMap.size_for("coral_sea", 2) == 168, "Map scale follows game size and naval layout")
@@ -338,7 +368,7 @@ func verify_sidebar() -> void:
 	w.team_state[0].credits = 37
 	w._process_queues(1.0)
 	var payments := 0
-	for track in ["building", "infantry", "vehicle"]:
+	for track in ["building", "infantry", "air"]:
 		payments += int(w.get_active_queue_entry(0, track).paid)
 	check(payments == 37 and w.get_credits(0) == 0, "Three concurrent queues never overdraw the available balance")
 	var engineer: Dictionary = hud._item_slots.filter(func(slot): return slot.id == "engineer")[0]
@@ -346,12 +376,12 @@ func verify_sidebar() -> void:
 	w.add_credits(0, 1000)
 	w._process_queues(0.5)
 	var spent := 0
-	for track in ["building", "infantry", "vehicle"]:
+	for track in ["building", "infantry", "air"]:
 		var entry := w.get_active_queue_entry(0, track)
 		spent += int(entry.paid)
 		check(entry.paid > 0, "Queue resumes when funded · " + track)
 	check(spent + w.get_credits(0) == 1037, "Resumed orders conserve total credits")
-	for track in ["building", "infantry", "vehicle"]: w.cancel_queue(0, track)
+	for track in ["building", "infantry", "air"]: w.cancel_queue(0, track)
 	check(w.get_credits(0) == 1037, "All tracks refund only the amounts paid")
 
 func verify_controls() -> void:

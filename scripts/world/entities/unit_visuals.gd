@@ -57,6 +57,7 @@ static func build_sprites(u: Unit, world: Node) -> void:
 			u._turret_sprite.vframes = 4
 			u._turret_sprite.scale = u._hull_sprite.scale
 			u._turret_sprite.position.y = -u._sprite_lift - u._hull_sprite.scale.y * 10.0
+		u._turret_rest = u._turret_sprite.position
 		u.add_child(u._turret_sprite)
 
 	if u.can_cloak:
@@ -137,6 +138,24 @@ static func update_fleet(u: Unit, delta: float, moved: bool) -> void:
 			u._rotor.position = u._hull_sprite.position + Vector2.from_angle(heading) * 2.0 - Vector2(0, 9.5)
 			u._rotor.rotation += delta * 23.0
 
+static func update_ground(u: Unit, delta: float, moved: bool) -> void:
+	if u.is_infantry:
+		u._prone = maxf(0.0, u._prone - delta)
+		u._stride = u._stride + delta * 16.0 if moved else 0.0
+		var prone := u._prone > 0 and not moved and not u.deployed
+		u._hull_sprite.rotation = (1.27 if not u._hull_sprite.flip_h else -1.27) if prone else sin(u._stride) * 0.055
+		u._hull_sprite.position.y = -absf(sin(u._stride)) * 1.6
+	elif u.can_crush and not u.cloaked:
+		var distance := u._track_pos.distance_squared_to(u.position)
+		if not moved or distance > 900.0:
+			u._track_pos = u.position
+		elif distance > 144.0:
+			u._fx.leave_tracks(u._track_pos, u.position)
+			u._track_pos = u.position
+	if u._recoil > 0.0:
+		u._recoil = maxf(0.0, u._recoil - delta)
+		u._turret_sprite.position = u._turret_rest - Vector2.from_angle(u._turret_angle) * (u._recoil * 19.0)
+
 static func draw_unit(u: Unit) -> void:
 	if u.chrono_primed:
 		u.draw_arc(Vector2.ZERO, u.radius + 8.0, 0, TAU, 32, Color("ff954e"), 2.0)
@@ -182,6 +201,12 @@ static func draw_unit(u: Unit) -> void:
 		u.draw_texture_rect(bags, Rect2(bounds.position + Vector2(2, 2), bounds.size), false, Color("08101988"))
 		u.draw_texture_rect(bags, bounds, false)
 
+	if u.entity_id == "ifv" and not u.passengers.is_empty():
+		var rider: Dictionary = u.passengers[0]
+		var badge := Rect2(u.radius, -u.radius - 9, 18, 18 / RTSCamera.DEPTH)
+		u.draw_rect(badge.grow(1), u.get_team_color())
+		u.draw_texture_rect(SpriteAtlas.get_icon(rider.id, rider.faction), badge, false)
+
 	# Harvester cargo bar
 	if u.can_harvest and (u.selected or u.cargo > 0):
 		var ratio: float = clampf(float(u.cargo) / float(u.harvest_capacity), 0.0, 1.0)
@@ -206,8 +231,8 @@ static func draw_unit(u: Unit) -> void:
 		u.draw_line(mark - Vector2(-3, 3), mark + Vector2(-3, 3), Color(1.0, 0.92, 0.65), 1.4)
 
 	if not u.disguise.is_empty() and u.hidden_from(0):
-		if u.world_ref.team_state.size() > 2:
-			u.draw_rect(Rect2(-5, -u.radius - 15, 10, 4), GameData.COLORS[u.disguise.team])
+		if u.world_ref.team_state.size() > 2 or u.world_ref.color_index(u.disguise.team) != u.disguise.team:
+			u.draw_rect(Rect2(-5, -u.radius - 15, 10, 4), GameData.COLORS[u.world_ref.color_index(u.disguise.team)])
 		return
 	u.draw_set_transform(u._hull_sprite.position - Vector2(0, u._sprite_lift))
 	if u._is_fleet:

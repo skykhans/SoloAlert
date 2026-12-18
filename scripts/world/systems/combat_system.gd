@@ -363,6 +363,8 @@ static func fire_weapon(world: BattleWorld, attacker: EntityBase, target: Entity
 			tint = Color("df8af2")
 			if target.iron_curtain_timer <= 0.0 and attacker.sonar_mark <= 0.0:
 				(target as Unit).grip_left = weapon.cooldown
+				(target as Unit).grip_damage = dmg * 0.5 / weapon.cooldown
+				dmg *= 0.5
 				(target as Unit).gripped_by = attacker
 		elif proj_type == "echo":
 			tint = Color("68f9fb")
@@ -446,7 +448,15 @@ static func _launch_rounds(world: BattleWorld, attacker: EntityBase, target: Ent
 	var proj_type: String = weapon.proj_type
 	if proj_type == "air_strike":
 		if not world.fx.has_sortie(attacker):
-			world.fx.launch_sortie(attacker, muzzle, target, point, damage, target == null)
+			var count: int = attacker.def_data.squad_size
+			var axis := muzzle.direction_to(point)
+			for i in count:
+				var side := i - (count - 1) * 0.5
+				var offset := axis.orthogonal() * side * 24.0 - axis * absf(side) * 12.0
+				world.fx.launch_sortie(attacker, muzzle + offset, target, point, damage / count, target == null)
+		return
+	if proj_type == "depth_charge" and attacker.position.distance_to(point) > weapon.range * 0.6:
+		if not world.fx.has_sortie(attacker): world.fx.launch_sortie(attacker, muzzle, target, point, damage, false)
 		return
 	if proj_type == "dual_shell" or proj_type == "salvo":
 		var perp := muzzle.direction_to(point).orthogonal() * 5.0
@@ -459,7 +469,7 @@ static func apply_area_damage(world: BattleWorld, center: Vector2, splash_rad: f
 	var atk_side := world.team_side(attacker_team)
 	var inv_splash := 1.0 / maxf(1.0, splash_rad)
 	if hit_air and not world.fx.planes.is_empty():
-		for plane in world.fx.planes.values():
+		for plane in world.fx.planes.duplicate():
 			if world.allied(plane.carrier.team, attacker_team): continue
 			var distance: float = center.distance_to(plane.position)
 			if distance <= splash_rad:

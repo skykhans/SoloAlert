@@ -258,8 +258,10 @@ func verify_ai_tactics() -> void:
 	var origins := {}
 	for u in army: origins[u] = u.position
 	ai._coordinate_army()
-	check(army.any(func(u): return u.target_pos == plant.position) and army.any(func(u): return u.target_pos == yard.position), "A full wave splits between separated high-value sites")
-	check(army.any(func(u): return u.target_pos == plant.position and u.position != origins[u]) and army.all(func(u): return u.target_pos != yard.position or u.position == origins[u]), "Only the main force teleports to the primary objective")
+	var flank := army.filter(func(u): return u.orders.size() == 1 and u.orders[0].value == yard.position)
+	var assault := army.filter(func(u): return u.target_entity == plant or u.target_pos == plant.position)
+	check(not assault.is_empty() and not flank.is_empty() and flank.all(func(u): return u.order_mode == Unit.OrderMode.MOVE and u.target_pos != yard.position), "A full wave flanks the secondary site via a separate waypoint")
+	check(assault.any(func(u): return u.target_entity == plant and u.position != origins[u]) and flank.all(func(u): return u.position == origins[u]), "Only the main force teleports and focus-fires the primary objective")
 	var silo := w.place_building(0, "nuclear_silo", Vector2i(35, 37), true)
 	w.place_building(1, "weather_controller", Vector2i(60, 37), true)
 	w.team_state[0].power_timers.nuclear_silo = 0.0

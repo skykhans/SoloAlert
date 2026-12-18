@@ -177,6 +177,8 @@ static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) 
 		elif p_delta < 0:
 			p_str = hud.tr("BUILD_DEMAND") % (-p_delta)
 		hud._tooltip_label.text = "%s   $%d%s\n%s" % [str(item_def["name"]), int(item_def["cost"]), p_str, str(item_def["desc"])]
+		if item_def.tab == "vehicle":
+			hud._tooltip_label.text += "\n" + hud.tr("BUILD_LINE_" + GameData.production_track(item_id).to_upper())
 		if item_id in hud.world_ref.team_state[0].stolen_plans:
 			hud._tooltip_label.text += hud.tr("BUILD_BLUEPRINT_HINT")
 	)
@@ -224,7 +226,7 @@ static func refresh_slots(hud: BattleHUD) -> void:
 	if roster != hud._pages[hud.active_tab].roster:
 		rebuild_grid_slots(hud, roster)
 
-	var ready_b: String = w.get_ready_building(t)
+	var ready_b: String = w.get_ready_building(t, "defense" if hud.active_tab == "defense" else "building")
 	var stolen: Array = w.team_state[t].stolen_plans
 	var sites: Array = w.team_state[t].training_sites
 	for slot in hud._item_slots:

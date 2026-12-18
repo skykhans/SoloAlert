@@ -8,7 +8,8 @@ signal load_save_requested(path: String)
 var _roster := preload("res://scripts/ui/skirmish_roster.gd").new()
 var _start_btn := Button.new()
 var _map_id: String = "coral_sea"
-var _ai_diff: String = "normal"
+var _rules := {"superweapons":true, "crates":true, "repack":true}
+var _troops := 3
 var _credits: int = 5000
 var _fog_enabled: bool = true
 
@@ -26,7 +27,14 @@ const _BACKDROP_PATH := "res://art/armored_dawn.png"
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
-	_build_ui()
+	var last: Dictionary = Profile.option("skirmish", {})
+	if not last.is_empty():
+		_map_id = last.map_id
+		_credits = last.starting_credits
+		_fog_enabled = last.fog_enabled
+		_troops = last.troops
+		_rules = last.rules.duplicate()
+	_build_ui(last.get("seats", []))
 	set_backdrop_active(true)
 	_refresh_selection_states()
 
@@ -40,14 +48,14 @@ func set_backdrop_active(active: bool) -> void:
 			var cur_tex := _map_preview_rect.texture
 			_map_preview_cache.clear()
 			if cur_tex != null:
-				_map_preview_cache[_map_id + str(_roster.seats.map(func(seat): return seat.spawn))] = cur_tex
+				_map_preview_cache[_map_id + str(_roster.seats.map(func(seat): return [seat.spawn,seat.color]))] = cur_tex
 
-func _build_ui() -> void:
+func _build_ui(saved: Array) -> void:
 	var casing: StyleBoxTexture = UITheme.plate(UITheme.Plate.FRAME).duplicate()
 	casing.set_content_margin_all(32)
 	%Frame.add_theme_stylebox_override("panel", casing)
 	_build_menu(%Actions)
-	_build_rules(%Rules)
+	_build_rules(%Rules, saved)
 	_build_map_selector(%Maps)
 	_build_actions(%Rules, %Maps, _build_manual())
 
@@ -93,7 +101,7 @@ func _build_menu(actions: VBoxContainer) -> void:
 	_menu_button(actions, tr("MENU_EXIT"), get_tree().quit, 3)
 	refresh_save_button()
 
-func _build_rules(rules: VBoxContainer) -> void:
+func _build_rules(rules: VBoxContainer, saved: Array) -> void:
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 6)
 	top.custom_minimum_size.y = 42
@@ -109,12 +117,23 @@ func _build_rules(rules: VBoxContainer) -> void:
 	count_label.custom_minimum_size.x = 78
 	count_label.add_theme_font_size_override("font_size", 16)
 	top.add_child(count_label)
-	_choices(top, {1:"1", 2:"2", 3:"3", 4:"4", 5:"5", 6:"6", 7:"7"}, 1, _roster.set_opponents)
+	_choices(top, {1:"1", 2:"2", 3:"3", 4:"4", 5:"5", 6:"6", 7:"7"}, maxi(1, saved.size() - 1), _roster.set_opponents)
 	rules.add_spacer(false)
 	rules.add_child(_roster)
+	if not saved.is_empty(): _roster.restore(saved)
+	_roster.set_map(_map_id)
 	_roster.changed.connect(_refresh_selection_states)
 	rules.add_spacer(false)
-	_choices(_rule_row(rules, tr("MENU_DIFFICULTY")), {"easy":tr("MENU_EASY"), "normal":tr("MENU_NORMAL"), "brutal":tr("MENU_BRUTAL")}, _ai_diff, func(id): _ai_diff = id)
+	_choices(_rule_row(rules, tr("MENU_TROOPS")), {0:tr("MENU_NONE"), 3:tr("MENU_THREE"), 6:tr("MENU_SIX")}, _troops, func(n): _troops = n)
+	var toggles := _rule_row(rules, tr("MENU_RULES"))
+	var labels := {"superweapons":tr("MENU_SUPERWEAPONS"), "crates":tr("MENU_CRATES"), "repack":tr("MENU_REPACK")}
+	for key in labels:
+		var toggle := CheckBox.new()
+		toggle.text = labels[key]
+		toggle.button_pressed = _rules[key]
+		toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		toggle.toggled.connect(func(on): _rules[key] = on)
+		toggles.add_child(toggle)
 	_choices(_rule_row(rules, tr("MENU_FUNDS")), {3000:"$3000", 5000:"$5000", 10000:"$10000"}, _credits, func(value): _credits = value)
 	_choices(_rule_row(rules, tr("MENU_FOG")), {true:tr("MENU_ON"), false:tr("MENU_OFF")}, _fog_enabled, func(enabled): _fog_enabled = enabled)
 	rules.add_spacer(false)
@@ -181,10 +200,12 @@ func _build_actions(rules: VBoxContainer, maps: VBoxContainer, manual: AcceptDia
 	UITheme.style_primary_cta(_start_btn)
 	_start_btn.pressed.connect(func() -> void:
 		AudioSynth.play("ready")
-		start_game_requested.emit({
-			"seats": _roster.seats, "map_id": _map_id, "mobile_start": true, "ai_difficulty": _ai_diff,
-			"starting_credits": _credits, "fog_enabled": _fog_enabled, "seed": randi(),
-		})
+		var config := {"seats": _roster.seats, "map_id": _map_id, "mobile_start": true, "troops": _troops,
+			"starting_credits": _credits, "fog_enabled": _fog_enabled, "rules": _rules.duplicate()}
+		Profile.put("skirmish", config.duplicate(true))
+		config.seats = _roster.resolved_seats()
+		config.seed = randi()
+		start_game_requested.emit(config)
 	)
 	_menu_button(cta_row, tr("MENU_BACK"), _show_setup.bind(false)).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_menu_button(cta_row, tr("MENU_GUIDE"), manual.popup_centered).size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -266,12 +287,13 @@ func refresh_save_button() -> void:
 		_load_save_btn.disabled = not BattleWorld.SLOTS.keys().any(func(path): return FileAccess.file_exists(path))
 
 func _get_map_preview(mid: String) -> Texture2D:
-	var key := mid + str(_roster.seats.map(func(seat): return seat.spawn))
+	var key := mid + str(_roster.seats.map(func(seat): return [seat.spawn,seat.color]))
 	if _map_preview_cache.has(key):
 		return _map_preview_cache[key]
 	var bm := BattleMap.new()
 	bm.setup_map(mid, 1337, false, BattleMap.size_for(mid, _roster.seats.size()))
-	var spots := bm.prepare_spawns(_roster.seats, 1337, false)
+	var fixed := _roster.seats.filter(func(seat): return seat.spawn != _roster.RANDOM_SPAWN)
+	var spots := bm.prepare_spawns(fixed, 1337, false)
 	var w := bm.side
 	var h := bm.side
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
@@ -310,10 +332,11 @@ func _get_map_preview(mid: String) -> Texture2D:
 			for x in range(-10, 11):
 				var d := absi(x) + absi(y)
 				if d > 10: continue
-				var ink: Color = Color("111a25") if d > 8 else Color.WHITE if d > 6 else GameData.COLORS[t]
+				var ink: Color = Color("111a25") if d > 8 else Color.WHITE if d > 6 else GameData.COLORS[fixed[t].color]
 				img.set_pixel(center.x + x, center.y + y, ink)
 	bm.free()
 	var tex := ImageTexture.create_from_image(img)
+	if _map_preview_cache.size() >= 12: _map_preview_cache.erase(_map_preview_cache.keys()[0])
 	_map_preview_cache[key] = tex
 	return tex
 

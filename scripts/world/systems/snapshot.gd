@@ -1,12 +1,12 @@
 extends RefCounted
 ## Indices refer to the concatenated building and unit lists in this save only.
-const VERSION := 4
+const VERSION := 5
 const COMMON := ["passengers", "iron_curtain_timer", "chrono_slow_timer", "_fire_cd", "_turret_angle"]
 const STRUCTURE := ["oil_timer", "_smoke_timer", "_build_flash", "_repair_credit"]
-const MOBILE := ["air_slot", "fuel", "landed", "returning", "is_air", "air_altitude", "z_index", "pace", "patrol_end", "target_ore_cell", "target_bridge_id", "_harvest_tick", "_unload_tick", "unload_since", "path", "path_idx",
+const MOBILE := ["unsafe_ore", "avoid_until", "air_slot", "fuel", "landed", "returning", "is_air", "air_altitude", "z_index", "pace", "patrol_end", "target_ore_cell", "target_bridge_id", "_harvest_tick", "_unload_tick", "unload_since", "path", "path_idx",
 	"_path_goal", "_repath_timer", "_blink_cd", "_scan_timer", "_cloak_idle_time", "cloaked", "_hull_angle",
 	"parasite_team", "parasite_faction", "parasite_hp", "parasite_rank", "parasite_xp", "_parasite_tick"]
-const WORLD := ["formation", "last_alert_pos", "alert_ping_timer", "_alert_notify_cd", "_low_power_warned", "_victory_timer", "_fog_timer"]
+const WORLD := ["rally_ping", "rally_seconds", "spectating", "formation", "last_alert_pos", "alert_ping_timer", "_alert_notify_cd", "_low_power_warned", "_victory_timer", "_fog_timer"]
 const EVENTS := ["crates", "next_drop", "tick_left"]
 const AI := ["_known_bases", "_crossing", "_crossing_retry", "_dock_retry", "_last_seen", "_memory_time", "_scout_index", "_scout_cd", "_attack_cd", "_think_timer", "_expansion_target"]
 
@@ -108,7 +108,7 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 		if state.has("chrono_primed") and (state.chrono_primed != true or not _finite_number(state.get("chrono_slow_timer")) or state.chrono_slow_timer <= 0.0): return false
 		if state.has("disguise") and not _valid_disguise(unit.id, state.disguise, data.team_state.size()): return false
 		if state.has("chrono_lock") and (not _finite_number(state.chrono_lock) or state.chrono_lock < 0 or state.chrono_lock > GameData.UNITS.chrono_legion.weapon.cooldown): return false
-		for field in ["sonar_mark", "grip_left"]:
+		for field in ["sonar_mark", "grip_left", "grip_damage"]:
 			if state.has(field) and (GameData.UNITS.get(unit.id, {}).get("producer") != "dock" or not _finite_number(state[field]) or state[field] < 0): return false
 		if state.has("grip_left") != state.has("gripped_by"): return false
 		if state.has("gripped_by"):
@@ -155,15 +155,17 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 	for shot in snapshot.projectiles:
 		if not shot is Dictionary or not _reference(shot.get("target"), total) or not _reference(shot.get("attacker"), total): return false
 		if shot.get("type") in ["air_strike", "air_return"]:
-			if shot.attacker < count or carriers.has(shot.attacker): return false
+			if shot.attacker < count: return false
 			var carrier: Dictionary = data.units[shot.attacker - count]
-			if carrier.id != "carrier" or carrier.team != shot.get("team"): return false
+			if carrier.id not in ["carrier", "cutter"] or carrier.team != shot.get("team"): return false
+			if carrier.id == "cutter" and (carrier.faction != "allied" or shot.get("force_fire")): return false
+			if carriers.get(shot.attacker, 0) >= GameData.UNITS[carrier.id].get("squad_size", 1): return false
 			if shot.type == "air_return" and shot.target != shot.attacker: return false
 			var hp = shot.get("plane_hp", GameData.UNITS.carrier.plane_hp)
 			if not _finite_number(hp) or hp <= 0 or hp > GameData.UNITS.carrier.plane_hp: return false
 			if not shot.get("pos") is Vector2 or not shot.pos.is_finite() or not shot.get("end") is Vector2 or not shot.end.is_finite(): return false
 			if not _finite_number(shot.get("damage")) or shot.damage <= 0 or not shot.get("force_fire") is bool: return false
-			carriers[shot.attacker] = true
+			carriers[shot.attacker] = carriers.get(shot.attacker, 0) + 1
 	return true
 
 # Upgrade in memory, keeping entity indices stable for orders, groups and projectiles.
@@ -195,6 +197,24 @@ static func migrate(data: Dictionary, snapshot: Dictionary) -> int:
 					state.power_timers[id] = 0.0 if state.get(slot + "_ready", false) else state.get(slot + "_timer", GameData.POWER_COOLDOWNS[id])
 				state.erase(slot + "_ready")
 				state.erase(slot + "_timer")
+		if data.version < 5 and not state.has("ready_defense"):
+			if not state.get("ready_building") is String or not state.get("queues") is Dictionary: return -1
+			state.ready_defense = ""
+			if GameData.production_track(state.ready_building) == "defense":
+				state.ready_defense = state.ready_building
+				state.ready_building = ""
+				if state.has("ready_faction"):
+					state.defense_faction = state.ready_faction
+					state.erase("ready_faction")
+			for track in ["defense", "air", "naval"]: state.queues[track] = []
+			for old in ["building", "vehicle"]:
+				if not state.queues.get(old) is Array: return -1
+				var entries: Array = state.queues[old]
+				state.queues[old] = []
+				for entry in entries:
+					if not entry is Dictionary or not entry.get("id") is String: return -1
+					var track := GameData.production_track(entry.id)
+					state.queues[track if track in ["defense", "air", "naval"] else old].append(entry)
 		if data.version >= 3: continue
 		state.stolen_plans = []
 		# Keep existing two-tile stations in place. The new airfield needs a larger footprint.
@@ -250,6 +270,7 @@ static func capture(world: Node) -> Dictionary:
 			if e.chrono_primed: state.chrono_primed = true
 			if e.grip_left > 0.0 and ids.has(e.gripped_by):
 				state.grip_left = e.grip_left
+				state.grip_damage = e.grip_damage
 				state.gripped_by = ids[e.gripped_by]
 			if e.entity_id == "wing":
 				state.airfield = ids.get(e.airfield, -1) if is_instance_valid(e.airfield) and e.airfield.team == e.team else -1
@@ -276,9 +297,9 @@ static func capture(world: Node) -> Dictionary:
 		p.target = ids.get(p.target, -1)
 		p.attacker = ids.get(p.attacker, -1)
 	# Keep the on-disk flight records compatible with existing v4 saves.
-	for plane in world.fx.planes.values():
+	for plane in world.fx.planes:
 		if not ids.has(plane.carrier): continue
-		projectiles.append({"type": world.fx.sortie_phase(plane.carrier), "attacker": ids[plane.carrier],
+		projectiles.append({"type": "air_return" if plane.returning else "air_strike", "attacker": ids[plane.carrier],
 			"team": plane.carrier.team, "target": ids.get(plane.target, -1), "pos": plane.position, "end": plane.destination,
 			"damage": plane.damage, "force_fire": plane.force_fire, "plane_hp": plane.hp})
 	var sel_ids := []
@@ -316,6 +337,7 @@ static func restore(world: Node, data: Dictionary) -> void:
 			e.chrono_primed = state.has("chrono_primed")
 			if state.has("grip_left"):
 				e.grip_left = state.grip_left
+				e.grip_damage = state.get("grip_damage", 0.0)
 				e.gripped_by = all[state.gripped_by]
 			if e.is_parachuting(): e.begin_descent(e.air_altitude)
 			if state.has("airfield"): e.airfield = all[state.airfield]

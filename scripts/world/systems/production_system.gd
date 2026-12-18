@@ -20,6 +20,7 @@ func has_tech_requirements(t: int, reqs: Array) -> bool:
 	return true
 
 func roster_allows(t: int, item: Dictionary) -> bool:
+	if item.id in GameData.POWER_COOLDOWNS and not world.rule_enabled("superweapons"): return false
 	var tab: String = item.tab
 	if tab == "neutral" or tab == "none": return false
 	if item.has("country") and item.country != world.team_state[t].country: return false
@@ -29,9 +30,10 @@ func roster_allows(t: int, item: Dictionary) -> bool:
 
 func production_faction(t: int, item: Dictionary) -> String:
 	if item.faction != "both": return item.faction
-	if get_ready_building(t) == item.id and world.team_state[t].has("ready_faction"):
-		return world.team_state[t].ready_faction
-	for entry in get_queue(t, get_track_for_item(item.id)):
+	var track := GameData.production_track(item.id)
+	if track in GameData.STRUCTURE_TRACKS and get_ready_building(t, track) == item.id and world.team_state[t].has(GameData.READY_ORIGIN[track]):
+		return world.team_state[t][GameData.READY_ORIGIN[track]]
+	for entry in get_queue(t, track):
 		if entry.id == item.id and entry.has("faction"): return entry.faction
 	var source := world.find_primary_building(t, GameData.producer_for(item))
 	return source.faction if source != null else world.get_team_faction(t)
@@ -53,7 +55,7 @@ func has_production_access(t: int, item: Dictionary, origin: String) -> bool:
 func can_infiltrate(t: int, site: Building) -> bool:
 	if not site.is_alive or site.is_queued_for_deletion() or site.team == GameData.Team.NEUTRAL or world.allied(t, site.team): return false
 	var bid := site.entity_id
-	if bid == "tech_center": return GameData.LAB_BLUEPRINTS[site.faction] not in world.team_state[t].stolen_plans
+	if bid == "tech_center": return GameData.LAB_BLUEPRINTS[world.get_team_faction(t)][site.faction] not in world.team_state[t].stolen_plans
 	if GameData.TRAINING_SITES.has(bid): return bid not in world.team_state[t].training_sites
 	if bid == "power_plant" or bid == "nuclear_reactor": return world.team_state[site.team].blackout <= 0.0
 	if bid == "radar" or bid == "airfield": return world.is_radar_online(site.team)
@@ -67,7 +69,7 @@ func infiltrate(spy: Unit, site: Building) -> void:
 	var report: String
 	var bid := site.entity_id
 	if bid == "tech_center":
-		var specialist: String = GameData.LAB_BLUEPRINTS[site.faction]
+		var specialist: String = GameData.LAB_BLUEPRINTS[world.get_team_faction(t)][site.faction]
 		world.team_state[t].stolen_plans.append(specialist)
 		report = world.tr("PRODUCTION_BLUEPRINT") % GameData.UNITS[specialist].name
 	elif GameData.TRAINING_SITES.has(bid):
@@ -146,19 +148,19 @@ func reserve_air_slot(plane: Unit) -> void:
 			nearest = distance
 			break
 
-func clear_ready_building(t: int) -> void:
-	world.team_state[t].ready_building = ""
-	world.team_state[t].erase("ready_faction")
-	if t == GameData.Team.PLAYER and world.cursor_mode == BattleWorld.CursorMode.PLACE_BUILDING:
+func clear_ready_building(t: int, track: String) -> void:
+	world.team_state[t]["ready_" + track] = ""
+	world.team_state[t].erase(GameData.READY_ORIGIN[track])
+	if t == GameData.Team.PLAYER and world.placement_track == track and world.cursor_mode == BattleWorld.CursorMode.PLACE_BUILDING:
 		world.set_cursor_mode(BattleWorld.CursorMode.NORMAL)
 
 func recheck_production(t: int) -> void:
 	if t == GameData.Team.NEUTRAL: return
 	var slots := GameData.AIR_SLOTS * world.count_building_type(t, "airfield") - world.count_unit_type(t, "wing")
 	var refund := 0
-	for track in ["building", "infantry", "vehicle"]:
+	for track in GameData.TRACKS:
 		var q := get_queue(t, track)
-		var catalog: Dictionary = GameData.BUILDINGS if track == "building" else GameData.UNITS
+		var catalog: Dictionary = GameData.BUILDINGS if track in GameData.STRUCTURE_TRACKS else GameData.UNITS
 		var i := 0
 		while i < q.size():
 			var entry: Dictionary = q[i]
@@ -170,18 +172,12 @@ func recheck_production(t: int) -> void:
 				continue
 			if entry.id == "wing": slots -= 1
 			i += 1
-	var ready := get_ready_building(t)
-	if ready != "" and world.find_primary_building(t, "con_yard", world.team_state[t].ready_faction) == null:
-		refund += int(GameData.BUILDINGS[ready].cost)
-		clear_ready_building(t)
+	for track in GameData.STRUCTURE_TRACKS:
+		var ready := get_ready_building(t, track)
+		if ready != "" and world.find_primary_building(t, "con_yard", world.team_state[t][GameData.READY_ORIGIN[track]]) == null:
+			refund += int(GameData.BUILDINGS[ready].cost)
+			clear_ready_building(t, track)
 	if refund > 0: world.refund_credits(t, refund)
-
-func get_track_for_item(item_id: String) -> String:
-	if GameData.BUILDINGS.has(item_id):
-		return "building"
-	elif GameData.UNITS.has(item_id):
-		return str(GameData.UNITS[item_id]["tab"])
-	return ""
 
 func get_queue(t: int, track: String) -> Array:
 	return world.team_state[t]["queues"][track]
@@ -189,18 +185,18 @@ func get_queue(t: int, track: String) -> Array:
 func get_queue_size(t: int, track: String) -> int:
 	return (world.team_state[t]["queues"][track] as Array).size()
 
-func get_ready_building(t: int) -> String:
-	return str(world.team_state[t]["ready_building"])
+func get_ready_building(t: int, track: String) -> String:
+	return world.team_state[t]["ready_" + track]
 
 func get_item_queue_count(t: int, item_id: String) -> int:
-	var track: String = get_track_for_item(item_id)
+	var track: String = GameData.production_track(item_id)
 	if track == "":
 		return 0
 	var cnt: int = 0
 	for entry: Dictionary in world.team_state[t]["queues"][track]:
 		if entry["id"] == item_id:
 			cnt += 1
-	if track == "building" and get_ready_building(t) == item_id:
+	if track in GameData.STRUCTURE_TRACKS and get_ready_building(t, track) == item_id:
 		cnt += 1
 	return cnt
 
@@ -211,19 +207,19 @@ func get_active_queue_entry(t: int, track: String) -> Dictionary:
 	return q[0]
 
 func enqueue_item(t: int, item_id: String, batch := false) -> bool:
-	var track := get_track_for_item(item_id)
+	var track := GameData.production_track(item_id)
 	if track == "": return false
 	var q := get_queue(t, track)
 	if not q.is_empty() and q[0].id == item_id and q[0].paused:
 		q[0].paused = false
 	else:
 		if not can_queue_item(t, item_id): return false
-		if track == "building" and get_ready_building(t) != "": return false
-		var capacity := 1 if track == "building" else 12
+		if track in GameData.STRUCTURE_TRACKS and get_ready_building(t, track) != "": return false
+		var capacity := 1 if track in GameData.STRUCTURE_TRACKS else 12
 		var count := mini(5 if batch else 1, capacity - q.size())
 		if item_id == "wing": count = mini(count, free_air_slots(t))
 		if count <= 0: return false
-		var item: Dictionary = GameData.BUILDINGS[item_id] if track == "building" else GameData.UNITS[item_id]
+		var item: Dictionary = GameData.BUILDINGS[item_id] if track in GameData.STRUCTURE_TRACKS else GameData.UNITS[item_id]
 		var source := production_faction(t, item)
 		for i in count:
 			q.append({
@@ -236,10 +232,10 @@ func enqueue_item(t: int, item_id: String, batch := false) -> bool:
 	return true
 
 func toggle_pause_or_cancel(t: int, item_id: String, batch := false) -> void:
-	var track := get_track_for_item(item_id)
+	var track := GameData.production_track(item_id)
 	if track == "": return
-	if track == "building" and get_ready_building(t) == item_id:
-		clear_ready_building(t)
+	if track in GameData.STRUCTURE_TRACKS and get_ready_building(t, track) == item_id:
+		clear_ready_building(t, track)
 		world.refund_credits(t, int(GameData.BUILDINGS[item_id].cost))
 		if t == GameData.Team.PLAYER: AudioSynth.play("sell")
 		return
@@ -269,29 +265,25 @@ func cancel_queue(t: int, track: String) -> void:
 	for entry in q:
 		refund += int(entry.paid)
 	q.clear()
-	if track == "building" and get_ready_building(t) != "":
-		refund += int(GameData.BUILDINGS[get_ready_building(t)].cost)
-		clear_ready_building(t)
+	if track in GameData.STRUCTURE_TRACKS and get_ready_building(t, track) != "":
+		refund += int(GameData.BUILDINGS[get_ready_building(t, track)].cost)
+		clear_ready_building(t, track)
 	if refund > 0: world.refund_credits(t, refund)
 	elif t == GameData.Team.PLAYER: world.hud_dirty.emit()
 
 func process_queues(delta: float) -> void:
 	for t in world.team_state:
 		var qs: Dictionary = world.team_state[t]["queues"]
-		var bq: Array = qs["building"]
-		var iq: Array = qs["infantry"]
-		var vq: Array = qs["vehicle"]
-		if bq.is_empty() and iq.is_empty() and vq.is_empty():
-			continue
 		var power_mult: float = 1.0 if world.has_sufficient_power(t) else 0.45
-
-		if not bq.is_empty():
+		for track in GameData.STRUCTURE_TRACKS:
+			var bq: Array = qs[track]
+			if bq.is_empty(): continue
 			var cy_count := maxi(1, world.count_building_type(t, "con_yard", bq[0].faction))
 			var cy_mult: float = minf(2.0, 1.0 + float(cy_count - 1) * 0.25) * power_mult
 			if advance_queue_entry(t, bq[0], delta * cy_mult):
 				var built: Dictionary = bq.pop_front()
-				world.team_state[t].ready_building = built.id
-				world.team_state[t].ready_faction = built.faction
+				world.team_state[t]["ready_" + track] = built.id
+				world.team_state[t][GameData.READY_ORIGIN[track]] = built.faction
 				if built.has("wall_line"):
 					world.commands.place_wall_segment(t, built.wall_line)
 				elif t == GameData.Team.PLAYER:
@@ -300,7 +292,8 @@ func process_queues(delta: float) -> void:
 					world.status_message.emit(world.tr("PRODUCTION_READY") % GameData.faction_item(GameData.BUILDINGS[built.id], built.faction, world.team_state[t].country).name, Color(0.35, 0.95, 0.45))
 					world.hud_dirty.emit()
 
-		for q in [iq, vq]:
+		for track in GameData.UNIT_TRACKS:
+			var q: Array = qs[track]
 			if q.is_empty(): continue
 			var entry: Dictionary = q[0]
 			var producer := GameData.producer_for(GameData.UNITS[entry.id])
@@ -368,7 +361,8 @@ func spawn_produced_unit(t: int, u_id: String, fac_b: Building) -> bool:
 		spawn_world = ground_exit(fac_b, GameData.UNITS[u_id].radius)
 		if spawn_world == Vector2.INF: return false
 	var u: Unit = world.spawn_unit(t, u_id, spawn_world, fac_b.faction)
-	if prod_b_id in world.team_state[t].training_sites: u.gain_xp(GameData.VETERAN_XP)
+	if u_id in world.team_state[t].stolen_plans or prod_b_id in world.team_state[t].training_sites:
+		u.gain_xp(GameData.VETERAN_XP)
 	world.team_state[t].stats.units_built += 1
 	if prod_b_id == "barracks": clone_infantry(u)
 	if u_id == "wing":
@@ -402,35 +396,39 @@ func clone_infantry(original: Unit) -> void:
 		world.status_message.emit(world.tr("PRODUCTION_CLONE_BLOCKED"), Color.ORANGE)
 
 func can_place_building(t: int, b_id: String, origin: Vector2i) -> bool:
-	if b_id == "dock" and world.battle_map.water_exit(origin).x < 0: return false
+	return placement_error(t, b_id, origin).is_empty()
+
+func placement_error(t: int, b_id: String, origin: Vector2i) -> String:
+	if b_id == "dock" and world.battle_map.water_exit(origin).x < 0: return world.tr("ORDER_DOCK_HINT")
 	var def: Dictionary = GameData.get_building_def(b_id)
 	if def.is_empty():
-		return false
+		return world.tr("ORDER_NO_BUILDING")
 	var sz: Vector2i = def["size"]
 	for dy in range(sz.y):
 		for dx in range(sz.x):
 			var c := origin + Vector2i(dx, dy)
 			if not world.battle_map.is_buildable_tile(c):
-				return false
+				return world.tr("ORDER_TERRAIN")
 			var cell_center: Vector2 = world.battle_map.cell_to_world(c)
 			for u in world.nearby_units(cell_center, world.spatial.max_unit_radius + 14.0):
 				if u.is_alive and (not u.is_air or u.is_parachuting()) and u.position.distance_squared_to(cell_center) < (u.radius + 14.0) * (u.radius + 14.0):
-					return false
+					return world.tr("ORDER_OCCUPIED")
 
 	var center_world := Vector2(origin.x * GameData.TILE_SIZE + sz.x * 16.0, origin.y * GameData.TILE_SIZE + sz.y * 16.0)
 	var max_dist2: float = float(GameData.BUILD_RADIUS_TILES * GameData.TILE_SIZE) ** 2
 	var team_b := world._team_buildings_ref(t)
 	if team_b.is_empty():
-		return true
+		return ""
 	for b in team_b:
 		if b.is_alive and b.entity_id != "outpost" and b.position.distance_squared_to(center_world) <= max_dist2:
-			return true
-	return false
+			return ""
+	return world.tr("ORDER_TOO_FAR")
 
 func place_building(t: int, b_id: String, origin: Vector2i, is_free_spawn: bool = false, origin_faction := "") -> Building:
+	var track := GameData.production_track(b_id)
 	if not is_free_spawn:
-		if get_ready_building(t) != b_id or not can_place_building(t, b_id, origin): return null
-		origin_faction = world.team_state[t].ready_faction
+		if get_ready_building(t, track) != b_id or not can_place_building(t, b_id, origin): return null
+		origin_faction = world.team_state[t][GameData.READY_ORIGIN[track]]
 	elif origin_faction.is_empty():
 		origin_faction = world.get_team_faction(t)
 	var b := Building.new()
@@ -442,8 +440,9 @@ func place_building(t: int, b_id: String, origin: Vector2i, is_free_spawn: bool 
 	world.battle_map.set_building_footprint(origin, b.grid_size, true)
 
 	if not is_free_spawn:
+		b.reveal_construction()
 		world.team_state[t]["stats"]["buildings_built"] = int(world.team_state[t]["stats"]["buildings_built"]) + 1
-		clear_ready_building(t)
+		clear_ready_building(t, track)
 		if t == GameData.Team.PLAYER:
 			AudioSynth.play("place")
 
@@ -612,6 +611,11 @@ func recompute_power(t: int) -> void:
 				prod += b.power_delta
 			else:
 				cons += -b.power_delta
+	if not world.allied(t, 0):
+		for id in timers:
+			if id not in old_timers and GameData.BUILDINGS[id].has("superweapon"):
+				world.status_message.emit(world.tr("PRODUCTION_ENEMY") % [t, GameData.BUILDINGS[id].name], Color.ORANGE_RED)
+				AudioSynth.play("alert")
 	world.team_state[t].power_timers = timers
 	world.team_state[t]["power_produced"] = prod
 	world.team_state[t]["power_consumed"] = cons

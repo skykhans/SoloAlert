@@ -115,7 +115,8 @@ static func process_harvester(u: Unit, delta: float) -> bool:
 			if truck == u or not truck.can_harvest or truck.order_mode != Unit.OrderMode.HARVEST: continue
 			var cell: Vector2i = truck.target_ore_cell
 			if cell.x >= 0: claims[cell] = claims.get(cell, 0) + 1
-		u.target_ore_cell = bmap.find_nearest_ore_cell(u.global_position, ceili(bmap.side * sqrt(2.0)), true, claims)
+		var danger := u.unsafe_ore if u.avoid_until > u.world_ref.elapsed_time else Vector2i(-1, -1)
+		u.target_ore_cell = bmap.find_nearest_ore_cell(u.global_position, ceili(bmap.side * sqrt(2.0)), true, claims, danger)
 		if u.target_ore_cell == Vector2i(-1, -1):
 			u.path.clear()
 			u._repath_timer = u._repath_interval

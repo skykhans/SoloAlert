@@ -103,13 +103,12 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 			return false
 	while (games < maps.size() if per_map else clock < seconds):
 		var map_id: String = maps[games % maps.size()].id
-		if realtime:
-			var faction_index := {"allied":games, "soviet":games}
-			for seat in seats:
-				var roster: Array = GameData.COUNTRIES[seat.faction]
-				seat.country = roster[faction_index[seat.faction] % roster.size()]
-				countries[seat.country] = true
-				faction_index[seat.faction] += 1
+		var faction_index := {"allied":games, "soviet":games}
+		for seat in seats:
+			var roster: Array = GameData.COUNTRIES[seat.faction]
+			seat.country = roster[faction_index[seat.faction] % roster.size()]
+			countries[seat.country] = true
+			faction_index[seat.faction] += 1
 		seed(3026 + games)
 		world.start_match({"map_id":map_id, "seed":3026 + games, "seats":seats, "mobile_start":free_for_all, "starting_credits":10000, "ai_difficulty":"normal"})
 		if free_for_all:
@@ -173,6 +172,9 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 					forces[key] = forces.get(key, 0) + 1
 				print("SURVIVOR seat=", t, " funds=", world.get_credits(t), " income=", world.team_state[t].stats.credits_earned, " intel=", ai._known_bases.size(), " crossing=", ai._crossing, " forces=", forces)
 		if per_map:
+			for t in 8:
+				var seat: Dictionary = world.team_state[t]
+				print("SEAT map=%s country=%s side=%d income=%d ore=%d kills=%d losses=%d bases=%d" % [map_id, seat.country, seat.side, seat.stats.credits_earned, seat.stats.get("ore_delivered", 0), seat.stats.units_killed, seat.stats.units_lost, world.remaining_bases(t)])
 			print("MAP id=%s seed=%d time=%.1f resumed=%s ended=%s" % [map_id, 3025 + games, world.elapsed_time, loaded, world.match_ended])
 			if world.elapsed_time >= 90 and not loaded: return false
 		world.remove_child(player)
@@ -184,7 +186,7 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 			var survivors := world.team_state.keys().filter(func(t): return world.remaining_bases(t) > 0)
 			print("RESULT map=%s time=%.1f winner=%d survivors=%s allies=%s enemies=%s" % [map_id,world.elapsed_time,world.leading_side(world.surviving_sides()),survivors,world._sum_alliance_stats(true),world._sum_alliance_stats(false)])
 	print("OBSERVED ", observed, " reloads=", reloads, " countries=", countries.keys())
-	if realtime and seconds >= 3600 and countries.size() != GameData.COUNTRIES.allied.size() + GameData.COUNTRIES.soviet.size(): return false
+	if (per_map or (realtime and seconds >= 3600)) and countries.size() != GameData.COUNTRIES.allied.size() + GameData.COUNTRIES.soviet.size(): return false
 	print("RUN mode=%s elapsed=%.1f simulated=%.1f rounds=%d resumed=%d peak_units=%d ticks=%d" % ["realtime" if realtime else "accelerated",clock,simulated,rounds,resumed,peak,ticks])
 	return ticks > 0 and peak >= 8 and (seconds < 100 or resumed > 0) and (seconds < 900 or rounds > 0)
 
@@ -192,8 +194,8 @@ func match_state() -> Array:
 	var state := [world.units.size(), world.buildings.size(), world.commanders.size()]
 	for t in world.team_state:
 		var team: Dictionary = world.team_state[t]
-		state.append([team.country, int(team.credits), int(team.power_produced), int(team.power_consumed), team.ready_building])
-		for track in ["building", "infantry", "vehicle"]:
+		state.append([team.country, int(team.credits), int(team.power_produced), int(team.power_consumed), team.ready_building, team.ready_defense])
+		for track in GameData.TRACKS:
 			var queue: Array = team.queues[track]
 			state.append([track, queue.size()])
 			for entry in queue: state.append([entry.id, int(entry.paid), entry.paused])

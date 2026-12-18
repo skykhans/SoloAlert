@@ -120,6 +120,12 @@ static func known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
 	var seats = cfg.get("seats", [])
 	if not seats is Array: return false
 	var used_spawns := {}
+	var colors := {}
+	var troops = cfg.get("troops", 3)
+	if not Snapshot._finite_number(troops) or troops != int(troops) or int(troops) not in [0, 3, 6]: return false
+	if not cfg.get("rules", {}) is Dictionary: return false
+	for enabled in cfg.get("rules", {}).values():
+		if not enabled is bool: return false
 	for key in data.team_state:
 		var state = data.team_state[key]
 		if not state is Dictionary: return false
@@ -137,33 +143,43 @@ static func known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
 		for producer in state.training_sites:
 			if producer not in GameData.TRAINING_SITES or state.training_sites.count(producer) != 1: return false
 		for id in state.stolen_plans:
-			if not GameData.LAB_BLUEPRINTS.values().has(id) or state.stolen_plans.count(id) != 1: return false
+			if id not in GameData.LAB_BLUEPRINTS[state.faction].values() and id not in GameData.LAB_BLUEPRINTS.allied.values(): return false
+			if state.stolen_plans.count(id) != 1: return false
 		if state.has("country") and state.country not in GameData.COUNTRIES[state.faction]: return false
 		if not seats.is_empty():
 			var idx := int(key)
 			if idx < 0 or idx >= seats.size() or not seats[idx] is Dictionary: return false
 			var seat: Dictionary = seats[idx]
 			if seat.get("faction", "") != state.faction or (state.has("country") and seat.get("country", state.country) != state.country): return false
+			if seat.get("difficulty", "normal") not in ["easy", "normal", "brutal"]: return false
+			var color = seat.get("color", idx)
+			if not Snapshot._finite_number(color) or color != int(color) or color < 0 or color >= 8 or colors.has(int(color)): return false
+			colors[int(color)] = true
 			var spawn = seat.get("spawn")
 			if not Snapshot._finite_number(spawn) or spawn < 0 or spawn >= GameData.Team.NEUTRAL or spawn != int(spawn): return false
 			if used_spawns.has(int(spawn)): return false
 			used_spawns[int(spawn)] = true
-		if state.get("ready_building", "") != "":
-			var ready: Dictionary = GameData.BUILDINGS.get(state.ready_building, {})
-			if ready.get("tab") not in ["main", "defense"]: return false
-			if ready.has("country") and ready.country != state.get("country"): return false
-			if state.has("ready_faction") and (not GameData.COUNTRIES.has(state.ready_faction) or ready.faction not in ["both", state.ready_faction]): return false
 		if not state.get("queues") is Dictionary: return false
-		for track in ["building", "infantry", "vehicle"]:
+		for track in GameData.TRACKS:
 			if not state.queues.get(track) is Array: return false
-			var catalog: Dictionary = GameData.BUILDINGS if track == "building" else GameData.UNITS
+			var structure: bool = track in GameData.STRUCTURE_TRACKS
+			var catalog: Dictionary = GameData.BUILDINGS if structure else GameData.UNITS
+			if state.queues[track].size() > (1 if structure else 12): return false
+			if structure:
+				var id = state.get("ready_" + track)
+				if not id is String: return false
+				if id != "":
+					var ready: Dictionary = catalog.get(id, {})
+					if ready.get("tab") not in ["main", "defense"] or GameData.production_track(id) != track: return false
+					if not state.queues[track].is_empty(): return false
+					var source: String = GameData.READY_ORIGIN[track]
+					if ready.has("country") and ready.country != state.get("country"): return false
+					if state.has(source) and (not GameData.COUNTRIES.has(state[source]) or ready.faction not in ["both", state[source]]): return false
 			for entry in state.queues[track]:
 				if not entry is Dictionary or not entry.has_all(["id", "cost", "duration", "paid", "progress"]): return false
 				var item: Dictionary = catalog.get(entry.id, {})
 				if not valid_origin(entry, item, state): return false
-				if track == "building":
-					if item.tab not in ["main", "defense"]: return false
-				elif item.tab != track: return false
+				if GameData.production_track(entry.id) != track or (structure and item.tab not in ["main", "defense"]): return false
 				if entry.cost != item.cost or not is_equal_approx(entry.duration, item.build_time): return false
 				if entry.paid < 0 or entry.paid > item.cost or entry.progress < 0 or entry.progress > 1: return false
 				if entry.has("wall_line") and (entry.id != "wall" or not valid_wall_line(entry.wall_line, int(cfg.get("map_size", BattleMap.W)))): return false
@@ -207,7 +223,7 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return false
 	var data: Dictionary = parsed
-	if not data.has_all(["version", "map_id", "team_state", "units", "buildings", "seed"]) or int(data.version) not in [1, 2, 3, Snapshot.VERSION]:
+	if not data.has_all(["version", "map_id", "team_state", "units", "buildings", "seed"]) or int(data.version) not in [1, 2, 3, 4, Snapshot.VERSION]:
 		return false
 	if not is_skirmish_save(data):
 		world.load_error = world.tr("FILE_SKIRMISH")
@@ -224,7 +240,7 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 			return false
 		snapshot = saved
 	var returned := Snapshot.migrate(data, snapshot)
-	if not known_roster(data, snapshot):
+	if returned < 0 or not known_roster(data, snapshot):
 		world.load_error = world.tr("FILE_INCOMPATIBLE")
 		return false
 	world.load_error = ""
@@ -280,7 +296,10 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 		if not ts_raw[key].has("country"):
 			world.team_state[int(key)].country = GameData.COUNTRIES[ts_raw[key].faction][0]
 		if world.match_config.has("seats"):
-			world.match_config.seats[int(key)].country = world.team_state[int(key)].country
+			var seat: Dictionary = world.match_config.seats[int(key)]
+			seat.country = world.team_state[int(key)].country
+			for field in ["spawn", "side", "style", "color"]:
+				if seat.has(field): seat[field] = int(seat[field])
 	world._rebuild_team_sides()
 
 	# Restore buildings
@@ -334,8 +353,11 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 	if has_snapshot:
 		Snapshot.restore(world, snapshot)
 	for t in world.team_state:
-		if world.get_ready_building(t) != "" and not world.team_state[t].has("ready_faction"):
-			world.team_state[t].ready_faction = world.production_faction(t, GameData.BUILDINGS[world.get_ready_building(t)])
+		for track in GameData.STRUCTURE_TRACKS:
+			var ready := world.get_ready_building(t, track)
+			var source: String = GameData.READY_ORIGIN[track]
+			if ready != "" and not world.team_state[t].has(source):
+				world.team_state[t][source] = world.production_faction(t, GameData.BUILDINGS[ready])
 		world._recheck_production(t)
 		world._recompute_power(t)
 	world._update_fog()

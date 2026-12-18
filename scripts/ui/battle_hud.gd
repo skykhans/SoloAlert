@@ -41,6 +41,8 @@ var _cmd_deploy_btn: Button
 
 # Top status alert
 var _alert_label: Label
+var _threats := Label.new()
+var _ranking := GridContainer.new()
 var _alert_timer: float = 0.0
 var _country_label: Label
 
@@ -259,6 +261,12 @@ func _build_readouts(readouts: MarginContainer) -> void:
 	_alert_label.add_theme_font_override("font", UITheme.get_bold_font())
 	_alert_label.add_theme_stylebox_override("normal", UITheme.plate(UITheme.Plate.READOUT))
 	readouts.add_child(_alert_label)
+	_threats.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_threats.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	_threats.add_theme_stylebox_override("normal", UITheme.plate(UITheme.Plate.READOUT))
+	_threats.add_theme_color_override("font_color", Color("ffab82"))
+	_threats.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	readouts.add_child(_threats)
 	_alert_label.hide()
 	_selection_panel = PanelContainer.new()
 	_selection_panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -327,21 +335,22 @@ func _draw_cameo_overlay(ov: Control, st: Dictionary) -> void:
 func _on_slot_left_click(item_id: String, shift_held: bool) -> void:
 	if world_ref == null:
 		return
-	if world_ref.get_ready_building(GameData.Team.PLAYER) == item_id:
+	var track := world_ref.get_track_for_item(item_id)
+	if track in GameData.STRUCTURE_TRACKS and world_ref.get_ready_building(0, track) == item_id:
+		world_ref.placement_track = track
 		world_ref.set_cursor_mode(BattleWorld.CursorMode.PLACE_BUILDING)
 		var action := tr("HUD_WALL_DRAG") if item_id == "wall" else tr("HUD_PLACE")
 		world_ref.status_message.emit(action + tr("HUD_CANCEL_HINT"), Color.SKY_BLUE)
 		AudioSynth.play("click")
 		return
 	if not world_ref.enqueue_item(GameData.Team.PLAYER, item_id, shift_held):
-		var track := world_ref.get_track_for_item(item_id)
 		var reason := tr("HUD_UNAVAILABLE")
-		if track == "building" and not world_ref.get_ready_building(0).is_empty():
+		if track in GameData.STRUCTURE_TRACKS and not world_ref.get_ready_building(0, track).is_empty():
 			reason = tr("HUD_PLACE_FIRST")
 		elif item_id == "wing" and world_ref.has_building_type(0, "airfield") and world_ref._free_air_slots(0) <= 0:
 			reason = tr("HUD_NO_SLOT")
 		elif world_ref.can_queue_item(0, item_id):
-			reason = tr("HUD_BUSY") if track == "building" else tr("HUD_QUEUE_FULL")
+			reason = tr("HUD_BUSY") if track in GameData.STRUCTURE_TRACKS else tr("HUD_QUEUE_FULL")
 		world_ref.status_message.emit(reason, Color.ORANGE)
 		AudioSynth.play("alert")
 
@@ -386,6 +395,19 @@ func _refresh_hud() -> void:
 	_repair_btn.button_pressed = (world_ref.cursor_mode == BattleWorld.CursorMode.REPAIR)
 	_sell_btn.button_pressed = (world_ref.cursor_mode == BattleWorld.CursorMode.SELL)
 
+	var threats := PackedStringArray()
+	if world_ref.spectating: threats.append(tr("HUD_SPECTATOR"))
+	for enemy in world_ref.team_state:
+		if world_ref.allied(0, enemy): continue
+		var powers: Dictionary = world_ref.team_state[enemy].power_timers
+		for id in powers:
+			if not GameData.BUILDINGS[id].has("superweapon"): continue
+			var left := ceili(powers[id])
+			var state := "%02d:%02d" % [left / 60, left % 60] if left > 0 else tr("HUD_READY")
+			if not world_ref.has_sufficient_power(enemy): state = tr("HUD_OFFLINE")
+			threats.append(tr("HUD_ENEMY_TIMER") % [enemy, GameData.BUILDINGS[id].name, state])
+	_threats.text = "\n".join(threats)
+	_threats.visible = not threats.is_empty()
 	var timers: Dictionary = world_ref.team_state[t].power_timers
 	_support_row.visible = not timers.is_empty()
 	for id in _power_buttons:

@@ -13,7 +13,7 @@ func select_power(id: String) -> void:
 	AudioSynth.play("click")
 
 func set_cursor_mode(mode: int) -> void:
-	if mode == BattleWorld.CursorMode.PLACE_BUILDING and world.get_ready_building(GameData.Team.PLAYER).is_empty(): return
+	if mode == BattleWorld.CursorMode.PLACE_BUILDING and world.get_ready_building(GameData.Team.PLAYER, world.placement_track).is_empty(): return
 	world._box_selecting = false
 	world._wall_start = Vector2i(-1, -1)
 	world._last_clicked_entity = null
@@ -277,13 +277,20 @@ func select_same_type(examples: Array, whole_map: bool) -> void:
 
 func battlefield_cursor(world_pos: Vector2) -> Control.CursorShape:
 	if world.cursor_mode == BattleWorld.CursorMode.PLACE_BUILDING:
-		var id := world.get_ready_building(GameData.Team.PLAYER)
+		var id := world.get_ready_building(GameData.Team.PLAYER, world.placement_track)
 		return Control.CURSOR_CROSS if world.can_place_building(0, id, get_placement_origin(world_pos, id)) else Control.CURSOR_FORBIDDEN
+	if world.cursor_mode == BattleWorld.CursorMode.REPAIR:
+		var site := pick_building_at(world_pos, 0)
+		if site != null: return Control.CURSOR_POINTING_HAND if site.hp < site.max_hp or site.is_repairing else Control.CURSOR_FORBIDDEN
+		return Control.CURSOR_CROSS
 	if world.cursor_mode != BattleWorld.CursorMode.NORMAL or world._box_selecting:
 		return Control.CURSOR_CROSS
 	var target := pick_entity_at(world_pos)
 	if target == null:
 		return Control.CURSOR_MOVE if not get_selected_units().is_empty() else Control.CURSOR_ARROW
+	if target is Building:
+		for unit in get_selected_units():
+			if (unit.can_capture or unit.entity_id == "spy") and unit.can_target(target): return Control.CURSOR_DRAG
 	if target.team != GameData.Team.NEUTRAL and not world.allied(0, target.team):
 		for unit in get_selected_units():
 			if unit.can_target(target): return Control.CURSOR_CROSS
@@ -314,19 +321,45 @@ func issue_map_target(world_pos: Vector2, append: bool) -> bool:
 			return false
 	return true
 
+func edit_waypoint(point: Vector2, remove: bool) -> void:
+	var changed := 0
+	for unit in get_selected_units():
+		var nearest := -1
+		var distance := INF
+		for i in unit.orders.size():
+			var cmd: Dictionary = unit.orders[i]
+			if cmd.mode not in [Unit.OrderMode.MOVE, Unit.OrderMode.PATROL, Unit.OrderMode.ATTACK_MOVE]: continue
+			var d := point.distance_squared_to(cmd.value)
+			if d < distance:
+				nearest = i
+				distance = d
+		if nearest < 0: continue
+		if remove: unit.orders.remove_at(nearest)
+		elif unit.can_travel_to(point): unit.orders[nearest].value = point
+		else: continue
+		changed += 1
+	world.status_message.emit(world.tr("ORDER_REMOVE_POINT" if remove else "ORDER_MOVE_POINT") % changed, Color.SKY_BLUE)
+	world.tactical_overlay.queue_redraw()
+
 func on_left_press(mb: InputEventMouseButton) -> void:
 	world._last_select_key = -1
 	var world_pos := world.get_canvas_transform().affine_inverse() * mb.position
+	if mb.alt_pressed and mb.shift_pressed and world.cursor_mode == BattleWorld.CursorMode.NORMAL:
+		edit_waypoint(world_pos, mb.ctrl_pressed)
+		return
+	if mb.alt_pressed and world.cursor_mode == BattleWorld.CursorMode.NORMAL:
+		world.request_support(world_pos)
+		return
 	if issue_map_target(world_pos, mb.shift_pressed): return
 	match world.cursor_mode:
 		BattleWorld.CursorMode.PLACE_BUILDING:
-			var built_id := world.get_ready_building(GameData.Team.PLAYER)
+			var built_id := world.get_ready_building(GameData.Team.PLAYER, world.placement_track)
 			var cell := get_placement_origin(world_pos, built_id)
 			if built_id == "wall" and world.can_place_building(GameData.Team.PLAYER, built_id, cell):
 				world._wall_start = cell
 			elif world.place_building(GameData.Team.PLAYER, built_id, cell) == null:
 				AudioSynth.play("alert")
-				var hint := world.tr("ORDER_DOCK_HINT") if built_id == "dock" and world.battle_map.water_exit(cell).x < 0 else world.tr("ORDER_PLACEMENT")
+				var hint := world.production.placement_error(0, built_id, cell)
 				world.status_message.emit(hint, Color.ORANGE)
 			return
 		BattleWorld.CursorMode.FOLLOW:
@@ -369,13 +402,13 @@ func wall_line(end: Vector2i) -> Array:
 
 func place_wall_segment(t: int, line: Array) -> void:
 	var point: Array = line.pop_front()
-	var origin: String = world.team_state[t].ready_faction
+	var origin: String = world.team_state[t].defense_faction
 	if world.place_building(t, "wall", Vector2i(point[0], point[1])) == null:
 		world.status_message.emit(world.tr("ORDER_WALL_OCCUPIED"), Color.ORANGE)
 		world.hud_dirty.emit()
 		return
 	if not line.is_empty() and world.enqueue_item(t, "wall"):
-		var entry := world.get_active_queue_entry(t, "building")
+		var entry := world.get_active_queue_entry(t, "defense")
 		entry.faction = origin
 		entry.wall_line = line
 

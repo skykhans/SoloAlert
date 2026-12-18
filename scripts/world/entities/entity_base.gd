@@ -131,7 +131,7 @@ func can_gain_xp() -> bool:
 	return false
 
 func get_team_color() -> Color:
-	return GameData.COLORS[team]
+	return GameData.COLORS[world_ref.color_index(team)]
 
 func get_damage_mult() -> float:
 	return _vet_dmg_mult
@@ -251,7 +251,7 @@ func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
 		draw_circle(center, 6.0, Color("29191b"))
 		draw_arc(center, 5.0, -PI / 2, TAU * remaining - PI / 2, 22, Color("ff713d"), 2.0)
 		draw_circle(center, 1.5, Color.WHITE)
-	if world_ref.team_state.size() > 2 or team == GameData.Team.NEUTRAL:
+	if world_ref.team_state.size() > 2 or team == GameData.Team.NEUTRAL or world_ref.color_index(team) != team:
 		draw_rect(Rect2(-5, -half_size.y - 13, 10, 4), get_team_color())
 	var ratio: float = get_hp_ratio()
 	var show_hp: bool = selected or ratio < 0.999 or vet_rank > 0

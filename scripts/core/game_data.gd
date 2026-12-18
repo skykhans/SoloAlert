@@ -122,6 +122,19 @@ static func get_building_def(id: String) -> Dictionary:
 static func get_unit_def(id: String) -> Dictionary:
 	return UNITS.get(id, {})
 
+const STRUCTURE_TRACKS := ["building", "defense"]
+const UNIT_TRACKS := ["infantry", "vehicle", "air", "naval"]
+const TRACKS := STRUCTURE_TRACKS + UNIT_TRACKS
+const READY_ORIGIN := {"building":"ready_faction", "defense":"defense_faction"}
+
+static func production_track(id: String) -> String:
+	if BUILDINGS.has(id): return "defense" if BUILDINGS[id].tab == "defense" else "building"
+	if not UNITS.has(id): return ""
+	var item: Dictionary = UNITS[id]
+	if item.tab == "infantry": return "infantry"
+	if producer_for(item) == "dock": return "naval"
+	return "air" if item.get("is_air", false) else "vehicle"
+
 static func producer_for(item: Dictionary) -> String:
 	if item.has("producer"): return item.producer
 	match item.tab:

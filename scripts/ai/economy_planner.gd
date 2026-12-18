@@ -30,7 +30,7 @@ func restore_mining() -> bool:
 	if order.get("id") == item: remaining -= order.paid
 	var funds: int = w.get_credits(t)
 	var cancel := []
-	for lane in ["building", "vehicle", "infantry"]:
+	for lane in GameData.TRACKS:
 		var head: Dictionary = w.get_active_queue_entry(t, lane)
 		if head.is_empty() or head.id == item: continue
 		cancel.append(lane)
@@ -60,9 +60,12 @@ func plan_buildings() -> void:
 	var yard: Building = w.find_primary_building(t, "con_yard")
 	if yard == null:
 		return
-	if w.get_queue_size(t, "building") > 0 or w.get_ready_building(t) != "":
-		return
 	var credits: int = w.get_credits(t)
+	if w.get_queue_size(t, "building") > 0 or w.get_ready_building(t) != "":
+		if credits >= 1600 and w.get_queue_size(t, "defense") == 0 and w.get_ready_building(t, "defense").is_empty():
+			var turret := "pillbox" if yard.faction == "allied" else "sentry_gun"
+			if not w.has_building_type(t, turret): w.enqueue_item(t, turret)
+		return
 	if _plan_power(yard, credits): return
 	if _plan_core_tech(yard, credits): return
 	if _plan_defenses_and_tech(yard, credits): return
@@ -217,9 +220,13 @@ func plan_units() -> void:
 			w.enqueue_item(t, "mcv")
 		else:
 			var veh_choice := pick_vehicle(troops)
-			if veh_choice != "" and w.can_queue_item(t, veh_choice):
+			if veh_choice != "" and w.get_queue_size(t, GameData.production_track(veh_choice)) < 2 and w.can_queue_item(t, veh_choice):
 				w.enqueue_item(t, veh_choice)
 
+	if credits > 2500 and ai.difficulty != "easy" and harv_count >= desired_harv:
+		for id in ["wing", "cutter"]:
+			if w.get_queue_size(t, GameData.production_track(id)) == 0 and w.count_unit_type(t, id) < 2 and w.can_queue_item(t, id):
+				w.enqueue_item(t, id)
 	if w.has_building_type(t, "barracks") and w.get_queue_size(t, "infantry") < 2:
 		if ai.difficulty != "easy" and credits >= 550 and w.count_unit_type(t, "engineer") == 0 and w.get_item_queue_count(t, "engineer") == 0 and (ai._broken_bridge() >= 0 or ai._capture_target() != null) and w.can_queue_item(t, "engineer"):
 			w.enqueue_item(t, "engineer")

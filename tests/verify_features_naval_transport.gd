@@ -49,6 +49,14 @@ func verify_naval_weapons() -> void:
 	beached.position = shore
 	w.fx._update_projectiles(1.0)
 	check(beached.hp == beached.max_hp, "A transport that beaches before impact escapes an incoming torpedo")
+	sub.position = destroyer.position + Vector2(170, 0)
+	w.fire_weapon(destroyer, sub, destroyer.get_active_weapon(sub), destroyer.position)
+	check(w.fx.has_sortie(destroyer), "Long-range contact launches an anti-submarine aircraft")
+	health = sub.hp
+	w.fx._update_projectiles(0.6)
+	check(sub.hp < health and w.fx.sortie_phase(destroyer) == "air_return", "Aircraft drops a depth charge and returns")
+	w.fx._update_projectiles(1.0)
+	sub.position = sea
 	var dolphin := w.spawn_unit(0, "dolphin", sea - Vector2(40, 0))
 	var squid := w.spawn_unit(1, "squid", air_defense.position - Vector2(20, 0))
 	dolphin.order_attack(sub)
@@ -56,6 +64,9 @@ func verify_naval_weapons() -> void:
 	squid.order_attack(air_defense)
 	squid._physics_process(0.05)
 	check(sub.sonar_mark > 0 and air_defense.get_speed_mult() < 1.0, "Sonar marks a submerged target and tentacles slow a ship")
+	health = air_defense.hp
+	air_defense._physics_process(0.25)
+	check(air_defense.hp < health, "Grip inflicts damage between hits")
 	squid.order_stop()
 	check(air_defense.gripped_by == null and air_defense.grip_left == 0.0, "Stopping the squid releases its victim before the next physics tick")
 	squid.order_attack(air_defense)
@@ -87,14 +98,14 @@ func verify_naval_weapons() -> void:
 	w.fire_weapon(carrier, ship, carrier.get_active_weapon(), carrier.position)
 	w.fx._update_projectiles(1.0)
 	check(ship.hp < ship.max_hp and w.fx.sortie_phase(carrier) == "air_return" and w.fx._projectiles.is_empty(), "Carrier strike changes to a recovery flight after one impact")
-	var plane := w.fx.planes[carrier]
+	var plane := w.fx.planes[0]
 	w.apply_area_damage(plane.position, 30, 25, "rocket", 1, ship, true, false, true)
 	check(plane.hp == 50 and plane.returning, "Anti-air splash damages a returning aircraft")
 	check(w.save_match() and w.load_match(), "Reload with a returning carrier sortie")
 	ship = w.get_team_units(1).filter(func(u): return u.entity_id == "missile_ship")[0]
 	carrier = w.get_team_units(0).filter(func(u): return u.entity_id == "carrier")[0]
 	health = ship.hp
-	check(w.fx.planes[carrier].hp == 50, "Reload preserves carrier aircraft damage")
+	check(w.fx.planes[0].hp == 50, "Reload preserves carrier aircraft damage")
 	carrier.position += Vector2(12, 0)
 	w.fx._update_projectiles(2.0)
 	check(not w.fx.has_sortie(carrier) and ship.hp == health, "Recovery is never a second strike")
@@ -102,7 +113,7 @@ func verify_naval_weapons() -> void:
 	w.fx._update_projectiles(0.25)
 	carrier.order_stop()
 	w.fire_weapon(carrier, ship, carrier.get_active_weapon(), carrier.position)
-	check(w.fx.planes.size() == 1 and w.fx.sortie_phase(carrier) == "air_return", "Stop recalls the aircraft and blocks a second launch during recovery")
+	check(w.fx.planes.size() == 3 and w.fx.sortie_phase(carrier) == "air_return", "Stop recalls the aircraft and blocks a second launch during recovery")
 	w.fx._update_projectiles(1.0)
 	check(not w.fx.has_sortie(carrier) and ship.hp == health, "A recalled aircraft never drops its payload")
 	var tank := w.spawn_unit(1, "apocalypse_tank", sea)
@@ -115,10 +126,12 @@ func verify_naval_weapons() -> void:
 		w.fx.spawn_projectile(sea, null, sea + Vector2(distance, 0), GameData.UNITS.missile_ship.weapon, 0)
 	check(w.fx.intercept(tank, aa) and w.fx.has_sortie(carrier) and w.fx._projectiles[0].end == sea + Vector2(120, 0), "Intercept the earliest impact before a returning aircraft or later missile")
 	check(w.fx.intercept(tank, aa) and w.fx.has_sortie(carrier), "Remaining missile takes priority over recovery")
-	check(w.fx.intercept(tank, aa) and not w.fx.has_sortie(carrier), "Recovery remains interceptable after threats clear")
+	for left in [2, 1, 0]:
+		check(w.fx.intercept(tank, aa) and w.fx.planes.size() == left, "Each interception removes only one returning aircraft")
 	w.fire_weapon(carrier, ship, carrier.get_active_weapon(), carrier.position)
 	tank._physics_process(0.05)
-	check(not w.fx.has_sortie(carrier) and tank._fire_cd > 0, "Secondary anti-air weapon intercepts a carrier sortie")
+	check(w.fx.planes.size() == 2 and tank._fire_cd > 0, "Secondary anti-air weapon intercepts one aircraft")
+	w.fx.remove_sortie(carrier)
 	w.fire_weapon(carrier, ship, carrier.get_active_weapon(), carrier.position)
 	w.fx._update_projectiles(0.25)
 	w._remove_entity(ship)
@@ -203,7 +216,7 @@ func verify_shipyard() -> void:
 	var cash := w.get_credits(0)
 	w.enqueue_item(0, "cutter")
 	w._process_queues(60)
-	check(w.count_unit_type(0, "cutter") == 0 and w.get_active_queue_entry(0, "vehicle").progress == 1.0, "A ship waits at the occupied slip")
+	check(w.count_unit_type(0, "cutter") == 0 and w.get_active_queue_entry(0, "naval").progress == 1.0, "A ship waits at the occupied slip")
 	var blocked := slip + Vector2i(0, -2)
 	map.set_tile(blocked, GameData.TileType.WATER)
 	w._process_queues(1)
@@ -486,4 +499,4 @@ func verify_field() -> void:
 	w._process_queues(1)
 	w.find_first_building(0, "dock").take_damage(99999, "siege", 1)
 	w._process_queues(1)
-	check(w.get_queue_size(0,"vehicle") == 1 and w.team_state[0].queues.vehicle[0].id == "wing", "Losing shipyard preserves aircraft production")
+	check(w.get_queue_size(0,"air") == 1 and w.team_state[0].queues.air[0].id == "wing", "Losing shipyard preserves aircraft production")

@@ -62,6 +62,9 @@ var controlled_unit: Unit
 var original_team := -1
 var sonar_mark := 0.0
 var chrono_lock := 0.0
+var unsafe_ore := Vector2i(-1, -1)
+var avoid_until := 0.0
+var grip_damage := 0.0
 var grip_left := 0.0
 var gripped_by: Unit
 var _blink_cd: float = 0.0
@@ -111,6 +114,11 @@ var _sprite_lift := 0.0
 var _wake: Polygon2D
 var _rotor: Node2D
 var _turret_sprite: Sprite2D
+var _turret_rest := Vector2.ZERO
+var _recoil := 0.0
+var _prone := 0.0
+var _stride := 0.0
+var _track_pos := Vector2.ZERO
 var _disguise_sprite: Sprite2D
 var _rider_arms: Dictionary = {}
 
@@ -355,7 +363,14 @@ func take_damage(amount: float, damage_type: String, attacker_team: int, attacke
 	var dmg: float = amount
 	if deployed and entity_id == "gi":
 		dmg *= 0.65
+	var before := hp
 	super.take_damage(dmg, damage_type, attacker_team, attacker_ref)
+	if is_infantry and not is_air and hp < before and entity_id != "guard_dog": _prone = 0.75
+	if can_harvest and is_alive and hp < before and order_mode == OrderMode.HARVEST and orders.is_empty():
+		if cargo > 0 or get_hp_ratio() < 0.65:
+			unsafe_ore = _map.world_to_cell(position)
+			avoid_until = world_ref.elapsed_time + 20.0
+			order_return_refinery()
 
 var orders: Array = []
 var pace := 0.0
@@ -456,7 +471,7 @@ func harvest_status() -> String:
 	return UnitHarvester.harvest_status(self)
 
 func order_stop() -> void:
-	if entity_id == "carrier": world_ref.fx.recall_sortie(self)
+	if entity_id in ["carrier", "cutter"]: world_ref.fx.recall_sortie(self)
 	orders.clear()
 	_clear_current_order()
 
@@ -570,9 +585,15 @@ func _advance_status(delta: float) -> float:
 	_scan_timer -= delta
 	if sonar_mark > 0.0 or grip_left > 0.0:
 		sonar_mark = maxf(0.0, sonar_mark - delta)
-		grip_left = maxf(0.0, grip_left - delta)
-		if grip_left > 0.0 and not _grip_active(): grip_left = 0.0
-		if grip_left == 0.0: gripped_by = null
+		if grip_left > 0.0:
+			if _grip_active():
+				var remaining := maxf(0.0, grip_left - delta)
+				var ticks := ceili(grip_left * 4.0) - ceili(remaining * 4.0)
+				if ticks > 0 and grip_damage > 0: take_damage(grip_damage * ticks * 0.25, "cannon", gripped_by.team, gripped_by)
+				if not is_alive: return 0.0
+				grip_left = remaining
+			else: break_grip()
+			if grip_left == 0.0: gripped_by = null
 		queue_redraw()
 
 	# Self-healing (Tanya / Apocalypse Tank)
@@ -656,6 +677,8 @@ func _update_facing(delta: float, moved: bool) -> void:
 	if _is_fleet:
 		_update_fleet(delta, moved)
 	else:
+		if not is_air and visible:
+			UnitVisuals.update_ground(self, delta, moved)
 		if is_air and _hull_sprite.position.y != -air_altitude:
 			_hull_sprite.position.y = -air_altitude
 		if _hull_angle != _last_hull_angle:
@@ -929,6 +952,7 @@ func _aim_and_fire(enemy: EntityBase, w: Dictionary, delta: float) -> void:
 	_aim_and_fire_pos(enemy.position, w, delta, enemy)
 
 func _aim_and_fire_pos(aim_pos: Vector2, w: Dictionary, delta: float, target: EntityBase = null) -> void:
+	if _is_cutter and w.proj_type == "depth_charge" and _fx.has_sortie(self): return
 	var use_cached := w == _active_weapon
 	if (use_cached and _aw_is_air_strike) or (not use_cached and w.proj_type == "air_strike"):
 		if _fx.has_sortie(self): return
@@ -946,6 +970,10 @@ func _aim_and_fire_pos(aim_pos: Vector2, w: Dictionary, delta: float, target: En
 			var base_dmg: float = _aw_damage if use_cached else float(w["damage"])
 			_fire_cd += cd * _vet_cd_mult
 			var muzzle: Vector2 = position + Vector2.from_angle(active_ang) * (radius + 2.0)
+			if visible and not is_air and not _is_fleet and w.proj_type in ["bullet", "shell", "dual_shell"]:
+				if _turret_sprite != null: _recoil = 0.16
+				var tip := muzzle - Vector2(0, _sprite_lift)
+				_fx.spawn_beam(tip, tip + Vector2.from_angle(active_ang) * 6.0, Color("ffce66"), 3.0)
 			var dmg: float = base_dmg * _vet_dmg_mult
 			if (use_cached and _aw_is_detonate) or (not use_cached and w.proj_type == "detonate"):
 				_destroy(team)
@@ -1064,4 +1092,4 @@ func _on_destroyed(attacker_team: int) -> void:
 	UnitEffects.on_destroyed(self, attacker_team)
 
 func _draw() -> void:
-	UnitVisuals.draw_unit(self)
+	if not is_queued_for_deletion(): UnitVisuals.draw_unit(self)

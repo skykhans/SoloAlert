@@ -11,6 +11,50 @@ func run_suite() -> void:
 	verify_mining_routes()
 	verify_refinery_queue()
 	verify_producer_loss()
+	verify_parallel_tracks()
+
+func verify_parallel_tracks() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "starting_credits":10000, "fog_enabled":false})
+	var x := 14
+	for id in ["power_plant", "refinery", "barracks", "war_factory", "airfield", "dock"]:
+		w.place_building(0, id, Vector2i(x, 64), true)
+		x += 5
+	var miner: Unit = w.units.back()
+	miner.order_harvest_cell(Vector2i(26,40))
+	miner.cargo = 50
+	miner.take_damage(30.0, "cannon", 1)
+	check(miner.order_mode == Unit.OrderMode.RETURN_ORE and miner.avoid_until == 20.0, "Loaded miner withdraws and remembers danger")
+	var items := ["power_plant", "wall", "gi", "ifv", "wing", "ferry"]
+	check(items.all(func(id): return w.enqueue_item(0, id)), "All six production tracks accept orders")
+	w._process_queues(0.25)
+	var paid := 0
+	for track in GameData.TRACKS:
+		var entry := w.get_active_queue_entry(0, track)
+		check(entry.get("paid", 0) > 0, "Parallel spending on " + track)
+		paid += entry.get("paid", 0)
+	check(w.get_credits(0) == 10000 - paid and w.save_match() and w.load_match() and items.all(func(id): return w.get_item_queue_count(0, id) == 1), "Six paid orders survive save and restore")
+	w._process_queues(60.0)
+	check(w.get_ready_building(0, "building") == "power_plant" and w.get_ready_building(0, "defense") == "wall", "Two independent placement slots")
+	var balance := w.get_credits(0)
+	w.cancel_queue(0, "building")
+	check(w.get_ready_building(0, "defense") == "wall" and w.get_credits(0) == balance + GameData.BUILDINGS.power_plant.cost, "Canceling one placement refunds only that slot")
+	w.cancel_queue(0, "naval")
+	for id in ["ifv", "wing", "ferry"]: w.enqueue_item(0, id)
+	w.save_match()
+	var old: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(w.SAVE_PATH))
+	old.version = 4
+	for team in old.team_state.values():
+		team.ready_building = team.ready_defense
+		team.erase("ready_defense")
+		if team.has("defense_faction"):
+			team.ready_faction = team.defense_faction
+			team.erase("defense_faction")
+		team.queues.vehicle.append_array(team.queues.air + team.queues.naval)
+		for track in ["defense", "air", "naval"]: team.queues.erase(track)
+	var file := FileAccess.open(w.SAVE_PATH, FileAccess.WRITE)
+	file.store_string(JSON.stringify(old))
+	file.close()
+	check(w.load_match() and w.get_ready_building(0, "defense") == "wall" and ["vehicle", "air", "naval"].all(func(track): return w.get_queue_size(0, track) == 1), "V4 mixed vehicle orders split correctly and retain ready defenses")
 
 func verify_column_and_mining() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
@@ -255,13 +299,13 @@ func verify_wall_line() -> void:
 	w.notification(NOTIFICATION_APPLICATION_FOCUS_OUT)
 	press.pressed = false
 	w.handle_world_input(press)
-	check(w.get_ready_building(0) == "wall" and w.count_building_type(0, "wall") == 0, "Focus loss cancels wall gesture without spending the ready segment")
+	check(w.get_ready_building(0, "defense") == "wall" and w.count_building_type(0, "wall") == 0, "Focus loss cancels wall gesture without spending the ready segment")
 	map.set_tile(start + Vector2i(2,0), GameData.TileType.WATER)
 	mouse_order(map.cell_to_world(start), MOUSE_BUTTON_LEFT, Vector2(128,5))
-	check(w.get_ready_building(0) == "wall" and w.get_credits(0) == cash - price, "Blocked wall line preserves the ready segment")
+	check(w.get_ready_building(0, "defense") == "wall" and w.get_credits(0) == cash - price, "Blocked wall line preserves the ready segment")
 	map.set_tile(start + Vector2i(2,0), GameData.TileType.DIRT)
 	mouse_order(map.cell_to_world(start + Vector2i(4,0)), MOUSE_BUTTON_LEFT, Vector2(-128,5))
-	check(w.count_building_type(0, "wall") == 1 and w.get_queue_size(0, "building") == 1 and w.get_credits(0) == cash - price, "Reverse drag places one paid segment and starts the next")
+	check(w.count_building_type(0, "wall") == 1 and w.get_queue_size(0, "defense") == 1 and w.get_credits(0) == cash - price, "Reverse drag places one paid segment and starts the next")
 	w._process_queues(0.5)
 	w.toggle_pause_or_cancel(0, "wall")
 	w._process_queues(10)
@@ -275,9 +319,9 @@ func verify_wall_line() -> void:
 	mouse_order(map.cell_to_world(start + Vector2i.DOWN), MOUSE_BUTTON_LEFT, Vector2(2,64))
 	var blocker := w.spawn_unit(0, "gi", map.cell_to_world(start + Vector2i(0,2)))
 	w._process_queues(1)
-	check(w.count_building_type(0, "wall") == 6 and w.get_ready_building(0) == "wall" and w.get_queue_size(0, "building") == 0, "New blocker halts automatic placement without losing payment")
+	check(w.count_building_type(0, "wall") == 6 and w.get_ready_building(0, "defense") == "wall" and w.get_queue_size(0, "defense") == 0, "New blocker halts automatic placement without losing payment")
 	w._remove_entity(blocker)
-	w.cancel_queue(0, "building")
+	w.cancel_queue(0, "defense")
 	check(w.get_credits(0) == cash - 6 * price, "Only the unplaced wall segment is refunded")
 
 func verify_service_orders() -> void:
@@ -451,12 +495,12 @@ func verify_producer_loss() -> void:
 	balance = w.get_credits(0)
 	for i in 8: w.enqueue_item(0, "wing")
 	w._process_queues(1)
-	var front := w.get_active_queue_entry(0, "vehicle")
-	var retained := w.get_queue(0, "vehicle")[3] as Dictionary
+	var front := w.get_active_queue_entry(0, "air")
+	var retained := w.get_queue(0, "air")[3] as Dictionary
 	spare.take_damage(99999, "siege", 1)
-	check(w.get_queue_size(0, "vehicle") == 4 and is_same(retained, w.get_queue(0, "vehicle")[3]) and w.get_credits(0) == balance - front.paid, "Capacity reduction keeps earliest four aircraft orders")
+	check(w.get_queue_size(0, "air") == 4 and is_same(retained, w.get_queue(0, "air")[3]) and w.get_credits(0) == balance - front.paid, "Capacity reduction keeps earliest four aircraft orders")
 	airport.take_damage(99999, "siege", 1)
-	check(w.get_queue_size(0, "vehicle") == 0 and w.get_credits(0) == balance, "Last airport refunds paid amount once")
+	check(w.get_queue_size(0, "air") == 0 and w.get_credits(0) == balance, "Last airport refunds paid amount once")
 	var yard := w.find_first_building(1, "con_yard")
 	w.capture_building(yard, 0)
 	w.handle_click(yard.position)

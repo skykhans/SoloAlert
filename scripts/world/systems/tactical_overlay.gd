@@ -5,8 +5,9 @@ extends Node2D
 var world: BattleWorld
 
 func _draw() -> void:
-	if world == null:
-		return
+	if world.rally_seconds > 0:
+		draw_arc(world.rally_ping, 28, 0, TAU, 32, Color.AQUAMARINE, 3)
+		draw_string(UITheme.FONT, world.rally_ping + Vector2(-32,-36), tr("MAP_TARGET"), HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color.AQUAMARINE)
 	var bmap := world.battle_map
 	for cell in world._sensor_warnings:
 		var dest := bmap.cell_to_world(cell)
@@ -55,7 +56,7 @@ func _draw() -> void:
 		return
 	var mouse_world: Vector2 = world.get_global_mouse_position()
 	if cm == BattleWorld.CursorMode.PLACE_BUILDING:
-		var pending_build_id := world.get_ready_building(GameData.Team.PLAYER)
+		var pending_build_id := world.get_ready_building(GameData.Team.PLAYER, world.placement_track)
 		var rad_px: float = float(GameData.BUILD_RADIUS_TILES * GameData.TILE_SIZE)
 		for b in world.get_team_buildings(GameData.Team.PLAYER):
 			if b.entity_id == "outpost": continue
@@ -75,7 +76,10 @@ func _draw() -> void:
 			var label := tr("MAP_BLOCKED") if blocked else tr("MAP_WALL_COST") % [line.size(), (line.size() - 1) * def.cost]
 			draw_string(UITheme.FONT, mouse_world + Vector2(-55, -24), label, HORIZONTAL_ALIGNMENT_CENTER, 110, 14, Color.ORANGE_RED if blocked else Color.WHITE)
 			return
-		var overall_ok: bool = world.can_place_building(GameData.Team.PLAYER, pending_build_id, origin)
+		var reason := world.production.placement_error(0, pending_build_id, origin)
+		var overall_ok := reason.is_empty()
+		if not overall_ok:
+			draw_string(UITheme.FONT, mouse_world + Vector2(18,-28), reason, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color.ORANGE_RED)
 		for dy in range(sz.y):
 			for dx in range(sz.x):
 				_draw_placement_tile(origin + Vector2i(dx, dy), overall_ok)

@@ -35,21 +35,27 @@ class DeckPlane extends Node2D:
 		if returning:
 			destination = carrier.position
 		elif not force_fire:
-			if not is_instance_valid(target) or not target.is_alive or target.is_queued_for_deletion() or carrier.world_ref.allied(carrier.team, target.team) or not target.can_be_hit_by(carrier.def_data.weapon) or (target is Unit and target.hidden_from(carrier.team)):
+			if not is_instance_valid(target) or not target.is_alive or target.is_queued_for_deletion() or carrier.world_ref.allied(carrier.team, target.team) or not target.can_be_hit_by(weapon_data()) or (target is Unit and target.hidden_from(carrier.team)):
 				recall()
 			else:
 				destination = target.position
 
+	func weapon_data() -> Dictionary:
+		return carrier.def_data.depth_charge if carrier._is_cutter else carrier.def_data.weapon
+
 	func advance(delta: float) -> bool:
 		track()
-		var weapon: Dictionary = carrier.def_data.weapon
+		var weapon := weapon_data()
 		update_pose()
 		position = position.move_toward(destination, weapon.speed * delta)
 		visible = carrier.world_ref.allied(carrier.team, 0) or carrier.world_ref.fog_of_war.is_world_visible(position)
 		if position != destination: return false
 		if returning: return true
-		carrier.world_ref.apply_area_damage(position, weapon.splash, damage, weapon.damage_type, carrier.team, carrier, false, force_fire)
-		carrier.world_ref.fx.spawn_explosion(position, 48.0, true)
+		if carrier._is_cutter:
+			carrier.world_ref.fx.spawn_projectile(position, target, position, weapon, carrier.team, damage, carrier)
+		else:
+			carrier.world_ref.apply_area_damage(position, weapon.splash, damage, weapon.damage_type, carrier.team, carrier, false, force_fire)
+			carrier.world_ref.fx.spawn_explosion(position, 32.0, true)
 		recall()
 		return false
 
@@ -64,10 +70,12 @@ class DeckPlane extends Node2D:
 			draw_rect(Rect2(-9,-14,18,2), Color("273338"))
 			draw_rect(Rect2(-9,-14,18 * hp / GameData.UNITS.carrier.plane_hp,2), Color("f3b044"))
 
-var planes: Dictionary[Unit, DeckPlane] = {}
+var planes: Array[DeckPlane] = []
 var _projectiles: Array[Dictionary] = []
 var _beams: Array[Dictionary] = []
 var _explosions: Array[Dictionary] = []
+var _tracks: Array[Dictionary] = []
+var _wrecks: Array[Dictionary] = []
 var _craters: Array[Dictionary] = []
 var _smokes: Array[Dictionary] = []
 var _popups: Array[Dictionary] = []
@@ -119,11 +127,13 @@ func _remove_projectile_at(idx: int) -> void:
 		_proj_pool.append(p)
 
 func clear_all() -> void:
-	for plane in planes.values(): plane.queue_free()
+	for plane in planes: plane.queue_free()
 	planes.clear()
 	_projectiles.clear()
 	_beams.clear()
 	_explosions.clear()
+	_tracks.clear()
+	_wrecks.clear()
 	_craters.clear()
 	_smokes.clear()
 	_popups.clear()
@@ -187,34 +197,42 @@ func launch_sortie(carrier: Unit, start: Vector2, target: EntityBase, goal: Vect
 	plane.destination = goal
 	plane.damage = damage
 	plane.force_fire = forced
-	plane.jet = SpriteAtlas.get_unit_hull("wing", carrier.faction)
+	plane.jet = SpriteAtlas.get_unit_hull("transport_heli" if carrier._is_cutter else "wing", carrier.faction)
 	plane.update_pose()
 	plane.visible = world_ref.allied(carrier.team, 0) or world_ref.fog_of_war.is_world_visible(start)
-	planes[carrier] = plane
+	planes.append(plane)
 	add_child(plane)
 	return plane
 
 func sortie_phase(carrier: Unit) -> String:
-	if not planes.has(carrier): return ""
-	return "air_return" if planes[carrier].returning else "air_strike"
+	var phase := ""
+	for plane in planes:
+		if plane.carrier != carrier: continue
+		if not plane.returning: return "air_strike"
+		phase = "air_return"
+	return phase
 
 func has_sortie(carrier: Unit) -> bool:
-	return planes.has(carrier)
+	return planes.any(func(plane): return plane.carrier == carrier)
 
 func recall_sortie(carrier: Unit) -> void:
-	if planes.has(carrier): planes[carrier].recall()
+	for plane in planes:
+		if plane.carrier == carrier: plane.recall()
 
 func remove_sortie(carrier: Unit) -> void:
-	if not planes.has(carrier): return
-	planes[carrier].hide()
-	planes[carrier].queue_free()
-	planes.erase(carrier)
+	for plane in planes.duplicate():
+		if plane.carrier == carrier: _remove_plane(plane)
+
+func _remove_plane(plane: DeckPlane) -> void:
+	plane.hide()
+	plane.queue_free()
+	planes.erase(plane)
 
 func hit_plane(plane: DeckPlane, damage: float) -> void:
 	plane.hp -= damage
 	if plane.hp <= 0.0:
 		spawn_explosion(plane.air_position(), 12.0, false, true)
-		remove_sortie(plane.carrier)
+		_remove_plane(plane)
 	else:
 		plane.queue_redraw()
 
@@ -236,10 +254,10 @@ func intercept(defender: EntityBase, weapon: Dictionary) -> bool:
 			best = i
 			best_eta = eta
 	var aircraft: DeckPlane
-	for plane in planes.values():
+	for plane in planes:
 		if world_ref.allied(plane.carrier.team, defender.team) or dpos.distance_squared_to(plane.position) > w_range2: continue
 		plane.track()
-		var eta: float = plane.position.distance_to(plane.destination) / GameData.UNITS.carrier.weapon.speed
+		var eta: float = plane.position.distance_to(plane.destination) / plane.weapon_data().speed
 		var recovery := aircraft != null and aircraft.returning
 		if plane.returning and (best >= 0 or (aircraft != null and not recovery)): continue
 		if eta >= best_eta and not (recovery and not plane.returning): continue
@@ -303,6 +321,18 @@ func _spawn_burst(pos: Vector2, size: float, duration: float, water: bool) -> vo
 func _over_water(pos: Vector2) -> bool:
 	var map: BattleMap = world_ref.battle_map
 	return map.get_tile(map.world_to_cell(pos)) == GameData.TileType.WATER
+
+func leave_tracks(start: Vector2, end: Vector2) -> void:
+	if _tracks.size() >= 320: return
+	_tracks.append({"pos":start, "end":end, "offset":start.direction_to(end).orthogonal() * 8.0, "life":3.0})
+
+func leave_wreck(u: Unit) -> void:
+	if _wrecks.size() >= 48: return
+	var sprite := u._hull_sprite
+	var size := sprite.texture.get_size() / Vector2(sprite.hframes, sprite.vframes)
+	var scale := sprite.scale * Vector2(-1 if sprite.flip_h else 1, 1)
+	_wrecks.append({"pos":u.position, "texture":sprite.texture, "src":Rect2(Vector2(sprite.frame_coords) * size, size),
+		"scale":scale, "dest":sprite.get_rect(), "infantry":u.is_infantry, "life":2.0 if u.is_infantry else 7.0})
 
 func spawn_explosion(pos: Vector2, radius: float, leave_crater: bool = false, airborne: bool = false) -> void:
 	AudioSynth.play_at(world_ref, "explosion", pos, -4.0 if radius < 28.0 else 0.0)
@@ -396,19 +426,18 @@ func _process(delta: float) -> void:
 	var crater_changed := _craters.size() != craters_before
 	var has_active := (
 		not _projectiles.is_empty() or not _beams.is_empty() or not _explosions.is_empty()
-		or not _smokes.is_empty() or not _popups.is_empty()
+		or not _smokes.is_empty() or not _popups.is_empty() or not _tracks.is_empty() or not _wrecks.is_empty()
 		or not _move_markers.is_empty() or not _nukes.is_empty() or not _storms.is_empty()
 	)
 	if has_active or crater_changed or _had_visuals:
 		_had_visuals = has_active
-		if has_active:
-			_surface.queue_redraw()
+		_surface.queue_redraw()
 		queue_redraw()
 
 func _update_projectiles(delta: float) -> void:
 	if not planes.is_empty():
-		for plane in planes.values():
-			if plane.advance(delta): remove_sortie(plane.carrier)
+		for plane in planes.duplicate():
+			if not plane.is_queued_for_deletion() and plane.advance(delta): _remove_plane(plane)
 	for i in range(_projectiles.size() - 1, -1, -1):
 		var p: Dictionary = _projectiles[i]
 		var pt: String = p["type"]
@@ -540,6 +569,8 @@ func _update_decay_lists(delta: float) -> void:
 	if not _beams.is_empty(): _decay_simple(_beams, delta, _beam_pool, true)
 	if not _explosions.is_empty(): _decay_simple(_explosions, delta, _exp_pool)
 	if not _craters.is_empty(): _decay_simple(_craters, delta)
+	if not _tracks.is_empty(): _decay_simple(_tracks, delta)
+	if not _wrecks.is_empty(): _decay_simple(_wrecks, delta)
 	if not _move_markers.is_empty(): _decay_simple(_move_markers, delta)
 	if not _smokes.is_empty():
 		var i := _smokes.size() - 1
@@ -593,6 +624,17 @@ func _visible_rect(margin: float = 220.0) -> Rect2:
 
 func _draw_surface() -> void:
 	var vis := _visible_rect(220.0)
+	for mark in _tracks:
+		if not vis.has_point(mark.pos): continue
+		var tint := Color(0.10, 0.07, 0.04, mark.life * 0.075)
+		_surface.draw_line(mark.pos + mark.offset, mark.end + mark.offset, tint, 4.0)
+		_surface.draw_line(mark.pos - mark.offset, mark.end - mark.offset, tint, 4.0)
+	for wreck in _wrecks:
+		if not vis.has_point(wreck.pos): continue
+		var angle := smoothstep(0.0, 0.22, 2.0 - wreck.life) * 1.5 if wreck.infantry else 0.0
+		_surface.draw_set_transform(wreck.pos, angle, wreck.scale)
+		_surface.draw_texture_rect_region(wreck.texture, wreck.dest, wreck.src, Color(0.38, 0.30, 0.25, minf(1, wreck.life)))
+		_surface.draw_set_transform(Vector2.ZERO)
 	for e in _explosions:
 		if e.water and vis.has_point(e.pos):
 			var frac: float = 1.0 - e.life / e.max_life

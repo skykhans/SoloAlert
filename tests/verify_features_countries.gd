@@ -5,6 +5,20 @@ func run_suite() -> void:
 	verify_catalog()
 	verify_country_rosters()
 	verify_national_support()
+	verify_blueprints()
+
+func verify_blueprints() -> void:
+	for faction in ["allied", "soviet"]:
+		main._start_match({"map_id":"ore_valley", "seed":2026, "player_faction":faction, "starting_credits":10000})
+		w.place_building(0, "barracks", Vector2i(20, 64), true)
+		var expected := ["chrono_legion", "psion"] if faction == "allied" else ["sky_trooper", "tesla_trooper"]
+		for i in 2:
+			var lab := w.place_building(1, "tech_center", Vector2i(50 + i * 6, 15), true, "allied" if i == 0 else "soviet")
+			w.production.infiltrate(w.spawn_unit(0, "spy", lab.position), lab)
+			check(not w.production.can_infiltrate(0, lab) and w.enqueue_item(0, expected[i]), "Blueprint unlocks once for " + expected[i])
+			w._process_queues(60)
+			check(w.units.back().entity_id == expected[i] and w.units.back().vet_rank == 1, "Stolen plan trains a veteran " + expected[i])
+		check(w.save_match() and w.load_match() and w.team_state[0].stolen_plans == expected, "Both lab plans survive restore for " + faction)
 
 func verify_standard_rules() -> void:
 	var seats := [{"country":"韩国", "faction":"allied", "side":0, "spawn":0}, {"country":"伊拉克", "faction":"soviet", "side":1, "spawn":1}]
@@ -52,7 +66,7 @@ func verify_standard_rules() -> void:
 	check(track.passengers.size() == 5 and not EntityBase.Logistics.accepts(track,w.get_team_units(1)[0]), "Transport capacity enforced")
 	w.place_building(0,"airfield",Vector2i(6,68),true)
 	for i in 4: w.enqueue_item(0,"wing")
-	check(w.get_queue_size(0,"vehicle") == 4 and not w.enqueue_item(0,"wing"), "Queued aircraft reserve the available slots")
+	check(w.get_queue_size(0,"air") == 4 and not w.enqueue_item(0,"wing"), "Queued aircraft reserve the available slots")
 	w._process_queues(60)
 	check(w.units.back().display_name == "黑鹰战机", "Country variant used at production")
 	w.place_building(0,"refinery",Vector2i(15,60),true)
@@ -148,3 +162,5 @@ func verify_national_support() -> void:
 	var target := w.battle_map.cell_to_world(Vector2i(39, 54))
 	check(first.drop_ready() and second.drop_ready() and w.launch_airdrop(first, target), "Powered airfields offer a national drop")
 	check(not w.launch_airdrop(second, target) and strip.drop_ready(), "National cooldown shared across airfields and separate from neutral strip")
+	w._process_superweapons(5.0)
+	check(w.save_match() and w.load_match() and is_equal_approx(w.find_first_building(0, "airfield").drop_remaining(), GameData.SUPPORT_COOLDOWN - 5.0) and w.find_first_building(0, "airstrip").drop_ready(), "National and captured airstrip timers stay independent after loading")

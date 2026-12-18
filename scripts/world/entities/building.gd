@@ -29,7 +29,7 @@ var _turret_angle: float = 0.0
 var _smoke_timer: float = 0.0
 var _power_blink_cd: float = 0.0
 var _relay_frame := -1
-var _build_flash: float = 0.35
+var _build_flash := 0.0
 var _b_bucket: int = -1
 var _b_bucket_idx: int = -1
 
@@ -82,6 +82,14 @@ func setup(b_id: String, b_team: int, b_faction: String, origin: Vector2i, world
 	_sprite.scale = _visual_size / _sprite.texture.get_size()
 	_sprite.position.y = (base.y - _visual_size.y) * 0.5
 	add_child(_sprite)
+
+func reveal_construction(left := 0.6) -> void:
+	_build_flash = left
+	var size := _sprite.texture.get_size()
+	var cut := floorf(size.y * 0.9 * left / 0.6)
+	_sprite.region_enabled = cut > 0
+	_sprite.region_rect = Rect2(0, cut, size.x, size.y - cut)
+	_sprite.position.y = get_pixel_half_size().y - (size.y - cut) * _sprite.scale.y * 0.5
 
 func unload_queue() -> Array[Unit]:
 	var waiting: Array[Unit] = []
@@ -154,6 +162,9 @@ func activate() -> void:
 			world_ref.set_cursor_mode(BattleWorld.CursorMode.AIRDROP)
 			world_ref.status_message.emit(tr("BUILDING_DROP_TARGET"), Color.SKY_BLUE)
 		"con_yard":
+			if not world_ref.rule_enabled("repack"):
+				world_ref.status_message.emit(tr("BUILDING_REPACK_DISABLED"), Color.ORANGE)
+				return
 			if not demolition.is_empty():
 				world_ref.status_message.emit(tr("BUILDING_DEFUSE"), Color.ORANGE)
 				return
@@ -203,11 +214,7 @@ func _process(delta: float) -> void:
 			if fired:
 				_fire_cd += 1.0
 	if _build_flash > 0.0:
-		_build_flash = maxf(0.0, _build_flash - delta)
-		if _sprite != null:
-			var s: float = lerpf(1.0, 0.88, _build_flash / 0.35)
-			_sprite.scale = _visual_size * s / _sprite.texture.get_size()
-			_sprite.position.y = (get_pixel_half_size().y * 2.0 - _visual_size.y * s) * 0.5
+		reveal_construction(maxf(0.0, _build_flash - delta))
 
 	if is_repairing:
 		var requested := minf(max_hp - hp, 48.0 * delta)
@@ -227,7 +234,9 @@ func _process(delta: float) -> void:
 
 	# Damage smoke
 	var hp_ratio := get_hp_ratio()
-	if hp_ratio < 0.55:
+	var tint := Color("906958") if hp_ratio < 0.25 else Color("c3b8a9") if hp_ratio < 0.55 else Color.WHITE
+	if _sprite.self_modulate != tint: _sprite.self_modulate = tint
+	if hp_ratio < 0.55 and visible:
 		_smoke_timer -= delta
 		if _smoke_timer <= 0.0:
 			_smoke_timer = 0.22 if hp_ratio < 0.25 else 0.48
@@ -304,6 +313,7 @@ func _on_destroyed(attacker_team: int) -> void:
 			world_ref.apply_area_damage(position, 175.0, 420.0, "siege", attacker_team)
 
 func _draw() -> void:
+	if is_queued_for_deletion(): return
 	var hs: Vector2 = get_pixel_half_size()
 	var ground := Transform2D(Vector2.RIGHT, Vector2(-0.48, 0.38), Vector2(0, hs.y))
 	draw_set_transform_matrix(ground)

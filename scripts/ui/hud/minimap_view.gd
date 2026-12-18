@@ -64,7 +64,7 @@ func _process(delta: float) -> void:
 	_refresh_timer += delta
 	if _refresh_timer >= 0.16:
 		_refresh_timer = 0.0
-		if world_ref != null and not world_ref.team_state.is_empty() and world_ref.is_radar_online(GameData.Team.PLAYER):
+		if world_ref != null and not world_ref.team_state.is_empty() and (world_ref.spectating or world_ref.is_radar_online(GameData.Team.PLAYER)):
 			_refresh_pixels()
 	queue_redraw()
 
@@ -75,11 +75,14 @@ func _notification(what: int) -> void:
 func _gui_input(event: InputEvent) -> void:
 	if world_ref == null or world_ref.battle_map == null:
 		return
-	if world_ref.match_ended or not world_ref.is_radar_online(GameData.Team.PLAYER):
+	if world_ref.match_ended or not (world_ref.spectating or world_ref.is_radar_online(GameData.Team.PLAYER)):
 		_dragging = false
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT and mb.alt_pressed and mb.pressed:
+			world_ref.request_support(_local_to_world(mb.position))
+			return
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			_dragging = mb.pressed and not world_ref.issue_map_target(_local_to_world(mb.position), mb.shift_pressed)
 			if _dragging:
@@ -141,7 +144,7 @@ func _draw() -> void:
 	if world_ref == null or world_ref.team_state.is_empty():
 		return
 
-	if not world_ref.is_radar_online(GameData.Team.PLAYER):
+	if not (world_ref.spectating or world_ref.is_radar_online(GameData.Team.PLAYER)):
 		var center := size * 0.5
 		var ink := Color("62b2a83d")
 		draw_rect(Rect2(Vector2.ZERO, size), Color("0a1c20"))
@@ -180,6 +183,8 @@ func _draw() -> void:
 
 	# Draw buildings
 	for b in world_ref.buildings:
+		if b.is_alive and b.def_data.has("superweapon") and not world_ref.allied(0, b.team):
+			draw_arc(b.position * Vector2(sx,sy), 6, 0, TAU, 16, Color.ORANGE_RED, 2)
 		if not b.is_alive or not b.visible:
 			continue
 		var r := Rect2(
@@ -199,7 +204,7 @@ func _draw() -> void:
 		if (u.cloaked or u._is_submerged or not u.disguise.is_empty()) and u.hidden_from(0):
 			if u.disguise.is_empty(): continue
 			team_idx = int(u.disguise.team)
-		var dot_col: Color = dot_colors[team_idx] if (team_idx >= 0 and team_idx < dot_n) else u.get_team_color().lightened(0.28)
+		var dot_col: Color = dot_colors[world_ref.color_index(team_idx)] if (team_idx >= 0 and team_idx < dot_n) else u.get_team_color().lightened(0.28)
 		var upos := u.position
 		draw_rect(Rect2(Vector2(upos.x * sx - 1.5, upos.y * sy - 1.5), dot_size), dot_col)
 
@@ -221,6 +226,8 @@ func _draw() -> void:
 		draw_arc(ap, pr, 0.0, TAU, 18, Color(1.0, 0.22, 0.18, 1.0 - pulse_t), 2.0)
 		draw_circle(ap, 2.5, Color(1.0, 0.25, 0.20))
 
+	if world_ref.rally_seconds > 0:
+		draw_arc(world_ref.rally_ping * Vector2(sx,sy), 7, 0, TAU, 16, Color.AQUAMARINE, 2)
 	# Draw camera viewport rect
 	if world_ref.camera != null:
 		var vp_size: Vector2 = world_ref.get_viewport_rect().size / world_ref.camera.zoom

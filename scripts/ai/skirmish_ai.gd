@@ -103,13 +103,14 @@ func _tick_ai() -> void:
 		_economy.manage_expansion_mcv()
 
 	# Place finished refineries before deciding whether to replace a miner.
-	var ready_b: String = world_ref.get_ready_building(team)
-	if ready_b != "":
-		var origin := _economy.find_build_spot(ready_b)
-		if origin != Vector2i(-1, -1):
-			world_ref.place_building(team, ready_b, origin)
-		else:
-			world_ref.cancel_queue(team, "building")
+	for track in GameData.STRUCTURE_TRACKS:
+		var ready_b: String = world_ref.get_ready_building(team, track)
+		if ready_b != "":
+			var origin := _economy.find_build_spot(ready_b)
+			if origin != Vector2i(-1, -1):
+				world_ref.place_building(team, ready_b, origin)
+			else:
+				world_ref.cancel_queue(team, track)
 
 	var recovering := _economy.restore_mining()
 	if not recovering:

@@ -131,6 +131,7 @@ static func on_destroyed(u: Unit, attacker_team: int) -> void:
 		u.world_ref.fx.spawn_explosion(u.position, w.splash, true)
 		u.world_ref.apply_area_damage(u.position, w.splash, w.damage * u.get_damage_mult(), w.damage_type, u.team, u)
 	elif u.world_ref != null and u.world_ref.fx != null:
+		if u.visible and not u.is_air and not u._is_naval: u.world_ref.fx.leave_wreck(u)
 		u.world_ref.fx.spawn_explosion(u.global_position + Vector2.UP * u.air_altitude, u.radius * 1.4, not u.is_infantry, u.is_air)
 	if u.parasite_team >= 0:
 		release_parasite(u, true)

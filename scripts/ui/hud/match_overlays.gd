@@ -65,6 +65,9 @@ static func build_end_overlay(hud: BattleHUD) -> void:
 		pair.add_child(value)
 		hud._end_stats.append(value)
 
+	hud._ranking.columns = 9
+	hud._ranking.add_theme_constant_override("h_separation", 20)
+	end_vbox.add_child(hud._ranking)
 	var end_btns := HBoxContainer.new()
 	end_btns.add_theme_constant_override("separation", 14)
 	end_vbox.add_child(end_btns)
@@ -271,5 +274,24 @@ static func show_match_finished(hud: BattleHUD, victory: bool, summary: Dictiona
 	]
 	for i in values.size():
 		hud._end_stats[i].text = str(values[i])
+	for cell in hud._ranking.get_children(): cell.free()
+	_rank_row(hud, [hud.tr("MATCH_RANK"), hud.tr("SEAT_COMMANDER"), hud.tr("SEAT_TEAM"), hud.tr("MATCH_POINTS"), hud.tr("MATCH_TOTAL"), hud.tr("MATCH_MINING"), hud.tr("MATCH_KILLED"), hud.tr("MATCH_DEMOLISHED"), hud.tr("MATCH_LOST")], Color("ffe4ac"))
+	var rank := 0
+	var previous := -1
+	for i in summary.standings.size():
+		var row: Dictionary = summary.standings[i]
+		if row.points != previous: rank = i + 1
+		previous = row.points
+		var st: Dictionary = row.stats
+		var name := hud.tr("SEAT_PLAYER") if row.seat == 0 else hud.tr("SEAT_AI") % row.seat
+		_rank_row(hud, [rank, name + " · " + row.country, row.side + 1, row.points, int(st.credits_earned), int(st.get("ore_delivered", 0)), int(st.units_killed), int(st.buildings_destroyed), int(st.units_lost)], GameData.COLORS[row.color])
 	hud._end_overlay.visible = true
 	hud.get_tree().paused = true
+
+static func _rank_row(hud: BattleHUD, values: Array, color: Color) -> void:
+	for value in values:
+		var label := Label.new()
+		label.text = str(value)
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.add_theme_color_override("font_color", color)
+		hud._ranking.add_child(label)

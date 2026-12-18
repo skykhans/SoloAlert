@@ -45,6 +45,9 @@ msgstr "基洛夫空艇已出厂 · Kirov Reporting!"
 msgid "BATTLE_LINE"
 msgstr "横队"
 
+msgid "BATTLE_PING"
+msgstr "已标记目标 · %d 支盟军单位响应"
+
 msgid "BATTLE_QUICK"
 msgstr "快速存档"
 
@@ -63,6 +66,9 @@ msgstr "存档 2"
 msgid "BATTLE_SLOT_3"
 msgstr "存档 3"
 
+msgid "BATTLE_SPECTATOR"
+msgstr "已进入观战 · 跟随盟军视野"
+
 msgid "BATTLE_SQUARE"
 msgstr "方阵"
 
@@ -78,11 +84,14 @@ msgstr "断电暂停空降"
 msgid "BUILDING_DROP_TARGET"
 msgstr "左键选择空降区，右键取消"
 
+msgid "BUILDING_REPACK_DISABLED"
+msgstr "本局禁止收起基地"
+
 msgid "BUILD_BLUEPRINT"
 msgstr "蓝图"
 
 msgid "BUILD_BLUEPRINT_HINT"
-msgstr "\n实验室蓝图 · 任意己方兵营均可训练"
+msgstr "\n实验室蓝图 · 任意己方兵营均可训练老兵"
 
 msgid "BUILD_DEMAND"
 msgstr " | 耗电%d"
@@ -261,6 +270,9 @@ msgstr "，右键退出并保留成品"
 msgid "HUD_DEPLOY"
 msgstr "部署  %s"
 
+msgid "HUD_ENEMY_TIMER"
+msgstr "敌 %d · %s  %s"
+
 msgid "HUD_MUTED"
 msgstr "静"
 
@@ -300,6 +312,9 @@ msgstr "声"
 msgid "HUD_SPACE"
 msgstr "空格"
 
+msgid "HUD_SPECTATOR"
+msgstr "观战中 · 盟军视野"
+
 msgid "HUD_TIME_LIMIT"
 msgstr "剩余时间 · 到时按队伍积分结算"
 
@@ -312,6 +327,9 @@ msgstr "左键拖动铺设围墙"
 msgid "MAP_BLOCKED"
 msgstr "路线受阻"
 
+msgid "MAP_TARGET"
+msgstr "支援目标"
+
 msgid "MAP_WALL_COST"
 msgstr "%d 段 · 还需 $%d"
 
@@ -323,6 +341,9 @@ msgstr "建造建筑"
 
 msgid "MATCH_DEFEAT"
 msgstr "对战失败 · DEFEAT"
+
+msgid "MATCH_DEMOLISHED"
+msgstr "拆除"
 
 msgid "MATCH_DESTROYED"
 msgstr "摧毁建筑"
@@ -339,6 +360,9 @@ msgstr "敌方收入"
 msgid "MATCH_INCOME"
 msgstr "累计收入"
 
+msgid "MATCH_KILLED"
+msgstr "歼敌"
+
 msgid "MATCH_KILLS"
 msgstr "歼敌数量"
 
@@ -348,11 +372,20 @@ msgstr "返回主界面"
 msgid "MATCH_LOSSES"
 msgstr "战损"
 
+msgid "MATCH_LOST"
+msgstr "损失"
+
+msgid "MATCH_MINING"
+msgstr "交矿量"
+
 msgid "MATCH_MUSIC"
 msgstr "背景音乐"
 
 msgid "MATCH_PAUSED"
 msgstr "战局暂停"
+
+msgid "MATCH_POINTS"
+msgstr "积分"
 
 msgid "MATCH_POINTS_DRAW"
 msgstr "积分平局"
@@ -362,6 +395,9 @@ msgstr "积分落败"
 
 msgid "MATCH_POINTS_WIN"
 msgstr "积分胜利"
+
+msgid "MATCH_RANK"
+msgstr "排名"
 
 msgid "MATCH_REPLAY"
 msgstr "再来一局"
@@ -387,6 +423,9 @@ msgstr "游戏音效"
 msgid "MATCH_SPEED"
 msgstr "游戏倍速"
 
+msgid "MATCH_TOTAL"
+msgstr "总收入"
+
 msgid "MATCH_UNITS"
 msgstr "训练单位"
 
@@ -402,8 +441,8 @@ msgstr "残酷"
 msgid "MENU_CLOSE_GUIDE"
 msgstr "关闭指南"
 
-msgid "MENU_DIFFICULTY"
-msgstr "电脑难度"
+msgid "MENU_CRATES"
+msgstr "补给箱"
 
 msgid "MENU_DIMENSIONS"
 msgstr "%d × %d   ·   %d 方"
@@ -454,7 +493,7 @@ msgid "MENU_GUIDE_PRIMARY"
 msgstr "• 再点选中的生产设施指定主厂，再点载人运输单位或驻军建筑卸载。\n"
 
 msgid "MENU_GUIDE_QUEUE"
-msgstr "• Shift 追加指令或批量生产，Ctrl+左键强制攻击，X 散开，Esc 取消或暂停。\n"
+msgstr "• Shift 追加指令或批量生产，Ctrl+左键强制攻击，X 散开，Esc 取消或暂停。\n• Alt+左键请求盟友支援。Alt+Shift+左键移动最近的后续路径点，加 Ctrl 删除。\n"
 
 msgid "MENU_GUIDE_RADAR"
 msgstr "• 雷达图左键拖动视角，右键快速下令。瞄准时左键指定位置，右键取消。\n"
@@ -477,6 +516,9 @@ msgstr "读取战局"
 msgid "MENU_LOGISTICS"
 msgstr "指挥与后勤"
 
+msgid "MENU_NONE"
+msgstr "无"
+
 msgid "MENU_NORMAL"
 msgstr "标准"
 
@@ -489,8 +531,17 @@ msgstr "开启"
 msgid "MENU_OPPONENTS"
 msgstr "电脑数量"
 
+msgid "MENU_REPACK"
+msgstr "基地可收起"
+
+msgid "MENU_RULES"
+msgstr "战局规则"
+
 msgid "MENU_SETTINGS"
 msgstr "画面与按键"
+
+msgid "MENU_SIX"
+msgstr "6 人"
 
 msgid "MENU_SKIRMISH"
 msgstr "单人遭遇战"
@@ -498,11 +549,20 @@ msgstr "单人遭遇战"
 msgid "MENU_START"
 msgstr "立即出击"
 
+msgid "MENU_SUPERWEAPONS"
+msgstr "超级武器"
+
 msgid "MENU_TEAMS_REQUIRED"
 msgstr "至少需要两个队伍"
 
+msgid "MENU_THREE"
+msgstr "3 人"
+
 msgid "MENU_TITLE"
 msgstr "孤军警戒"
+
+msgid "MENU_TROOPS"
+msgstr "初始步兵"
 
 msgid "ORDER_ALLY_REQUIRED"
 msgstr "请选择己方或盟友的单位作为跟随目标"
@@ -600,6 +660,9 @@ msgstr "接管%s · 可生产%s"
 msgid "PRODUCTION_CLONE_BLOCKED"
 msgstr "复制中心出口受阻，本次未复制"
 
+msgid "PRODUCTION_ENEMY"
+msgstr "敌方 %d 号建成%s"
+
 msgid "PRODUCTION_FUNDS"
 msgstr "窃取资金 $%d"
 
@@ -672,11 +735,23 @@ msgstr "盟军 · "
 msgid "SEAT_BALANCED"
 msgstr "均衡"
 
+msgid "SEAT_BLUE"
+msgstr "蓝"
+
+msgid "SEAT_COLOR"
+msgstr "颜色"
+
 msgid "SEAT_COMMANDER"
 msgstr "指挥官"
 
+msgid "SEAT_CYAN"
+msgstr "青"
+
 msgid "SEAT_DEFEND"
 msgstr "防守"
+
+msgid "SEAT_DIFFICULTY"
+msgstr "难度"
 
 msgid "SEAT_EAST"
 msgstr "东侧"
@@ -689,6 +764,9 @@ msgstr "东岸偏南"
 
 msgid "SEAT_FACTION"
 msgstr "阵营与国家"
+
+msgid "SEAT_GREEN"
+msgstr "绿"
 
 msgid "SEAT_MANUAL"
 msgstr "手动"
@@ -708,8 +786,29 @@ msgstr "北岸偏西"
 msgid "SEAT_NW"
 msgstr "西北"
 
+msgid "SEAT_ORANGE"
+msgstr "橙"
+
+msgid "SEAT_PINK"
+msgstr "粉"
+
 msgid "SEAT_PLAYER"
 msgstr "玩家"
+
+msgid "SEAT_PURPLE"
+msgstr "紫"
+
+msgid "SEAT_RANDOM"
+msgstr "随机"
+
+msgid "SEAT_RANDOM_COUNTRY"
+msgstr "随机国家"
+
+msgid "SEAT_RANDOM_HINT"
+msgstr "开局抽取国家"
+
+msgid "SEAT_RED"
+msgstr "红"
 
 msgid "SEAT_RUSH"
 msgstr "快攻"
@@ -738,6 +837,9 @@ msgstr "战术"
 msgid "SEAT_SW"
 msgstr "西南"
 
+msgid "SEAT_SWAP_COLOR"
+msgstr "选择已占用的颜色可交换颜色"
+
 msgid "SEAT_SWAP_SPAWN"
 msgstr "选择已占用的出生点可交换位置"
 
@@ -755,6 +857,9 @@ msgstr "西岸偏北"
 
 msgid "SEAT_WEST_SOUTH"
 msgstr "西岸偏南"
+
+msgid "SEAT_YELLOW"
+msgstr "黄"
 
 msgid "SELECTION_ALLY"
 msgstr "盟友"
@@ -797,6 +902,12 @@ msgstr "占领"
 
 msgid "SELECTION_CARGO"
 msgstr "%s · 载矿 $%d / $%d"
+
+msgid "SELECTION_CARRIER_ATTACK"
+msgstr "舰载机出击中 · %d 架 · 停止可召回"
+
+msgid "SELECTION_CARRIER_RETURN"
+msgstr "舰载机返航中 · %d 架 · 等待回收"
 
 msgid "SELECTION_CHRONO"
 msgstr "时空射线"
@@ -905,9 +1016,6 @@ msgstr "驻军"
 
 msgid "SELECTION_GOING"
 msgstr " · 前往"
-
-msgid "SELECTION_GRIPPED"
-msgstr "触手缠绕 · 航速下降"
 
 msgid "SELECTION_GROUP"
 msgstr "已选中 %d 个单位 · %s"
@@ -1027,16 +1135,13 @@ msgid "SELECTION_RELOAD"
 msgstr "装填 %.1f 秒"
 
 msgid "SELECTION_REPACK"
-msgstr "  ·  部署键收起基地"
+msgstr "部署键收起基地"
 
 msgid "SELECTION_REPAIR"
 msgstr "正在维修"
 
 msgid "SELECTION_RETURN"
 msgstr "返航"
-
-msgid "SELECTION_RETURNING"
-msgstr "舰载机返航中 · 耐久 %d · 等待回收"
 
 msgid "SELECTION_RETURN_HINT"
 msgstr " · 部署键返航"
@@ -1071,9 +1176,6 @@ msgstr "、视野+3"
 msgid "SELECTION_SLOTS"
 msgstr "已分配机位 %d/%d · 排队 %d 架 · %s"
 
-msgid "SELECTION_SORTIE"
-msgstr "舰载机出击中 · 耐久 %d · 停止可召回"
-
 msgid "SELECTION_STANDBY"
 msgstr "待命"
 
@@ -1085,6 +1187,9 @@ msgstr "潜航中"
 
 msgid "SELECTION_SUPPLY"
 msgstr " · 可补给"
+
+msgid "SELECTION_TANGLED"
+msgstr "触手缠绕 · 持续受损，海豚声波可解救"
 
 msgid "SELECTION_TESLA_ACTIVE"
 msgstr "磁暴步兵正在供电"
@@ -1196,3 +1301,30 @@ msgstr "警告: 核弹来袭!"
 
 msgid "WARNING_STORM"
 msgstr "警告: 闪电风暴降临!"
+
+msgid "ORDER_MOVE_POINT"
+msgstr "已移动 %d 个后续路径点"
+
+msgid "ORDER_REMOVE_POINT"
+msgstr "已移除 %d 个后续路径点"
+
+msgid "BUILD_LINE_VEHICLE"
+msgstr "战车生产线"
+
+msgid "BUILD_LINE_AIR"
+msgstr "飞机生产线"
+
+msgid "BUILD_LINE_NAVAL"
+msgstr "舰船生产线"
+
+msgid "ORDER_NO_BUILDING"
+msgstr "建筑不可用"
+
+msgid "ORDER_TERRAIN"
+msgstr "地形不适合建造或已有建筑"
+
+msgid "ORDER_OCCUPIED"
+msgstr "有单位占据建造位置"
+
+msgid "ORDER_TOO_FAR"
+msgstr "超出建造范围"

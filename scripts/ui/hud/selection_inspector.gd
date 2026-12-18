@@ -91,19 +91,20 @@ static func _refresh_unit(world_ref: BattleWorld, u: Unit, detail_lbl: Label, de
 		if u.entity_id == "spy": action = world_ref.tr("SELECTION_INFILTRATE")
 		detail_lbl.text = world_ref.tr("SELECTION_APPROACH") % [action, u.target_entity.display_name]
 		if u.entity_id == "spy" and u.target_entity.entity_id == "tech_center":
-			var blueprint: String = GameData.LAB_BLUEPRINTS[u.target_entity.faction]
+			var blueprint: String = GameData.LAB_BLUEPRINTS[world_ref.get_team_faction(u.team)][u.target_entity.faction]
 			detail_lbl.text += world_ref.tr("SELECTION_UNLOCK") % GameData.UNITS[blueprint].name
 	elif u.entity_id == "spy":
 		detail_lbl.text = world_ref.tr("SELECTION_DISGUISE_HINT") if u.disguise.is_empty() else world_ref.tr("SELECTION_DISGUISE") % GameData.UNITS[u.disguise.id].name
 	elif u.grip_left > 0.0:
-		detail_lbl.text = world_ref.tr("SELECTION_GRIPPED")
+		detail_lbl.text = world_ref.tr("SELECTION_TANGLED")
 	elif u._is_submerged:
 		var exposed := u._fire_cd > 0.0 or u.sonar_mark > 0.0
 		detail_lbl.text = (world_ref.tr("SELECTION_REVEALED") if exposed else world_ref.tr("SELECTION_SUBMERGED")) + " · " + u.def_data.desc
 	elif u.entity_id == "carrier":
+		var airborne := world_ref.fx.planes.filter(func(p): return p.carrier == u).size()
 		match world_ref.fx.sortie_phase(u):
-			"air_strike": detail_lbl.text = world_ref.tr("SELECTION_SORTIE") % world_ref.fx.planes[u].hp
-			"air_return": detail_lbl.text = world_ref.tr("SELECTION_RETURNING") % world_ref.fx.planes[u].hp
+			"air_strike": detail_lbl.text = world_ref.tr("SELECTION_CARRIER_ATTACK") % airborne
+			"air_return": detail_lbl.text = world_ref.tr("SELECTION_CARRIER_RETURN") % airborne
 			_: detail_lbl.text = u.def_data.desc
 	elif u.order_mode == Unit.OrderMode.REPAIR_BRIDGE:
 		detail_lbl.text = world_ref.tr("SELECTION_BRIDGE")
@@ -188,7 +189,9 @@ static func _refresh_building(world_ref: BattleWorld, b: Building, title_lbl: La
 			detail_lbl.text = world_ref.tr("SELECTION_TESLA_ACTIVE") if b.is_powered() else world_ref.tr("SELECTION_TESLA_HINT")
 		elif b.charging_trooper() != null:
 			detail_lbl.text = world_ref.tr("SELECTION_TESLA_LINKED")
-	elif b.entity_id == "con_yard": detail_lbl.text += world_ref.tr("SELECTION_REPACK")
+	elif b.entity_id == "con_yard" and b.team == 0:
+		deploy_btn.disabled = not world_ref.rule_enabled("repack")
+		detail_lbl.text += "\n" + world_ref.tr("BUILDING_REPACK_DISABLED" if deploy_btn.disabled else "SELECTION_REPACK")
 	if b.team == GameData.Team.PLAYER and (b.supports_rally() or b.entity_id == "con_yard"):
 		title_lbl.text += world_ref.tr("SELECTION_PRIMARY") if b.is_primary else world_ref.tr("SELECTION_PRIMARY_HINT")
 

@@ -69,6 +69,7 @@ var selected_entities: Array[EntityBase] = []
 var control_groups: Dictionary = {} # int (0..9) -> Array[EntityBase]
 
 var formation := 0
+var placement_track := "building"
 var selected_power := ""
 var cursor_mode: int = CursorMode.NORMAL
 var match_ended: bool = false
@@ -95,6 +96,9 @@ var _fog_timer: float = 0.0
 var _victory_timer: float = 0.0
 var _low_power_warned: bool = false
 var last_alert_pos: Vector2 = Vector2.ZERO
+var rally_ping := Vector2.ZERO
+var rally_seconds := 0.0
+var spectating := false
 var alert_ping_timer: float = 0.0
 var _alert_notify_cd: float = 0.0
 var match_config: Dictionary
@@ -197,6 +201,16 @@ func start_match(config: Dictionary) -> void:
 		var cell := battle_map.nearest_buildable(sites[id], GameData.BUILDINGS[id].size, 9, occupied)
 		if cell.x >= 0: place_building(GameData.Team.NEUTRAL, id, cell, true)
 
+	if map_id == "ring_road":
+		var factor := battle_map.side / BattleMap.W
+		for block in [Vector2i(38, 34), Vector2i(45, 49), Vector2i(38, 49), Vector2i(45, 34)]:
+			for offset in [Vector2i(-3, -2), Vector2i(2, -2), Vector2i(-3, 2)]:
+				var cell := battle_map.nearest_buildable(block * factor + offset, GameData.BUILDINGS.outpost.size, 2, occupied)
+				if cell.x >= 0: place_building(GameData.Team.NEUTRAL, "outpost", cell, true)
+		for point in [Vector2i(31, 42), Vector2i(52, 42)]:
+			var site := battle_map.nearest_buildable(point * factor, GameData.BUILDINGS.oil.size, 3, occupied)
+			if site.x >= 0: place_building(GameData.Team.NEUTRAL, "oil", site, true)
+
 	_setup_commanders(ai_diff)
 	for t in team_state:
 		_recompute_power(t)
@@ -226,7 +240,15 @@ func _setup_commanders(diff: String) -> void:
 		var ai := SkirmishAI.new()
 		add_child(ai)
 		commanders[t] = ai
-		ai.setup(self, t, get_team_faction(t), diff)
+		var difficulty: String = match_config.seats[t].get("difficulty", diff) if match_config.has("seats") else diff
+		ai.setup(self, t, get_team_faction(t), difficulty)
+
+func rule_enabled(key: String) -> bool:
+	return match_config.get("rules", {}).get(key, true)
+
+func color_index(t: int) -> int:
+	if t == GameData.Team.NEUTRAL or not match_config.has("seats"): return t
+	return int(match_config.seats[t].get("color", t))
 
 func _rebuild_team_sides() -> void:
 	_team_sides.fill(-1)
@@ -256,9 +278,9 @@ func _make_team_state(fac: String, start_credits: int) -> Dictionary:
 		"queues": {
 			"building": [],
 			"infantry": [],
-			"vehicle": [],
+			"vehicle": [], "air": [], "naval": [], "defense": [],
 		},
-		"ready_building": "",
+		"ready_building": "", "ready_defense": "",
 		"national_drop": GameData.SUPPORT_COOLDOWN,
 		"stolen_plans": [],
 		"training_sites": [],
@@ -276,6 +298,9 @@ func _make_team_state(fac: String, start_credits: int) -> Dictionary:
 
 func _clear_world() -> void:
 	formation = 0
+	placement_track = "building"
+	spectating = false
+	rally_seconds = 0.0
 	_box_selecting = false
 	_wall_start = Vector2i(-1, -1)
 	_last_clicked_entity = null
@@ -318,8 +343,8 @@ func _spawn_starting_base(t: int, fac: String, spawn_cell: Vector2i) -> void:
 	else:
 		place_building(t, "con_yard", spawn_cell - Vector2i.ONE, true)
 	var starter_inf: String = "gi" if fac == "allied" else "conscript"
-	for i in range(3):
-		var offset := Vector2(float(i - 1) * 28.0, 68.0 if t == GameData.Team.PLAYER else -68.0)
+	for i in int(match_config.get("troops", 3)):
+		var offset := Vector2(float(i % 3 - 1) * 28.0, 68.0 * (1 if (i < 3) == (t == 0) else -1))
 		var u := spawn_unit(t, starter_inf, center + offset)
 		if u != null:
 			u.order_guard()
@@ -600,14 +625,11 @@ func occupied_air_slots(base: Building) -> Array[int]:
 func reserve_air_slot(plane: Unit) -> void:
 	production.reserve_air_slot(plane)
 
-func _clear_ready_building(t: int) -> void:
-	production.clear_ready_building(t)
-
 func _recheck_production(t: int) -> void:
 	production.recheck_production(t)
 
 func get_track_for_item(item_id: String) -> String:
-	return production.get_track_for_item(item_id)
+	return GameData.production_track(item_id)
 
 func get_queue(t: int, track: String) -> Array:
 	return production.get_queue(t, track)
@@ -615,8 +637,8 @@ func get_queue(t: int, track: String) -> Array:
 func get_queue_size(t: int, track: String) -> int:
 	return production.get_queue_size(t, track)
 
-func get_ready_building(t: int) -> String:
-	return production.get_ready_building(t)
+func get_ready_building(t: int, track := "building") -> String:
+	return production.get_ready_building(t, track)
 
 func get_item_queue_count(t: int, item_id: String) -> int:
 	return production.get_item_queue_count(t, item_id)
@@ -948,7 +970,7 @@ func _remove_entity(ent: EntityBase) -> void:
 		battle_map.set_building_footprint(b.grid_origin, b.grid_size, false)
 	else:
 		var u := ent as Unit
-		if u.entity_id == "carrier": fx.remove_sortie(u)
+		if u.entity_id in ["carrier", "cutter"]: fx.remove_sortie(u)
 		if u.entity_id == "squid": u.target_entity = null
 		if u.controlled_unit != null: u.release_control()
 		if u.controller != null: u.controller.release_control()
@@ -961,6 +983,17 @@ func _remove_entity(ent: EntityBase) -> void:
 # -----------------------------------------------------------------------------
 # Simulation Loop, Fog & Win/Loss
 # -----------------------------------------------------------------------------
+func request_support(point: Vector2) -> void:
+	if spectating: return
+	rally_ping = point
+	rally_seconds = 15.0
+	var sent := 0
+	for t in commanders:
+		if allied(0, t): sent += commanders[t]._tactical.send_support(point)
+	status_message.emit(tr("BATTLE_PING") % sent, Color.AQUAMARINE)
+	AudioSynth.play("move")
+	tactical_overlay.queue_redraw()
+
 func _process(delta: float) -> void:
 	if match_ended or team_state.is_empty():
 		return
@@ -969,11 +1002,14 @@ func _process(delta: float) -> void:
 		_next_autosave += AUTOSAVE_INTERVAL
 		if not save_match(AUTO_PATH):
 			status_message.emit(tr("BATTLE_AUTOSAVE_FAILED"), Color.ORANGE_RED)
+	if rally_seconds > 0.0:
+		rally_seconds = maxf(0.0, rally_seconds - delta)
+		tactical_overlay.queue_redraw()
 	if alert_ping_timer > 0.0:
 		alert_ping_timer = maxf(0.0, alert_ping_timer - delta)
 	if _alert_notify_cd > 0.0:
 		_alert_notify_cd = maxf(0.0, _alert_notify_cd - delta)
-	events.tick(delta)
+	if rule_enabled("crates"): events.tick(delta)
 	_tick_sabotage(delta)
 	_process_queues(delta)
 	_process_superweapons(delta)
@@ -1107,7 +1143,15 @@ func _check_win_loss() -> void:
 	var bases := surviving_sides()
 	var player_side := team_side(0)
 	var timed := bases.size() > 1 and bases.has(player_side) and elapsed_time >= MATCH_LIMIT
-	if bases.size() > 1 and bases.has(player_side) and not timed: return
+	if bases.size() > 1 and bases.has(player_side) and not timed:
+		var out := remaining_bases(0) == 0 and _team_units_ref(0).is_empty() and not _team_buildings_ref(0).any(func(b): return not b.passengers.is_empty())
+		if not out: spectating = false
+		elif not spectating:
+			spectating = true
+			_clear_selection()
+			set_cursor_mode(CursorMode.NORMAL)
+			status_message.emit(tr("BATTLE_SPECTATOR"), Color.SKY_BLUE)
+		return
 	var winner := leading_side(bases)
 	var victory := winner == player_side
 	var draw := timed and winner == DRAW
@@ -1132,7 +1176,13 @@ func _sum_alliance_stats(ally_with_player: bool) -> Dictionary:
 	return totals
 
 func _build_summary(victory: bool) -> Dictionary:
+	var standings := []
+	for t in team_state:
+		var stats: Dictionary = team_state[t].stats
+		standings.append({"seat":t, "side":team_side(t), "country":team_state[t].country, "color":color_index(t), "points":score(stats), "stats":stats})
+	standings.sort_custom(func(a,b): return a.points > b.points if a.points != b.points else a.seat < b.seat)
 	return {
+		"standings": standings,
 		"victory": victory,
 		"elapsed": elapsed_time,
 		"player_stats": team_state[GameData.Team.PLAYER]["stats"],

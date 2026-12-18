@@ -368,6 +368,17 @@ func _reinforce_ally(ally_attacker: Unit, available: Array[Unit]) -> Array[Unit]
 			remaining_avail.append(u)
 	return remaining_avail
 
+func send_support(point: Vector2) -> int:
+	var ready: Array[Unit] = []
+	for unit in ai.world_ref._team_units_ref(ai.team):
+		if unit.can_harvest or unit.get_hp_ratio() < 0.5 or unit.get_active_weapon().is_empty(): continue
+		if (unit._is_wing and not unit.ready_for_orders()) or unit.order_mode not in [Unit.OrderMode.IDLE, Unit.OrderMode.GUARD]: continue
+		if unit.can_travel_to(point): ready.append(unit)
+	ready.sort_custom(func(a,b): return a.position.distance_squared_to(point) < b.position.distance_squared_to(point))
+	var sent := mini(6, ready.size() / 2)
+	for i in sent: ready[i].order_attack_move(point)
+	return sent
+
 func _dispatch_scouts(available: Array[Unit], aircraft: Array[Unit]) -> void:
 	var w: BattleWorld = ai.world_ref
 	var t: int = ai.team
@@ -382,7 +393,7 @@ func _dispatch_scouts(available: Array[Unit], aircraft: Array[Unit]) -> void:
 		for y in range(5, map.side, 10):
 			for x in range(5, map.side, 10):
 				destinations.append(Vector2i(x, y))
-	ai._scout_cd = 18.0
+	ai._scout_cd = 8.0 if w.elapsed_time > 300.0 else 18.0
 	if not aircraft.is_empty():
 		aircraft.front().order_attack_move(map.cell_to_world(destinations[ai._scout_index % destinations.size()]))
 		ai._scout_index += 1
@@ -412,6 +423,7 @@ func _launch_attack_wave(intel: Dictionary, forces: Dictionary) -> void:
 	var secondary_value: float = intel.secondary_value
 	var late_wave: int = maxi(4 if ai.difficulty == "easy" else 6, ai._wave_threshold)
 	var needed: int = 2 if advance != null else (late_wave if w.elapsed_time > 240.0 else ai._wave_threshold)
+	if w.elapsed_time > 360.0: needed = mini(needed, 3)
 	if w.elapsed_time > 120.0 and harv_count == 0: needed = 1
 	if available.size() < needed: return
 	if primary != null:
@@ -429,7 +441,12 @@ func _launch_attack_wave(intel: Dictionary, forces: Dictionary) -> void:
 	var sent := 0
 	for u in available:
 		if flank > 0 and u.can_target(secondary) and can_reach(u, secondary.position):
-			u.order_attack_move(secondary.position)
+			var side := (secondary.position - objective).normalized()
+			var approach := secondary.position + side * 128.0
+			if w.battle_map.in_bounds(w.battle_map.world_to_cell(approach)) and u.can_travel_to(approach):
+				u.issue(Unit.OrderMode.MOVE, approach)
+				u.issue(Unit.OrderMode.ATTACK_MOVE, secondary.position, true)
+			else: u.order_attack_move(secondary.position)
 			flank -= 1
 			sent += 1
 		elif primary == null or u.can_target(primary):
@@ -443,7 +460,9 @@ func _launch_attack_wave(intel: Dictionary, forces: Dictionary) -> void:
 			w.fire_power(t, "chronosphere", objective, chrono_squad)
 	for u in main_force:
 		if not can_reach(u, objective): continue
-		u.order_attack_move(objective)
+		if primary != null and ai.difficulty != "easy" and (primary.entity_id == "harvester" or u.position.distance_to(objective) < 320.0):
+			u.issue(Unit.OrderMode.ATTACK_TARGET, primary)
+		else: u.issue(Unit.OrderMode.ATTACK_MOVE, objective)
 		sent += 1
 	if sent > 0:
 		var base_cd := 22.0 if ai.difficulty == "easy" else (14.0 if ai.difficulty == "normal" else 10.0)

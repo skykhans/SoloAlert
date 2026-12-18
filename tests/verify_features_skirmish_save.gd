@@ -4,6 +4,85 @@ func run_suite() -> void:
 	verify_skirmish()
 	verify_legacy_save()
 	verify_time_limit()
+	verify_rules_and_allies()
+	verify_deployment_rules()
+
+func verify_deployment_rules() -> void:
+	var seats := []
+	for i in 8: seats.append({"side":i,"spawn":i,"faction":"allied" if i % 2 == 0 else "soviet"})
+	for map in GameData.MAPS:
+		main._start_match({"map_id":map.id,"seed":7331,"seats":seats,"mobile_start":true,"troops":6})
+		check(w.units.size() == 56 and w.units.all(func(u): return w.battle_map.is_walkable_tile(w.battle_map.world_to_cell(u.position))), "Six starting troops have walkable positions on " + map.id)
+		check(w.units.filter(func(u): return u.entity_id == "mcv").all(func(u): return w.can_deploy_at(w.battle_map.world_to_cell(u.position), u)), "Starting squads leave all deployment sites clear on " + map.id)
+	main._start_match({"map_id":"ring_road", "seed":7331, "mobile_start":true, "troops":0,
+		"rules":{"repack":false, "crates":false, "superweapons":false}})
+	check(w.units.size() == 2 and w.deploy_mcv(w.get_team_units(0)[0]), "Zero infantry leaves one deployable MCV per seat")
+	var yard := w.find_first_building(0, "con_yard")
+	yard.activate()
+	w._add_to_selection(yard)
+	hud._refresh_selection_panel()
+	check(hud._cmd_deploy_btn.disabled and w.has_building_type(0, "con_yard") and w.count_unit_type(0, "mcv") == 0, "Repack switch blocks the action and disables the HUD button")
+	w._process(46.0)
+	check(w.events.crates.is_empty() and w.events.next_drop == 45.0, "Disabled crates do not advance the first drop")
+	check(GameData.POWER_COOLDOWNS.keys().all(func(id): return not w.roster_allows(0, GameData.BUILDINGS[id]) and not w.roster_allows(1, GameData.BUILDINGS[id])), "Superweapon switch excludes all four facilities for both sides")
+
+func verify_rules_and_allies() -> void:
+	main._show_lobby()
+	var lobby := main._lobby_screen
+	_set_opponents(lobby, 7)
+	var rows := lobby._roster.rows
+	_select(rows[0].country, 9)
+	_select(rows[0].color, 4)
+	_select(rows[1].difficulty, 2)
+	_select(rows[0].spawn, 8)
+	_select(rows[2].spawn, 8)
+	lobby._troops = 6
+	lobby._rules = {"superweapons":false,"crates":false,"repack":false}
+	lobby._start_btn.pressed.emit()
+	var seats: Array = w.match_config.seats.duplicate(true)
+	var spawns := {}
+	for seat in seats: spawns[seat.spawn] = true
+	check(spawns.size() == 8 and not spawns.has(8) and seats[1].spawn == 1 and seats[0].country in GameData.COUNTRIES[seats[0].faction], "Mixed fixed and random spawns are unique with a valid country")
+	check(w.color_index(0) == 4 and w.color_index(4) == 0 and w.commanders[1].difficulty == "brutal" and w.units.size() == 56, "Swapped colors, individual difficulty and six starting troops")
+	check(w.save_match() and w.load_match() and not w.rule_enabled("repack") and not w.rule_enabled("crates") and not w.roster_allows(0, GameData.BUILDINGS.weather_controller) and not w.roster_allows(0, GameData.BUILDINGS.nuclear_silo), "Rule switches survive restore")
+	main._restart_match()
+	check(w.match_config.seats == seats, "Restart retains drawn seats")
+	var restored := preload("res://scenes/ui/lobby_screen.tscn").instantiate()
+	add_child(restored)
+	check(restored._roster.seats == lobby._roster.seats and restored._troops == 6 and not restored._rules.crates, "Reopening the lobby restores random choices before drawing")
+	restored.queue_free()
+	main._start_match({"map_id":"ring_road", "seed":3029, "seats":[
+		{"side":0,"spawn":0,"faction":"allied"}, {"side":1,"spawn":1,"faction":"soviet"}, {"side":0,"spawn":2,"faction":"allied"}]})
+	check(w.count_building_type(8, "outpost") == 13 and w.count_building_type(8, "oil") == 3, "Compact Ring Road contains four garrison blocks and two additional oil sites")
+	var point := w.get_team_units(2)[0].position + Vector2(96, 0)
+	w.request_support(point)
+	check(w.rally_seconds == 15 and w.get_team_units(2).filter(func(u): return u.order_mode == Unit.OrderMode.ATTACK_MOVE).size() == 1, "Ally dispatches half the available guard while keeping defenders")
+	var soldier := w.get_team_units(0)[0]
+	w._add_to_selection(soldier)
+	soldier.order_move(soldier.position + Vector2.RIGHT * 64)
+	soldier.issue(Unit.OrderMode.MOVE, soldier.position + Vector2.RIGHT * 96, true)
+	var edited := soldier.position + Vector2.RIGHT * 128
+	w.commands.edit_waypoint(edited, false)
+	check(soldier.orders.size() == 1 and soldier.orders[0].value == edited, "Move nearest queued waypoint")
+	w.commands.edit_waypoint(edited, true)
+	check(soldier.orders.is_empty() and soldier.order_mode == Unit.OrderMode.MOVE, "Remove waypoint without canceling active move")
+	var silo := w.place_building(1, "nuclear_silo", Vector2i(60,16), true)
+	hud._refresh_hud()
+	check(hud._threats.text.contains(tr("HUD_OFFLINE")), "Enemy superweapon reports a power outage")
+	w.place_building(1, "nuclear_reactor", Vector2i(65,16), true)
+	w.team_state[1].power_timers.nuclear_silo = 75
+	hud._refresh_hud()
+	check(hud._threats.text.contains("01:15"), "Online enemy timer is visible")
+	w.capture_building(silo, 2)
+	hud._refresh_hud()
+	check(not hud._threats.visible, "Allied capture clears enemy timer")
+	for unit in w.get_team_units(0): unit.take_damage(99999, "cannon", 1)
+	w.find_first_building(0, "con_yard").take_damage(99999, "siege", 1)
+	w._check_win_loss()
+	check(w.spectating and not w.match_ended and w.save_match() and w.load_match() and w.spectating, "Eliminated player can keep observing allies across saves")
+	w.team_state[1].stats.units_killed = 100
+	var standings: Array = w._build_summary(false).standings
+	check(standings.size() == 3 and standings[0].seat == 1, "Individual scoring keeps every seat and sorts by points")
 
 func verify_time_limit() -> void:
 	main._start_match({"map_id":"ring_road", "seed":3029, "seats":[
@@ -39,7 +118,7 @@ func verify_skirmish() -> void:
 	lobby._show_setup(false)
 	check(skirmish.is_visible_in_tree() and not play.is_visible_in_tree(), "Main menu precedes match configuration")
 	skirmish.pressed.emit()
-	check(play.is_visible_in_tree() and lobby._roster.rows[0].country.item_count == 9, "Skirmish opens setup with nine countries")
+	check(play.is_visible_in_tree() and lobby._roster.rows[0].country.item_count == 10, "Skirmish opens setup with nine countries")
 	for n in range(1, 8):
 		_set_opponents(lobby, n)
 		check(not play.disabled and lobby._roster.seats.size() == n + 1, "Configure %d local AI" % n)
@@ -52,7 +131,7 @@ func verify_skirmish() -> void:
 		check(w.has_building_type(0, "con_yard") and w.can_queue_item(0, "power_plant") and w.selected_entities == [w.find_first_building(0, "con_yard")], "Second click deploys and selects the yard")
 		for commander in w.commanders.values(): commander._tick_ai()
 		check(range(1, n + 1).all(func(t): return w.has_building_type(t, "con_yard")), "Each AI deploys its starting base")
-		check(w.commanders.size() == n and not w.commanders.has(0) and range(1, n + 1).all(func(i): return w.commanders[i].team == i and w.commanders[i].difficulty == w.match_config.ai_difficulty), "Only seat zero is human with %d AI" % n)
+		check(w.commanders.size() == n and not w.commanders.has(0) and range(1, n + 1).all(func(i): return w.commanders[i].team == i and w.commanders[i].difficulty == w.match_config.seats[i].difficulty), "Only seat zero is human with %d AI" % n)
 		check(w.save_match() and w.load_match() and w.commanders.size() == n, "Load %d local AI" % n)
 		main._restart_match()
 		check(w.count_unit_type(0, "mcv") == 1 and not w.has_building_type(0, "con_yard"), "Restart restores mobile deployment")

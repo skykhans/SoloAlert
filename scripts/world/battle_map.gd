@@ -369,7 +369,7 @@ func find_nearest_walkable(origin: Vector2i, max_radius: int = 6) -> Vector2i:
 					return Vector2i(cx, cy)
 	return origin
 
-func find_nearest_ore_cell(from_world: Vector2, max_dist_tiles: int = 50, require_route := false, claims := {}) -> Vector2i:
+func find_nearest_ore_cell(from_world: Vector2, max_dist_tiles: int = 50, require_route := false, claims := {}, danger := Vector2i(-1, -1)) -> Vector2i:
 	var best_cell := Vector2i(-1, -1)
 	var best_score: float = INF
 	var origin := _clamp_cell(world_to_cell(from_world))
@@ -384,6 +384,7 @@ func find_nearest_ore_cell(from_world: Vector2, max_dist_tiles: int = 50, requir
 		var t: int = grid[c.y * side + c.x]
 		var weight: float = 0.72 if t == GameData.TileType.GEM else 1.0
 		var score: float = dist * weight + float(claims.get(c, 0)) * 2.0
+		if danger.x >= 0 and c.distance_squared_to(danger) < 49: score += 30.0
 		if score < best_score and (can_walk_between(origin, c) if require_route else same_land(origin, c)):
 			best_score = score
 			best_cell = c

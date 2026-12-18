@@ -4,16 +4,19 @@ extends VBoxContainer
 signal changed
 
 @onready var _spawn_labels := [tr("SEAT_SW"), tr("SEAT_NE"), tr("SEAT_NW"), tr("SEAT_SE"), tr("SEAT_WEST"), tr("SEAT_EAST"), tr("SEAT_NORTH"), tr("SEAT_SOUTH")]
-const WIDTHS := [80, 204, 84, 128, 94]
+const WIDTHS := [66, 182, 62, 118, 84, 88, 74]
+const DIFFICULTIES := ["easy", "normal", "brutal"]
+const RANDOM_SPAWN := 8
 var rows: Array[Dictionary] = []
 var seats: Array[Dictionary] = []
 var _spawns := range(8)
+var _colors := range(8)
 var _count := 2
 
 func _ready() -> void:
 	var header := HBoxContainer.new()
 	add_child(header)
-	for text in [tr("SEAT_COMMANDER"), tr("SEAT_FACTION"), tr("SEAT_TEAM"), tr("SEAT_SPAWN"), tr("SEAT_STYLE")]:
+	for text in [tr("SEAT_COMMANDER"), tr("SEAT_FACTION"), tr("SEAT_TEAM"), tr("SEAT_SPAWN"), tr("SEAT_STYLE"), tr("SEAT_DIFFICULTY"), tr("SEAT_COLOR")]:
 		var title := Label.new()
 		title.text = text
 		title.custom_minimum_size.x = WIDTHS[header.get_child_count()]
@@ -41,21 +44,26 @@ func _ready() -> void:
 		nation.add_child(crest)
 		var faction: String = "allied" if i % 2 == 0 else "soviet"
 		var initial: String = GameData.COUNTRIES[faction][i / 2]
-		var country := _options(nation, names, countries.find(initial), 0)
+		var country := _options(nation, names + [tr("SEAT_RANDOM_COUNTRY")], countries.find(initial), 0)
 		country.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		for j in countries.size():
 			country.set_item_metadata(j, countries[j])
 			country.get_popup().set_item_tooltip(j, GameData.country_description(countries[j]))
 		var team := _options(row, ["1", "2", "3", "4", "5", "6", "7", "8"], i, WIDTHS[2])
 		team.tooltip_text = tr("SEAT_TEAM_HINT")
-		var spawn := _options(row, _spawn_labels, i, WIDTHS[3])
+		var spawn := _options(row, _spawn_labels + [tr("SEAT_RANDOM")], i, WIDTHS[3])
 		spawn.tooltip_text = tr("SEAT_SWAP_SPAWN")
 		var style := _options(row, [tr("SEAT_BALANCED"), tr("SEAT_RUSH"), tr("SEAT_DEFEND")] if i else [tr("SEAT_MANUAL")], i % 3 if i > 1 else 0, WIDTHS[4])
 		style.disabled = i == 0
-		rows.append({"row":row, "crest":crest, "country":country, "team":team, "spawn":spawn, "style":style})
-		for option in [country, team, style]:
+		var difficulty := _options(row, [tr("MENU_EASY"), tr("MENU_NORMAL"), tr("MENU_BRUTAL")] if i else ["—"], 1 if i else 0, WIDTHS[5])
+		difficulty.disabled = i == 0
+		var color := _options(row, [tr("SEAT_BLUE"), tr("SEAT_RED"), tr("SEAT_GREEN"), tr("SEAT_YELLOW"), tr("SEAT_PURPLE"), tr("SEAT_CYAN"), tr("SEAT_ORANGE"), tr("SEAT_PINK")], i, WIDTHS[6])
+		color.tooltip_text = tr("SEAT_SWAP_COLOR")
+		rows.append({"row":row, "player":player, "difficulty":difficulty, "color":color, "crest":crest, "country":country, "team":team, "spawn":spawn, "style":style})
+		for option in [country, team, style, difficulty]:
 			option.item_selected.connect(func(_index): _update_seats())
-		spawn.item_selected.connect(_swap_spawn.bind(i))
+		spawn.item_selected.connect(_exchange.bind(i, "spawn", _spawns))
+		color.item_selected.connect(_exchange.bind(i, "color", _colors))
 	set_opponents(1)
 
 func _options(parent: Container, items: Array, selected: int, width: int) -> OptionButton:
@@ -83,21 +91,51 @@ func set_opponents(count: int) -> void:
 		rows[i].row.custom_minimum_size.y = 46 if _count <= 4 else 34
 	_update_seats()
 
-func _swap_spawn(slot: int, index: int) -> void:
-	var other := _spawns.find(slot)
-	_spawns[other] = _spawns[index]
-	_spawns[index] = slot
-	rows[other].spawn.select(_spawns[other])
+func _exchange(slot: int, index: int, field: String, values: Array) -> void:
+	var other := values.find(slot)
+	if other >= 0 and slot != RANDOM_SPAWN:
+		values[other] = values[index]
+		rows[other][field].select(values[other])
+	values[index] = slot
 	_update_seats()
+
+func restore(saved: Array) -> void:
+	var countries: Array = GameData.COUNTRIES.allied + GameData.COUNTRIES.soviet
+	for i in saved.size():
+		var seat: Dictionary = saved[i]
+		var row := rows[i]
+		row.country.select(countries.size() if seat.country == "" else countries.find(seat.country))
+		row.team.select(seat.side)
+		row.style.select(seat.style)
+		if i: row.difficulty.select(DIFFICULTIES.find(seat.difficulty))
+		_exchange(seat.spawn, i, "spawn", _spawns)
+		row.spawn.select(seat.spawn)
+		_exchange(seat.color, i, "color", _colors)
+		row.color.select(seat.color)
+	set_opponents(saved.size() - 1)
+
+func resolved_seats() -> Array[Dictionary]:
+	var result := seats.duplicate(true)
+	var free := range(8)
+	for seat in result: free.erase(seat.spawn)
+	free.shuffle()
+	for seat in result:
+		if seat.spawn == RANDOM_SPAWN: seat.spawn = free.pop_back()
+		if seat.country == "":
+			seat.country = (GameData.COUNTRIES.allied + GameData.COUNTRIES.soviet).pick_random()
+			seat.faction = "allied" if seat.country in GameData.COUNTRIES.allied else "soviet"
+	return result
 
 func _update_seats() -> void:
 	seats = []
 	for i in _count:
 		var row := rows[i]
-		var country: String = row.country.get_selected_metadata()
+		var country: String = row.country.get_selected_metadata() if row.country.selected < row.country.item_count - 1 else ""
 		var faction := "allied" if country in GameData.COUNTRIES.allied else "soviet"
-		row.country.tooltip_text = GameData.country_description(country)
-		row.crest.texture = SpriteAtlas.get_faction_crest(faction)
-		row.crest.tooltip_text = GameData.FACTIONS[faction].desc
-		seats.append({"country":country, "faction":faction, "side":row.team.selected, "spawn":_spawns[i], "style":row.style.selected})
+		row.country.tooltip_text = GameData.country_description(country) if country else tr("SEAT_RANDOM_HINT")
+		row.crest.texture = SpriteAtlas.get_faction_crest(faction) if country else null
+		row.crest.tooltip_text = GameData.FACTIONS[faction].desc if country else ""
+		row.player.add_theme_color_override("font_color", GameData.COLORS[_colors[i]])
+		seats.append({"country":country, "faction":faction, "side":row.team.selected, "spawn":_spawns[i], "style":row.style.selected,
+			"difficulty":DIFFICULTIES[row.difficulty.selected], "color":_colors[i]})
 	changed.emit()
