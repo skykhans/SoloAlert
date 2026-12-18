@@ -11,12 +11,17 @@ var entity_id: String = ""
 var display_name: String = ""
 var team: int = GameData.Team.PLAYER:
 	set(value):
+		var prev := team
 		team = value
 		if world_ref != null:
 			_side = world_ref.team_side(value)
+			if _registered and prev != value:
+				world_ref._on_entity_team_changed(self, prev, value)
 			if is_unit() and self._bucket_idx >= 0:
 				world_ref.spatial.refresh_unit_side(self)
 var _side: int = -1
+var _registered: bool = false
+var _team_idx: int = -1
 var _obs_stamp: int = 0
 var faction: String = "allied"
 var base_max_hp: float = 100.0
@@ -25,7 +30,12 @@ var hp: float = 100.0
 var armor_type: String = "light"
 var sight_range: int = 6
 var selected: bool = false
-var is_alive: bool = true
+var is_alive: bool = true:
+	set(value):
+		var prev := is_alive
+		is_alive = value
+		if prev and not value and _registered and world_ref != null:
+			world_ref._unregister_entity(self)
 var radius: float = 16.0
 var world_ref: Node = null
 

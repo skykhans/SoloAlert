@@ -1,50 +1,78 @@
 shader_type canvas_item;
 render_mode unshaded;
 
-// One texel per map cell. Linear sampling joins the dirt, pavement and river masks.
+// The full-resolution mask follows navigation cells. Coarser mip levels
+// measure how enclosed the water is, even around moving bridge boundaries.
 uniform sampler2D grain : repeat_enable, filter_linear;
 uniform float cell_size;
+uniform vec4 meadow : source_color;
+uniform vec4 earth : source_color;
+uniform vec4 ocean : source_color;
+uniform vec4 shelf : source_color;
+
+float noise_at(vec2 p) {
+	return texture(grain, p).r - 0.5;
+}
 
 void fragment() {
 	vec2 p = floor(UV / TEXTURE_PIXEL_SIZE * cell_size);
-	float broad = texture(grain, p / 1280.0).r;
-	float tuft = texture(grain, p / 170.0).r;
-	float grit = texture(grain, p / 31.0).r;
-	float relief = broad * 0.46 + tuft * 0.32 + grit * 0.22;
-	vec4 mask = texture(TEXTURE, UV);
-	float dirt = smoothstep(0.13, 0.83, mask.r + (relief - 0.5) * 1.45);
-	vec3 grass = mix(vec3(0.105, 0.212, 0.156), vec3(0.418, 0.491, 0.247), relief);
-	vec3 soil = mix(vec3(0.241, 0.198, 0.153), vec3(0.635, 0.52, 0.315), relief);
-	vec3 ground = mix(grass, soil, dirt);
-	ground += 0.085 * step(0.76, grit) * smoothstep(0.4, 0.7, tuft);
-
-	float road = mask.g + (grit - 0.5) * 0.11;
-	vec3 asphalt = vec3(0.26, 0.272, 0.275) + (relief - 0.5) * 0.24;
-	ground = mix(ground, soil * 0.83, smoothstep(0.06, 0.23, road));
-	ground = mix(ground, asphalt, smoothstep(0.23, 0.31, road));
-	ground += vec3(0.39, 0.34, 0.2) * (smoothstep(0.32, 0.35, road) - smoothstep(0.37, 0.4, road));
-
-	float shore = mask.b + (tuft - 0.5) * 0.24 + (grit - 0.5) * 0.09;
-	if (shore > 0.16) {
-		float wave = texture(grain, p / vec2(295.0, 48.0) + TIME * vec2(0.015, 0.024)).r;
-		vec3 sea = mix(vec3(0.19, 0.46, 0.48), vec3(0.054, 0.233, 0.349), smoothstep(0.43, 0.99, shore));
-		sea += (wave - 0.5) * 0.15 + (broad - 0.5) * 0.14 + smoothstep(0.76, 0.85, wave) * 0.17;
-		ground = mix(ground, soil * 1.22, smoothstep(0.16, 0.41, shore));
-		ground = mix(ground, sea, smoothstep(0.43, 0.53, shore));
-		ground += vec3(0.34, 0.29, 0.25) * (1.0 - smoothstep(0.01, 0.075, abs(shore - 0.54 - wave * 0.1)));
+	float broad = noise_at(p / 920.0);
+	float tuft = noise_at(p / 160.0);
+	float grit = noise_at(p / 34.0);
+	float speck = noise_at(p / 11.0);
+	vec2 wobble = vec2(tuft, noise_at(p.yx / 182.0)) * 0.34 + grit * 0.12;
+	vec2 uv = UV + wobble * TEXTURE_PIXEL_SIZE;
+	vec4 mask = texture(TEXTURE, uv);
+	vec3 ground;
+	if (mask.b < 1.0) {
+		float relief = broad * 0.58 + tuft * 0.32 + grit * 0.19;
+		float soil = smoothstep(0.05, 0.86, mask.r + relief * 1.35 + speck * 0.18);
+		float slope = tuft - noise_at((p - vec2(1.0, 1.7)) / 160.0);
+		float flecks = smoothstep(0.23, 0.36, grit + speck * 0.37);
+		ground = mix(meadow.rgb, earth.rgb, soil) * (0.96 + relief + slope * 0.48);
+		ground += speck * 0.10 + flecks * vec3(0.15, 0.135, 0.086);
+		float road = texture(TEXTURE, UV).g + grit * 0.08;
+		if (road > 0.04) {
+			vec2 joint = abs(fract(p / 48.0) - 0.5);
+			float seam = smoothstep(0.465, 0.50, max(joint.x, joint.y));
+			vec3 pavement = vec3(0.32,0.33,0.335) + grit * 0.09 + speck * 0.08 - seam * 0.065;
+			ground = mix(ground, earth.rgb * 0.69, smoothstep(0.04,0.24,road));
+			ground = mix(ground, pavement, smoothstep(0.23,0.31,road));
+			ground += vec3(0.42,0.34,0.18) * (smoothstep(0.32,0.355,road) - smoothstep(0.38,0.425,road));
+		}
+		// A displaced shadow below the ledge, with a striated face and sunlit rim.
+		float cliff = 1.0 - mask.a;
+		float ledge = 1.0 - texture(TEXTURE, uv + TEXTURE_PIXEL_SIZE * vec2(0.0,0.56)).a;
+		float shadow = 1.0 - texture(TEXTURE, uv - TEXTURE_PIXEL_SIZE * vec2(0.40,0.22)).a;
+		ground *= 1.0 - 0.43 * smoothstep(0.12,0.58,shadow);
+		if (max(ledge,cliff) > 0.26) {
+			float veins = noise_at(p / vec2(68.0,247.0));
+			float plane = floor((veins + grit * 0.52 + 0.5) * 6.0) / 6.0;
+			float top = smoothstep(0.41,0.50,ledge);
+			float lip = 1.0 - smoothstep(0.015,0.095,abs(ledge-0.53));
+			vec3 stone = mix(vec3(0.30,0.29,0.29),earth.rgb,0.36) * (0.37 + plane * 0.77 + 0.48 * top + lip * 0.64);
+			ground = mix(ground,stone + grit * 0.15,smoothstep(0.26,0.46,max(cliff,ledge)));
+		}
 	}
-	float cliff = 1.0 - mask.a + (tuft - 0.5) * 0.36;
-	if (cliff > 0.18) {
-		// Stepped rock faces with a lit upper lip and a shaded southern edge.
-		vec2 uv = p / vec2(490.0, 330.0);
-		float face = texture(grain, uv).r;
-		float slope = face - texture(grain, uv - vec2(0.006, 0.015)).r;
-		float rim = texture(TEXTURE, UV + TEXTURE_PIXEL_SIZE * 0.36).a - mask.a;
-		float shade = floor((face * 0.55 + slope * 0.9 - rim * 0.8 + 0.21) * 7.0) / 7.0;
-		vec3 rock = mix(vec3(0.135, 0.127, 0.136), vec3(0.8, 0.73, 0.6), clamp(shade, 0.0, 1.0));
-		rock += (grit - 0.5) * 0.11;
-		ground = mix(ground, ground * 0.5, smoothstep(0.18, 0.42, cliff));
-		ground = mix(ground, rock, smoothstep(0.41, 0.48, cliff));
+	if (mask.b > 0.035) {
+		float exposure = textureLod(TEXTURE,uv,2.0).b * 0.44 + textureLod(TEXTURE,uv,3.5).b * 0.56;
+		float depth = smoothstep(0.51,1.02,exposure + broad * 0.19 + tuft * 0.055);
+		float swell = noise_at(p / vec2(536.0,192.0) + TIME * vec2(0.011,0.021));
+		vec2 flow = p + vec2(15.0 * broad, 13.0 * swell);
+		float ripple = noise_at(flow / vec2(251.0,56.0) + TIME * vec2(-0.032,0.042));
+		float chop = noise_at((flow + vec2(0.0,p.x * 0.15)) / vec2(114.0,27.0) + TIME * vec2(0.036,0.055));
+		float spark = smoothstep(0.30,0.50,ripple + chop * 0.56 + swell * 0.32);
+		vec3 sea = mix(shelf.rgb, ocean.rgb, depth);
+		sea *= 0.99 + broad * 0.34 + swell * 0.34 + ripple * 0.29;
+		sea += vec3(0.72,0.91,1.0) * (chop * 0.092 + spark * 0.38);
+		float shore = mask.b + (ripple + chop) * 0.13;
+		float tide = 0.50 + 0.085 * sin(TIME * 1.91 + broad * 9.0 + tuft * 2.1);
+		vec3 sand = mix(earth.rgb,vec3(0.87,0.82,0.68),0.58) + grit * 0.19 + speck * 0.12;
+		ground = mix(ground,sand,smoothstep(0.035,0.32,shore));
+		ground = mix(ground,sea,smoothstep(0.27,0.76,shore));
+		float foam = 1.0 - smoothstep(0.01,0.14,abs(shore - tide));
+		foam += (1.0 - smoothstep(0.025,0.16,abs(shore - tide - 0.30))) * 0.57;
+		ground = mix(ground,vec3(0.89,0.98,1.0),foam * clamp(0.69 + speck + chop,0.12,0.98));
 	}
 	COLOR = vec4(ground, 1.0);
 }

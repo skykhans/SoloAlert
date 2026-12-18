@@ -8,6 +8,7 @@ func _ready() -> void:
 	title = "画面与指令设置"
 	ok_button_text = "应用设置"
 	add_cancel_button("取消")
+	UITheme.style_primary_cta(get_ok_button())
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 12)
 	add_child(box)
@@ -24,19 +25,26 @@ func _ready() -> void:
 	box.add_child(fullscreen)
 	var grid := GridContainer.new()
 	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 7)
 	box.add_child(grid)
+	var commands := ButtonGroup.new()
 	for action in Profile.COMMANDS:
 		var button := Button.new()
 		button.set_meta("action", action)
-		button.custom_minimum_size = Vector2(150, 38)
+		button.custom_minimum_size = Vector2(178, 40)
 		button.text = Profile.COMMANDS[action] + "    " + Profile.key_name(action)
 		button.focus_mode = Control.FOCUS_NONE
+		button.toggle_mode = true
+		button.button_group = commands
 		button.pressed.connect(func():
 			waiting = button
 			hint.text = "请按新键 · " + Profile.COMMANDS[action]
 		)
 		grid.add_child(button)
 	hint.text = "点击指令后按字母键或空格键"
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.add_theme_color_override("font_color", Color("ffce80"))
 	box.add_child(hint)
 	confirmed.connect(func():
 		Profile.bindings = draft
@@ -65,5 +73,6 @@ func _input(event: InputEvent) -> void:
 			return
 	draft[action] = key
 	waiting.text = Profile.COMMANDS[action] + "    " + OS.get_keycode_string(key)
+	waiting.button_pressed = false
 	hint.text = "点击应用设置以保存"
 	waiting = null

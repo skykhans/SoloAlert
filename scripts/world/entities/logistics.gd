@@ -27,8 +27,8 @@ static func compatible(host: EntityBase, unit: Unit) -> bool:
 
 static func incoming(host: EntityBase, team: int) -> Array[Unit]:
 	var riders: Array[Unit] = []
-	for u: Unit in host.world_ref.units:
-		if u.team != team or not u.is_alive: continue
+	for u: Unit in host.world_ref._team_units_ref(team):
+		if not u.is_alive: continue
 		if u.order_mode == Unit.OrderMode.BOARD and is_instance_valid(u.target_entity):
 			if u.target_entity == host: riders.append(u)
 			continue

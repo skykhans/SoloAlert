@@ -9,10 +9,12 @@ signal bridge_repaired(bridge_id: int, center: Vector2)
 const MapGenerator := preload("res://scripts/world/map_generator.gd")
 
 const W: int = GameData.MAP_WIDTH
-const H: int = GameData.MAP_HEIGHT
+const LARGE := W * 2
+var side := W
 const TS: int = GameData.TILE_SIZE
 const INV_TS: float = 1.0 / float(TS)
-const WORLD_SIZE := Vector2(W * TS, H * TS)
+static func size_for(id: String, players: int) -> int:
+	return LARGE if players > 4 or id in MapGenerator.SEA_BASES else W
 
 # RGB encodes soil, road and water. Zero alpha marks cliff cells.
 const SURFACE := [Color.BLACK, Color.RED, Color.GREEN, Color.BLUE, Color.BLUE,
@@ -41,12 +43,13 @@ var player_spawn: Vector2i = Vector2i(11, 71)
 var enemy_spawn: Vector2i = Vector2i(72, 12)
 var map_id: String = "twin_bridges"
 var version: int = 0
+var _nav_version: int = 0
+var _path_cache: Dictionary = {}
+var _path_cache_ver: int = -1
 var _ore_regen_timer: float = 0.0
 
 func _ready() -> void:
-	_surface = Image.create(W, H, false, Image.FORMAT_RGBA8)
-	_ground = ImageTexture.create_from_image(_surface)
-	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	var terrain := ShaderMaterial.new()
 	terrain.shader = preload("res://art/shaders/terrain.gdshader")
 	terrain.set_shader_parameter("grain", SpriteAtlas.get_terrain_grain())
@@ -54,6 +57,7 @@ func _ready() -> void:
 	material = terrain
 
 	tile_layer = TileMapLayer.new()
+	tile_layer.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	tile_layer.tile_set = SpriteAtlas.tileset
 	add_child(tile_layer)
 
@@ -62,10 +66,17 @@ func _ready() -> void:
 	_shore_overlay.draw.connect(_draw_shore_overlay)
 	add_child(_shore_overlay)
 
-func setup_map(selected_map_id: String, seed_val: int = 1337, build_nav := true) -> void:
+func setup_map(selected_map_id: String, seed_val: int = 1337, build_nav := true, map_size := 0) -> void:
 	map_id = selected_map_id
-	grid.resize(W * H)
-	building_occ.resize(W * H)
+	side = map_size if map_size > 0 else size_for(map_id, 2)
+	if tile_layer != null and (_surface == null or _surface.get_width() != side):
+		_surface = Image.create(side, side, true, Image.FORMAT_RGBA8)
+		_ground = ImageTexture.create_from_image(_surface)
+		astar.clear()
+		water_paths.clear()
+		amphibious_paths.clear()
+	grid.resize(side * side)
+	building_occ.resize(side * side)
 	building_occ.fill(0)
 	_land_regions.clear()
 	_walk_regions.clear()
@@ -77,6 +88,8 @@ func setup_map(selected_map_id: String, seed_val: int = 1337, build_nav := true)
 	rng.seed = seed_val
 	MapGenerator.generate(self, map_id, rng)
 	version += 1
+	_nav_version += 1
+	_path_cache.clear()
 	if build_nav:
 		_sync_all_tiles()
 		_rebuild_astar()
@@ -85,7 +98,9 @@ func setup_map(selected_map_id: String, seed_val: int = 1337, build_nav := true)
 
 func prepare_spawns(seats: Array, map_seed: int, build_nav := true) -> Array[Vector2i]:
 	var spots := [player_spawn, enemy_spawn, Vector2i(10, 10), Vector2i(73, 73), Vector2i(10, 41), Vector2i(73, 42), Vector2i(41, 10), Vector2i(42, 73)]
-	if map_id == "split_coast":
+	if side == LARGE:
+		spots = MapGenerator.large_bases(map_id)
+	elif map_id == "split_coast":
 		spots = [player_spawn, enemy_spawn, Vector2i(10, 26), Vector2i(73, 57), Vector2i(31, 57), Vector2i(52, 26), Vector2i(31, 26), Vector2i(52, 57)]
 	elif map_id == "tidal_bay":
 		spots = [player_spawn, enemy_spawn, Vector2i(12, 18), Vector2i(71, 65), Vector2i(34, 64), Vector2i(49, 19), Vector2i(30, 10), Vector2i(53, 73)]
@@ -95,13 +110,15 @@ func prepare_spawns(seats: Array, map_seed: int, build_nav := true) -> Array[Vec
 	for seat in seats:
 		var c: Vector2i = spots[int(seat.spawn)]
 		result.append(c)
-		if int(seat.spawn) >= 2:
+		if int(seat.spawn) >= 2 and side == W:
 			MapGenerator.clear_spawn_zone(self, c)
 			var offset := Vector2i(9 if c.x < 42 else -9, 0)
 			if map_id == "split_coast": offset = Vector2i(0, -10 if c.y < 42 else 10)
 			elif seat.spawn >= 6: offset = Vector2i(0, 9 if c.y < 42 else -9)
 			MapGenerator.paint_ore_patch(self, c + offset, 3, GameData.TileType.ORE, rng)
 	version += 1
+	_nav_version += 1
+	_path_cache.clear()
 	_land_regions.clear()
 	_walk_regions.clear()
 	if build_nav:
@@ -110,24 +127,25 @@ func prepare_spawns(seats: Array, map_seed: int, build_nav := true) -> Array[Vec
 	return result
 
 func _idx(x: int, y: int) -> int:
-	return y * W + x
+	return y * side + x
 
 func in_bounds(c: Vector2i) -> bool:
-	return c.x >= 0 and c.x < W and c.y >= 0 and c.y < H
+	return c.x >= 0 and c.x < side and c.y >= 0 and c.y < side
 
 func get_tile(c: Vector2i) -> int:
-	if c.x < 0 or c.x >= W or c.y < 0 or c.y >= H:
+	if c.x < 0 or c.x >= side or c.y < 0 or c.y >= side:
 		return GameData.TileType.CLIFF
-	return grid[c.y * W + c.x]
+	return grid[c.y * side + c.x]
 
 func set_tile(c: Vector2i, t: int) -> void:
-	if c.x < 0 or c.x >= W or c.y < 0 or c.y >= H:
+	if c.x < 0 or c.x >= side or c.y < 0 or c.y >= side:
 		return
-	var idx := c.y * W + c.x
+	var idx := c.y * side + c.x
 	var prev := grid[idx]
 	if _land_tile(prev) != _land_tile(t):
 		_land_regions.clear()
 		_walk_regions.clear()
+		_nav_version += 1
 	grid[idx] = t
 	version += 1
 	if astar.region.size != Vector2i.ZERO:
@@ -143,9 +161,9 @@ func set_tile(c: Vector2i, t: int) -> void:
 		ore_amounts.erase(c)
 
 func is_walkable_xy(x: int, y: int) -> bool:
-	if x < 0 or x >= W or y < 0 or y >= H:
+	if x < 0 or x >= side or y < 0 or y >= side:
 		return false
-	var idx := y * W + x
+	var idx := y * side + x
 	if building_occ[idx] != 0:
 		return false
 	var t := grid[idx]
@@ -158,9 +176,9 @@ func _land_tile(t: int) -> bool:
 	return t != GameData.TileType.WATER and t != GameData.TileType.CLIFF and t != GameData.TileType.TREE
 
 func is_buildable_tile(c: Vector2i) -> bool:
-	if c.x < 0 or c.x >= W or c.y < 0 or c.y >= H:
+	if c.x < 0 or c.x >= side or c.y < 0 or c.y >= side:
 		return false
-	var idx := c.y * W + c.x
+	var idx := c.y * side + c.x
 	if building_occ[idx] != 0:
 		return false
 	var t: int = grid[idx]
@@ -184,13 +202,14 @@ func nearest_buildable(origin: Vector2i, size: Vector2i, radius: int) -> Vector2
 
 func set_building_footprint(origin: Vector2i, size: Vector2i, occupied: bool) -> void:
 	_walk_regions.clear()
+	_nav_version += 1
 	var val: int = 1 if occupied else 0
 	var nav_ready := astar.region.size != Vector2i.ZERO
 	for dy in range(size.y):
 		for dx in range(size.x):
 			var c := Vector2i(origin.x + dx, origin.y + dy)
-			if c.x >= 0 and c.x < W and c.y >= 0 and c.y < H:
-				building_occ[c.y * W + c.x] = val
+			if c.x >= 0 and c.x < side and c.y >= 0 and c.y < side:
+				building_occ[c.y * side + c.x] = val
 				if nav_ready:
 					_update_path_cell(c)
 	map_changed.emit()
@@ -202,27 +221,27 @@ func cell_to_world(c: Vector2i) -> Vector2:
 	return Vector2((float(c.x) + 0.5) * TS, (float(c.y) + 0.5) * TS)
 
 func get_world_size() -> Vector2:
-	return WORLD_SIZE
+	return Vector2.ONE * (side * TS)
 
 # Strategic land regions ignore buildings. Logistics needs the actual open routes.
 func same_land(a: Vector2i, b: Vector2i) -> bool:
-	if a.x < 0 or a.x >= W or a.y < 0 or a.y >= H or b.x < 0 or b.x >= W or b.y < 0 or b.y >= H:
+	if a.x < 0 or a.x >= side or a.y < 0 or a.y >= side or b.x < 0 or b.x >= side or b.y < 0 or b.y >= side:
 		return false
 	if _land_regions.is_empty():
 		_land_regions = _build_regions(false)
-	var id := _land_regions[a.y * W + a.x]
-	return id != 0 and id == _land_regions[b.y * W + b.x]
+	var id := _land_regions[a.y * side + a.x]
+	return id != 0 and id == _land_regions[b.y * side + b.x]
 
 func can_walk_between(a: Vector2i, b: Vector2i) -> bool:
-	if a.x < 0 or a.x >= W or a.y < 0 or a.y >= H or b.x < 0 or b.x >= W or b.y < 0 or b.y >= H:
+	if a.x < 0 or a.x >= side or a.y < 0 or a.y >= side or b.x < 0 or b.x >= side or b.y < 0 or b.y >= side:
 		return false
 	if _walk_regions.is_empty():
 		_walk_regions = _build_regions(true)
-	var id := _walk_regions[a.y * W + a.x]
-	return id != 0 and id == _walk_regions[b.y * W + b.x]
+	var id := _walk_regions[a.y * side + a.x]
+	return id != 0 and id == _walk_regions[b.y * side + b.x]
 
 func _build_regions(check_buildings: bool) -> PackedInt32Array:
-	var total := W * H
+	var total := side * side
 	var regions := PackedInt32Array()
 	regions.resize(total)
 	regions.fill(0)
@@ -241,16 +260,16 @@ func _build_regions(check_buildings: bool) -> PackedInt32Array:
 		while head < pending.size():
 			var cell: int = pending[head]
 			head += 1
-			var cx := cell % W
+			var cx := cell % side
 			# Up
-			var n := cell - W
+			var n := cell - side
 			if n >= 0 and regions[n] == 0:
 				var nt := grid[n]
 				if nt != GameData.TileType.WATER and nt != GameData.TileType.CLIFF and nt != GameData.TileType.TREE and (not check_buildings or building_occ[n] == 0):
 					regions[n] = region
 					pending.append(n)
 			# Down
-			n = cell + W
+			n = cell + side
 			if n < total and regions[n] == 0:
 				var nt := grid[n]
 				if nt != GameData.TileType.WATER and nt != GameData.TileType.CLIFF and nt != GameData.TileType.TREE and (not check_buildings or building_occ[n] == 0):
@@ -265,7 +284,7 @@ func _build_regions(check_buildings: bool) -> PackedInt32Array:
 						regions[n] = region
 						pending.append(n)
 			# Right
-			if cx < W - 1:
+			if cx < side - 1:
 				n = cell + 1
 				if regions[n] == 0:
 					var nt := grid[n]
@@ -284,7 +303,7 @@ func approach_point(from_pos: Vector2, center: Vector2, reach: float, teleport :
 	var best_dist := INF
 	for y in range(-span, span + 1):
 		var cy := origin.y + y
-		if cy < 0 or cy >= H: continue
+		if cy < 0 or cy >= side: continue
 		for x in range(-span, span + 1):
 			var cx := origin.x + x
 			if not is_walkable_xy(cx, cy): continue
@@ -322,7 +341,18 @@ func find_path(from_world: Vector2, to_world: Vector2) -> PackedVector2Array:
 			if best < INF: break
 	if not same_land(start_cell, end_cell): return PackedVector2Array()
 	if start_cell == end_cell: return PackedVector2Array([cell_to_world(end_cell)])
-	return astar.get_point_path(start_cell, end_cell)
+	if _path_cache_ver != _nav_version:
+		_path_cache.clear()
+		_path_cache_ver = _nav_version
+	var key: int = (start_cell.y * side + start_cell.x) * grid.size() + end_cell.y * side + end_cell.x
+	var cached = _path_cache.get(key)
+	if cached != null:
+		return (cached as PackedVector2Array).duplicate()
+	var res: PackedVector2Array = astar.get_point_path(start_cell, end_cell)
+	if _path_cache.size() >= 512:
+		_path_cache.clear()
+	_path_cache[key] = res.duplicate()
+	return res
 
 func find_nearest_walkable(origin: Vector2i, max_radius: int = 6) -> Vector2i:
 	if is_walkable_tile(origin):
@@ -350,7 +380,7 @@ func find_nearest_ore_cell(from_world: Vector2, max_dist_tiles: int = 50, requir
 		if d2 > max_d2:
 			continue
 		var dist: float = sqrt(d2)
-		var t: int = grid[c.y * W + c.x]
+		var t: int = grid[c.y * side + c.x]
 		var weight: float = 0.72 if t == GameData.TileType.GEM else 1.0
 		var score: float = dist * weight + float(claims.get(c, 0)) * 2.0
 		if score < best_score and (can_walk_between(origin, c) if require_route else same_land(origin, c)):
@@ -443,21 +473,21 @@ func _regrow_ore() -> void:
 	for spawner in ore_spawners:
 		var st := get_tile(spawner)
 		if st != GameData.TileType.ORE and st != GameData.TileType.GEM:
-			if building_occ[spawner.y * W + spawner.x] == 0:
+			if building_occ[spawner.y * side + spawner.x] == 0:
 				set_tile(spawner, GameData.TileType.ORE)
 				ore_amounts[spawner] = 8
 				continue
 		for dy in range(-2, 3):
 			for dx in range(-2, 3):
 				var c := spawner + Vector2i(dx, dy)
-				if in_bounds(c) and building_occ[c.y * W + c.x] == 0:
-					if grid[c.y * W + c.x] == GameData.TileType.DIRT and randf() < 0.16:
+				if in_bounds(c) and building_occ[c.y * side + c.x] == 0:
+					if grid[c.y * side + c.x] == GameData.TileType.DIRT and randf() < 0.16:
 						set_tile(c, GameData.TileType.ORE)
 						ore_amounts[c] = 8
 						return
 
 func _clamp_cell(c: Vector2i) -> Vector2i:
-	return Vector2i(clampi(c.x, 0, W - 1), clampi(c.y, 0, H - 1))
+	return Vector2i(clampi(c.x, 0, side - 1), clampi(c.y, 0, side - 1))
 
 func water_exit(origin: Vector2i) -> Vector2i:
 	for delta in WATER_EXIT_OFFSETS:
@@ -468,13 +498,13 @@ func water_exit(origin: Vector2i) -> Vector2i:
 func water_route(start: Vector2, dest: Vector2, amphibious: bool) -> PackedVector2Array:
 	var graph := amphibious_paths if amphibious else water_paths
 	if graph.region.size == Vector2i.ZERO:
-		graph.region = Rect2i(0, 0, W, H)
+		graph.region = Rect2i(0, 0, side, side)
 		graph.cell_size = Vector2(TS, TS)
 		graph.offset = graph.cell_size * 0.5
 		graph.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
 		graph.update()
-		for y in H:
-			for x in W:
+		for y in side:
+			for x in side:
 				var c := Vector2i(x, y)
 				graph.set_point_solid(c, not water_passable(c, amphibious))
 	return graph.get_point_path(_clamp_cell(world_to_cell(start)), _clamp_cell(world_to_cell(dest)), true)
@@ -499,19 +529,22 @@ func _update_path_cell(c: Vector2i) -> void:
 func _rebuild_astar() -> void:
 	_land_regions.clear()
 	_walk_regions.clear()
+	_nav_version += 1
+	_path_cache.clear()
+	_path_cache_ver = _nav_version
 	astar.clear()
 	water_paths.clear()
 	amphibious_paths.clear()
-	astar.region = Rect2i(0, 0, W, H)
+	astar.region = Rect2i(0, 0, side, side)
 	astar.cell_size = Vector2(TS, TS)
 	astar.offset = Vector2(TS * 0.5, TS * 0.5)
 	astar.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
 	astar.default_compute_heuristic = AStarGrid2D.HEURISTIC_OCTILE
 	astar.default_estimate_heuristic = AStarGrid2D.HEURISTIC_OCTILE
 	astar.update()
-	for y in range(H):
-		var row := y * W
-		for x in range(W):
+	for y in range(side):
+		var row := y * side
+		for x in range(side):
 			var idx := row + x
 			var t := grid[idx]
 			var walkable := building_occ[idx] == 0 and t != GameData.TileType.WATER and t != GameData.TileType.CLIFF and t != GameData.TileType.TREE
@@ -533,10 +566,16 @@ func _paint_cell(c: Vector2i, t: int) -> void:
 func _sync_all_tiles() -> void:
 	if tile_layer == null:
 		return
+	var palette: Array = GameData.WorldDefs.LANDSCAPES[map_id]
+	var terrain := material as ShaderMaterial
+	terrain.set_shader_parameter("meadow", palette[0])
+	terrain.set_shader_parameter("earth", palette[1])
+	terrain.set_shader_parameter("ocean", palette[2])
+	terrain.set_shader_parameter("shelf", palette[3])
 	tile_layer.clear()
-	for y in H:
-		var row := y * W
-		for x in W:
+	for y in side:
+		var row := y * side
+		for x in side:
 			var t := grid[row + x]
 			var c := Vector2i(x, y)
 			_surface.set_pixel(x, y, SURFACE[t])
@@ -546,9 +585,11 @@ func _sync_all_tiles() -> void:
 	queue_redraw()
 
 func _draw() -> void:
+	if _ground == null: return
 	# Collapse all cell changes this frame into a single upload, including bridge repairs.
+	_surface.generate_mipmaps()
 	_ground.update(_surface)
-	draw_texture_rect(_ground, Rect2(Vector2.ZERO, WORLD_SIZE), false)
+	draw_texture_rect(_ground, Rect2(Vector2.ZERO, get_world_size()), false)
 
 func _draw_shore_overlay() -> void:
 	for br in bridges:

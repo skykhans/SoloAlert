@@ -27,7 +27,8 @@ func _ready() -> void:
 	_bgm_player = AudioStreamPlayer.new()
 	_bgm_player.volume_db = master_volume_db - 7.0
 	add_child(_bgm_player)
-	_build_all_streams()
+	# Synthesize BGM upfront (expected immediately by audio tests) and build SFX lazily on first play.
+	_streams["bgm_march"] = _synth_march_bgm()
 
 func _exit_tree() -> void:
 	if is_instance_valid(_bgm_player):
@@ -86,7 +87,10 @@ func set_volume_linear(linear: float) -> void:
 			_bgm_player.volume_db = master_volume_db - 7.0
 
 func play(sfx_id: String, volume_offset_db: float = 0.0, pitch_jitter: float = 0.05) -> void:
-	if muted or not _streams.has(sfx_id):
+	if muted:
+		return
+	var stream := _ensure_stream(sfx_id)
+	if stream == null:
 		return
 	var now: int = Time.get_ticks_msec()
 	var min_gap: int = _MIN_GAPS.get(sfx_id, 45)
@@ -97,7 +101,7 @@ func play(sfx_id: String, volume_offset_db: float = 0.0, pitch_jitter: float = 0
 	var player: AudioStreamPlayer = _acquire_player()
 	if player == null:
 		return
-	player.stream = _streams[sfx_id]
+	player.stream = stream
 	player.volume_db = master_volume_db + volume_offset_db
 	player.pitch_scale = randf_range(1.0 - pitch_jitter, 1.0 + pitch_jitter) if pitch_jitter > 0.0 else 1.0
 	player.play()
@@ -108,27 +112,34 @@ func _acquire_player() -> AudioStreamPlayer:
 			return p
 	return _players[0]
 
-func _build_all_streams() -> void:
-	_streams["click"] = _synth_tone_seq([880.0], [0.035], 0, 0.35)
-	_streams["tab"] = _synth_tone_seq([520.0, 740.0], [0.03, 0.04], 2, 0.4)
-	_streams["select"] = _synth_tone_seq([680.0, 920.0], [0.03, 0.05], 3, 0.35)
-	_streams["move"] = _synth_tone_seq([780.0, 1040.0], [0.035, 0.055], 0, 0.28)
-	_streams["attack"] = _synth_tone_seq([960.0, 620.0, 960.0], [0.03, 0.03, 0.05], 1, 0.32)
-	_streams["ready"] = _synth_tone_seq([523.25, 659.25, 783.99], [0.08, 0.08, 0.16], 2, 0.45)
-	_streams["place"] = _synth_impact(0.22, 160.0, 48.0, 0.75)
-	_streams["sell"] = _synth_tone_seq([740.0, 587.0, 988.0], [0.06, 0.06, 0.12], 2, 0.42)
-	_streams["ore_dump"] = _synth_tone_seq([440.0, 660.0, 880.0], [0.05, 0.05, 0.10], 3, 0.38)
-	_streams["low_power"] = _synth_sweep(0.45, 340.0, 110.0, 1, 0.45)
-	_streams["radar_on"] = _synth_sweep(0.32, 420.0, 1120.0, 3, 0.40)
-	_streams["alert"] = _synth_tone_seq([880.0, 440.0, 880.0, 440.0], [0.08, 0.08, 0.08, 0.12], 0, 0.36)
-	_streams["bullet"] = _synth_impact(0.08, 520.0, 140.0, 0.45)
-	_streams["cannon"] = _synth_impact(0.28, 220.0, 42.0, 0.85)
-	_streams["rocket"] = _synth_noise_sweep(0.26, 0.55)
-	_streams["prism"] = _synth_sweep(0.34, 1520.0, 480.0, 3, 0.55)
-	_streams["tesla"] = _synth_tesla(0.36)
-	_streams["explosion"] = _synth_impact(0.48, 150.0, 32.0, 0.92)
-	_streams["nuke"] = _synth_nuke(1.15)
-	_streams["bgm_march"] = _synth_march_bgm()
+func _ensure_stream(sfx_id: String) -> AudioStreamWAV:
+	if _streams.has(sfx_id):
+		return _streams[sfx_id]
+	var wav: AudioStreamWAV = null
+	match sfx_id:
+		"click": wav = _synth_tone_seq([880.0], [0.035], 0, 0.35)
+		"tab": wav = _synth_tone_seq([520.0, 740.0], [0.03, 0.04], 2, 0.4)
+		"select": wav = _synth_tone_seq([680.0, 920.0], [0.03, 0.05], 3, 0.35)
+		"move": wav = _synth_tone_seq([780.0, 1040.0], [0.035, 0.055], 0, 0.28)
+		"attack": wav = _synth_tone_seq([960.0, 620.0, 960.0], [0.03, 0.03, 0.05], 1, 0.32)
+		"ready": wav = _synth_tone_seq([523.25, 659.25, 783.99], [0.08, 0.08, 0.16], 2, 0.45)
+		"place": wav = _synth_impact(0.22, 160.0, 48.0, 0.75)
+		"sell": wav = _synth_tone_seq([740.0, 587.0, 988.0], [0.06, 0.06, 0.12], 2, 0.42)
+		"ore_dump": wav = _synth_tone_seq([440.0, 660.0, 880.0], [0.05, 0.05, 0.10], 3, 0.38)
+		"low_power": wav = _synth_sweep(0.45, 340.0, 110.0, 1, 0.45)
+		"radar_on": wav = _synth_sweep(0.32, 420.0, 1120.0, 3, 0.40)
+		"alert": wav = _synth_tone_seq([880.0, 440.0, 880.0, 440.0], [0.08, 0.08, 0.08, 0.12], 0, 0.36)
+		"bullet": wav = _synth_impact(0.08, 520.0, 140.0, 0.45)
+		"cannon": wav = _synth_impact(0.28, 220.0, 42.0, 0.85)
+		"rocket": wav = _synth_noise_sweep(0.26, 0.55)
+		"prism": wav = _synth_sweep(0.34, 1520.0, 480.0, 3, 0.55)
+		"tesla": wav = _synth_tesla(0.36)
+		"explosion": wav = _synth_impact(0.48, 150.0, 32.0, 0.92)
+		"nuke": wav = _synth_nuke(1.15)
+		"bgm_march": wav = _synth_march_bgm()
+		_: return null
+	_streams[sfx_id] = wav
+	return wav
 
 func _wrap_wav(bytes: PackedByteArray) -> AudioStreamWAV:
 	var wav := AudioStreamWAV.new()

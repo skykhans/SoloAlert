@@ -2,11 +2,9 @@ class_name FogOfWar
 extends Node2D
 ## Grid-based 3-state Fog of War (Unexplored / Shroud / Visible) with R8 shader overlay and span-cached reveal.
 
-const W: int = GameData.MAP_WIDTH
-const H: int = GameData.MAP_HEIGHT
+var side := GameData.MAP_WIDTH
 const TS: int = GameData.TILE_SIZE
 const INV_TS: float = 1.0 / float(TS)
-const CELLS: int = W * H
 
 enum Vis {
 	UNEXPLORED = 0,
@@ -27,24 +25,27 @@ var _active_cells: PackedInt32Array = PackedInt32Array()
 var _prev_state: PackedByteArray = PackedByteArray()
 
 func _ready() -> void:
-	state.resize(CELLS)
-	state.fill(Vis.UNEXPLORED)
-	_prev_state = state.duplicate()
-	_source_max_sight.resize(CELLS)
-	_source_max_sight.fill(0)
-
-	_img = Image.create_from_data(W, H, false, Image.FORMAT_R8, state)
-	_tex = ImageTexture.create_from_image(_img)
-
 	_sprite = Sprite2D.new()
 	_sprite.centered = false
-	_sprite.texture = _tex
 	_sprite.scale = Vector2(TS, TS)
 	_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://art/shaders/fog.gdshader")
 	_sprite.material = mat
 	add_child(_sprite)
+	_resize(side)
+
+func _resize(new_side: int) -> void:
+	side = new_side
+	state.resize(side * side)
+	state.fill(Vis.UNEXPLORED)
+	_prev_state = state.duplicate()
+	_source_max_sight.resize(side * side)
+	_source_max_sight.fill(0)
+
+	_img = Image.create_from_data(side, side, false, Image.FORMAT_R8, state)
+	_tex = ImageTexture.create_from_image(_img)
+	_sprite.texture = _tex
 
 static func _get_spans(radius: int) -> PackedInt32Array:
 	if _circle_spans.has(radius):
@@ -58,7 +59,8 @@ static func _get_spans(radius: int) -> PackedInt32Array:
 	_circle_spans[radius] = spans
 	return spans
 
-func set_fog_enabled(enabled: bool) -> void:
+func set_fog_enabled(enabled: bool, new_side := side) -> void:
+	if side != new_side: _resize(new_side)
 	fog_enabled = enabled
 	visible = enabled
 	if not enabled:
@@ -83,12 +85,12 @@ func reveal_circle(center_cell: Vector2i, radius_tiles: int, visibility := Vis.V
 	var cx := center_cell.x
 	var cy := center_cell.y
 	var y0 := maxi(0, cy - radius_tiles)
-	var y1 := mini(H - 1, cy + radius_tiles)
+	var y1 := mini(side - 1, cy + radius_tiles)
 	for y in range(y0, y1 + 1):
 		var dx_max: int = spans[y - cy + radius_tiles]
 		var x0 := maxi(0, cx - dx_max)
-		var x1 := mini(W - 1, cx + dx_max)
-		var row := y * W
+		var x1 := mini(side - 1, cx + dx_max)
+		var row := y * side
 		for x in range(x0, x1 + 1):
 			state[row + x] = visibility
 
@@ -96,7 +98,7 @@ func _begin_recompute(satellite: bool, jammers: Array) -> void:
 	if satellite:
 		state.fill(Vis.VISIBLE)
 	else:
-		for i in CELLS:
+		for i in side * side:
 			if state[i] == Vis.VISIBLE:
 				state[i] = Vis.SHROUD
 	for jammer in jammers:
@@ -110,9 +112,9 @@ func recompute(sources: Array, satellite := false, jammers: Array = []) -> void:
 		_active_cells.clear()
 		for src in sources:
 			var c: Vector2i = src.cell
-			if c.x < 0 or c.x >= W or c.y < 0 or c.y >= H:
+			if c.x < 0 or c.x >= side or c.y < 0 or c.y >= side:
 				continue
-			var idx := c.y * W + c.x
+			var idx := c.y * side + c.x
 			var sight: int = src.sight
 			if _source_max_sight[idx] == 0:
 				_active_cells.append(idx)
@@ -122,7 +124,7 @@ func recompute(sources: Array, satellite := false, jammers: Array = []) -> void:
 		for idx in _active_cells:
 			var sight: int = _source_max_sight[idx]
 			_source_max_sight[idx] = 0
-			reveal_circle(Vector2i(idx % W, idx / W), sight)
+			reveal_circle(Vector2i(idx % side, idx / side), sight)
 	_sync_image()
 
 ## Zero-Dictionary fast path used by BattleWorld._update_fog().
@@ -136,8 +138,8 @@ func recompute_from_entities(buildings: Array[Building], units: Array[Unit], wor
 			if b.is_alive and world.allied(b.team, 0):
 				var cx := floori(b.position.x * INV_TS)
 				var cy := floori(b.position.y * INV_TS)
-				if cx >= 0 and cx < W and cy >= 0 and cy < H:
-					var idx := cy * W + cx
+				if cx >= 0 and cx < side and cy >= 0 and cy < side:
+					var idx := cy * side + cx
 					var sight := b.sight_range
 					if _source_max_sight[idx] == 0:
 						_active_cells.append(idx)
@@ -148,8 +150,8 @@ func recompute_from_entities(buildings: Array[Building], units: Array[Unit], wor
 			if u.is_alive and world.allied(u.team, 0):
 				var cx := floori(u.position.x * INV_TS)
 				var cy := floori(u.position.y * INV_TS)
-				if cx >= 0 and cx < W and cy >= 0 and cy < H:
-					var idx := cy * W + cx
+				if cx >= 0 and cx < side and cy >= 0 and cy < side:
+					var idx := cy * side + cx
 					var sight := u.sight_range
 					if _source_max_sight[idx] == 0:
 						_active_cells.append(idx)
@@ -159,43 +161,43 @@ func recompute_from_entities(buildings: Array[Building], units: Array[Unit], wor
 		for idx in _active_cells:
 			var sight: int = _source_max_sight[idx]
 			_source_max_sight[idx] = 0
-			reveal_circle(Vector2i(idx % W, idx / W), sight)
+			reveal_circle(Vector2i(idx % side, idx / side), sight)
 	_sync_image()
 
 func is_cell_visible(c: Vector2i) -> bool:
 	if not fog_enabled:
 		return true
-	if c.x < 0 or c.x >= W or c.y < 0 or c.y >= H:
+	if c.x < 0 or c.x >= side or c.y < 0 or c.y >= side:
 		return false
-	return state[c.y * W + c.x] == Vis.VISIBLE
+	return state[c.y * side + c.x] == Vis.VISIBLE
 
 func is_cell_explored(c: Vector2i) -> bool:
 	if not fog_enabled:
 		return true
-	if c.x < 0 or c.x >= W or c.y < 0 or c.y >= H:
+	if c.x < 0 or c.x >= side or c.y < 0 or c.y >= side:
 		return false
-	return state[c.y * W + c.x] != Vis.UNEXPLORED
+	return state[c.y * side + c.x] != Vis.UNEXPLORED
 
 func is_world_visible(pos: Vector2) -> bool:
 	if not fog_enabled:
 		return true
 	var cx := floori(pos.x * INV_TS)
 	var cy := floori(pos.y * INV_TS)
-	if cx < 0 or cx >= W or cy < 0 or cy >= H:
+	if cx < 0 or cx >= side or cy < 0 or cy >= side:
 		return false
-	return state[cy * W + cx] == Vis.VISIBLE
+	return state[cy * side + cx] == Vis.VISIBLE
 
 func get_cell_vis(x: int, y: int) -> int:
 	if not fog_enabled:
 		return Vis.VISIBLE
-	if x < 0 or x >= W or y < 0 or y >= H:
+	if x < 0 or x >= side or y < 0 or y >= side:
 		return Vis.UNEXPLORED
-	return state[y * W + x]
+	return state[y * side + x]
 
 func _sync_image(force := false) -> void:
 	if not force and state == _prev_state:
 		return
 	_prev_state = state.duplicate()
 	version += 1
-	_img.set_data(W, H, false, Image.FORMAT_R8, state)
+	_img.set_data(side, side, false, Image.FORMAT_R8, state)
 	_tex.update(_img)

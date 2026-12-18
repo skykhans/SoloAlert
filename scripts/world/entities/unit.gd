@@ -2,6 +2,9 @@ class_name Unit
 extends EntityBase
 ## Tactical unit supporting A* navigation, separation, turrets, harvesting, deploy, cloak, and capture.
 
+const UnitHarvester := preload("res://scripts/world/entities/unit_harvester.gd")
+const UnitVisuals := preload("res://scripts/world/entities/unit_visuals.gd")
+
 enum OrderMode {
 	IDLE,
 	MOVE,
@@ -82,6 +85,8 @@ var path_idx: int = 0
 var _path_goal := Vector2.INF
 var _repath_timer: float = 0.0
 var _scan_timer: float = 0.0
+var _scan_interval: float = 0.25
+var _repath_interval: float = 0.5
 var _cloak_idle_time: float = 0.0
 var _hull_angle: float = 0.0
 var _turret_angle: float = 0.0
@@ -154,8 +159,7 @@ var _last_sub_alpha: int = -1
 var bucket := Vector2i.MIN
 var _bucket_idx: int = -1
 
-const _WORLD_MAX_X: float = float(BattleMap.W * BattleMap.TS) - 12.0
-const _WORLD_MAX_Y: float = float(BattleMap.H * BattleMap.TS) - 12.0
+var _world_limit: float
 const _BACK_OFFSETS := [PI / 4.0, -PI / 4.0, PI / 2.0, -PI / 2.0]
 
 func _notification(what: int) -> void:
@@ -197,6 +201,7 @@ func setup(u_id: String, u_team: int, u_faction: String, spawn_pos: Vector2, wor
 	entity_id = u_id
 	world_ref = world
 	_map = world.battle_map
+	_world_limit = _map.side * BattleMap.TS - 12.0
 	_fog = world.fog_of_war
 	_spatial = world.spatial
 	_fx = world.fx
@@ -239,7 +244,7 @@ func setup(u_id: String, u_team: int, u_faction: String, spawn_pos: Vector2, wor
 	if _is_wing:
 		landed = true
 		is_air = false
-	air_altitude = 30.0 if entity_id == "kirov" else (18.0 if is_air else 0.0)
+	air_altitude = 46.0 if entity_id == "kirov" else (18.0 if is_air else 0.0)
 	if is_air:
 		z_index = 25
 	has_turret = bool(def_data.get("has_turret", false))
@@ -252,74 +257,7 @@ func setup(u_id: String, u_team: int, u_faction: String, spawn_pos: Vector2, wor
 	can_chrono_blink = bool(def_data.get("can_chrono_blink", false))
 	harvest_capacity = int(def_data.get("harvest_capacity", 700))
 	_cache_arms()
-
-	_hull_sprite = Sprite2D.new()
-	_hull_sprite.texture = SpriteAtlas.get_unit_hull(entity_id, faction, _is_wing and world.team_state[team].country == "韩国")
-	_hull_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	if _is_fleet:
-		var width: float = SpriteAtlas.FLEET_WIDTH[entity_id]
-		_hull_sprite.hframes = 8
-		_hull_sprite.vframes = 4
-		_hull_sprite.scale = Vector2(width, width / RTSCamera.DEPTH) / (_hull_sprite.texture.get_width() / 8)
-		_hull_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-		if _is_naval:
-			_sprite_lift = width * 0.145 if not _is_submerged else 0.0
-			_hull_sprite.offset.y = -_sprite_lift / _hull_sprite.scale.y
-			_wake = Polygon2D.new()
-			_wake.polygon = PackedVector2Array([Vector2(-1.5,-0.56),Vector2(0.5,-0.56),Vector2(0.5,0.56),Vector2(-1.5,0.56)])
-			_wake.scale = Vector2.ONE * width
-			_wake.material = SpriteAtlas.wake_material
-			var beam := 0.21 if _is_ferry else (0.183 if entity_id == "carrier" else 0.136)
-			_wake.color = Color(0, beam, 0.5, 0.28 if _is_submerged else 1.0)
-			add_child(_wake)
-		else:
-			_hull_sprite.position.y = -air_altitude
-			if _is_wing: z_index = 1
-	elif entity_id in SpriteAtlas.TRUCKS:
-		_hull_sprite.hframes = 4
-		_set_upright_sprite(47.0 if entity_id == "mcv" else 39.0)
-	elif entity_id in SpriteAtlas.TANKS:
-		_hull_sprite.hframes = 4
-		_set_upright_sprite(56.0 if entity_id == "apocalypse_tank" else 48.0, 0.12)
-	elif is_infantry:
-		_set_upright_sprite(19.0 if entity_id == "guard_dog" else 24.0, 0.34)
-	elif entity_id in ["ifv", "flak_track"]:
-		_set_upright_sprite(36.0)
-	elif entity_id in SpriteAtlas.SUPPORT:
-		_hull_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-		_hull_sprite.material = SpriteAtlas.armor_material
-	add_child(_hull_sprite)
-	if entity_id == "transport_heli":
-		_rotor = Node2D.new()
-		_rotor.draw.connect(_draw_rotor)
-		add_child(_rotor)
-
-	if has_turret:
-		_turret_sprite = Sprite2D.new()
-		_turret_sprite.texture = SpriteAtlas.get_unit_turret(entity_id, faction)
-		if entity_id == "cutter":
-			_turret_sprite.hframes = 8
-			_turret_sprite.vframes = 4
-			_turret_sprite.texture_filter = _hull_sprite.texture_filter
-			_turret_sprite.scale = _hull_sprite.scale * 0.52
-		elif entity_id in SpriteAtlas.MAIN_TANKS:
-			_turret_sprite.hframes = 4
-			_turret_sprite.texture_filter = _hull_sprite.texture_filter
-			_turret_sprite.scale = _hull_sprite.scale
-			_turret_sprite.offset = _hull_sprite.offset
-		else:
-			_turret_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-			_turret_sprite.position.y = -14.0 if _sprite_lift > 0 else -7.0
-			_turret_sprite.material = SpriteAtlas.armor_material
-		add_child(_turret_sprite)
-
-	if can_cloak:
-		_disguise_sprite = Sprite2D.new()
-		_disguise_sprite.texture = SpriteAtlas.get_misc("mirage_tree")
-		_disguise_sprite.position.y = -SpriteAtlas.TREE_LIFT
-		_disguise_sprite.visible = false
-		add_child(_disguise_sprite)
-
+	UnitVisuals.build_sprites(self, world)
 	if can_harvest:
 		order_mode = OrderMode.HARVEST
 
@@ -780,46 +718,16 @@ func order_repair_bridge(bridge_id: int) -> void:
 	order_mode = OrderMode.REPAIR_BRIDGE
 
 func order_harvest_cell(cell: Vector2i) -> void:
-	if not can_harvest or world_ref == null:
-		return
-	target_ore_cell = cell
-	target_entity = null
-	order_mode = OrderMode.HARVEST
-	_request_path(world_ref.battle_map.cell_to_world(cell))
+	UnitHarvester.order_harvest_cell(self, cell)
 
 func order_return_refinery(ref: Building = null) -> void:
-	if not can_harvest or world_ref == null: return
-	order_mode = OrderMode.RETURN_ORE
-	target_entity = null
-	_unload_tick = 0.0
-	unload_since = -1.0
-	var teleport := faction == "allied" and cargo > 0
-	var dock := Vector2.INF
-	if is_instance_valid(ref) and ref.is_alive and not ref.is_queued_for_deletion() and ref.team == team and ref.entity_id == "refinery":
-		dock = world_ref.battle_map.approach_point(position, ref.position, ref.radius + 32.0, teleport)
-	if dock == Vector2.INF:
-		ref = world_ref.find_nearest_refinery(team, position, teleport, move_speed * get_speed_mult())
-		if ref != null: dock = world_ref.battle_map.approach_point(position, ref.position, ref.radius + 32.0, teleport)
-	target_refinery = ref
-	path.clear()
-	path_idx = 0
-	_repath_timer = 0.5
-	if ref != null and not teleport and dock != position: _request_path(dock)
+	UnitHarvester.order_return_refinery(self, ref)
 
 func waiting_for_ore_route() -> bool:
-	if order_mode == OrderMode.RETURN_ORE: return not is_instance_valid(target_refinery)
-	return order_mode == OrderMode.HARVEST and target_ore_cell.x < 0 and not world_ref.battle_map.ore_amounts.has(world_ref.battle_map.world_to_cell(position))
+	return UnitHarvester.waiting_for_ore_route(self)
 
 func harvest_status() -> String:
-	if waiting_for_ore_route(): return "等待可达的精炼厂" if order_mode == OrderMode.RETURN_ORE else "等待可达的矿点"
-	if order_mode == OrderMode.RETURN_ORE:
-		if unload_since >= 0.0:
-			var ahead := target_refinery.unload_queue().find(self)
-			if ahead >= 0: return "正在卸矿" if ahead == 0 else "等待卸矿 · 前方 %d 辆" % ahead
-		return "运矿回厂"
-	if order_mode != OrderMode.HARVEST: return "暂停采矿"
-	if world_ref.battle_map.ore_amounts.has(world_ref.battle_map.world_to_cell(position)): return "正在采矿"
-	return "前往矿点"
+	return UnitHarvester.harvest_status(self)
 
 func order_stop() -> void:
 	if entity_id == "carrier": world_ref.fx.recall_sortie(self)
@@ -874,7 +782,7 @@ func trigger_deploy() -> bool:
 
 func _request_path(dest: Vector2) -> void:
 	_path_goal = dest
-	_repath_timer = 0.5
+	_repath_timer = _repath_interval
 	if _is_naval:
 		path = world_ref.battle_map.water_route(position, dest, _is_ferry)
 		path_idx = 0
@@ -901,75 +809,19 @@ func is_parachuting() -> bool:
 	return is_air and _is_para_type
 
 func _set_upright_sprite(width: float, lift := 0.18) -> void:
-	var height := width / RTSCamera.DEPTH
-	_sprite_lift = height * lift
-	_hull_sprite.offset.y = -_hull_sprite.texture.get_height() * lift
-	_hull_sprite.scale = Vector2(width, height) / _hull_sprite.texture.get_height()
-	_hull_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	UnitVisuals.set_upright_sprite(self, width, lift)
 
 func _face_sprite(sprite: Sprite2D, angle: float) -> void:
-	sprite.flip_h = cos(angle) < 0
-	if sprite.hframes == 4:
-		var pitch := sin(angle)
-		sprite.frame = 3 if pitch < -0.38 else 2 if pitch > 0.92 else 1 if pitch > 0.38 else 0
+	UnitVisuals.face_sprite(sprite, angle)
 
 func _draw_rotor() -> void:
-	_rotor.draw_circle(Vector2.ZERO, 25, Color("c5deef25"))
-	for i in 4:
-		var dir := Vector2.from_angle(PI * 0.5 * i)
-		_rotor.draw_line(dir, dir * 23, Color("18212daa"), 1.8)
-		_rotor.draw_line(dir * 23, dir * 25, Color("ffcf69cc"), 1.8)
-	_rotor.draw_circle(Vector2.ZERO, 1.7, Color("45505a"))
-
-# The orthographic renders span 12 model units. Use the rendered heading, including the independent gun mount.
-func _gun_mount(bow: Vector2) -> Vector2:
-	return bow * (SpriteAtlas.FLEET_WIDTH.cutter * 2.36 / 12.0) - Vector2(0, _sprite_lift * 1.25)
+	UnitVisuals.draw_rotor(_rotor)
 
 func deck_muzzle(origin: Vector2) -> Vector2:
-	var bow := Vector2.from_angle(SpriteAtlas.heading(_hull_angle) * TAU / SpriteAtlas.HEADINGS)
-	if _is_cutter:
-		var barrel := Vector2.from_angle(SpriteAtlas.heading(_turret_angle) * TAU / SpriteAtlas.HEADINGS)
-		return position + _gun_mount(bow) + (barrel * 5.41 + Vector2.UP * 1.62) * (SpriteAtlas.FLEET_WIDTH.cutter * 0.52 / 12.0)
-	if entity_id == "missile_ship":
-		var side := signf((origin - position).dot(bow.orthogonal()))
-		return position + (bow * 3.12 + bow.orthogonal() * side * 0.73 + Vector2.UP * 3.9) * (SpriteAtlas.FLEET_WIDTH.missile_ship / 12.0)
-	return position + (bow * 2.54 + Vector2.UP * 2.45) * (SpriteAtlas.FLEET_WIDTH.aa_cruiser / 12.0)
+	return UnitVisuals.deck_muzzle(self, origin)
 
 func _update_fleet(delta: float, moved: bool) -> void:
-	var frame := SpriteAtlas.heading(_hull_angle)
-	var heading := frame * TAU / SpriteAtlas.HEADINGS
-	var frame_changed := frame != _last_hull_frame
-	if frame_changed:
-		_last_hull_frame = frame
-		if _hull_sprite.frame != frame:
-			_hull_sprite.frame = frame
-			queue_redraw()
-	if _wake != null:
-		if frame_changed and _is_cutter:
-			_turret_sprite.position = _gun_mount(Vector2.from_angle(heading))
-		if moved or _wake.color.r > 0.0:
-			# Store recent yaw in blue so the foam astern lags behind a turn.
-			var flow := _wake.color
-			var turn := angle_difference(_wake.rotation, _hull_angle)
-			flow.b = 0.5 + clampf((flow.b - 0.5) * exp(-delta * 3.6) + turn * flow.r * 0.55, -0.5, 0.5)
-			flow.r = move_toward(flow.r, 1.0 if moved else 0.0, delta * 2.8)
-			_wake.color = flow
-		if _wake.rotation != _hull_angle:
-			_wake.rotation = _hull_angle
-		if _is_ferry:
-			_wake.visible = world_ref.battle_map.get_tile(world_ref.battle_map.world_to_cell(position)) == GameData.TileType.WATER
-		if _is_submerged:
-			var sub_state := 1 if (_fire_cd <= 0.0 and sonar_mark <= 0.0) else 0
-			if sub_state != _last_sub_alpha:
-				_last_sub_alpha = sub_state
-				_hull_sprite.self_modulate = Color("90cdedba") if sub_state == 1 else Color.WHITE
-	else:
-		if _hull_sprite.position.y != -air_altitude:
-			_hull_sprite.position.y = -air_altitude
-			queue_redraw()
-		if _rotor != null:
-			_rotor.position = _hull_sprite.position + Vector2.from_angle(heading) * 2.0 - Vector2(0, 9.5)
-			_rotor.rotation += delta * 23.0
+	UnitVisuals.update_fleet(self, delta, moved)
 
 func hits_hull(world_pos: Vector2) -> bool:
 	return _is_fleet and _hull_sprite.is_pixel_opaque(_hull_sprite.to_local(world_pos))
@@ -1138,24 +990,15 @@ func _physics_process(delta: float) -> void:
 
 	if _is_fleet:
 		_update_fleet(delta, moved)
-	elif _sprite_lift > 0.0:
+	else:
 		if is_air and _hull_sprite.position.y != -air_altitude:
 			_hull_sprite.position.y = -air_altitude
 		if _hull_angle != _last_hull_angle:
 			_last_hull_angle = _hull_angle
 			_face_sprite(_hull_sprite, _hull_angle)
-	else:
-		if _hull_angle != _last_hull_angle:
-			_last_hull_angle = _hull_angle
-			_hull_sprite.rotation = _hull_angle
 	if _turret_sprite != null and _turret_angle != _last_turret_angle:
 		_last_turret_angle = _turret_angle
-		if _is_cutter:
-			_turret_sprite.frame = SpriteAtlas.heading(_turret_angle)
-		elif _turret_sprite.hframes == 4:
-			_face_sprite(_turret_sprite, _turret_angle)
-		else:
-			_turret_sprite.rotation = _turret_angle
+		_face_sprite(_turret_sprite, _turret_angle)
 
 	# Fog visibility for enemy units
 	if _side != _player_side:
@@ -1203,103 +1046,10 @@ func _set_cloaked(val: bool) -> void:
 		queue_redraw()
 
 func _process_harvester(delta: float) -> bool:
-	var bmap: BattleMap = world_ref.battle_map
-	if has_turret:
-		var w := get_active_weapon()
-		if _scan_timer <= 0.0:
-			_scan_timer = 0.25
-			target_entity = world_ref.find_best_target(position, w.range, team, true, w)
-		if is_instance_valid(target_entity) and can_target(target_entity) and not world_ref.allied(team, target_entity.team):
-			if position.distance_to(target_entity.position) <= w.range + (target_entity.radius if target_entity.is_building() else 0.0):
-				_aim_and_fire(target_entity, w, delta)
-	if order_mode == OrderMode.IDLE:
-		order_mode = OrderMode.HARVEST
-
-	if order_mode == OrderMode.RETURN_ORE:
-		if not is_instance_valid(target_refinery) and _repath_timer > 0.0: return false
-		if not is_instance_valid(target_refinery) or not target_refinery.is_alive or target_refinery.team != team or target_refinery.is_queued_for_deletion():
-			order_return_refinery()
-			if target_refinery == null: return false
-		var dock_pos := target_refinery.position
-		var reach := target_refinery.radius + 32.0
-		if position.distance_to(dock_pos) > reach:
-			unload_since = -1.0
-			_unload_tick = 0.0
-			if faction == "allied" and cargo > 0:
-				var landing := bmap.approach_point(position, dock_pos, reach, true)
-				if landing == Vector2.INF:
-					order_return_refinery()
-					return false
-				position = landing
-			else:
-				if path.is_empty() or _path_goal == dock_pos or not bmap.can_walk_between(bmap.world_to_cell(position), bmap.world_to_cell(_path_goal)):
-					order_return_refinery(target_refinery)
-					if target_refinery == null: return false
-				return _approach_goal(delta)
-		if cargo > 0:
-			if unload_since < 0.0: unload_since = world_ref.elapsed_time
-			if target_refinery.unload_queue().find(self) != 0: return false
-		_unload_tick += delta
-		if _unload_tick >= UNLOAD_SECONDS - 0.000001:
-			_unload_tick = 0.0
-			unload_since = -1.0
-			target_refinery = null
-			if cargo > 0:
-				var earned: int = world_ref.deliver_ore(team, cargo)
-				if team == GameData.Team.PLAYER or world_ref.fog_of_war.is_world_visible(global_position):
-					world_ref.fx.spawn_popup(global_position + Vector2(0, -18), "+$" + str(earned), Color(0.98, 0.85, 0.22))
-					if team == GameData.Team.PLAYER:
-						AudioSynth.play("ore_dump", -3.0)
-				cargo = 0
-				queue_redraw()
-			order_mode = OrderMode.HARVEST if orders.is_empty() else OrderMode.IDLE
-			target_ore_cell = Vector2i(-1, -1)
-		return false
-
-	# HARVEST mode
-	if cargo >= harvest_capacity:
-		order_return_refinery()
-		return false
-
-	var cur_cell: Vector2i = bmap.world_to_cell(global_position)
-	if cur_cell == target_ore_cell and bmap.ore_amounts.has(cur_cell):
-		target_ore_cell = cur_cell
-		_collect_ore(cur_cell, delta)
-		return false
-
-	if target_ore_cell.x < 0 and _repath_timer > 0.0 and path.is_empty(): return false
-	if not bmap.ore_amounts.has(target_ore_cell) or not bmap.can_walk_between(cur_cell, target_ore_cell):
-		var claims := {}
-		for truck in world_ref.get_team_units(team):
-			if truck == self or not truck.can_harvest or truck.order_mode != OrderMode.HARVEST: continue
-			var cell: Vector2i = truck.target_ore_cell
-			if cell.x >= 0: claims[cell] = claims.get(cell, 0) + 1
-		target_ore_cell = bmap.find_nearest_ore_cell(global_position, ceili(Vector2(BattleMap.W, BattleMap.H).length()), true, claims)
-		if target_ore_cell == Vector2i(-1, -1):
-			path.clear()
-			_repath_timer = 0.5
-			if cargo > 0:
-				order_return_refinery()
-			return false
-		_request_path(bmap.cell_to_world(target_ore_cell))
-
-	var ore_world: Vector2 = bmap.cell_to_world(target_ore_cell)
-	if global_position.distance_to(ore_world) <= 22.0:
-		_collect_ore(target_ore_cell, delta)
-		return false
-	return _follow_route(ore_world, delta)
+	return UnitHarvester.process_harvester(self, delta)
 
 func _collect_ore(cell: Vector2i, delta: float) -> void:
-	_harvest_tick += delta
-	while _harvest_tick >= 0.42 - 0.000001:
-		_harvest_tick = maxf(0.0, _harvest_tick - 0.42)
-		var gained: int = world_ref.battle_map.harvest_cell(cell)
-		if gained == 0: break
-		cargo = mini(harvest_capacity, cargo + gained)
-		queue_redraw()
-		if cargo >= harvest_capacity:
-			order_return_refinery()
-			break
+	UnitHarvester.collect_ore(self, cell, delta)
 
 func _approach_work_site(center: Vector2, reach: float, delta: float) -> bool:
 	if path.is_empty() or _path_goal == center:
@@ -1480,7 +1230,7 @@ func _process_combat_and_move(delta: float) -> bool:
 				target_entity = null
 				_scan_timer = 0.0
 		if target_entity == null and _scan_timer <= 0.0:
-			_scan_timer = 0.25
+			_scan_timer = _scan_interval
 			var scan_r := maxf(w_range, _aa_range)
 			if order_mode != OrderMode.IDLE:
 				scan_r += 65.0
@@ -1656,8 +1406,8 @@ func _move_direct(dir: Vector2, delta: float, remaining := INF) -> bool:
 		move_dir = dir
 		next_pos = Vector2(cur_pos.x + dir.x * step, cur_pos.y + dir.y * step)
 		if not _passable(next_pos): return false
-	next_pos.x = clampf(next_pos.x, 12.0, _WORLD_MAX_X)
-	next_pos.y = clampf(next_pos.y, 12.0, _WORLD_MAX_Y)
+	next_pos.x = clampf(next_pos.x, 12.0, _world_limit)
+	next_pos.y = clampf(next_pos.y, 12.0, _world_limit)
 	if next_pos == cur_pos: return false
 	position = next_pos
 	_hull_angle = rotate_toward(_hull_angle, move_dir.angle(), delta * 9.0)
@@ -1696,82 +1446,4 @@ func _on_destroyed(attacker_team: int) -> void:
 		_release_parasite(true)
 
 func _draw() -> void:
-	if chrono_primed:
-		draw_arc(Vector2.ZERO, radius + 8.0, 0, TAU, 32, Color("ff954e"), 2.0)
-	if chrono_lock > 0.0:
-		draw_arc(Vector2.ZERO, radius + 5.0, 0, TAU * chrono_lock / GameData.UNITS.chrono_legion.weapon.cooldown, 32, Color("55ffe4"), 2.5)
-	if controlled_unit != null and controlled_unit.visible:
-		draw_dashed_line(Vector2.ZERO, controlled_unit.position - position, Color("d2a0ff"), 1.5, 5.0)
-	if controller != null:
-		draw_arc(Vector2.ZERO, radius + 3.0, 0.0, TAU, 24, Color("d2a0ff"), 2.0)
-		draw_rect(Rect2(-5, -radius - 13, 10, 4), get_team_color())
-	# Ground shadow for air units (Rocketeer / Kirov)
-	if is_parachuting():
-		var canopy := Vector2(0, -air_altitude - 18)
-		draw_circle(Vector2.ZERO, radius, Color(0, 0, 0, 0.32))
-		for side in [-1, 1]:
-			draw_line(canopy + Vector2(13 * side, 0), _hull_sprite.position, Color("dfebef"), 1.0)
-		draw_arc(canopy, 9.0, PI, TAU, 20, get_team_color(), 9.0)
-		draw_line(canopy - Vector2(14, 0), canopy + Vector2(14, 0), Color.WHITE, 2.0)
-	elif _is_fleet:
-		var shadow := Vector2(air_altitude * 0.39 + 2.0, 2.0)
-		if _wake != null: shadow = Vector2(_sprite_lift * 0.26, -_sprite_lift * 0.81)
-		draw_set_transform(shadow, 0.0, _hull_sprite.scale)
-		var source := SpriteAtlas.fleet_frame(_hull_sprite.frame, _hull_sprite.texture.get_width() / 8)
-		draw_texture_rect_region(_hull_sprite.texture, Rect2(-source.size * 0.5, source.size), source, Color(0.01, 0.02, 0.035, 0.26 if _wake != null else 0.38))
-		draw_set_transform(Vector2.ZERO)
-	elif is_air:
-		draw_circle(Vector2(5, 0), radius * 0.65, Color("08101966"))
-	elif not cloaked:
-		var size := radius * 0.72 if is_infantry else radius
-		draw_set_transform(Vector2(size * 0.28, size * 0.18), 0.0, Vector2(1.25, 0.64))
-		draw_circle(Vector2.ZERO, size, Color("08101966"), true, -1.0, true)
-		draw_circle(Vector2.ZERO, size * 0.8, Color("08101966"), true, -1.0, true)
-		draw_set_transform(Vector2.ZERO)
-
-	if deployed and entity_id == "desolator":
-		draw_circle(Vector2.ZERO, def_data.weapon.splash, Color(0.52, 1.0, 0.16, 0.16))
-		draw_arc(Vector2.ZERO, def_data.weapon.splash, 0, TAU, 48, Color("94e84e"), 1.5)
-	if deployed and entity_id == "gi":
-		for i in range(6):
-			var ang: float = float(i) * TAU / 6.0
-			var p := Vector2.from_angle(ang) * 11.0
-			draw_circle(p, 3.2, Color(0.68, 0.60, 0.42))
-			draw_circle(p, 2.0, Color(0.80, 0.72, 0.52))
-
-	# Harvester cargo bar
-	if can_harvest and (selected or cargo > 0):
-		var ratio: float = clampf(float(cargo) / float(harvest_capacity), 0.0, 1.0)
-		draw_rect(Rect2(-11, radius + 4, 22, 3), Color(0.08, 0.08, 0.10, 0.85))
-		draw_rect(Rect2(-11, radius + 4, 22 * ratio, 3), Color(0.98, 0.78, 0.16))
-
-	# Mirage cloaked shimmer badge for friendly team
-	if cloaked and team == GameData.Team.PLAYER:
-		draw_arc(Vector2.ZERO, radius + 3.0, 0.0, TAU, 16, Color(0.45, 0.95, 0.85, 0.55), 1.5)
-	if sonar_mark > 0.0:
-		draw_arc(Vector2.ZERO, radius + 5.0, 0.0, TAU, 24, Color("68f9fb"), 1.5)
-	if grip_left > 0.0:
-		draw_arc(Vector2.ZERO, radius + 2.0, 0.0, TAU, 24, Color("df8af2"), 2.0)
-
-	# Terror Drone parasitic hazard marker
-	if parasite_team >= 0:
-		var pulse: float = 0.55 + 0.45 * sin(Time.get_ticks_msec() * 0.018)
-		var mark := Vector2(radius - 2.0, -radius + 2.0)
-		draw_arc(Vector2.ZERO, radius + 3.0, 0.0, TAU, 16, Color(1.0, 0.24, 0.16, pulse), 1.8)
-		draw_circle(mark, 4.5, Color(0.95, 0.16, 0.12, pulse))
-		draw_line(mark - Vector2(3, 3), mark + Vector2(3, 3), Color(1.0, 0.92, 0.65), 1.4)
-		draw_line(mark - Vector2(-3, 3), mark + Vector2(-3, 3), Color(1.0, 0.92, 0.65), 1.4)
-
-	if not disguise.is_empty() and hidden_from(0):
-		if world_ref.team_state.size() > 2:
-			draw_rect(Rect2(-5, -radius - 15, 10, 4), GameData.COLORS[disguise.team])
-		return
-	draw_set_transform(_hull_sprite.position - Vector2(0, _sprite_lift))
-	if _is_fleet:
-		var length: float = SpriteAtlas.FLEET_WIDTH[entity_id] * 0.45
-		var width := length * (0.53 if _wake != null else 0.63)
-		var axis := Vector2.from_angle(_hull_sprite.frame * TAU / SpriteAtlas.HEADINGS).abs()
-		var bounds := (axis * length + Vector2(axis.y, axis.x) * width).max(Vector2.ONE * radius)
-		_draw_selection_and_hp(bounds, length * 1.6)
-		return
-	_draw_selection_and_hp(Vector2(radius + 2.0, radius + 2.0 + _sprite_lift * 0.8), radius * 2.1)
+	UnitVisuals.draw_unit(self)

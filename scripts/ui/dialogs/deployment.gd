@@ -21,6 +21,7 @@ func _ready() -> void:
 	title = "选择国家与队伍 · 同队共享视野和胜负"
 	ok_button_text = "确认部署"
 	add_cancel_button("取消")
+	UITheme.style_primary_cta(get_ok_button())
 	var list := VBoxContainer.new()
 	list.add_theme_constant_override("separation", 10)
 	add_child(list)

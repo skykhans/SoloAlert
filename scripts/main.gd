@@ -117,8 +117,10 @@ func _show_lobby() -> void:
 	AudioSynth.stop_bgm()
 	_battle_world.visible = false
 	_battle_world.process_mode = Node.PROCESS_MODE_DISABLED
+	_battle_world._clear_world()
 	_world_viewport_catcher.visible = false
 	_battle_hud.visible = false
+	SpriteAtlas.trim_match_caches()
 	_lobby_screen.set_backdrop_active(true)
 	_lobby_screen.visible = true
 	_lobby_screen.refresh_save_button()

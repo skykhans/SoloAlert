@@ -54,7 +54,8 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 	var count: int = data.buildings.size()
 	var total: int = count + data.units.size()
 	if not snapshot.entities is Array or snapshot.entities.size() != total: return false
-	if not snapshot.grid is PackedInt32Array or snapshot.grid.size() != BattleMap.W * BattleMap.H: return false
+	var side := int(data.get("config", {}).get("map_size", BattleMap.W))
+	if not snapshot.grid is PackedInt32Array or snapshot.grid.size() != side * side: return false
 	if not snapshot.ai is Array or snapshot.ai.size() != data.team_state.size() - 1: return false
 	for i in snapshot.ai.size():
 		var ai = snapshot.ai[i]
@@ -67,7 +68,7 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 		if not _finite_number(route.deadline): return false
 		if not route.enemy is int or route.enemy < 0 or route.enemy >= data.team_state.size() or route.enemy == i + 1: return false
 		for key in ["pickup", "landing", "goal"]:
-			if not route[key] is Vector2 or not Rect2(Vector2.ZERO, Vector2(BattleMap.W, BattleMap.H) * BattleMap.TS).has_point(route[key]): return false
+			if not route[key] is Vector2 or not Rect2(Vector2.ZERO, Vector2.ONE * side * BattleMap.TS).has_point(route[key]): return false
 	var slots := {}
 	var controllers := {}
 	for i in total:
@@ -323,6 +324,7 @@ static func restore(world: Node, data: Dictionary) -> void:
 			if p.type == "air_return": plane.recall()
 		else:
 			world.fx._projectiles.append(p)
+	world.fx.sync_interceptables()
 	world.fx._storms.assign(data.storms)
 	world.fx._nukes.assign(data.nukes)
 	apply_fields(world, WORLD, data.world)

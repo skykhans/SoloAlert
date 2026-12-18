@@ -22,7 +22,8 @@ func tick(delta: float) -> void:
 	var dirty := false
 	if world.elapsed_time >= next_drop:
 		next_drop += 65.0
-		var cell := world.battle_map.find_nearest_walkable(Vector2i(rng.randi_range(16, 68), rng.randi_range(16, 68)), 14)
+		var far_edge := world.battle_map.side - 16
+		var cell := world.battle_map.find_nearest_walkable(Vector2i(rng.randi_range(16, far_edge), rng.randi_range(16, far_edge)), 14)
 		if world.battle_map.is_walkable_tile(cell):
 			if crates.size() == 4:
 				crates.pop_front()

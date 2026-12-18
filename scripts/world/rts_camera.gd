@@ -10,7 +10,7 @@ const PAN_SPEED: float = 820.0
 const EDGE_MARGIN: float = 14.0
 const SIDEBAR_WIDTH: float = 304.0
 
-var world_bounds: Vector2 = Vector2(2688.0, 2688.0)
+var world_bounds: Vector2 = Vector2.ONE * GameData.MAP_WIDTH * GameData.TILE_SIZE
 var edge_scroll_enabled: bool = true
 var _middle_dragging: bool = false
 var _right_down := false

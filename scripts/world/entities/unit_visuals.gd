@@ -1,0 +1,227 @@
+extends RefCounted
+## Stateless unit sprite construction, fleet wake/rotor animation, muzzle projection, and tactical _draw rendering.
+
+static func build_sprites(u: Unit, world: Node) -> void:
+	u._hull_sprite = Sprite2D.new()
+	u._hull_sprite.texture = SpriteAtlas.get_unit_hull(u.entity_id, u.faction, u._is_wing and world.team_state[u.team].country == "韩国")
+	u._hull_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	if u._is_fleet:
+		var width: float = SpriteAtlas.FLEET_WIDTH[u.entity_id]
+		u._hull_sprite.hframes = 8
+		u._hull_sprite.vframes = 4
+		u._hull_sprite.scale = Vector2(width, width / RTSCamera.DEPTH) / (u._hull_sprite.texture.get_width() / 8)
+		u._hull_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		if u._is_naval:
+			u._sprite_lift = width * 0.145 if not u._is_submerged else 0.0
+			u._hull_sprite.offset.y = -u._sprite_lift / u._hull_sprite.scale.y
+			u._wake = Polygon2D.new()
+			u._wake.polygon = PackedVector2Array([Vector2(-1.5,-0.56),Vector2(0.5,-0.56),Vector2(0.5,0.56),Vector2(-1.5,0.56)])
+			u._wake.scale = Vector2.ONE * width
+			u._wake.material = SpriteAtlas.wake_material
+			var beam := 0.21 if u._is_ferry else (0.183 if u.entity_id == "carrier" else 0.136)
+			u._wake.color = Color(0, beam, 0.5, 0.28 if u._is_submerged else 1.0)
+			u.add_child(u._wake)
+		else:
+			u._hull_sprite.position.y = -u.air_altitude
+			if u._is_wing: u.z_index = 1
+	elif u.entity_id in SpriteAtlas.TRUCKS:
+		u._hull_sprite.hframes = 4
+		set_upright_sprite(u, 47.0 if u.entity_id == "mcv" else 39.0)
+	elif u.entity_id in SpriteAtlas.GROUND_WIDTH:
+		u._hull_sprite.hframes = 8
+		u._hull_sprite.vframes = 4
+		set_upright_sprite(u, SpriteAtlas.GROUND_WIDTH[u.entity_id], 0.085)
+	elif u.entity_id in SpriteAtlas.MAIN_TANKS:
+		u._hull_sprite.hframes = 4
+		set_upright_sprite(u, 48.0, 0.12)
+	elif u.is_infantry:
+		set_upright_sprite(u, 19.0 if u.entity_id == "guard_dog" else 24.0, 0.34)
+	u.add_child(u._hull_sprite)
+	if u.entity_id == "transport_heli":
+		u._rotor = Node2D.new()
+		u._rotor.draw.connect(u._draw_rotor)
+		u.add_child(u._rotor)
+
+	if u.has_turret:
+		u._turret_sprite = Sprite2D.new()
+		u._turret_sprite.texture = SpriteAtlas.get_unit_turret(u.entity_id, u.faction)
+		if u.entity_id == "cutter":
+			u._turret_sprite.hframes = 8
+			u._turret_sprite.vframes = 4
+			u._turret_sprite.texture_filter = u._hull_sprite.texture_filter
+			u._turret_sprite.scale = u._hull_sprite.scale * 0.52
+		elif u.entity_id in SpriteAtlas.MAIN_TANKS:
+			u._turret_sprite.hframes = 4
+			u._turret_sprite.texture_filter = u._hull_sprite.texture_filter
+			u._turret_sprite.scale = u._hull_sprite.scale
+			u._turret_sprite.offset = u._hull_sprite.offset
+		else:
+			u._turret_sprite.hframes = 8
+			u._turret_sprite.vframes = 4
+			u._turret_sprite.texture_filter = u._hull_sprite.texture_filter
+			u._turret_sprite.scale = u._hull_sprite.scale
+			u._turret_sprite.position.y = -u._sprite_lift - u._hull_sprite.scale.y * 10.0
+		u.add_child(u._turret_sprite)
+
+	if u.can_cloak:
+		u._disguise_sprite = Sprite2D.new()
+		u._disguise_sprite.texture = SpriteAtlas.get_misc("mirage_tree")
+		u._disguise_sprite.position.y = -SpriteAtlas.TREE_LIFT
+		u._disguise_sprite.visible = false
+		u.add_child(u._disguise_sprite)
+
+static func set_upright_sprite(u: Unit, width: float, lift := 0.18) -> void:
+	var height := width / RTSCamera.DEPTH
+	u._sprite_lift = height * lift
+	var pixels := u._hull_sprite.texture.get_height() / u._hull_sprite.vframes
+	u._hull_sprite.offset.y = -pixels * lift
+	u._hull_sprite.scale = Vector2(width, height) / pixels
+	u._hull_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+
+static func face_sprite(sprite: Sprite2D, angle: float) -> void:
+	if sprite.hframes == 8:
+		sprite.frame = SpriteAtlas.heading(angle)
+		return
+	sprite.flip_h = cos(angle) < 0
+	if sprite.hframes == 4:
+		var pitch := sin(angle)
+		sprite.frame = 3 if pitch < -0.38 else 2 if pitch > 0.92 else 1 if pitch > 0.38 else 0
+
+static func draw_rotor(rotor: Node2D) -> void:
+	rotor.draw_circle(Vector2.ZERO, 25, Color("c5deef25"))
+	for i in 4:
+		var dir := Vector2.from_angle(PI * 0.5 * i)
+		rotor.draw_line(dir, dir * 23, Color("18212daa"), 1.8)
+		rotor.draw_line(dir * 23, dir * 25, Color("ffcf69cc"), 1.8)
+	rotor.draw_circle(Vector2.ZERO, 1.7, Color("45505a"))
+
+# The orthographic renders span 12 model units. Use the rendered heading, including the independent gun mount.
+static func gun_mount(u: Unit, bow: Vector2) -> Vector2:
+	return bow * (SpriteAtlas.FLEET_WIDTH.cutter * 2.36 / 12.0) - Vector2(0, u._sprite_lift * 1.25)
+
+static func deck_muzzle(u: Unit, origin: Vector2) -> Vector2:
+	var bow := Vector2.from_angle(SpriteAtlas.heading(u._hull_angle) * TAU / SpriteAtlas.HEADINGS)
+	if u._is_cutter:
+		var barrel := Vector2.from_angle(SpriteAtlas.heading(u._turret_angle) * TAU / SpriteAtlas.HEADINGS)
+		return u.position + gun_mount(u, bow) + (barrel * 5.41 + Vector2.UP * 1.62) * (SpriteAtlas.FLEET_WIDTH.cutter * 0.52 / 12.0)
+	if u.entity_id == "missile_ship":
+		var side := signf((origin - u.position).dot(bow.orthogonal()))
+		return u.position + (bow * 3.12 + bow.orthogonal() * side * 0.73 + Vector2.UP * 3.9) * (SpriteAtlas.FLEET_WIDTH.missile_ship / 12.0)
+	return u.position + (bow * 2.54 + Vector2.UP * 2.45) * (SpriteAtlas.FLEET_WIDTH.aa_cruiser / 12.0)
+
+static func update_fleet(u: Unit, delta: float, moved: bool) -> void:
+	var frame := SpriteAtlas.heading(u._hull_angle)
+	var heading := frame * TAU / SpriteAtlas.HEADINGS
+	var frame_changed := frame != u._last_hull_frame
+	if frame_changed:
+		u._last_hull_frame = frame
+		if u._hull_sprite.frame != frame:
+			u._hull_sprite.frame = frame
+			u.queue_redraw()
+	if u._wake != null:
+		if frame_changed and u._is_cutter:
+			u._turret_sprite.position = gun_mount(u, Vector2.from_angle(heading))
+		if moved or u._wake.color.r > 0.0:
+			# Store recent yaw in blue so the foam astern lags behind a turn.
+			var flow := u._wake.color
+			var turn := angle_difference(u._wake.rotation, u._hull_angle)
+			flow.b = 0.5 + clampf((flow.b - 0.5) * exp(-delta * 3.6) + turn * flow.r * 0.55, -0.5, 0.5)
+			flow.r = move_toward(flow.r, 1.0 if moved else 0.0, delta * 2.8)
+			u._wake.color = flow
+		if u._wake.rotation != u._hull_angle:
+			u._wake.rotation = u._hull_angle
+		if u._is_ferry:
+			u._wake.visible = u.world_ref.battle_map.get_tile(u.world_ref.battle_map.world_to_cell(u.position)) == GameData.TileType.WATER
+		if u._is_submerged:
+			var sub_state := 1 if (u._fire_cd <= 0.0 and u.sonar_mark <= 0.0) else 0
+			if sub_state != u._last_sub_alpha:
+				u._last_sub_alpha = sub_state
+				u._hull_sprite.self_modulate = Color("c1e3f9da") if sub_state == 1 else Color.WHITE
+	else:
+		if u._hull_sprite.position.y != -u.air_altitude:
+			u._hull_sprite.position.y = -u.air_altitude
+			u.queue_redraw()
+		if u._rotor != null:
+			u._rotor.position = u._hull_sprite.position + Vector2.from_angle(heading) * 2.0 - Vector2(0, 9.5)
+			u._rotor.rotation += delta * 23.0
+
+static func draw_unit(u: Unit) -> void:
+	if u.chrono_primed:
+		u.draw_arc(Vector2.ZERO, u.radius + 8.0, 0, TAU, 32, Color("ff954e"), 2.0)
+	if u.chrono_lock > 0.0:
+		u.draw_arc(Vector2.ZERO, u.radius + 5.0, 0, TAU * u.chrono_lock / GameData.UNITS.chrono_legion.weapon.cooldown, 32, Color("55ffe4"), 2.5)
+	if u.controlled_unit != null and u.controlled_unit.visible:
+		u.draw_dashed_line(Vector2.ZERO, u.controlled_unit.position - u.position, Color("d2a0ff"), 1.5, 5.0)
+	if u.controller != null:
+		u.draw_arc(Vector2.ZERO, u.radius + 3.0, 0.0, TAU, 24, Color("d2a0ff"), 2.0)
+		u.draw_rect(Rect2(-5, -u.radius - 13, 10, 4), u.get_team_color())
+	# Ground shadow for air units (Rocketeer / Kirov)
+	if u.is_parachuting():
+		var canopy := Vector2(0, -u.air_altitude - 18)
+		u.draw_circle(Vector2.ZERO, u.radius, Color(0, 0, 0, 0.32))
+		for side in [-1, 1]:
+			u.draw_line(canopy + Vector2(13 * side, 0), u._hull_sprite.position, Color("dfebef"), 1.0)
+		u.draw_arc(canopy, 9.0, PI, TAU, 20, u.get_team_color(), 9.0)
+		u.draw_line(canopy - Vector2(14, 0), canopy + Vector2(14, 0), Color.WHITE, 2.0)
+	elif u._is_fleet:
+		var shadow := Vector2(u.air_altitude * 0.39 + 2.0, 2.0)
+		if u._wake != null: shadow = Vector2(u._sprite_lift * 0.26, -u._sprite_lift * 0.81)
+		u.draw_set_transform(shadow, 0.0, u._hull_sprite.scale)
+		var source := SpriteAtlas.fleet_frame(u._hull_sprite.frame, u._hull_sprite.texture.get_width() / 8)
+		u.draw_texture_rect_region(u._hull_sprite.texture, Rect2(-source.size * 0.5, source.size), source, Color(0.01, 0.02, 0.035, 0.26 if u._wake != null else 0.38))
+		u.draw_set_transform(Vector2.ZERO)
+	elif u.is_air:
+		u.draw_circle(Vector2(5, 0), u.radius * 0.65, Color("08101966"))
+	elif not u.cloaked:
+		var size := u.radius * 0.72 if u.is_infantry else u.radius
+		u.draw_set_transform(Vector2(size * 0.28, size * 0.18), 0.0, Vector2(1.25, 0.64))
+		u.draw_circle(Vector2.ZERO, size, Color("08101966"), true, -1.0, true)
+		u.draw_circle(Vector2.ZERO, size * 0.8, Color("08101966"), true, -1.0, true)
+		u.draw_set_transform(Vector2.ZERO)
+
+	if u.deployed and u.entity_id == "desolator":
+		u.draw_circle(Vector2.ZERO, u.def_data.weapon.splash, Color(0.52, 1.0, 0.16, 0.16))
+		u.draw_arc(Vector2.ZERO, u.def_data.weapon.splash, 0, TAU, 48, Color("94e84e"), 1.5)
+	if u.deployed and u.entity_id == "gi":
+		for i in range(6):
+			var ang: float = float(i) * TAU / 6.0
+			var p := Vector2.from_angle(ang) * 11.0
+			u.draw_circle(p, 3.2, Color(0.68, 0.60, 0.42))
+			u.draw_circle(p, 2.0, Color(0.80, 0.72, 0.52))
+
+	# Harvester cargo bar
+	if u.can_harvest and (u.selected or u.cargo > 0):
+		var ratio: float = clampf(float(u.cargo) / float(u.harvest_capacity), 0.0, 1.0)
+		u.draw_rect(Rect2(-11, u.radius + 4, 22, 3), Color(0.08, 0.08, 0.10, 0.85))
+		u.draw_rect(Rect2(-11, u.radius + 4, 22 * ratio, 3), Color(0.98, 0.78, 0.16))
+
+	# Mirage cloaked shimmer badge for friendly team
+	if u.cloaked and u.team == GameData.Team.PLAYER:
+		u.draw_arc(Vector2.ZERO, u.radius + 3.0, 0.0, TAU, 16, Color(0.45, 0.95, 0.85, 0.55), 1.5)
+	if u.sonar_mark > 0.0:
+		u.draw_arc(Vector2.ZERO, u.radius + 5.0, 0.0, TAU, 24, Color("68f9fb"), 1.5)
+	if u.grip_left > 0.0:
+		u.draw_arc(Vector2.ZERO, u.radius + 2.0, 0.0, TAU, 24, Color("df8af2"), 2.0)
+
+	# Terror Drone parasitic hazard marker
+	if u.parasite_team >= 0:
+		var pulse: float = 0.55 + 0.45 * sin(Time.get_ticks_msec() * 0.018)
+		var mark := Vector2(u.radius - 2.0, -u.radius + 2.0)
+		u.draw_arc(Vector2.ZERO, u.radius + 3.0, 0.0, TAU, 16, Color(1.0, 0.24, 0.16, pulse), 1.8)
+		u.draw_circle(mark, 4.5, Color(0.95, 0.16, 0.12, pulse))
+		u.draw_line(mark - Vector2(3, 3), mark + Vector2(3, 3), Color(1.0, 0.92, 0.65), 1.4)
+		u.draw_line(mark - Vector2(-3, 3), mark + Vector2(-3, 3), Color(1.0, 0.92, 0.65), 1.4)
+
+	if not u.disguise.is_empty() and u.hidden_from(0):
+		if u.world_ref.team_state.size() > 2:
+			u.draw_rect(Rect2(-5, -u.radius - 15, 10, 4), GameData.COLORS[u.disguise.team])
+		return
+	u.draw_set_transform(u._hull_sprite.position - Vector2(0, u._sprite_lift))
+	if u._is_fleet:
+		var length: float = SpriteAtlas.FLEET_WIDTH[u.entity_id] * 0.45
+		var width := length * (0.53 if u._wake != null else 0.63)
+		var axis := Vector2.from_angle(u._hull_sprite.frame * TAU / SpriteAtlas.HEADINGS).abs()
+		var bounds := (axis * length + Vector2(axis.y, axis.x) * width).max(Vector2.ONE * u.radius)
+		u._draw_selection_and_hp(bounds, length * 1.6)
+		return
+	u._draw_selection_and_hp(Vector2(u.radius + 2.0, u.radius + 2.0 + u._sprite_lift * 0.8), u.radius * 2.1)

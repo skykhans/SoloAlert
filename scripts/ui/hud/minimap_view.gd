@@ -3,14 +3,14 @@ extends Control
 ## Interactive Red Alert radar minimap with animated sweep, fog masking, unit/building dots, and click panning.
 
 # Shared with the deployment map. Indexed by GameData.TileType.
-const TERRAIN_COLORS := [
-	Color("415b41"), Color("756443"), Color("888b83"), Color("185476"), Color("c7bd98"),
-	Color("534f4d"), Color("ffd244"), Color("ee80ff"), Color("1a372e"),
-]
+static func terrain_colors(map_id: String) -> Array[Color]:
+	var palette: Array = GameData.WorldDefs.LANDSCAPES[map_id]
+	return [palette[0].darkened(0.13), palette[1], Color("888b83"), palette[2].lerp(palette[3], 0.19),
+		Color("c7bd98"), Color("534f4d"), Color("ffd244"), Color("ee80ff"), Color("1a372e")]
 
 const _UNEXPLORED_COLOR := Color(0.025, 0.035, 0.048)
 
-static var _color_lut: PackedInt32Array = PackedInt32Array()
+var _color_lut := PackedInt32Array()
 static var _unit_dot_colors: PackedColorArray = PackedColorArray()
 
 var world_ref: BattleWorld = null
@@ -25,14 +25,13 @@ var _sweep_angle: float = 0.0
 var _dragging: bool = false
 var _ui_font: Font
 
-static func _ensure_luts() -> void:
-	if not _color_lut.is_empty():
-		return
-	var tile_count := TERRAIN_COLORS.size()
+func _build_luts(map_id: String) -> void:
+	var colors := terrain_colors(map_id)
+	var tile_count := colors.size()
 	_color_lut.resize(3 * tile_count)
 	var unexp := _UNEXPLORED_COLOR.to_abgr32()
 	for t in range(tile_count):
-		var base: Color = TERRAIN_COLORS[t]
+		var base: Color = colors[t]
 		_color_lut[t] = unexp
 		_color_lut[tile_count + t] = base.darkened(0.48).to_abgr32()
 		_color_lut[2 * tile_count + t] = base.to_abgr32()
@@ -41,21 +40,20 @@ static func _ensure_luts() -> void:
 		_unit_dot_colors[i] = (GameData.COLORS[i] as Color).lightened(0.28)
 
 func _ready() -> void:
-	_ensure_luts()
 	process_mode = Node.PROCESS_MODE_PAUSABLE
 	custom_minimum_size = Vector2(246, 224)
+	clip_contents = true
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_ui_font = UITheme.get_system_font()
-	var w := GameData.MAP_WIDTH
-	var h := GameData.MAP_HEIGHT
-	_pixels = PackedByteArray()
-	_pixels.resize(w * h * 4)
-	_map_img = Image.create(w, h, false, Image.FORMAT_RGBA8)
-	_map_img.fill(Color(0.05, 0.07, 0.09))
-	_map_tex = ImageTexture.create_from_image(_map_img)
 
 func set_world(w: BattleWorld) -> void:
 	world_ref = w
+	var side := w.battle_map.side
+	_pixels.resize(side * side * 4)
+	_map_img = Image.create(side, side, false, Image.FORMAT_RGBA8)
+	_map_tex = ImageTexture.create_from_image(_map_img)
+	_build_luts(w.battle_map.map_id)
 	_dragging = false
 	_last_map_ver = -1
 	_last_fog_ver = -1
@@ -101,7 +99,7 @@ func _gui_input(event: InputEvent) -> void:
 func _local_to_world(local_pos: Vector2) -> Vector2:
 	var nx: float = clampf(local_pos.x / maxf(1.0, size.x), 0.0, 1.0)
 	var ny: float = clampf(local_pos.y / maxf(1.0, size.y), 0.0, 1.0)
-	return Vector2(nx * GameData.MAP_WIDTH * GameData.TILE_SIZE, ny * GameData.MAP_HEIGHT * GameData.TILE_SIZE)
+	return Vector2(nx * world_ref.battle_map.side * GameData.TILE_SIZE, ny * world_ref.battle_map.side * GameData.TILE_SIZE)
 
 func _pan_camera_to_local(local_pos: Vector2) -> void:
 	if world_ref != null and world_ref.camera != null:
@@ -120,13 +118,13 @@ func _refresh_pixels(force := false) -> void:
 	_last_fog_ver = fog.version
 	_last_fog_enabled = fog_on
 
-	var w: int = GameData.MAP_WIDTH
-	var h: int = GameData.MAP_HEIGHT
+	var w: int = world_ref.battle_map.side
+	var h: int = world_ref.battle_map.side
 	var total: int = w * h
 	var grid := bmap.grid
 	var fog_state: PackedByteArray = fog.state
 	var lut: PackedInt32Array = _color_lut
-	var stride: int = TERRAIN_COLORS.size()
+	var stride: int = GameData.TileType.size()
 	if grid.size() < total or fog_state.size() < total:
 		return
 
@@ -163,8 +161,12 @@ func _draw() -> void:
 		return
 
 	draw_texture_rect(_map_tex, Rect2(Vector2.ZERO, size), false)
-	var sx: float = size.x / float(GameData.MAP_WIDTH * GameData.TILE_SIZE)
-	var sy: float = size.y / float(GameData.MAP_HEIGHT * GameData.TILE_SIZE)
+	for i in range(1, 8):
+		var grid := size * (i / 8.0)
+		draw_line(Vector2(grid.x, 0), Vector2(grid.x, size.y), Color("bcebc018"))
+		draw_line(Vector2(0, grid.y), Vector2(size.x, grid.y), Color("bcebc018"))
+	var sx: float = size.x / float(world_ref.battle_map.side * GameData.TILE_SIZE)
+	var sy: float = size.y / float(world_ref.battle_map.side * GameData.TILE_SIZE)
 	var tile_sx: float = GameData.TILE_SIZE * sx
 	var tile_sy: float = GameData.TILE_SIZE * sy
 
@@ -198,7 +200,10 @@ func _draw() -> void:
 	# Subtle rotating radar scan beam
 	var center := size * 0.5
 	var scan_len: float = size.length() * 0.55
-	draw_line(center, center + Vector2.from_angle(_sweep_angle) * scan_len, Color(0.25, 0.95, 0.55, 0.20), 1.5)
+	var beam := Vector2.from_angle(_sweep_angle) * scan_len
+	draw_polygon([center, center + beam, center + beam.rotated(-0.36)],
+			[Color("79ffbc18"), Color("79ffbc26"), Color("79ffbc00")])
+	draw_line(center, center + beam, Color("79ffbc55"), 1.5)
 
 	# Under-attack pulsing tactical ping
 	if world_ref.alert_ping_timer > 0.0 and world_ref.last_alert_pos != Vector2.ZERO:

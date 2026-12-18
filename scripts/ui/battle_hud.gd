@@ -2,6 +2,9 @@ class_name BattleHUD
 extends Control
 ## Sidebar with radar, production, power and selected unit commands.
 
+const BuildSidebar := preload("res://scripts/ui/hud/build_sidebar.gd")
+const MatchOverlays := preload("res://scripts/ui/hud/match_overlays.gd")
+
 signal return_to_lobby_requested
 signal restart_match_requested
 
@@ -134,7 +137,7 @@ func _build_ui() -> void:
 	sidebar.offset_left = -RTSCamera.SIDEBAR_WIDTH
 	sidebar.offset_right = 0.0
 	sidebar.mouse_filter = Control.MOUSE_FILTER_STOP
-	sidebar.add_theme_stylebox_override("panel", UITheme.make_bevel_panel(Color(0.082, 0.098, 0.125, 0.98), Color(0.36, 0.42, 0.52), 0))
+	sidebar.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.FRAME))
 	add_child(sidebar)
 
 	var sb_pad := MarginContainer.new()
@@ -150,7 +153,7 @@ func _build_ui() -> void:
 
 	# Top Crest + Recessed Digital Credits Display + Menu
 	var top_box := PanelContainer.new()
-	top_box.add_theme_stylebox_override("panel", UITheme.make_recessed_box(Color(0.04, 0.05, 0.07), Color(0.28, 0.34, 0.42)))
+	top_box.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.WELL))
 	sb_vbox.add_child(top_box)
 
 	var top_pad := MarginContainer.new()
@@ -206,7 +209,7 @@ func _build_ui() -> void:
 
 	# Framed Radar Monitor
 	var radar_frame := PanelContainer.new()
-	radar_frame.add_theme_stylebox_override("panel", UITheme.make_recessed_box(Color(0.03, 0.04, 0.05), Color(0.28, 0.36, 0.46)))
+	radar_frame.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.WELL))
 	sb_vbox.add_child(radar_frame)
 
 	var map_center := CenterContainer.new()
@@ -264,7 +267,7 @@ func _build_ui() -> void:
 
 	var p_frame := PanelContainer.new()
 	p_frame.custom_minimum_size = Vector2(36, 0)
-	p_frame.add_theme_stylebox_override("panel", UITheme.make_recessed_box(Color(0.035, 0.045, 0.06), Color(0.24, 0.30, 0.38)))
+	p_frame.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.WELL))
 	build_area.add_child(p_frame)
 
 	var p_vbox := VBoxContainer.new()
@@ -286,7 +289,7 @@ func _build_ui() -> void:
 	var scroll_bg := PanelContainer.new()
 	scroll_bg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll_bg.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll_bg.add_theme_stylebox_override("panel", UITheme.make_recessed_box(Color(0.045, 0.055, 0.072), Color(0.24, 0.29, 0.36)))
+	scroll_bg.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.WELL))
 	build_area.add_child(scroll_bg)
 
 	var sc_pad := MarginContainer.new()
@@ -328,7 +331,7 @@ func _build_ui() -> void:
 	# Hover details temporarily replace selection information without moving the grid.
 	var info := PanelContainer.new()
 	info.custom_minimum_size.y = 88
-	info.add_theme_stylebox_override("panel", UITheme.make_recessed_box())
+	info.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.WELL))
 	sb_vbox.add_child(info)
 	var padding := MarginContainer.new()
 	for edge in ["left", "right", "top", "bottom"]:
@@ -365,278 +368,11 @@ func _build_ui() -> void:
 		cmd_grid.add_child(button)
 	_cmd_deploy_btn = command_buttons[KEY_D]
 
-	# 3. Top Tactical Broadcast Alert Banner
-	_alert_panel = PanelContainer.new()
-	_alert_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	_alert_panel.offset_left = 14.0
-	_alert_panel.offset_top = 12.0
-	_alert_panel.offset_right = 560.0
-	_alert_panel.offset_bottom = 48.0
-	_alert_panel.visible = false
-	_alert_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_alert_panel.add_theme_stylebox_override("panel", UITheme.make_bevel_panel(Color(0.08, 0.05, 0.05, 0.94), Color(0.85, 0.32, 0.24), 3))
-	add_child(_alert_panel)
-
-	_alert_label = Label.new()
-	_alert_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_alert_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_alert_label.add_theme_font_size_override("font_size", 14)
-	_alert_panel.add_child(_alert_label)
-
-	# 4. End Match Modal
-	_end_overlay = ColorRect.new()
-	_end_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_end_overlay.color = Color(0.02, 0.03, 0.05, 0.80)
-	_end_overlay.visible = false
-	_end_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
-	add_child(_end_overlay)
-
-	var end_center := CenterContainer.new()
-	end_center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_end_overlay.add_child(end_center)
-
-	var end_panel := PanelContainer.new()
-	end_panel.custom_minimum_size = Vector2(510, 365)
-	end_panel.add_theme_stylebox_override("panel", UITheme.make_bevel_panel(Color(0.08, 0.095, 0.125, 0.98), Color(0.86, 0.65, 0.25), 5))
-	end_center.add_child(end_panel)
-
-	var end_pad := MarginContainer.new()
-	end_pad.add_theme_constant_override("margin_left", 26)
-	end_pad.add_theme_constant_override("margin_right", 26)
-	end_pad.add_theme_constant_override("margin_top", 22)
-	end_pad.add_theme_constant_override("margin_bottom", 22)
-	end_panel.add_child(end_pad)
-
-	var end_vbox := VBoxContainer.new()
-	end_vbox.add_theme_constant_override("separation", 16)
-	end_pad.add_child(end_vbox)
-
-	_end_title = Label.new()
-	_end_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_end_title.add_theme_font_size_override("font_size", 28)
-	end_vbox.add_child(_end_title)
-
-	var stats_box := PanelContainer.new()
-	stats_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	stats_box.add_theme_stylebox_override("panel", UITheme.make_recessed_box())
-	end_vbox.add_child(stats_box)
-
-	_end_stats = Label.new()
-	_end_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_end_stats.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_end_stats.add_theme_font_size_override("font_size", 15)
-	stats_box.add_child(_end_stats)
-
-	var end_btns := HBoxContainer.new()
-	end_btns.add_theme_constant_override("separation", 14)
-	end_vbox.add_child(end_btns)
-
-	var replay_btn := Button.new()
-	replay_btn.text = "▶ 再来一局"
-	replay_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	replay_btn.custom_minimum_size = Vector2(0, 44)
-	UITheme.style_primary_cta(replay_btn, Color(0.18, 0.50, 0.24))
-	replay_btn.pressed.connect(func() -> void:
-		_end_overlay.visible = false
-		restart_match_requested.emit()
-	)
-	end_btns.add_child(replay_btn)
-
-	var lobby_btn := Button.new()
-	lobby_btn.text = "返回主界面"
-	lobby_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lobby_btn.custom_minimum_size = Vector2(0, 44)
-	lobby_btn.pressed.connect(func() -> void:
-		_end_overlay.visible = false
-		return_to_lobby_requested.emit()
-	)
-	end_btns.add_child(lobby_btn)
-
-	# 5. Pause & Tactical Settings Modal
-	_pause_overlay = ColorRect.new()
-	_pause_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_pause_overlay.color = Color(0.02, 0.03, 0.05, 0.76)
-	_pause_overlay.visible = false
-	_pause_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
-	add_child(_pause_overlay)
-
-	var p_center := CenterContainer.new()
-	p_center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_pause_overlay.add_child(p_center)
-
-	var p_panel := PanelContainer.new()
-	p_panel.custom_minimum_size = Vector2(440, 445)
-	p_panel.add_theme_stylebox_override("panel", UITheme.make_bevel_panel(Color(0.08, 0.095, 0.125, 0.98), Color(0.45, 0.52, 0.62), 5))
-	p_center.add_child(p_panel)
-
-	var p_pad := MarginContainer.new()
-	p_pad.add_theme_constant_override("margin_left", 24)
-	p_pad.add_theme_constant_override("margin_right", 24)
-	p_pad.add_theme_constant_override("margin_top", 20)
-	p_pad.add_theme_constant_override("margin_bottom", 20)
-	p_panel.add_child(p_pad)
-
-	var pause_vbox := VBoxContainer.new()
-	pause_vbox.add_theme_constant_override("separation", 12)
-	p_pad.add_child(pause_vbox)
-
-	var p_title := Label.new()
-	p_title.text = "战局暂停 · TACTICAL PAUSE"
-	p_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	p_title.add_theme_font_size_override("font_size", 22)
-	p_title.add_theme_color_override("font_color", Color(0.98, 0.84, 0.28))
-	pause_vbox.add_child(p_title)
-
-	var spd_lbl := Label.new()
-	spd_lbl.text = "游戏倍速:"
-	pause_vbox.add_child(spd_lbl)
-
-	var spd_row := HBoxContainer.new()
-	spd_row.add_theme_constant_override("separation", 8)
-	pause_vbox.add_child(spd_row)
-	for sp_val in [1.0, 1.5, 2.0]:
-		var sb := Button.new()
-		sb.text = "%.1fx" % sp_val
-		sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		sb.toggle_mode = true
-		var sv: float = sp_val
-		sb.pressed.connect(func() -> void:
-			_set_game_speed(sv)
-			AudioSynth.play("click")
-		)
-		spd_row.add_child(sb)
-		_pause_speed_btns[sp_val] = sb
-
-	var vol_lbl := Label.new()
-	vol_lbl.text = "音效音量:"
-	pause_vbox.add_child(vol_lbl)
-
-	_vol_slider = HSlider.new()
-	_vol_slider.min_value = 0.0
-	_vol_slider.max_value = 1.0
-	_vol_slider.step = 0.05
-	_vol_slider.value = Profile.option("volume", 0.75)
-	_vol_slider.value_changed.connect(func(v: float) -> void:
-		AudioSynth.set_volume_linear(v)
-		Profile.put("volume", v)
-		Profile.put("mute", AudioSynth.muted)
-		_mute_btn.text = "静" if AudioSynth.muted else "声"
-	)
-	pause_vbox.add_child(_vol_slider)
-
-	_pause_edge_btn = Button.new()
-	_pause_edge_btn.text = "鼠标贴边滚屏: 开启"
-	_pause_edge_btn.toggle_mode = true
-	_pause_edge_btn.button_pressed = Profile.option("edge", true)
-	if not _pause_edge_btn.button_pressed:
-		_pause_edge_btn.text = "鼠标贴边滚屏: 关闭"
-	_pause_edge_btn.pressed.connect(func() -> void:
-		if world_ref != null and world_ref.camera != null:
-			world_ref.camera.edge_scroll_enabled = _pause_edge_btn.button_pressed
-			Profile.put("edge", _pause_edge_btn.button_pressed)
-		_pause_edge_btn.text = "鼠标贴边滚屏: 开启" if _pause_edge_btn.button_pressed else "鼠标贴边滚屏: 关闭"
-		AudioSynth.play("click")
-	)
-	pause_vbox.add_child(_pause_edge_btn)
-
-	var p_bgm_btn := Button.new()
-	p_bgm_btn.text = "背景音乐: 开启" if AudioSynth.bgm_enabled else "背景音乐: 关闭"
-	p_bgm_btn.toggle_mode = true
-	p_bgm_btn.button_pressed = AudioSynth.bgm_enabled
-	p_bgm_btn.pressed.connect(func() -> void:
-		AudioSynth.set_bgm_enabled(p_bgm_btn.button_pressed)
-		Profile.put("music", p_bgm_btn.button_pressed)
-		p_bgm_btn.text = "背景音乐: 开启" if p_bgm_btn.button_pressed else "背景音乐: 关闭"
-		AudioSynth.play("click")
-	)
-	pause_vbox.add_child(p_bgm_btn)
-
-	var sl_row := HBoxContainer.new()
-	sl_row.add_theme_constant_override("separation", 10)
-	pause_vbox.add_child(sl_row)
-
-	for saving in [true, false]:
-		var button := Button.new()
-		button.text = "保存战局" if saving else "读取战局"
-		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		button.custom_minimum_size = Vector2(0, 34)
-		button.pressed.connect(func():
-			preload("res://scripts/ui/dialogs/save_slots.gd").open(self, saving, func(path):
-				var ok := world_ref.save_match(path) if saving else world_ref.load_match(path)
-				if ok:
-					if not saving:
-						bind_world(world_ref)
-					_set_paused(false)
-					AudioSynth.play("ready")
-				else:
-					_on_status_message("存档操作失败" if saving else world_ref.load_error, Color.ORANGE_RED)
-			)
-		)
-		sl_row.add_child(button)
-
-	var resume_btn := Button.new()
-	resume_btn.text = "▶ 继续战斗 (Esc)"
-	resume_btn.custom_minimum_size = Vector2(0, 40)
-	UITheme.style_primary_cta(resume_btn, Color(0.18, 0.50, 0.24))
-	resume_btn.pressed.connect(func() -> void:
-		_set_paused(false)
-		AudioSynth.play("click")
-	)
-	pause_vbox.add_child(resume_btn)
-
-	var p_act_row := HBoxContainer.new()
-	p_act_row.add_theme_constant_override("separation", 10)
-	pause_vbox.add_child(p_act_row)
-
-	var p_restart := Button.new()
-	p_restart.text = "重新开局"
-	p_restart.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	p_restart.custom_minimum_size = Vector2(0, 36)
-	p_restart.pressed.connect(func() -> void:
-		_set_paused(false)
-		restart_match_requested.emit()
-	)
-	p_act_row.add_child(p_restart)
-
-	var p_lobby := Button.new()
-	p_lobby.text = "返回主界面"
-	p_lobby.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	p_lobby.custom_minimum_size = Vector2(0, 36)
-	p_lobby.pressed.connect(func() -> void:
-		_set_paused(false)
-		return_to_lobby_requested.emit()
-	)
-	p_act_row.add_child(p_lobby)
+	# 3-5. Alert Banner, End-Game Modal & Tactical Pause Modal
+	MatchOverlays.build_all(self)
 
 func _draw_power_led() -> void:
-	var s: Vector2 = _power_led.size
-	if s.y < 20.0:
-		return
-	var segs: int = 20
-	var pad_x: float = 5.0
-	var pad_y: float = 4.0
-	var seg_h: float = (s.y - pad_y * 2.0) / float(segs)
-	var max_scale: float = maxf(140.0, float(maxi(_pow_prod, _pow_cons)) * 1.15)
-	var lit_segs: int = int(round(clampf(float(_pow_prod) / max_scale, 0.0, 1.0) * float(segs)))
-	var cons_y: float = s.y - pad_y - clampf(float(_pow_cons) / max_scale, 0.0, 1.0) * (s.y - pad_y * 2.0)
-
-	var low_pow: bool = _pow_prod < _pow_cons
-	for i in range(segs):
-		var y_top: float = s.y - pad_y - float(i + 1) * seg_h + 1.0
-		var r := Rect2(pad_x, y_top, s.x - pad_x * 2.0, maxf(2.0, seg_h - 2.0))
-		var col := Color(0.12, 0.14, 0.17)
-		if i < lit_segs:
-			if low_pow:
-				col = Color(0.95, 0.24, 0.20)
-			elif _pow_prod < _pow_cons + 25:
-				col = Color(0.98, 0.78, 0.18)
-			else:
-				var frac: float = float(i) / float(segs)
-				col = Color(0.20, 0.92, 0.36).lerp(Color(0.55, 0.98, 0.42), frac)
-		_power_led.draw_rect(r, col)
-
-	# Demand threshold marker line
-	_power_led.draw_line(Vector2(2.0, cons_y), Vector2(s.x - 2.0, cons_y), Color(1.0, 0.95, 0.95), 2.0)
+	BuildSidebar.draw_power_led(self)
 
 func _switch_tab(tab_id: String, reset := false) -> void:
 	if reset:
@@ -657,172 +393,13 @@ func _show_item_info(show_item: bool) -> void:
 	_selection_panel.visible = not show_item
 
 func _rebuild_grid_slots(roster: Dictionary) -> void:
-	_show_item_info(false)
-	var page: Dictionary = _pages[active_tab]
-	page.roster = roster
-	for ch in page.grid.get_children():
-		ch.hide()
-		ch.queue_free()
-	_item_slots.clear()
-
-	var catalog: Dictionary = GameData.BUILDINGS if active_tab in ["main", "defense"] else GameData.UNITS
-	var ids := roster.keys()
-	ids.sort_custom(func(a, b): return catalog[a].cost < catalog[b].cost)
-	for id in ids:
-		var item_def := GameData.faction_item(catalog[id], roster[id], world_ref.team_state[0].country)
-		var slot := _create_item_slot(item_def, roster[id])
-		page.grid.add_child(slot.btn)
-		_item_slots.append(slot)
+	BuildSidebar.rebuild_grid_slots(self, roster)
 
 func _create_item_slot(item_def: Dictionary, fac: String) -> Dictionary:
-	var item_id: String = str(item_def["id"])
-	var btn := Button.new()
-	btn.custom_minimum_size = Vector2(96, 80)
-	btn.clip_contents = true
-	btn.focus_mode = Control.FOCUS_NONE
-	var styles := UITheme.get_cameo_slot_styles()
-	btn.add_theme_stylebox_override("normal", styles["normal"])
-	btn.add_theme_stylebox_override("hover", styles["hover"])
-	btn.add_theme_stylebox_override("disabled", styles["disabled"])
-
-	var tex_rect := TextureRect.new()
-	tex_rect.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	tex_rect.offset_left = 3.0
-	tex_rect.offset_right = -3.0
-	tex_rect.offset_top = 3.0
-	tex_rect.offset_bottom = 59.0
-	tex_rect.texture = SpriteAtlas.get_icon(item_id, fac, world_ref.team_state[0].country)
-	tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	tex_rect.stretch_mode = TextureRect.STRETCH_SCALE
-	tex_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	btn.add_child(tex_rect)
-
-	# Bottom dark nameplate strip
-	var plate := ColorRect.new()
-	plate.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	plate.offset_top = -20.0
-	plate.color = Color(0.05, 0.06, 0.08, 0.94)
-	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	btn.add_child(plate)
-
-	var name_lbl := Label.new()
-	name_lbl.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	name_lbl.offset_top = -20.0
-	name_lbl.text = str(item_def["name"])
-	name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	name_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	name_lbl.add_theme_font_size_override("font_size", 11)
-	name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	btn.add_child(name_lbl)
-
-	# Top-left gold cost tag
-	var cost_lbl := Label.new()
-	cost_lbl.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	cost_lbl.offset_left = 5.0
-	cost_lbl.offset_top = 3.0
-	cost_lbl.text = "$" + str(item_def["cost"])
-	cost_lbl.add_theme_font_size_override("font_size", 10)
-	cost_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.28))
-	cost_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.9))
-	cost_lbl.add_theme_constant_override("shadow_offset_x", 1)
-	cost_lbl.add_theme_constant_override("shadow_offset_y", 1)
-	cost_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	btn.add_child(cost_lbl)
-
-	# Custom Clockwise Radial Progress Overlay
-	var slot_state := {
-		"id": item_id,
-		"def": item_def,
-		"btn": btn,
-		"progress": 0.0,
-		"active": false,
-		"ready": false,
-		"paused": false,
-	}
-	var radial_ov := Control.new()
-	radial_ov.set_anchors_preset(Control.PRESET_FULL_RECT)
-	radial_ov.offset_bottom = -20
-	radial_ov.clip_contents = true
-	radial_ov.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	radial_ov.draw.connect(func() -> void:
-		_draw_cameo_overlay(radial_ov, slot_state)
-	)
-	btn.add_child(radial_ov)
-	btn.move_child(radial_ov, 1)
-	slot_state["overlay"] = radial_ov
-
-	var badge_lbl := Label.new()
-	badge_lbl.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	badge_lbl.offset_left = -56.0
-	badge_lbl.offset_top = 3.0
-	badge_lbl.offset_right = -4.0
-	badge_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	badge_lbl.add_theme_font_size_override("font_size", 11)
-	badge_lbl.add_theme_color_override("font_color", Color(0.40, 1.0, 0.50))
-	badge_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.95))
-	badge_lbl.add_theme_constant_override("shadow_offset_x", 1)
-	badge_lbl.add_theme_constant_override("shadow_offset_y", 1)
-	badge_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	btn.add_child(badge_lbl)
-	slot_state["badge"] = badge_lbl
-
-	btn.gui_input.connect(func(ev: InputEvent) -> void:
-		if ev is InputEventMouseButton and ev.pressed:
-			var mb := ev as InputEventMouseButton
-			if mb.button_index == MOUSE_BUTTON_LEFT:
-				_on_slot_left_click(item_id, mb.shift_pressed)
-			elif mb.button_index == MOUSE_BUTTON_RIGHT:
-				_on_slot_right_click(item_id, mb.shift_pressed)
-	)
-	btn.mouse_exited.connect(_show_item_info.bind(false))
-	btn.mouse_entered.connect(func() -> void:
-		_show_item_info(true)
-		var p_delta: int = int(item_def.get("power", 0))
-		var p_str: String = ""
-		if p_delta > 0:
-			p_str = " | 电力+%d" % p_delta
-		elif p_delta < 0:
-			p_str = " | 耗电%d" % (-p_delta)
-		_tooltip_label.text = "%s ($%d%s): %s" % [str(item_def["name"]), int(item_def["cost"]), p_str, str(item_def["desc"])]
-		if item_id in world_ref.team_state[0].stolen_plans:
-			_tooltip_label.text += "\n实验室蓝图 · 任意己方兵营均可训练"
-	)
-
-	return slot_state
+	return BuildSidebar.create_item_slot(self, item_def, fac)
 
 func _draw_cameo_overlay(ov: Control, st: Dictionary) -> void:
-	var s: Vector2 = ov.size
-	if s.x < 4.0 or s.y < 4.0:
-		return
-	if bool(st["ready"]):
-		var pulse: float = 0.22 + 0.16 * sin(Time.get_ticks_msec() * 0.01)
-		ov.draw_rect(Rect2(Vector2.ZERO, s), Color(0.25, 0.98, 0.45, pulse))
-		ov.draw_rect(Rect2(1, 1, s.x - 2, s.y - 2), Color(0.35, 1.0, 0.55, 0.95), false, 2.0)
-		return
-	if not bool(st["active"]):
-		return
-
-	# Reveal the portrait clockwise while keeping the price and name readable.
-	var prog: float = clampf(float(st["progress"]), 0.0, 1.0)
-	var shade_col := Color(0.90, 0.68, 0.12, 0.38) if bool(st["paused"]) else Color(0.05, 0.10, 0.18, 0.56)
-	if prog <= 0.0:
-		ov.draw_rect(Rect2(Vector2.ZERO, s), shade_col)
-	elif prog < 1.0:
-		var center := s * 0.5
-		var rad: float = s.length() * 0.62
-		var start_ang: float = -PI * 0.5 + prog * TAU
-		var end_ang: float = PI * 1.5
-		if end_ang > start_ang:
-			var pts := PackedVector2Array()
-			pts.append(center)
-			var steps: int = maxi(3, int(ceil((end_ang - start_ang) / 0.28)))
-			for i in range(steps + 1):
-				var a: float = lerpf(start_ang, end_ang, float(i) / float(steps))
-				pts.append(center + Vector2.from_angle(a) * rad)
-			ov.draw_polygon(pts, PackedColorArray([shade_col]))
-	var accent := Color.GOLD if st.paused else Color.SKY_BLUE
-	ov.draw_rect(Rect2(1, 1, s.x - 2, s.y - 2), accent, false, 1.5)
-	ov.draw_rect(Rect2(1, s.y - 4, (s.x - 2) * prog, 3), accent)
+	BuildSidebar.draw_cameo_overlay(ov, st)
 
 func _on_slot_left_click(item_id: String, shift_held: bool) -> void:
 	if world_ref == null:
@@ -868,27 +445,12 @@ func _set_game_speed(spd: float) -> void:
 
 func _on_status_message(text: String, color: Color) -> void:
 	_alert_label.text = text
-	_alert_label.add_theme_color_override("font_color", color)
+	_alert_label.add_theme_color_override("font_color", color.lightened(0.22))
 	_alert_panel.visible = true
 	_alert_timer = 4.2
 
 func _on_match_finished(victory: bool, summary: Dictionary) -> void:
-	var ps: Dictionary = summary.get("ally_stats", summary["player_stats"])
-	var es: Dictionary = summary.get("opponent_stats", summary.get("enemy_stats", {}))
-	var secs: int = int(summary["elapsed"])
-	var mins: int = secs / 60
-	var rem_s: int = secs % 60
-	var score: int = int(ps.get("units_killed", 0)) * 40 + int(ps.get("buildings_destroyed", 0)) * 250 + int(ps.get("credits_earned", 0)) / 25
-	_end_title.text = "对战胜利 · VICTORY!" if victory else "对战失败 · DEFEAT"
-	_end_title.add_theme_color_override("font_color", Color(0.35, 0.96, 0.45) if victory else Color(0.96, 0.25, 0.25))
-	_end_stats.text = (
-		"交战时长: %02d:%02d   |   指挥评分: %d\n\n" % [mins, rem_s, score] +
-		"建造建筑: %d   |   摧毁敌军建筑: %d\n" % [int(ps.get("buildings_built", 0)), int(ps.get("buildings_destroyed", 0))] +
-		"训练单位: %d   |   歼敌数量: %d   |   战损: %d\n" % [int(ps.get("units_built", 0)), int(ps.get("units_killed", 0)), int(ps.get("units_lost", 0))] +
-		"累计收入 $%d   |   敌方收入 $%d" % [int(ps.get("credits_earned", 0)), int(es.get("credits_earned", 0))]
-	)
-	_end_overlay.visible = true
-	get_tree().paused = true
+	MatchOverlays.show_match_finished(self, victory, summary)
 
 func _refresh_hud() -> void:
 	if world_ref == null or world_ref.team_state.is_empty():
@@ -930,57 +492,7 @@ func _refresh_hud() -> void:
 		_power_label.add_theme_color_override("font_color", p_col)
 		_power_led.queue_redraw()
 
-	var roster := world_ref.production_roster(t, active_tab)
-	if roster != _pages[active_tab].roster:
-		_rebuild_grid_slots(roster)
-
-	var ready_b: String = world_ref.get_ready_building(t)
-	for slot in _item_slots:
-		var item_id: String = str(slot["id"])
-		var btn: Button = slot["btn"]
-		var badge: Label = slot["badge"]
-		var ov: Control = slot["overlay"]
-		var unlocked: bool = world_ref.can_queue_item(t, item_id)
-		var q_cnt: int = world_ref.get_item_queue_count(t, item_id)
-		var track: String = world_ref.get_track_for_item(item_id)
-		var active_entry: Dictionary = world_ref.get_active_queue_entry(t, track)
-
-		var prev_ready: bool = bool(slot["ready"])
-		var prev_active: bool = bool(slot["active"])
-		var prev_paused: bool = bool(slot["paused"])
-		var prev_prog: float = float(slot["progress"])
-
-		btn.disabled = not unlocked and q_cnt == 0
-		if ready_b == item_id:
-			slot["ready"] = true
-			slot["active"] = false
-			slot["progress"] = 1.0
-			badge.text = "就绪!"
-		elif not active_entry.is_empty() and str(active_entry["id"]) == item_id:
-			var frac: float = clampf(float(active_entry["progress"]), 0.0, 1.0)
-			slot["ready"] = false
-			slot["active"] = true
-			slot["progress"] = frac
-			slot["paused"] = bool(active_entry["paused"])
-			if slot.paused: badge.text = "暂停"
-			elif frac >= 1.0: badge.text = "待出港"
-			elif world_ref.get_credits(t) == 0: badge.text = "缺资金"
-			elif _pow_prod < _pow_cons: badge.text = "低电力"
-			else: badge.text = "x" + str(q_cnt) if q_cnt > 1 else "%d%%" % int(frac * 100.0)
-		else:
-			slot["ready"] = false
-			slot["active"] = false
-			slot["progress"] = 0.0
-			badge.text = ("x" + str(q_cnt)) if q_cnt > 0 else ""
-			if q_cnt == 0 and item_id in world_ref.team_state[t].stolen_plans:
-				badge.text = "蓝图"
-			elif q_cnt == 0 and GameData.producer_for(slot.def) in world_ref.team_state[t].training_sites and slot.def.has("weapon"):
-				badge.text = "老兵"
-			if item_id == "wing" and q_cnt == 0 and world_ref.has_building_type(t, "airfield") and world_ref._free_air_slots(t) <= 0:
-				badge.text = "满机位"
-		if bool(slot["ready"]) or bool(slot["ready"]) != prev_ready or bool(slot["active"]) != prev_active or bool(slot["paused"]) != prev_paused or absf(float(slot["progress"]) - prev_prog) > 0.002:
-			ov.queue_redraw()
-
+	BuildSidebar.refresh_slots(self)
 	_refresh_selection_panel()
 
 func _refresh_selection_panel() -> void:

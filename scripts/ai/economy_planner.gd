@@ -1,0 +1,470 @@
+extends RefCounted
+## AI economy recovery, building tech progression, unit composition, placement scoring, and MCV expansion.
+
+const _EXPANSION_DIRS := [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.UP]
+const _ALLIED_UPGRADES := ["ore_purifier", "shroud_generator"]
+const _SOVIET_UPGRADES := ["cloning_center", "sensor"]
+const _ALLIED_POWERS := ["chronosphere", "weather_controller"]
+const _SOVIET_POWERS := ["iron_curtain", "nuclear_silo"]
+
+var ai: SkirmishAI
+
+func _init(owner_ai: SkirmishAI) -> void:
+	ai = owner_ai
+
+func restore_mining() -> bool:
+	var w: BattleWorld = ai.world_ref
+	var t: int = ai.team
+	var refinery: bool = w.has_building_type(t, "refinery")
+	if refinery and w.count_unit_type(t, "harvester") > 0: return false
+	var building: Dictionary = w.get_active_queue_entry(t, "building")
+	var item := "refinery"
+	if building.get("id") != "refinery" and w.can_queue_item(t, "harvester"):
+		item = "harvester"
+	elif not w.can_queue_item(t, item):
+		return false
+	var track: String = w.get_track_for_item(item)
+	var order: Dictionary = w.get_active_queue_entry(t, track)
+	var remaining: int = GameData.UNITS.harvester.cost if item == "harvester" else GameData.BUILDINGS.refinery.cost
+	if order.get("id") == item: remaining -= order.paid
+	var funds: int = w.get_credits(t)
+	var cancel := []
+	for lane in ["building", "vehicle", "infantry"]:
+		var head: Dictionary = w.get_active_queue_entry(t, lane)
+		if head.is_empty() or head.id == item: continue
+		cancel.append(lane)
+		funds += head.paid
+	var sales: Array[Building] = []
+	if funds < remaining and not w.has_building_type(t, "oil"):
+		var excess: int = w.count_building_type(t, "refinery") - 1
+		for b: Building in w.get_team_buildings(t):
+			if not b.passengers.is_empty(): continue
+			if b.entity_id == "refinery" and excess > 0:
+				excess -= 1
+			elif b.entity_id != "tech_center" and b.def_data.tab != "defense":
+				continue
+			sales.append(b)
+			funds += w.sale_value(b)
+			if funds >= remaining: break
+		if funds < remaining: return false
+	for lane in cancel: w.cancel_queue(t, lane)
+	for b in sales: w.sell_building(b)
+	for b: Building in w.get_team_buildings(t): b.is_repairing = false
+	if order.get("id") != item: w.enqueue_item(t, item)
+	return true
+
+func plan_buildings() -> void:
+	var w: BattleWorld = ai.world_ref
+	var t: int = ai.team
+	var yard: Building = w.find_primary_building(t, "con_yard")
+	if yard == null:
+		return
+	if w.get_queue_size(t, "building") > 0 or w.get_ready_building(t) != "":
+		return
+
+	# Plan construction against installed capacity, including during sabotage.
+	var p_prod: int = w.team_state[t].power_produced
+	var p_cons: int = w.get_power_consumed(t)
+	var credits: int = w.get_credits(t)
+
+	# Priority 1: Maintain power surplus
+	if p_prod < p_cons + 35:
+		if yard.faction == "soviet" and w.can_queue_item(t, "nuclear_reactor") and credits >= GameData.BUILDINGS.nuclear_reactor.cost:
+			w.enqueue_item(t, "nuclear_reactor")
+			return
+		elif w.can_queue_item(t, "power_plant"):
+			w.enqueue_item(t, "power_plant")
+			return
+
+	# Priority 2: Economy & Core Tech Chain
+	var ref_count: int = w.count_building_type(t, "refinery")
+	var bar_count: int = w.count_building_type(t, "barracks")
+	var wf_count: int = w.count_building_type(t, "war_factory")
+	var radar_id := "airfield" if yard.faction == "allied" else "radar"
+	var tech_count: int = w.count_building_type(t, "tech_center")
+
+	if ref_count == 0 and w.can_queue_item(t, "refinery"):
+		w.enqueue_item(t, "refinery")
+		return
+	if bar_count == 0 and w.can_queue_item(t, "barracks"):
+		w.enqueue_item(t, "barracks")
+		return
+	if wf_count == 0 and w.can_queue_item(t, "war_factory"):
+		w.enqueue_item(t, "war_factory")
+		return
+	if not w.has_building_type(t, "service") and w.can_queue_item(t, "service"):
+		for u in w._team_units_ref(t):
+			if u.parasite_team >= 0:
+				w.enqueue_item(t, "service")
+				return
+	if (ref_count < 2 or unserved_yard() != null) and credits >= 700 and w.can_queue_item(t, "refinery"):
+		w.enqueue_item(t, "refinery")
+		return
+	if not w.has_tech_requirements(t, ["radar"]) and w.can_queue_item(t, radar_id):
+		w.enqueue_item(t, radar_id)
+		return
+
+	# Priority 3: Base defenses + Anti-Air
+	var low_def_id: String = "pillbox" if yard.faction == "allied" else "sentry_gun"
+	var aa_def_id: String = "patriot" if yard.faction == "allied" else "flak_cannon"
+	var hi_def_id: String = "prism_tower" if yard.faction == "allied" else "tesla_coil"
+	if w.can_queue_item(t, "grand_cannon") and not w.has_building_type(t, "grand_cannon"):
+		hi_def_id = "grand_cannon"
+	var max_low_def: int = (2 if ai.difficulty == "easy" else 3) + [0, -1, 1][ai.style]
+	var max_hi_def: int = 1 if ai.difficulty == "easy" else (2 if ai.difficulty == "normal" else 3)
+	var enemy_has_air: bool = enemy_has_air_units()
+	var max_aa_def: int = 2 if enemy_has_air else (1 if ai.difficulty != "easy" else 0)
+	if enemy_has_air and not w.has_building_type(t, aa_def_id) and w.can_queue_item(t, aa_def_id):
+		w.enqueue_item(t, aa_def_id)
+		return
+
+	# Invest after the first defensive position while the mines are productive.
+	if w.count_building_type(t, low_def_id) > 0 and w.count_unit_type(t, "harvester") >= 2:
+		if ai.difficulty != "easy" and tech_count == 0 and credits >= GameData.BUILDINGS.tech_center.cost and w.can_queue_item(t, "tech_center"):
+			w.enqueue_item(t, "tech_center")
+			return
+		if w.elapsed_time >= ai._dock_retry and not w.has_building_type(t, "dock"):
+			if find_build_spot("dock").x >= 0:
+				w.enqueue_item(t, "dock")
+				return
+			ai._dock_retry = w.elapsed_time + 30.0
+		if ai.difficulty != "easy" and not w.has_building_type(t, "airfield") and w.can_queue_item(t, "airfield"):
+			w.enqueue_item(t, "airfield")
+			return
+	if w.count_building_type(t, low_def_id) < max_low_def and w.can_queue_item(t, low_def_id):
+		w.enqueue_item(t, low_def_id)
+		return
+	if w.count_building_type(t, aa_def_id) < max_aa_def and w.can_queue_item(t, aa_def_id):
+		w.enqueue_item(t, aa_def_id)
+		return
+	if tech_count == 0 and ai.difficulty != "easy" and (credits >= 900 or not ai._crossing.is_empty()) and w.can_queue_item(t, "tech_center"):
+		w.enqueue_item(t, "tech_center")
+		return
+	if tech_count > 0 and credits >= 1600:
+		var upgrades := _ALLIED_UPGRADES if yard.faction == "allied" else _SOVIET_UPGRADES
+		for id in upgrades:
+			if not w.has_building_type(t, id) and w.can_queue_item(t, id):
+				w.enqueue_item(t, id)
+				return
+	if w.count_building_type(t, hi_def_id) < max_hi_def and credits >= 700 and w.can_queue_item(t, hi_def_id):
+		w.enqueue_item(t, hi_def_id)
+		return
+
+	# Priority 4: Strategic support and additional production
+	if ai.difficulty != "easy":
+		for origin in [yard.faction, "soviet" if yard.faction == "allied" else "allied"]:
+			var powers := _ALLIED_POWERS if origin == "allied" else _SOVIET_POWERS
+			for id in powers:
+				if GameData.BUILDINGS[id].has("support"):
+					if credits < 1300: continue
+				elif credits < 1500 and ai._crossing.is_empty(): continue
+				if not w.has_building_type(t, id) and w.can_queue_item(t, id):
+					w.enqueue_item(t, id)
+					return
+		if wf_count < 2 and credits >= 1600 and w.can_queue_item(t, "war_factory"):
+			w.enqueue_item(t, "war_factory")
+			return
+
+func plan_units() -> void:
+	var w: BattleWorld = ai.world_ref
+	var t: int = ai.team
+	var credits: int = w.get_credits(t)
+	if credits < 120: return
+	var troops: Array[Unit] = w._team_units_ref(t)
+	var needs_lift: bool = not ai._crossing.is_empty() and not ai._crossing.get("blocked", false) and w.count_unit_type(t, "ferry") == 0 and w.can_queue_item(t, "ferry")
+	if needs_lift and w.count_unit_type(t, "harvester") > 0:
+		if w.get_item_queue_count(t, "ferry") == 0: w.enqueue_item(t, "ferry")
+		if credits < GameData.UNITS.ferry.cost: return
+
+	# Ensure Harvesters if refinery exists
+	var ref_count: int = w.count_building_type(t, "refinery")
+	var harv_count: int = w.count_unit_type(t, "harvester") + w.get_item_queue_count(t, "harvester")
+	var desired_harv: int = mini(3, ref_count + (1 if ai.difficulty == "brutal" else 0))
+
+	if needs_lift and credits < 1000 and harv_count >= desired_harv: return
+	if credits < 500 and harv_count >= desired_harv and (w.get_queue_size(t, "building") > 0 or w.get_item_queue_count(t, "mcv") > 0): return
+	if w.get_queue_size(t, "vehicle") < 2:
+		if harv_count < desired_harv and w.can_queue_item(t, "harvester"):
+			w.enqueue_item(t, "harvester")
+		elif w.can_queue_item(t, "mcv") and should_build_expansion_mcv():
+			w.enqueue_item(t, "mcv")
+		else:
+			var veh_choice := pick_vehicle(troops)
+			if veh_choice != "" and w.can_queue_item(t, veh_choice):
+				w.enqueue_item(t, veh_choice)
+
+	if w.has_building_type(t, "barracks") and w.get_queue_size(t, "infantry") < 2:
+		if ai.difficulty != "easy" and credits >= 550 and w.count_unit_type(t, "engineer") == 0 and w.get_item_queue_count(t, "engineer") == 0 and (ai._broken_bridge() >= 0 or ai._capture_target() != null) and w.can_queue_item(t, "engineer"):
+			w.enqueue_item(t, "engineer")
+		elif ai.difficulty != "easy" and needs_unit("guard_dog"):
+			w.enqueue_item(t, "guard_dog")
+		elif ai.difficulty != "easy" and credits >= GameData.UNITS.spy.cost and needs_unit("spy") and ai._spy_target(w.find_primary_building(t, "barracks").position) != null:
+			w.enqueue_item(t, "spy")
+		else:
+			var inf_choice := pick_infantry(troops)
+			if inf_choice != "" and w.can_queue_item(t, inf_choice):
+				w.enqueue_item(t, inf_choice)
+
+func needs_unit(id: String) -> bool:
+	var w: BattleWorld = ai.world_ref
+	var t: int = ai.team
+	return w.can_queue_item(t, id) and w.count_unit_type(t, id) == 0 and w.get_item_queue_count(t, id) == 0
+
+func counter_unit(ids: Array, threats: int, air_target: Unit = null, troops: Array[Unit] = []) -> String:
+	if threats == 0: return ""
+	var w: BattleWorld = ai.world_ref
+	var t: int = ai.team
+	var fielded := 0
+	var choice := ""
+	if air_target == null:
+		for id in ids:
+			fielded += w.count_unit_type(t, id)
+	else:
+		var list: Array[Unit] = troops if not troops.is_empty() else w._team_units_ref(t)
+		for u in list:
+			if u.entity_id in ids and u.can_target(air_target): fielded += 1
+	for id in ids:
+		fielded += w.get_item_queue_count(t, id)
+		if choice.is_empty() and w.can_queue_item(t, id): choice = id
+	return choice if fielded * 2 < threats else ""
+
+func pick_infantry(troops: Array[Unit] = []) -> String:
+	var w: BattleWorld = ai.world_ref
+	var t: int = ai.team
+	var producer: Building = w.find_primary_building(t, "barracks")
+	var air_count := 0
+	var first_air: Unit
+	var infantry := 0
+	for e in ai._contacts:
+		if not e is Unit: continue
+		if e.is_air:
+			air_count += 1
+			if first_air == null: first_air = e
+		elif e.is_infantry:
+			infantry += 1
+	if producer.faction == "soviet" and air_count > 0:
+		if not counter_unit(["flak_trooper", "flak_track"], air_count, first_air, troops).is_empty():
+			if w.can_queue_item(t, "flak_trooper"): return "flak_trooper"
+	var specialist := counter_unit(["sniper", "desolator"], infantry, null, troops)
+	if not specialist.is_empty(): return specialist
+	var r: float = randf()
+	for id in ["sniper", "desolator", "terrorist"]:
+		if needs_unit(id): return id
+	for unlocked in w.team_state[t].stolen_plans:
+		if needs_unit(unlocked): return unlocked
+	if producer.faction == "allied":
+		if ai.difficulty != "easy" and needs_unit("chrono_legion"): return "chrono_legion"
+		if w.can_queue_item(t, "sky_trooper") and r < 0.34:
+			return "sky_trooper"
+		if w.can_queue_item(t, "tanya") and w.count_unit_type(t, "tanya") == 0 and r < 0.48:
+			return "tanya"
+		return "gi"
+	else:
+		if ai.difficulty != "easy" and needs_unit("psion"): return "psion"
+		if ai.difficulty != "easy" and needs_unit("demolition"): return "demolition"
+		if w.can_queue_item(t, "tesla_trooper") and r < 0.28:
+			return "tesla_trooper"
+		return "flak_trooper" if r < 0.46 else "conscript"
+
+func pick_vehicle(troops: Array[Unit] = []) -> String:
+	var w: BattleWorld = ai.world_ref
+	var t: int = ai.team
+	var aircraft := 0
+	var air_target: Unit
+	var armor := 0
+	var enemy_naval := false
+	for enemy in ai._contacts:
+		if enemy.entity_id == "dock":
+			enemy_naval = true
+		if not enemy is Unit: continue
+		if enemy._is_naval:
+			enemy_naval = true
+		if enemy.is_air:
+			aircraft += 1
+			air_target = enemy
+		elif not enemy.is_infantry and not enemy._is_naval and not enemy.can_harvest and enemy.def_data.has("weapon"): armor += 1
+	var counter := counter_unit(["ifv", "flak_track"], aircraft, air_target, troops)
+	if not counter.is_empty(): return counter
+	if not ai._crossing.is_empty() and not ai._crossing.get("blocked", false) and w.count_unit_type(t, "ferry") > 0:
+		var list: Array[Unit] = troops if not troops.is_empty() else w._team_units_ref(t)
+		var has_rider := false
+		for u in list:
+			if ai._naval.can_embark(u, "ferry", ai._crossing.pickup) or u.order_mode == Unit.OrderMode.BOARD or (u.entity_id == "ferry" and not u.passengers.is_empty()):
+				has_rider = true
+				break
+		if not has_rider:
+			for id in ["prism_tank", "v3_launcher", "grizzly_tank", "rhino_tank"]:
+				if w.can_queue_item(t, id): return id
+	counter = counter_unit(["tank_destroyer", "tesla_tank", "terror_drone"], armor, null, troops)
+	if not counter.is_empty(): return counter
+	var r: float = randf()
+	for id in ["tank_destroyer", "demo_truck"]:
+		if needs_unit(id): return id
+	if ai.difficulty != "easy":
+		if aircraft > 0 and needs_unit("aa_cruiser"): return "aa_cruiser"
+		if not ai._crossing.is_empty() and not ai._crossing.get("blocked", false) and needs_unit("transport_heli"):
+			var list: Array[Unit] = troops if not troops.is_empty() else w._team_units_ref(t)
+			var riders := 0
+			for u: Unit in list:
+				if ai._naval.can_embark(u, "transport_heli", ai._crossing.pickup): riders += 1
+				if riders >= 2: return "transport_heli"
+		if enemy_naval:
+			for id in ["submarine", "dolphin", "squid"]:
+				if needs_unit(id): return id
+		if w.has_building_type(t, "dock") and w.count_unit_type(t, "cutter") > 0:
+			for ship in ["carrier", "missile_ship"]:
+				if needs_unit(ship) and w.get_credits(t) >= GameData.UNITS[ship].cost: return ship
+		if not ai._crossing.is_empty() and w.can_queue_item(t, "kirov") and w.count_unit_type(t, "kirov") < 2:
+			return "kirov"
+		for id in ["wing", "cutter"]:
+			if not w.can_queue_item(t, id): continue
+			var count: int = w.count_unit_type(t, id) + w.get_item_queue_count(t, id)
+			if count == 0 or (count < 3 and r < 0.18): return id
+	var factory: Building = w.find_primary_building(t, "war_factory")
+	if factory == null: return ""
+	var enemy_air := aircraft > 0
+	if factory.faction == "allied":
+		if enemy_air and r < 0.42 and w.can_queue_item(t, "ifv"):
+			return "ifv"
+		if w.can_queue_item(t, "prism_tank") and r < 0.32:
+			return "prism_tank"
+		if w.can_queue_item(t, "mirage_tank") and r < 0.52:
+			return "mirage_tank"
+		return "ifv" if r < 0.72 else "grizzly_tank"
+	else:
+		if enemy_air and r < 0.38 and w.can_queue_item(t, "flak_track"):
+			return "flak_track"
+		if w.can_queue_item(t, "terror_drone") and w.count_unit_type(t, "terror_drone") < 3 and r < 0.22:
+			return "terror_drone"
+		if ai.difficulty != "easy" and w.can_queue_item(t, "kirov") and w.count_unit_type(t, "kirov") < 2 and r < 0.34:
+			return "kirov"
+		if w.can_queue_item(t, "apocalypse_tank") and r < 0.48:
+			return "apocalypse_tank"
+		if w.can_queue_item(t, "tesla_tank") and r < 0.64:
+			return "tesla_tank"
+		if w.can_queue_item(t, "v3_launcher") and r < 0.78:
+			return "v3_launcher"
+		return "flak_track" if r < 0.88 else "rhino_tank"
+
+func unserved_yard() -> Building:
+	var w: BattleWorld = ai.world_ref
+	var t: int = ai.team
+	if w.count_building_type(t, "con_yard") < 2: return null
+	for yard in w._team_buildings_ref(t):
+		if yard.entity_id != "con_yard": continue
+		var refinery: Building = w.find_nearest_refinery(t, yard.position)
+		if refinery == null or yard.position.distance_to(refinery.position) > GameData.BUILD_RADIUS_TILES * GameData.TILE_SIZE:
+			return yard
+	return null
+
+func find_build_spot(b_id: String) -> Vector2i:
+	var w: BattleWorld = ai.world_ref
+	var t: int = ai.team
+	var anchor: Building = unserved_yard() if b_id == "refinery" else null
+	if anchor == null: anchor = w.find_first_building(t, "con_yard")
+	if anchor == null: return Vector2i(-1, -1)
+	var map: BattleMap = w.battle_map
+	var center := map.world_to_cell(anchor.position)
+	var definition := GameData.get_building_def(b_id)
+	var is_def: bool = definition.get("tab", "") == "defense"
+	# Reserve a lane between structures for harvesters and factory exits.
+	var occupied: Array[Rect2i] = []
+	var near_r := float((GameData.BUILD_RADIUS_TILES + 6) * map.TS)
+	var near_r2 := near_r * near_r
+	for b in w.buildings:
+		if b.position.distance_squared_to(anchor.position) < near_r2:
+			occupied.append(Rect2i(b.grid_origin, b.grid_size).grow(1))
+	var target := ai._last_seen if ai._memory_time > 0 else map.get_world_size() * 0.5
+	var bias := anchor.position.direction_to(target)
+	var ore := map.find_nearest_ore_cell(anchor.position, 25) if b_id == "refinery" else Vector2i(-1, -1)
+	var best_cell := Vector2i(-1, -1)
+	var best_score: float = INF
+	var def_size: Vector2i = definition.size
+	for r in range(2, GameData.BUILD_RADIUS_TILES):
+		if r >= best_score + (5.5 if is_def else 0.0): break
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if absi(dx) != r and absi(dy) != r: continue
+				var c := center + Vector2i(dx, dy)
+				var v := Vector2(dx, dy)
+				var score := v.length()
+				if is_def: score -= v.normalized().dot(bias) * 5.5
+				if ore.x >= 0: score += Vector2(c - ore).length() * 0.4
+				if score >= best_score: continue
+				var area := Rect2i(c, def_size)
+				var overlaps := false
+				for region in occupied:
+					if region.intersects(area):
+						overlaps = true
+						break
+				if overlaps: continue
+				if w.can_place_building(t, b_id, c):
+					best_score = score
+					best_cell = c
+	return best_cell
+
+func enemy_has_air_units() -> bool:
+	for u in ai._contacts:
+		if u is Unit and u.is_air:
+			return true
+	return false
+
+func should_build_expansion_mcv() -> bool:
+	var w: BattleWorld = ai.world_ref
+	var t: int = ai.team
+	if ai.difficulty == "easy" or not w.has_building_type(t, "con_yard"):
+		return false
+	if w.count_building_type(t, "con_yard") >= 2 or w.count_unit_type(t, "mcv") > 0:
+		return false
+	if w.get_item_queue_count(t, "mcv") > 0:
+		return false
+	var funded: bool = w.get_credits(t) >= 2300
+	var mining: bool = w.count_unit_type(t, "harvester") >= 2
+	if not (funded or mining) or (w.elapsed_time <= 160.0 and find_nearest_local_ore_dist() <= 22.0): return false
+	var factory: Building = w.find_primary_building(t, "war_factory")
+	if factory == null: return false
+	var exit: Vector2 = w.ground_exit(factory, GameData.UNITS.mcv.radius)
+	return exit != Vector2.INF and pick_expansion_world_pos(exit) != Vector2.ZERO
+
+func find_nearest_local_ore_dist() -> float:
+	var w: BattleWorld = ai.world_ref
+	var hq: Building = w.find_first_building(ai.team, "con_yard")
+	if hq == null:
+		return 0.0
+	var ore_c: Vector2i = w.battle_map.find_nearest_ore_cell(hq.position, 40)
+	if ore_c == Vector2i(-1, -1):
+		return 99.0
+	return Vector2(w.battle_map.world_to_cell(hq.position) - ore_c).length()
+
+func manage_expansion_mcv() -> void:
+	var w: BattleWorld = ai.world_ref
+	if w.count_unit_type(ai.team, "mcv") == 0:
+		return
+	for u: Unit in w.get_team_units(ai.team):
+		if u.entity_id != "mcv" or u.order_mode == Unit.OrderMode.SEEK_SERVICE:
+			continue
+		if ai._expansion_target != Vector2.ZERO and u.position.distance_squared_to(ai._expansion_target) < 196.0:
+			ai._expansion_target = Vector2.ZERO
+			if w.deploy_mcv(u): return
+		if u.order_mode == Unit.OrderMode.IDLE or u.path.is_empty():
+			ai._expansion_target = pick_expansion_world_pos(u.position)
+			if ai._expansion_target != Vector2.ZERO: u.order_move(ai._expansion_target)
+
+func pick_expansion_world_pos(from_pos: Vector2) -> Vector2:
+	var w: BattleWorld = ai.world_ref
+	var map: BattleMap = w.battle_map
+	var hq: Building = w.find_first_building(ai.team, "con_yard")
+	var fields := map.ore_spawners.duplicate()
+	fields.sort_custom(func(a, b): return from_pos.distance_squared_to(map.cell_to_world(a)) < from_pos.distance_squared_to(map.cell_to_world(b)))
+	var min_hq_d2 := float(18 * map.TS) * float(18 * map.TS)
+	for field in fields:
+		var center := map.cell_to_world(field)
+		if hq.position.distance_squared_to(center) < min_hq_d2: continue
+		var ore := map.find_nearest_ore_cell(center, 5)
+		if ore.x < 0: continue
+		for r in range(4, 9):
+			for direction in _EXPANSION_DIRS:
+				var cell: Vector2i = field + direction * r
+				if not w.can_deploy_at(cell) or not map.can_walk_between(cell, ore): continue
+				if map.can_walk_between(map.world_to_cell(from_pos), cell): return map.cell_to_world(cell)
+	return Vector2.ZERO

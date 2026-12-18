@@ -236,10 +236,12 @@ static func has_nearby_detector(world: BattleWorld, pos: Vector2, observer_team:
 
 static func get_nearby_prism_towers(world: BattleWorld, source_tower: Building, link_range: float) -> Array[Building]:
 	var res: Array[Building] = []
+	if not world.has_building_type(source_tower.team, "prism_tower"):
+		return res
 	var origin := source_tower.position
 	var r2 := link_range * link_range
-	for b in world.buildings:
-		if b != source_tower and b.is_alive and b.team == source_tower.team:
+	for b in world._team_buildings_ref(source_tower.team):
+		if b != source_tower and b.is_alive:
 			if b.entity_id == "prism_tower" and b._fire_cd <= 0.0 and not b.is_queued_for_deletion() and b.is_powered():
 				if b.position.distance_squared_to(origin) <= r2:
 					res.append(b)
@@ -451,11 +453,11 @@ static func apply_area_damage(world: BattleWorld, center: Vector2, splash_rad: f
 			var splash2 := splash_rad * splash_rad
 			for y in range(-radius, radius + 1):
 				var cy := cell.y + y
-				if cy < 0 or cy >= BattleMap.H: continue
-				var row := cy * BattleMap.W
+				if cy < 0 or cy >= bmap.side: continue
+				var row := cy * bmap.side
 				for x in range(-radius, radius + 1):
 					var cx := cell.x + x
-					if cx < 0 or cx >= BattleMap.W: continue
+					if cx < 0 or cx >= bmap.side: continue
 					if bmap.grid[row + cx] == GameData.TileType.TREE:
 						var c := Vector2i(cx, cy)
 						if bmap.cell_to_world(c).distance_squared_to(center) <= splash2:

@@ -96,8 +96,8 @@ static func valid_origin(record: Dictionary, item: Dictionary, state: Dictionary
 	if not GameData.COUNTRIES.has(origin) or item.faction not in ["both", origin]: return false
 	return not item.has("country") or item.country == state.get("country", GameData.COUNTRIES[state.faction][0])
 
-static func valid_wall_line(line: Variant) -> bool:
-	if not line is Array or line.is_empty() or line.size() > maxi(GameData.MAP_WIDTH, GameData.MAP_HEIGHT): return false
+static func valid_wall_line(line: Variant, side: int) -> bool:
+	if not line is Array or line.is_empty() or line.size() > side: return false
 	var previous := Vector2i.ZERO
 	var step := Vector2i.ZERO
 	for i in line.size():
@@ -105,7 +105,7 @@ static func valid_wall_line(line: Variant) -> bool:
 		if not point is Array or point.size() != 2: return false
 		for n in point:
 			if not (n is int or n is float) or n != floor(n): return false
-		if point[0] < 0 or point[0] >= GameData.MAP_WIDTH or point[1] < 0 or point[1] >= GameData.MAP_HEIGHT: return false
+		if point[0] < 0 or point[0] >= side or point[1] < 0 or point[1] >= side: return false
 		var cell := Vector2i(point[0], point[1])
 		if i == 1:
 			step = cell - previous
@@ -152,7 +152,7 @@ static func known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
 				elif item.tab != track: return false
 				if entry.cost != item.cost or not is_equal_approx(entry.duration, item.build_time): return false
 				if entry.paid < 0 or entry.paid > item.cost or entry.progress < 0 or entry.progress > 1: return false
-				if entry.has("wall_line") and (entry.id != "wall" or not valid_wall_line(entry.wall_line)): return false
+				if entry.has("wall_line") and (entry.id != "wall" or not valid_wall_line(entry.wall_line, int(data.config.get("map_size", BattleMap.W)))): return false
 	var entities: Array = data.buildings + data.units
 	for i in entities.size():
 		var entity: Dictionary = entities[i]
@@ -197,6 +197,8 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 	if not is_skirmish_save(data):
 		world.load_error = "仅支持 1 名玩家与 1～7 名本地 AI 的遭遇战存档。"
 		return false
+	var map_size: int = int(data.get("config", {}).get("map_size", BattleMap.W))
+	if map_size not in [BattleMap.W, BattleMap.LARGE] or not GameData.WorldDefs.LANDSCAPES.has(data.map_id): return false
 	var snapshot: Dictionary = {}
 	if data.version >= 2:
 		var saved = Marshalls.base64_to_variant(data.get("snapshot", ""))
@@ -224,9 +226,9 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 	world._next_autosave = (floorf(world.elapsed_time / BattleWorld.AUTOSAVE_INTERVAL) + 1.0) * BattleWorld.AUTOSAVE_INTERVAL
 	world.events.reset(int(data.seed))
 	var has_snapshot := not snapshot.is_empty()
-	world.battle_map.setup_map(data.map_id, int(data.seed), false)
+	world.battle_map.setup_map(data.map_id, int(data.seed), false, map_size)
 	world.spawn_points = world.battle_map.prepare_spawns(world.match_config.get("seats", [{"spawn":0}, {"spawn":1}]), int(data.seed), false)
-	world.fog_of_war.set_fog_enabled(bool(data.get("fog_enabled", true)))
+	world.fog_of_war.set_fog_enabled(bool(data.get("fog_enabled", true)), map_size)
 	world.camera.configure_bounds(world.battle_map.get_world_size())
 
 	# Restore ore cells accurately
@@ -279,6 +281,7 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 		b.died.connect(world._on_entity_died)
 		world.ground_entities.add_child(b)
 		world.buildings.append(b)
+		world._register_building(b)
 		world.battle_map.set_building_footprint(b.grid_origin, b.grid_size, true)
 
 	world.battle_map._sync_all_tiles()

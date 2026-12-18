@@ -4,8 +4,8 @@ extends RefCounted
 
 const BUCKET_SIZE: float = 64.0
 const INV_BUCKET: float = 1.0 / 64.0
-const GRID_W: int = 42 # 84 * 32 / 64 = 42 exact
-const GRID_H: int = 42
+const GRID_W: int = int(BattleMap.LARGE * BattleMap.TS / BUCKET_SIZE)
+const GRID_H: int = GRID_W
 
 var buckets: Dictionary = {} # Vector2i -> Array (shared array references with `grid` for in-bounds cells)
 var grid: Array = [] # size GRID_W * GRID_H; entries are Array or null

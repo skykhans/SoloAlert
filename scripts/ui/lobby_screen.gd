@@ -6,7 +6,7 @@ signal start_game_requested(config: Dictionary)
 signal load_save_requested(path: String)
 
 var seats := [{"faction":"allied", "side":0, "spawn":0, "style":0}, {"faction":"soviet", "side":1, "spawn":1, "style":0}]
-var _map_id: String = "twin_bridges"
+var _map_id: String = "coral_sea"
 var _ai_diff: String = "normal"
 var _credits: int = 5000
 var _fog_enabled: bool = true
@@ -19,6 +19,7 @@ var _diff_btns: Dictionary = {}
 var _cred_btns: Dictionary = {}
 var _fog_btn: Button
 var _faction_desc: Label
+var _map_heading: Label
 var _map_desc: Label
 var _map_preview_rect: TextureRect
 var _map_preview_cache: Dictionary = {}
@@ -55,19 +56,27 @@ func _build_ui() -> void:
 	add_child(_backdrop)
 
 	_menu.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_menu.anchor_left = 0.55
+	_menu.anchor_left = 0.54
 	add_child(_menu)
 	var actions := VBoxContainer.new()
-	actions.custom_minimum_size.x = 376
+	actions.custom_minimum_size.x = 416
 	actions.add_theme_constant_override("separation", 14)
-	_menu.add_child(actions)
+	var console := PanelContainer.new()
+	_menu.add_child(console)
+	var pad := MarginContainer.new()
+	for margin in ["margin_left", "margin_top", "margin_right", "margin_bottom"]:
+		pad.add_theme_constant_override(margin, 28)
+	console.add_child(pad)
+	pad.add_child(actions)
 	var title := Label.new()
 	var bold := UITheme.get_bold_font()
 	var display := UITheme.get_display_font()
 	title.text = "孤军警戒"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_override("font", display)
-	title.add_theme_font_size_override("font_size", 82)
+	title.add_theme_font_size_override("font_size", 86)
+	title.add_theme_constant_override("outline_size", 5)
+	title.add_theme_color_override("font_outline_color", Color("171b1c"))
 	title.add_theme_color_override("font_color", Color("fff2d8"))
 	title.add_theme_color_override("font_shadow_color", Color("080d10c0"))
 	title.add_theme_constant_override("shadow_offset_y", 5)
@@ -88,25 +97,27 @@ func _build_ui() -> void:
 				subtitle.draw_line(pos - Vector2(3, -7), pos + Vector2(3, -7), Color("f45432"), 4, true)
 	)
 	actions.add_child(subtitle)
-	actions.add_spacer(false).custom_minimum_size.y = 20
-	var skirmish := _menu_button(actions, "单人遭遇战", _show_setup.bind(true))
+	actions.add_spacer(false).custom_minimum_size.y = 10
+	var skirmish := _menu_button(actions, "单人遭遇战", _show_setup.bind(true), 0)
 	UITheme.style_primary_cta(skirmish)
 	_load_save_btn = _menu_button(actions, "读取战局", func():
 		preload("res://scripts/ui/dialogs/save_slots.gd").open(self, false, load_save_requested.emit)
-	)
+	, 1)
 	_menu_button(actions, "画面与按键", func():
 		var dialog := preload("res://scripts/ui/dialogs/settings.gd").new()
 		add_child(dialog)
 		dialog.popup_centered()
-	)
-	_menu_button(actions, "退出游戏", func(): get_tree().quit())
+	, 2)
+	_menu_button(actions, "退出游戏", get_tree().quit, 3)
 	refresh_save_button()
 	_setup.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_setup.hide()
 	add_child(_setup)
 	var main_panel := PanelContainer.new()
-	main_panel.custom_minimum_size = Vector2(980, 710)
-	main_panel.add_theme_stylebox_override("panel", UITheme.make_bevel_panel(Color(0.078, 0.094, 0.122, 0.96), Color(0.36, 0.42, 0.52), 4))
+	main_panel.custom_minimum_size = Vector2(1024, 720)
+	var casing: StyleBoxTexture = UITheme.plate(UITheme.Plate.FRAME).duplicate()
+	casing.set_content_margin_all(12)
+	main_panel.add_theme_stylebox_override("panel", casing)
 	_setup.add_child(main_panel)
 
 	var outer_vbox := VBoxContainer.new()
@@ -115,7 +126,7 @@ func _build_ui() -> void:
 
 	# Top Hazard & Command Banner Strip
 	var banner := PanelContainer.new()
-	banner.add_theme_stylebox_override("panel", UITheme.make_bevel_panel(Color(0.115, 0.135, 0.155), Color(0.36, 0.42, 0.46), 0))
+	banner.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.HEADER))
 	outer_vbox.add_child(banner)
 
 	var banner_pad := MarginContainer.new()
@@ -130,7 +141,8 @@ func _build_ui() -> void:
 	banner_pad.add_child(banner_hbox)
 
 	_crest_player_rect = TextureRect.new()
-	_crest_player_rect.custom_minimum_size = Vector2(48, 48)
+	_crest_player_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_crest_player_rect.custom_minimum_size = Vector2(58, 58)
 	_crest_player_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	banner_hbox.add_child(_crest_player_rect)
 
@@ -158,7 +170,8 @@ func _build_ui() -> void:
 	banner_hbox.add_child(vs_lbl)
 
 	_crest_enemy_rect = TextureRect.new()
-	_crest_enemy_rect.custom_minimum_size = Vector2(48, 48)
+	_crest_enemy_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_crest_enemy_rect.custom_minimum_size = Vector2(58, 58)
 	_crest_enemy_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	banner_hbox.add_child(_crest_enemy_rect)
 
@@ -190,7 +203,7 @@ func _build_ui() -> void:
 	_add_country(left_vbox, 0)
 
 	var fac_info_box := PanelContainer.new()
-	fac_info_box.add_theme_stylebox_override("panel", UITheme.make_recessed_box())
+	fac_info_box.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.WELL))
 	left_vbox.add_child(fac_info_box)
 	var fi_m := MarginContainer.new()
 	fi_m.add_theme_constant_override("margin_left", 10)
@@ -276,7 +289,7 @@ func _build_ui() -> void:
 	# Right Column: Live Map Selector + Satellite Preview
 	var mid_panel := PanelContainer.new()
 	mid_panel.custom_minimum_size = Vector2(410, 0)
-	mid_panel.add_theme_stylebox_override("panel", UITheme.make_bevel_panel(Color(0.068, 0.082, 0.106), Color(0.28, 0.34, 0.42), 3))
+	mid_panel.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.WELL))
 	body_hbox.add_child(mid_panel)
 
 	var mid_pad := MarginContainer.new()
@@ -290,20 +303,21 @@ func _build_ui() -> void:
 	mid_vbox.add_theme_constant_override("separation", 8)
 	mid_pad.add_child(mid_vbox)
 
-	mid_vbox.add_child(_make_section_label("04 // 战场卫星图预览"))
+	_map_heading = _make_section_label("")
+	mid_vbox.add_child(_map_heading)
 
 	var preview_frame := PanelContainer.new()
-	preview_frame.add_theme_stylebox_override("panel", UITheme.make_recessed_box(Color(0.03, 0.04, 0.05), Color(0.26, 0.50, 0.66)))
+	preview_frame.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.WELL))
 	mid_vbox.add_child(preview_frame)
 
 	var preview_center := CenterContainer.new()
 	preview_frame.add_child(preview_center)
 
 	_map_preview_rect = TextureRect.new()
-	_map_preview_rect.custom_minimum_size = Vector2(286, 286)
+	_map_preview_rect.custom_minimum_size = Vector2(272, 272)
 	_map_preview_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_map_preview_rect.stretch_mode = TextureRect.STRETCH_SCALE
-	_map_preview_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_map_preview_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	preview_center.add_child(_map_preview_rect)
 
 	var map_grid := GridContainer.new()
@@ -332,6 +346,7 @@ func _build_ui() -> void:
 
 	var manual := AcceptDialog.new()
 	manual.title = "操作指南"
+	manual.ok_button_text = "关闭指南"
 	add_child(manual)
 	var manual_body := Label.new()
 	manual_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -379,18 +394,19 @@ func _build_ui() -> void:
 	_menu_button(cta_row, "操作指南", func(): manual.popup_centered(Vector2i(720, 520))).custom_minimum_size.x = 160
 	cta_row.add_child(start_btn)
 
-func _menu_button(parent: Container, caption: String, action: Callable) -> Button:
+func _menu_button(parent: Container, caption: String, action: Callable, emblem := -1) -> Button:
 	var button := Button.new()
 	button.text = caption
 	button.custom_minimum_size.y = 58
 	button.add_theme_font_size_override("font_size", 21)
-	if parent is VBoxContainer:
-		button.add_theme_stylebox_override("normal", UITheme.make_button_style(Color("14212be6"), Color("65737d")))
-		button.add_theme_stylebox_override("disabled", UITheme.make_button_style(Color("10191fcb"), Color("44505b")))
-		button.add_theme_color_override("font_disabled_color", Color("86909a"))
+	if emblem >= 0:
+		button.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		button.add_theme_font_override("font", UITheme.get_bold_font())
 		button.draw.connect(func():
 			var tint := Color("89949d") if button.disabled else Color("fff0d8")
-			var center := Vector2(button.size.x - 29, button.size.y / 2)
+			var center := Vector2(button.size.x - 39, button.size.y / 2)
+			button.draw_texture_rect_region(UITheme.CONSOLE, Rect2(20, center.y - 20, 40, 40),
+					Rect2(192 + 48 * emblem, 480, 48, 48), Color("777f87") if button.disabled else Color.WHITE)
 			for i in 2:
 				var v := center + Vector2(i * 8, 0)
 				button.draw_polyline([v - Vector2(6, 7), v, v - Vector2(6, -7)], tint, 2, true)
@@ -435,22 +451,42 @@ func _get_map_preview(mid: String) -> Texture2D:
 	if _map_preview_cache.has(key):
 		return _map_preview_cache[key]
 	var bm := BattleMap.new()
-	bm.setup_map(mid, 1337, false)
+	bm.setup_map(mid, 1337, false, BattleMap.size_for(mid, seats.size()))
 	var spots := bm.prepare_spawns(seats, 1337, false)
-	var w: int = GameData.MAP_WIDTH
-	var h: int = GameData.MAP_HEIGHT
+	var w := bm.side
+	var h := bm.side
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var colors := MinimapView.terrain_colors(mid)
+	var shoal: Color = GameData.WorldDefs.LANDSCAPES[mid][3]
 	for y in range(h):
 		for x in range(w):
-			var t: int = bm.get_tile(Vector2i(x, y))
-			img.set_pixel(x, y, MinimapView.TERRAIN_COLORS[t])
-	img.resize(w * 4, h * 4, Image.INTERPOLATE_NEAREST)
-	for i in range(0, w * 4, 48):
-		for j in range(h * 4):
+			var cell := Vector2i(x, y)
+			var t := bm.get_tile(cell)
+			var color := colors[t]
+			if t == GameData.TileType.WATER:
+				for step in BattleMap.CARDINALS:
+					if bm.in_bounds(cell + step) and bm.get_tile(cell + step) != t:
+						color = shoal
+						break
+			img.set_pixel(x, y, color)
+	var scale := 336 / w
+	img.resize(336, 336, Image.INTERPOLATE_BILINEAR)
+	# Raking light across the terrain, before applying the tactical grid and spawns.
+	var relief: Image = img.duplicate()
+	var grain := FastNoiseLite.new()
+	grain.frequency = 0.09
+	var grain_img := grain.get_image(336, 336)
+	for y in range(1, 336 - 1):
+		for x in range(1, 336 - 1):
+			var slope := relief.get_pixel(x + 1, y + 1).g - relief.get_pixel(x - 1, y - 1).g
+			var light := 0.82 + grain_img.get_pixel(x, y).r * 0.45 + slope * 1.6
+			img.set_pixel(x, y, Color(img.get_pixel(x, y) * light, 1.0))
+	for i in range(0, 336, 48):
+		for j in range(336):
 			img.set_pixel(i, j, img.get_pixel(i, j).lightened(0.11))
 			img.set_pixel(j, i, img.get_pixel(j, i).lightened(0.11))
 	for t in spots.size():
-		var center := spots[t] * 4 + Vector2i(2, 2)
+		var center := spots[t] * scale + Vector2i.ONE * (scale / 2)
 		for y in range(-10, 11):
 			for x in range(-10, 11):
 				var d := absi(x) + absi(y)
@@ -465,6 +501,7 @@ func _get_map_preview(mid: String) -> Texture2D:
 func _make_section_label(txt: String) -> Label:
 	var l := Label.new()
 	l.text = txt
+	l.add_theme_font_override("font", UITheme.get_bold_font())
 	l.add_theme_font_size_override("font_size", 16)
 	l.add_theme_color_override("font_color", Color(0.98, 0.80, 0.28))
 	return l
@@ -493,6 +530,8 @@ func _refresh_selection_states() -> void:
 	_faction_desc.tooltip_text = GameData.FACTIONS[seats[0].faction].desc
 	_crest_player_rect.texture = SpriteAtlas.get_faction_crest(seats[0].faction)
 	_crest_enemy_rect.texture = SpriteAtlas.get_faction_crest(seats[1].faction)
+	var side := BattleMap.size_for(_map_id, seats.size())
+	_map_heading.text = "04 // 战场卫星图       %d × %d  ·  %d 方" % [side, side, seats.size()]
 	_map_preview_rect.texture = _get_map_preview(_map_id)
 	for m in GameData.MAPS:
 		if str(m["id"]) == _map_id:
