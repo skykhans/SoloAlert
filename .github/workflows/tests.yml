@@ -42,20 +42,23 @@ jobs:
       - name: Locate Godot
         shell: pwsh
         run: |
-          $exe = Get-ChildItem (Join-Path $env:RUNNER_TEMP 'godot') -Filter '*console.exe' | Select-Object -First 1
-          if (-not $exe) { $exe = Get-ChildItem (Join-Path $env:RUNNER_TEMP 'godot') -Filter 'Godot_*.exe' | Select-Object -First 1 }
-          "GODOT_EXE=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $exe = Join-Path $env:RUNNER_TEMP "godot\Godot_v$env:GODOT_VERSION-stable_win64.exe"
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Missing Godot executable: $exe" }
+          "GODOT_EXE=$exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Import project
         shell: pwsh
         run: |
           & $env:GODOT_EXE --headless --path . --import 2>&1 | Out-Host
-          exit 0
+          exit $LASTEXITCODE
 
       - name: Data validation and feature suites
         shell: pwsh
-        run: ./tests/verify_features.ps1 -Tests verify_data,verify_game,verify_features,verify_p1,verify_improvements
+        run: ./tests/verify_features.ps1
 
-      - name: Scale checks
+      - name: Scale checks and benchmarks
         shell: pwsh
-        run: ./tests/verify_scale.ps1 -Mode checks
+        run: |
+          ./tests/verify_scale.ps1 -Mode checks
+          ./tests/verify_scale.ps1 -Mode bench
+          ./tests/verify_scale.ps1 -Mode stress

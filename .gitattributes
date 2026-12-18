@@ -9,6 +9,7 @@
 *.cfg text eol=lf
 *.godot text eol=lf
 *.md text eol=lf
+*.po text eol=lf
 *.json text eol=lf
 *.uid text eol=lf
 *.import text eol=lf

@@ -9,7 +9,9 @@ $Godot = Resolve-GodotExe $Godot
 $root = Split-Path -Parent $PSScriptRoot
 $suites = foreach ($test in $Tests) {
     if ($test -eq 'verify_features') {
-        Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'verify_features_*.tscn' | Sort-Object Name | Select-Object -ExpandProperty BaseName
+        $features = Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'verify_features_*.tscn' | Sort-Object Name
+        if (-not $features) { throw 'No feature test scenes found' }
+        $features.BaseName
     } else { $test }
 }
 if (-not $suites) { throw 'No test scenes selected' }
