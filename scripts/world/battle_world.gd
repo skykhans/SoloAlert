@@ -34,6 +34,7 @@ const PRIMARY_BUILDINGS := {"con_yard": true, "barracks": true, "war_factory": t
 
 var events := preload("res://scripts/world/field_events.gd").new()
 var spatial := SpatialIndex.new()
+var target_search := CombatSystem.TargetSearch.new()
 var production: ProductionSystem
 var commands: CommandController
 var battle_map: BattleMap
