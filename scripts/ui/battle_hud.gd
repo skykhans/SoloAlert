@@ -228,6 +228,7 @@ func _build_production(tab_row: HBoxContainer, production: PanelContainer) -> vo
 	for tab in _tab_buttons:
 		var scroll := ScrollContainer.new()
 		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE
 		scroll.visible = tab == active_tab
 		production.add_child(scroll)
 		var grid := GridContainer.new()

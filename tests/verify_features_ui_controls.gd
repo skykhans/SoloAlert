@@ -2,16 +2,26 @@ extends "res://tests/lib/feature_test_base.gd"
 
 func run_suite() -> void:
 	await verify_lobby_and_hud()
+	await verify_primary_and_unload()
 	await verify_sidebar()
 	verify_controls()
 	await verify_frame_input()
 	verify_timing()
 
+func click_menu(panel: Control, caption: String) -> void:
+	for button in panel.find_children("*", "Button", true, false):
+		if button.text == caption and button.is_visible_in_tree():
+			mouse_at_pixel(button.get_global_rect().get_center())
+			return
+	check(false, "Missing menu button: " + caption)
+
 func verify_lobby_and_hud() -> void:
 	var lobby := main._lobby_screen
 	await get_tree().process_frame
 	check(controls_fit(lobby), "Lobby fits design viewport")
-	lobby._show_setup(true)
+	click_menu(lobby._menu, tr("MENU_SKIRMISH"))
+	await get_tree().process_frame
+	check(lobby._setup.visible and not lobby._menu.visible, "Skirmish button opens setup")
 	var roster := lobby._roster
 	var rows := roster.rows
 	await get_tree().process_frame
@@ -24,6 +34,15 @@ func verify_lobby_and_hud() -> void:
 	await get_tree().process_frame
 	check(controls_fit(lobby) and rows[7].row.is_visible_in_tree() and rows[7].row.get_viewport() == lobby.get_viewport(), "Eight seats fit directly on the skirmish page")
 	check(roster.seats.size() == 8 and not lobby._start_btn.disabled, "Eight seats configurable")
+	var preview := lobby._map_preview_rect
+	check(preview.texture != null and rows[7].row.get_global_rect().end.x < preview.global_position.x and panel_rect.encloses(preview.get_global_rect()), "Map preview fits to the right of the roster")
+	click_menu(lobby._setup, tr("MENU_GUIDE"))
+	await get_tree().process_frame
+	var guide := lobby.find_children("*", "AcceptDialog", true, false).filter(func(d): return d.title == tr("MENU_GUIDE"))[0] as AcceptDialog
+	check(guide.visible and guide.size.x <= lobby.size.x and guide.size.y <= lobby.size.y, "Guide opens within the screen")
+	guide.get_ok_button().pressed.emit()
+	await get_tree().process_frame
+	check(not guide.visible and lobby._setup.visible, "Closing guide returns to setup")
 	_select(rows[2].spawn, 1)
 	check(roster.seats[1].spawn == 2 and roster.seats[2].spawn == 1 and rows[1].spawn.selected == 2, "Occupied spawns swap without duplicates")
 	_select(rows[2].spawn, 2)
@@ -45,7 +64,8 @@ func verify_lobby_and_hud() -> void:
 	_select(rows[2].team, 2)
 	_select(rows[7].style, 1)
 	_set_opponents(lobby, 1)
-	lobby._show_setup(false)
+	click_menu(lobby._setup, tr("MENU_BACK"))
+	check(lobby._menu.visible and not lobby._setup.visible, "Back returns to the main menu")
 	var dialog := preload("res://scripts/ui/dialogs/settings.gd").new()
 	lobby.add_child(dialog)
 	dialog.popup_centered()
@@ -195,6 +215,44 @@ func verify_large_map(id: String) -> void:
 		var route := map.water_route(exits[0], dest, false)
 		connected = connected and not route.is_empty() and route[-1] == dest
 	check(connected, "All eight starting docks share a navigable sea · " + id)
+
+func verify_primary_and_unload() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
+	w.camera.edge_scroll_enabled = false
+	var first := w.place_building(0, "barracks", Vector2i(16, 62), true)
+	var second := w.place_building(0, "barracks", Vector2i(21, 62), true)
+	w.place_building(0, "power_plant", Vector2i(10, 62), true)
+	w.place_building(0, "power_plant", Vector2i(10, 66), true)
+	w.place_building(0, "airfield", Vector2i(12, 62), true)
+	w.camera.jump_to(first.position)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var icons: Array = hud._item_slots.slice(0, 2).map(func(slot): return slot.btn.get_global_rect())
+	check(icons[0].end.x <= icons[1].position.x and icons[0].position.y == icons[1].position.y and hud._radar_frame.get_global_rect().end.y <= icons[0].position.y, "Radar above two columns of production icons")
+	w.place_building(0, "chronosphere", Vector2i(26, 62), true)
+	hud._refresh_hud()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(hud._power_buttons.chronosphere.is_visible_in_tree() and ":" in hud._power_buttons.chronosphere.text and hud._item_slots.slice(0, 2).map(func(slot): return slot.btn.get_global_rect()) == icons, "Support countdown keeps production icons in place")
+	mouse_order(second.position)
+	check(w.selected_entities == [second] and first.is_primary and not second.is_primary, "First click inspects a secondary barracks")
+	mouse_order(second.position)
+	check(w.selected_entities == [second] and second.is_primary and not first.is_primary, "Second click switches the primary barracks")
+	mouse_order(second.position, MOUSE_BUTTON_RIGHT)
+	var carrier := w.spawn_unit(0, "ifv", first.position + Vector2(0, 120))
+	var house := w.find_first_building(GameData.Team.NEUTRAL, "outpost")
+	for host: EntityBase in [carrier, house]:
+		w.camera.jump_to(host.position)
+		check(EntityBase.Logistics.board(w.spawn_unit(0, "gi", host.position), host), "Board " + host.entity_id)
+		mouse_order(host.position)
+		check(w.selected_entities == [host] and host.passengers.size() == 1, "First click selects loaded " + host.entity_id)
+		mouse_order(host.position)
+		check(host.passengers.is_empty() and w.units.back().entity_id == "gi", "Second click unloads " + host.entity_id)
+		if host == carrier:
+			check(w.selected_entities == [carrier], "Unloading keeps the vehicle selected")
+			mouse_order(host.position, MOUSE_BUTTON_RIGHT)
+		else:
+			check(house.team == GameData.Team.NEUTRAL and w.selected_entities.is_empty(), "Evacuation releases the neutral building and clears selection")
 
 func verify_sidebar() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
@@ -380,7 +438,7 @@ func verify_controls() -> void:
 	w._process_queues(30)
 	w.set_cursor_mode(BattleWorld.CursorMode.PLACE_BUILDING)
 	mouse_order(anchor, MOUSE_BUTTON_RIGHT)
-	check(w.get_ready_building(0) == "power_plant" and w.cursor_mode == BattleWorld.CursorMode.NORMAL, "Cancel placement retains fully paid building")
+	check(w.get_ready_building(0) == "power_plant" and w.cursor_mode == BattleWorld.CursorMode.NORMAL and w.selected_entities == [yard], "Cancel placement retains fully paid building and selection")
 	w.cancel_queue(0, "building")
 	press_key(KEY_P)
 	check(w.cursor_mode == BattleWorld.CursorMode.NORMAL, "A building alone does not enter patrol targeting")
