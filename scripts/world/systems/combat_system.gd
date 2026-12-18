@@ -155,6 +155,11 @@ static func find_best_target(world: BattleWorld, from_pos: Vector2, max_range: f
 	if w_air_only or w_inf_only or w_veh_only:
 		return best
 
+	return _find_best_building(world, from_pos, max_range, r2, my_side, prefer_units, weapon, shooter, shooter_idle, w_min, w_reach, w_needs_water_line, fog_on, obs_is_player_ally, ai_contact_set, best, best_score)
+
+static func _find_best_building(world: BattleWorld, from_pos: Vector2, max_range: float, r2: float, my_side: int, prefer_units: bool, weapon: Dictionary, shooter: Unit, shooter_idle: bool, w_min: float, w_reach: float, w_needs_water_line: bool, fog_on: bool, obs_is_player_ally: bool, ai_contact_set: Dictionary, best: EntityBase, best_score: float) -> EntityBase:
+	var spatial := world.spatial
+	var fog := world.fog_of_war
 	var b_weight: float = 1.25 if prefer_units else 1.0
 	var b_pad: float = max_range + spatial.max_building_radius
 	var bx0: int = maxi(0, floori((from_pos.x - b_pad) * SpatialIndex.INV_BUCKET))
