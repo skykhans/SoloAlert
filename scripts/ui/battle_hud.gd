@@ -424,7 +424,7 @@ func _refresh_hud() -> void:
 		return
 	var t: int = GameData.Team.PLAYER
 	_credits_label.text = "$ %d" % world_ref.get_credits(t)
-	var secs: int = int(world_ref.elapsed_time)
+	var secs := maxi(0, BattleWorld.MATCH_LIMIT - int(world_ref.elapsed_time))
 	_timer_label.text = "%02d:%02d" % [secs / 60, secs % 60]
 
 	_repair_btn.button_pressed = (world_ref.cursor_mode == BattleWorld.CursorMode.REPAIR)

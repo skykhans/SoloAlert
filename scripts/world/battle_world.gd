@@ -27,6 +27,8 @@ const CommandController := preload("res://scripts/world/systems/command_controll
 const SAVE_PATH: String = "user://saves/quicksave.json"
 const AUTO_PATH := "user://saves/auto.json"
 const SLOTS := {SAVE_PATH: "快速存档", "user://saves/1.json": "存档 1", "user://saves/2.json": "存档 2", "user://saves/3.json": "存档 3", AUTO_PATH: "自动存档"}
+const MATCH_LIMIT := 45 * 60
+const DRAW := -1
 const AUTOSAVE_INTERVAL := 120.0
 const BUCKET_SIZE := SpatialIndex.BUCKET_SIZE
 const FORMATIONS := ["方阵", "横队", "纵队", "保持队形"]
@@ -982,7 +984,7 @@ func _process(delta: float) -> void:
 		_update_fog()
 
 	_victory_timer += delta
-	if _victory_timer >= 0.65:
+	if _victory_timer >= 0.65 or elapsed_time >= MATCH_LIMIT:
 		_victory_timer = 0.0
 		_check_win_loss()
 
@@ -1069,25 +1071,55 @@ func remaining_bases(t: int) -> int:
 			total += 1
 	return total
 
-func _check_win_loss() -> void:
-	if match_ended:
-		return
-	var p_alive := false
-	var e_alive := false
+static func score(stats: Dictionary) -> int:
+	return int(stats.units_killed) * 40 + int(stats.buildings_destroyed) * 250 + int(stats.credits_earned) / 25
+
+func surviving_sides() -> Dictionary:
+	var bases := {}
 	for t in team_state:
-		if remaining_bases(t) == 0: continue
-		if allied(0, t): p_alive = true
-		else: e_alive = true
-	if p_alive and not e_alive:
-		match_ended = true
-		AudioSynth.play("victory_stinger")
-		AudioSynth.play_eva("victory", true)
-		match_finished.emit(true, _build_summary(true))
-	elif not p_alive:
-		match_ended = true
-		AudioSynth.play("defeat_stinger")
-		AudioSynth.play_eva("defeat", true)
-		match_finished.emit(false, _build_summary(false))
+		var count := remaining_bases(t)
+		if count > 0:
+			var side := team_side(t)
+			bases[side] = bases.get(side, 0) + count
+	return bases
+
+func leading_side(bases: Dictionary) -> int:
+	var leader := DRAW
+	var high := -1
+	var most_bases := 0
+	for side in bases:
+		var totals := {"units_killed": 0, "buildings_destroyed": 0, "credits_earned": 0}
+		for t in team_state:
+			if team_side(t) != side: continue
+			for key in totals:
+				totals[key] += int(team_state[t].stats[key])
+		var points := score(totals)
+		if points > high or (points == high and bases[side] > most_bases):
+			high = points
+			most_bases = bases[side]
+			leader = side
+		elif points == high and bases[side] == most_bases:
+			leader = DRAW
+	return leader
+
+func _check_win_loss() -> void:
+	if match_ended: return
+	var bases := surviving_sides()
+	var player_side := team_side(0)
+	var timed := bases.size() > 1 and bases.has(player_side) and elapsed_time >= MATCH_LIMIT
+	if bases.size() > 1 and bases.has(player_side) and not timed: return
+	var winner := leading_side(bases)
+	var victory := winner == player_side
+	var draw := timed and winner == DRAW
+	match_ended = true
+	if not draw:
+		var cue := "victory" if victory else "defeat"
+		AudioSynth.play(cue + "_stinger")
+		AudioSynth.play_eva(cue, true)
+	var summary := _build_summary(victory)
+	summary.timed = timed
+	summary.draw = draw
+	match_finished.emit(victory, summary)
 
 func _sum_alliance_stats(ally_with_player: bool) -> Dictionary:
 	var totals := {"units_built": 0, "units_lost": 0, "units_killed": 0, "buildings_built": 0, "buildings_destroyed": 0, "credits_earned": 0, "ore_delivered": 0, "ore_bonus": 0}

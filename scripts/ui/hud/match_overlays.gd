@@ -257,8 +257,12 @@ static func show_match_finished(hud: BattleHUD, victory: bool, summary: Dictiona
 	var secs: int = int(summary["elapsed"])
 	var mins: int = secs / 60
 	var rem_s: int = secs % 60
-	var score: int = int(ps.get("units_killed", 0)) * 40 + int(ps.get("buildings_destroyed", 0)) * 250 + int(ps.get("credits_earned", 0)) / 25
-	hud._end_title.text = "对战胜利 · VICTORY!" if victory else "对战失败 · DEFEAT"
+	var score := BattleWorld.score(ps)
+	var title := "对战胜利 · VICTORY!" if victory else "对战失败 · DEFEAT"
+	if summary.get("timed", false):
+		title = "积分胜利" if victory else "积分落败"
+	if summary.get("draw", false): title = "积分平局"
+	hud._end_title.text = title
 	hud._end_title.add_theme_color_override("font_color", Color("81ebd4") if victory else Color("ff805b"))
 	var values := [
 		"%02d:%02d" % [mins, rem_s], score, "$%d" % ps.get("credits_earned", 0),

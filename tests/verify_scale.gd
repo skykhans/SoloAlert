@@ -2,11 +2,7 @@ extends Node
 
 class ObserverWorld extends BattleWorld:
 	func _check_win_loss() -> void:
-		var survivors := 0
-		for t in team_state:
-			if remaining_bases(t) > 0: survivors += 1
-			if survivors > 1: return
-		match_ended = true
+		match_ended = surviving_sides().size() <= 1 or elapsed_time >= MATCH_LIMIT
 
 var world: BattleWorld
 var failures := 0
@@ -182,7 +178,7 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 		if world.match_ended:
 			rounds += 1
 			var survivors := world.team_state.keys().filter(func(t): return world.remaining_bases(t) > 0)
-			print("RESULT map=%s time=%.1f survivors=%s allies=%s enemies=%s" % [map_id,world.elapsed_time,survivors,world._sum_alliance_stats(true),world._sum_alliance_stats(false)])
+			print("RESULT map=%s time=%.1f winner=%d survivors=%s allies=%s enemies=%s" % [map_id,world.elapsed_time,world.leading_side(world.surviving_sides()),survivors,world._sum_alliance_stats(true),world._sum_alliance_stats(false)])
 	print("OBSERVED ", observed, " reloads=", reloads, " countries=", countries.keys())
 	if realtime and seconds >= 3600 and countries.size() != GameData.COUNTRIES.allied.size() + GameData.COUNTRIES.soviet.size(): return false
 	print("RUN mode=%s elapsed=%.1f simulated=%.1f rounds=%d resumed=%d peak_units=%d ticks=%d" % ["realtime" if realtime else "accelerated",clock,simulated,rounds,resumed,peak,ticks])
