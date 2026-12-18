@@ -7,7 +7,7 @@ const MOUNTS := {
 }
 const LIGHTS := {
 	"con_yard": Vector2(52,25), "barracks": Vector2(77,6), "tech_center": Vector2(50,4),
-	"airfield": Vector2(38,4), "airstrip": Vector2(25,5), "outpost": Vector2(50,15),
+	"airfield": Vector2(38,4), "air_base": Vector2(38,4), "airstrip": Vector2(25,5), "outpost": Vector2(50,15),
 	"nuclear_silo": Vector2(27,10), "weather_controller": Vector2(74,11),
 	"shroud_generator": Vector2(50,12), "sensor": Vector2(50,18), "cloning_center": Vector2(45,37),
 	"chronosphere": Vector2(50,35), "iron_curtain": Vector2(50,6), "ore_purifier": Vector2(73,70),

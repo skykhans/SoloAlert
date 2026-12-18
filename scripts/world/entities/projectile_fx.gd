@@ -3,6 +3,7 @@ extends Node2D
 ## Handles moving projectiles, carrier sorties, instant beams/lightning, explosions, craters, storms, and floating popups.
 
 const NAVAL_FX := preload("res://art/naval_fx.png")
+const TRACERS := [Color("ffce66"), Color("ff863c"), Color("71e6ff")]
 
 var world_ref: Node = null
 
@@ -110,6 +111,9 @@ var _smokes: Array[Dictionary] = []
 var _popups: Array[Dictionary] = []
 var _move_markers: Array[Dictionary] = []
 var _nukes: Array[Dictionary] = []
+const FALLOUT_SECONDS := 12
+const BLAST_RADIUS := 210.0
+var _fallout: Array[Dictionary] = []
 var _storms: Array[Dictionary] = []
 var _had_visuals: bool = false
 var _surface := Node2D.new()
@@ -199,6 +203,7 @@ func clear_all() -> void:
 	_popups.clear()
 	_move_markers.clear()
 	_nukes.clear()
+	_fallout.clear()
 	_storms.clear()
 	_proj_pool.clear()
 	_exp_pool.clear()
@@ -235,10 +240,14 @@ func spawn_projectile(from_pos: Vector2, target: EntityBase, target_pos: Vector2
 	shot["force_fire"] = force_fire
 	shot["team"] = attacker_team
 	shot["attacker"] = attacker_ref
+	shot["rank"] = attacker_ref.vet_rank if attacker_ref != null else 0
 	shot["trail_timer"] = 0.0
 	shot.erase("deck_offset")
 	# Preserve simulation coordinates for range, interception and save files.
-	if attacker_ref is Unit and (attacker_ref.entity_id == "missile_ship" or attacker_ref.entity_id == "aa_cruiser" or (attacker_ref.entity_id == "cutter" and proj_type == "shell")):
+	if attacker_ref is Unit and attacker_ref.entity_id == "weishi":
+		shot.deck_offset = Vector2.UP * 22.0
+		shot.pos += shot.deck_offset
+	elif attacker_ref is Unit and (attacker_ref.entity_id == "missile_ship" or attacker_ref.entity_id == "aa_cruiser" or (attacker_ref.entity_id == "cutter" and proj_type == "shell")):
 		var muzzle: Vector2 = attacker_ref.deck_muzzle(from_pos)
 		shot.deck_offset = muzzle - from_pos
 		if attacker_ref.visible:
@@ -305,6 +314,11 @@ func hit_plane(plane: DeckPlane, damage: float) -> void:
 
 func intercept(defender: EntityBase, weapon: Dictionary) -> bool:
 	if not weapon.get("air_only", false): return false
+	if not _intercept_one(defender, weapon): return false
+	if defender.vet_rank >= 2 and has_interceptables(): _intercept_one(defender, weapon)
+	return true
+
+func _intercept_one(defender: EntityBase, weapon: Dictionary) -> bool:
 	var w_range: float = float(weapon.range)
 	var w_range2 := w_range * w_range
 	var dpos := defender.position
@@ -607,6 +621,8 @@ func _process(delta: float) -> void:
 	if not _falling.is_empty(): _update_falling(delta)
 	if not planes.is_empty() or not _projectiles.is_empty():
 		_update_projectiles(delta)
+	if not _fallout.is_empty():
+		_update_fallout(delta)
 	if not _nukes.is_empty():
 		_update_nukes(delta)
 	if not _storms.is_empty():
@@ -615,7 +631,7 @@ func _process(delta: float) -> void:
 	var has_active := (
 		not _projectiles.is_empty() or not _beams.is_empty() or not _explosions.is_empty()
 		or not _smokes.is_empty() or not _popups.is_empty() or not _tracks.is_empty() or not _wrecks.is_empty()
-		or not _move_markers.is_empty() or not _nukes.is_empty() or not _storms.is_empty()
+		or not _move_markers.is_empty() or not _nukes.is_empty() or not _storms.is_empty() or not _fallout.is_empty()
 		or not _transfers.is_empty() or not _echoes.is_empty() or not _falling.is_empty() or not _craters.is_empty()
 	)
 	if has_active or _had_visuals:
@@ -684,6 +700,7 @@ func _detonate_projectile(p: Dictionary) -> void:
 	var splash: float = float(p["splash"])
 	var atk_team: int = int(p["team"])
 	var proj_type: String = str(p["type"])
+	var rank: int = p.get("rank", 0)
 
 	if world_ref != null:
 		var atk_raw = p.get("attacker", null)
@@ -696,14 +713,15 @@ func _detonate_projectile(p: Dictionary) -> void:
 		elif is_instance_valid(target) and target.is_alive and not world_ref.allied(atk_team, target.team) and target.can_be_hit_by(p):
 			target.take_damage(dmg, dmg_type, atk_team, atk_ref)
 
+	var size_mult := 1.0 + rank * 0.18
 	if proj_type == "v3_missile" or proj_type == "bomb" or proj_type == "salvo":
-		spawn_explosion(hit_pos, 52.0 if proj_type == "bomb" else 48.0, true)
+		spawn_explosion(hit_pos, (52.0 if proj_type == "bomb" else 48.0) * size_mult, true)
 	elif proj_type == "rocket" or proj_type == "torpedo" or proj_type == "depth_charge" or proj_type == "flak":
-		spawn_explosion(p.pos, 20.0, false, p.air_only or (is_instance_valid(p.target) and p.target is Unit and p.target.is_air))
+		spawn_explosion(p.pos, 20.0 * size_mult, false, p.air_only or (is_instance_valid(p.target) and p.target is Unit and p.target.is_air))
 	elif proj_type == "shell" or proj_type == "dual_shell":
-		spawn_explosion(p.pos, 22.0 if proj_type == "dual_shell" else 18.0, true)
+		spawn_explosion(p.pos, (22.0 if proj_type == "dual_shell" else 18.0) * size_mult, true)
 	else:
-		_spawn_burst(hit_pos, 16.0, 0.17, false)
+		_spawn_burst(hit_pos, 16.0 * size_mult, 0.17, false)
 
 func _update_nukes(delta: float) -> void:
 	for i in range(_nukes.size() - 1, -1, -1):
@@ -711,23 +729,52 @@ func _update_nukes(delta: float) -> void:
 		n["timer"] -= delta
 		if float(n["timer"]) <= 0.0:
 			var target: Vector2 = n["target"]
-			spawn_nuke_blast(target, 210.0)
+			spawn_nuke_blast(target, BLAST_RADIUS)
 			if world_ref != null:
-				world_ref.apply_area_damage(target, 210.0, 1250.0, "siege", int(n["team"]))
+				world_ref.apply_area_damage(target, BLAST_RADIUS, 1250.0, "siege", int(n["team"]))
+				var zone := {"center": target, "team": n.team, "left": float(FALLOUT_SECONDS)}
+				_tick_fallout(zone, -n.timer)
+				if zone.left > 0.0: _fallout.append(zone)
 			_nukes.remove_at(i)
+
+func _update_fallout(delta: float) -> void:
+	for i in range(_fallout.size() - 1, -1, -1):
+		_tick_fallout(_fallout[i], delta)
+		if _fallout[i].left <= 0.0: _fallout.remove_at(i)
+
+func _tick_fallout(zone: Dictionary, delta: float) -> void:
+	var before := ceili(zone.left)
+	zone.left = maxf(0.0, zone.left - delta)
+	for level in range(before, ceili(zone.left), -1):
+		var radius := BLAST_RADIUS * sqrt(float(level) / FALLOUT_SECONDS)
+		for u in world_ref.nearby_units(zone.center, radius):
+			if not u.is_alive or u.is_air or u._is_air_def or u.is_naval() or world_ref.allied(zone.team, u.team): continue
+			if u.position.distance_squared_to(zone.center) <= radius * radius:
+				u.take_damage(2.5 * level, "fallout", zone.team)
+
+func _storm_center(s: Dictionary, overshoot := 0.0) -> Vector2:
+	var progress: float = 1.0 - (s.duration + overshoot) / 4.0
+	return s.center + Vector2(lerpf(-58.0, 58.0, progress), sin(progress * TAU) * 20.0)
 
 func _update_storms(delta: float) -> void:
 	for i in range(_storms.size() - 1, -1, -1):
 		var s: Dictionary = _storms[i]
-		s["duration"] -= delta
-		s["bolt_timer"] -= delta
-		if float(s["bolt_timer"]) <= 0.0:
-			s["bolt_timer"] = 0.22
-			var angle: float = randf() * TAU
-			var spread: float = 85.0 if float(s["duration"]) > 3.2 else 170.0
-			var dist: float = sqrt(randf()) * spread
-			var strike_pos: Vector2 = (s["center"] as Vector2) + Vector2.from_angle(angle) * dist
-			spawn_tesla_arc(strike_pos + Vector2(randf_range(-40.0, 40.0), -260.0), strike_pos, 4.0)
+		var step := minf(delta, s.duration)
+		s.duration -= step
+		s.bolt_timer -= step
+		while s.bolt_timer <= 0.0:
+			var cloud := _storm_center(s, -s.bolt_timer)
+			var strike_pos: Vector2
+			if s.has("repeat_at"):
+				strike_pos = s.repeat_at
+				s.erase("repeat_at")
+				s.bolt_timer += 0.34
+			else:
+				var spread := 52.0 if s.duration - s.bolt_timer > 3.2 else 120.0
+				strike_pos = cloud + Vector2.from_angle(randf() * TAU) * sqrt(randf()) * spread
+				s.repeat_at = strike_pos
+				s.bolt_timer += 0.10
+			spawn_tesla_arc(cloud + Vector2(randf_range(-40.0, 40.0), -145.0), strike_pos, 4.0)
 			spawn_explosion(strike_pos, 36.0, true)
 			AudioSynth.play_at(world_ref, "tesla", strike_pos, 0.0, 0.08, true)
 			if world_ref != null:
@@ -815,6 +862,16 @@ func _visible_rect(margin: float = 220.0) -> Rect2:
 
 func _draw_surface() -> void:
 	var vis := _visible_rect(220.0)
+	for zone in _fallout:
+		if not vis.has_point(zone.center): continue
+		var strength: float = zone.left / FALLOUT_SECONDS
+		var radius := BLAST_RADIUS * sqrt(strength)
+		_surface.draw_circle(zone.center, radius, Color(0.57, 0.94, 0.14, 0.24 * strength))
+		_surface.draw_arc(zone.center, radius, 0, TAU, 64, Color(0.76, 1, 0.2, 0.75 * sqrt(strength)), 2.0)
+		for i in 32:
+			var offset := Vector2.from_angle(i * 2.4) * radius * sqrt(i / 32.0)
+			var rise := fposmod(zone.left + i * 0.31, 1.0)
+			_surface.draw_circle(zone.center + offset + Vector2.UP * 18 * (1 - rise), 2.5, Color(0.8, 1, 0.28, rise * strength))
 	for c in _craters:
 		if not vis.has_point(c.pos): continue
 		var alpha := smoothstep(0.0, 5.0, c.life)
@@ -906,6 +963,9 @@ func _draw() -> void:
 		var pos: Vector2 = p["pos"]
 		if not vis.has_point(pos): continue
 		var dir: Vector2 = ((p["end"] as Vector2) - (p["start"] as Vector2)).normalized()
+		var rank: int = p.get("rank", 0)
+		if rank > 0:
+			draw_line(pos - dir * (8 + 5 * rank), pos, TRACERS[rank], 1.5 + rank)
 		if pt == "flak":
 			draw_line(pos - dir * 8.0, pos, Color("ffc465"), 2.0)
 			draw_circle(pos, 2.0, Color("fffad4"))
@@ -962,15 +1022,20 @@ func _draw() -> void:
 		var t: Vector2 = n["target"]
 		var rem: float = float(n["timer"])
 		var pulse: float = 0.55 + 0.45 * sin(Time.get_ticks_msec() * 0.025)
-		draw_arc(t, 195.0, 0.0, TAU, 36, Color(1.0, 0.2, 0.15, pulse * 0.8), 2.5)
+		draw_arc(t, BLAST_RADIUS, 0.0, TAU, 36, Color(1.0, 0.2, 0.15, pulse * 0.8), 2.5)
 		draw_arc(t, 28.0, 0.0, TAU, 18, Color(1.0, 0.85, 0.2, pulse), 2.0)
 		var drop_y: float = -rem * 320.0
 		_draw_ordnance(t + Vector2(0, drop_y - 14), PI * 0.5, 53.0, false)
 
 	for s in _storms:
-		var c: Vector2 = s["center"]
-		draw_circle(c, 180.0, Color(0.06, 0.09, 0.18, 0.38))
-		draw_arc(c, 180.0, 0.0, TAU, 32, Color(0.45, 0.85, 1.0, 0.55), 2.0)
+		var c := _storm_center(s)
+		draw_circle(c, 120.0, Color(0.06, 0.09, 0.18, 0.32))
+		draw_set_transform(c + Vector2.UP * 145, 0, Vector2(1.0, 0.54))
+		for i in 9:
+			var puff := Vector2((i - 4) * 26.0, sin(i * 2.5 + s.duration * 2) * 19)
+			draw_circle(puff, 48.0 + 8 * cos(i), Color(0.09, 0.13, 0.22, 0.46))
+			if s.has("repeat_at"): draw_circle(puff + Vector2.DOWN * 18, 34, Color(0.43, 0.74, 1.0, 0.22))
+		draw_set_transform(Vector2.ZERO)
 
 	for pop in _popups:
 		var ppos: Vector2 = pop["pos"]

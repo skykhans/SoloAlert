@@ -31,7 +31,8 @@ func verify_rules_and_allies() -> void:
 	var lobby := main._lobby_screen
 	_set_opponents(lobby, 7)
 	var rows := lobby._roster.rows
-	_select(rows[0].country, 9)
+	_select(rows[0].country, rows[0].country.item_count - 1)
+	_select(rows[1].country, 9)
 	_select(rows[0].color, 4)
 	_select(rows[1].difficulty, 2)
 	_select(rows[0].spawn, 8)
@@ -40,6 +41,7 @@ func verify_rules_and_allies() -> void:
 	lobby._rules = {"superweapons":false,"crates":false,"repack":false}
 	lobby._start_btn.pressed.emit()
 	var seats: Array = w.match_config.seats.duplicate(true)
+	check(lobby._roster.seats[0].country == "" and seats[1].country == "中国" and seats[1].faction == "soviet" and w.count_unit_type(1, "pla") == 6, "Random remains last and China starts with PLA troops")
 	var spawns := {}
 	for seat in seats: spawns[seat.spawn] = true
 	check(spawns.size() == 8 and not spawns.has(8) and seats[1].spawn == 1 and seats[0].country in GameData.COUNTRIES[seats[0].faction], "Mixed fixed and random spawns are unique with a valid country")
@@ -125,7 +127,7 @@ func verify_skirmish() -> void:
 	lobby._show_setup(false)
 	check(skirmish.is_visible_in_tree() and not play.is_visible_in_tree(), "Main menu precedes match configuration")
 	skirmish.pressed.emit()
-	check(play.is_visible_in_tree() and lobby._roster.rows[0].country.item_count == 10, "Skirmish opens setup with nine countries")
+	check(play.is_visible_in_tree() and lobby._roster.rows[0].country.item_count == 11, "Skirmish opens setup with ten countries and random")
 	for n in range(1, 8):
 		_set_opponents(lobby, n)
 		check(not play.disabled and lobby._roster.seats.size() == n + 1, "Configure %d local AI" % n)

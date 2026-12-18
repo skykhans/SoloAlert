@@ -25,10 +25,16 @@ msgid "BATTLE_CHRONO"
 msgstr "超时空传送!"
 
 msgid "BATTLE_CHRONO_BLOCKED"
-msgstr "目标区域无法着陆，超时空传送已取消!"
+msgstr "没有合适的落点，请重新选择目标区域"
 
 msgid "BATTLE_CHRONO_EMPTY"
-msgstr "时空传送就绪，但没有可传送的战斗部队!"
+msgstr "请圈选己方地面或水上部队"
+
+msgid "CHRONO_SOURCE"
+msgstr "选择出发区域 · %d/8"
+
+msgid "CHRONO_DEST"
+msgstr "选择落点 · %d/8"
 
 msgid "BATTLE_COLUMN"
 msgstr "纵队"
@@ -1038,6 +1044,9 @@ msgstr "修复"
 msgid "SELECTION_FLAK"
 msgstr "高射炮"
 
+msgid "SELECTION_STEALTH"
+msgstr "隐身出击"
+
 msgid "SELECTION_FLIGHT"
 msgstr "飞行中"
 
@@ -1205,6 +1214,12 @@ msgstr "状态: %s  |  按部署键部署/收起沙袋阵地"
 
 msgid "SELECTION_SENSOR"
 msgstr "来袭目标点 %d · 橙色箭头指向目标位置"
+
+msgid "SELECTION_SQUAD_ACTIVE"
+msgstr "三人协同已生效 · 射击间隔缩短 25%"
+
+msgid "SELECTION_SQUAD_HINT"
+msgstr "三人协同未生效 · 让另外 2 名己方解放军靠近至 3 格内"
 
 msgid "SELECTION_SERVICE"
 msgstr "%s%s · 目标耐久 %d%%"

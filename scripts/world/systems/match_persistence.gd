@@ -92,9 +92,11 @@ static func save_match(world: BattleWorld, path: String) -> bool:
 
 static func valid_origin(record: Dictionary, item: Dictionary, state: Dictionary) -> bool:
 	if item.is_empty() or state.is_empty(): return false
-	var origin: String = record.get("faction", state.faction if item.faction == "both" else item.faction)
-	if not GameData.COUNTRIES.has(origin) or item.faction not in ["both", origin]: return false
-	return not item.has("country") or item.country == state.get("country", GameData.COUNTRIES[state.faction][0])
+	var country: String = state.get("country", GameData.COUNTRIES[state.faction][0])
+	var faction := GameData.producer_faction(item, country)
+	var origin: String = record.get("faction", state.faction if faction == "both" else faction)
+	if not GameData.COUNTRIES.has(origin) or faction not in ["both", origin]: return false
+	return GameData.country_allows(item, country)
 
 static func valid_wall_line(line: Variant, side: int) -> bool:
 	if not line is Array or line.is_empty() or line.size() > side: return false
@@ -228,7 +230,7 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return false
 	var data: Dictionary = parsed
-	if not data.has_all(["version", "map_id", "team_state", "units", "buildings", "seed"]) or int(data.version) not in [1, 2, 3, 4, 5, Snapshot.VERSION]:
+	if not data.has_all(["version", "map_id", "team_state", "units", "buildings", "seed"]) or int(data.version) not in [1, 2, 3, 4, 5, 6, Snapshot.VERSION]:
 		return false
 	if not is_skirmish_save(data):
 		world.load_error = world.tr("FILE_SKIRMISH")
@@ -254,6 +256,7 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 	world.match_ended = false
 	world.elapsed_time = float(data.get("elapsed", 0.0))
 	world.selected_power = ""
+	world.chrono_origin = Vector2.INF
 	world.cursor_mode = BattleWorld.CursorMode.NORMAL
 	world.last_alert_pos = Vector2.ZERO
 	world.alert_ping_timer = 0.0

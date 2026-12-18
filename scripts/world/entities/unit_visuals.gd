@@ -6,7 +6,7 @@ const EXIT_DURATION := 0.58
 static func build_sprites(u: Unit, world: Node) -> void:
 	u.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	u._hull_sprite = Sprite2D.new()
-	u._hull_sprite.texture = SpriteAtlas.get_unit_hull(u.entity_id, u.faction, u._is_wing and world.team_state[u.team].country == "韩国")
+	u._hull_sprite.texture = SpriteAtlas.get_unit_hull(u.entity_id, u.faction, u.entity_id == "wing" and world.team_state[u.team].country == "韩国")
 	if u._is_fleet:
 		var width: float = SpriteAtlas.FLEET_WIDTH[u.entity_id]
 		u._hull_sprite.hframes = 8
@@ -38,7 +38,7 @@ static func build_sprites(u: Unit, world: Node) -> void:
 	elif u.is_infantry:
 		if not u.is_air: u._hull_sprite.hframes = SpriteAtlas.FIRING_FRAME + 1
 		set_upright_sprite(u, 19.0 if u.entity_id == "guard_dog" else 24.0, 0.34)
-	u._wheels = u.entity_id in ["harvester", "ifv", "flak_track", "demo_truck", "v3_launcher"]
+	u._wheels = u.entity_id in ["harvester", "ifv", "flak_track", "demo_truck", "v3_launcher", "weishi", "hq9"]
 	u.add_child(u._hull_sprite)
 	if u.entity_id == "transport_heli":
 		u._rotor = Node2D.new()
@@ -60,7 +60,7 @@ static func build_sprites(u: Unit, world: Node) -> void:
 			u._turret_sprite.hframes = 8
 			u._turret_sprite.vframes = 4
 			u._turret_sprite.scale = u._hull_sprite.scale
-			u._turret_sprite.position.y = -u._sprite_lift - u._hull_sprite.scale.y * 10.0
+			u._turret_sprite.position.y = -u._sprite_lift - u._hull_sprite.scale.y * u._turret_sprite.texture.get_height() / 32.0
 		u._turret_rest = u._turret_sprite.position
 		u.add_child(u._turret_sprite)
 
@@ -154,6 +154,20 @@ static func advance_exit(u: Unit, delta: float) -> void:
 
 static func update_ground(u: Unit, delta: float, moved: bool) -> void:
 	if u.is_infantry:
+		if u.swimming():
+			u._stride = fposmod(u._stride + delta * 6.0, TAU)
+			u._hull_sprite.frame = 0
+			u._hull_sprite.rotation = 0.0
+			u._hull_sprite.position.y = 6.0 + sin(u._stride)
+			u._hull_sprite.region_enabled = true
+			var sheet := u._hull_sprite.texture.get_size()
+			u._hull_sprite.region_rect = Rect2(Vector2.ZERO, Vector2(sheet.x, sheet.y * 0.62))
+			u.queue_redraw()
+			return
+		if u._is_tanya and u._hull_sprite.region_enabled:
+			u._hull_sprite.region_enabled = false
+			u._hull_sprite.position = Vector2.ZERO
+			u.queue_redraw()
 		if not moved and u._prone <= 0 and u._recoil <= 0 and u._stride == 0 and u._hull_sprite.frame == 0 and u._hull_sprite.rotation == 0: return
 		u._prone = maxf(0.0, u._prone - delta)
 		u._stride = fposmod(u._stride + delta * 16.0, TAU) if moved else 0.0
@@ -185,6 +199,8 @@ static func update_ground(u: Unit, delta: float, moved: bool) -> void:
 
 static func draw_unit(u: Unit) -> void:
 	if u.cloaked and u._side != u._player_side and not u._hull_sprite.visible: return
+	if u.swimming():
+		u.draw_arc(Vector2.ZERO, 9.0 + sin(u._stride), 0.18, PI - 0.18, 16, Color(0.75, 0.96, 1, 0.75), 1.6)
 	if u._weld_left > 0.0:
 		var time: float = u.world_ref.elapsed_time
 		Building.Visuals.weld(u, Vector2(-u.radius, -u._sprite_lift + sin(time * 8) * 4), time)

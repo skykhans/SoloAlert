@@ -13,6 +13,8 @@ const SHEET_PATHS := {
 	"field_units": "res://art/field_units.png",
 	"armor_field": "res://art/armor_field.png",
 	"ground": "res://art/ground.png",
+	"pla_armor": "res://art/pla_armor.png",
+	"pla_icons": "res://art/pla_icons.png",
 	"specialists": "res://art/specialists.png",
 	"fleet": "res://art/fleet.png",
 	"naval_icons": "res://art/naval_icons.png",
@@ -84,7 +86,7 @@ func _get_sheet_image(sheet_id: String) -> Image:
 	if _sheet_images.has(sheet_id):
 		return _sheet_images[sheet_id]
 	# Drop prior sheets before decoding large multi-frame sheets so peak RAM never stacks.
-	if sheet_id == "fleet" or sheet_id == "ground":
+	if sheet_id in ["fleet", "ground", "pla_armor"]:
 		_sheet_images.clear()
 	var path: String = SHEET_PATHS[sheet_id]
 	var img: Image
@@ -126,6 +128,7 @@ func city_texture(cell: Vector2i) -> Texture2D:
 	return _building_cache[key]
 
 func get_building_texture(building_id: String, faction: String) -> Texture2D:
+	if building_id == "air_base": building_id = "airfield"
 	var norm_fac := "soviet" if faction == "soviet" else "allied"
 	var key := building_id + "_" + norm_fac
 	if not _building_cache.has(key):
@@ -138,6 +141,7 @@ func get_unit_hull(unit_id: String, faction: String, black_eagle := false) -> Te
 		key = "_tank_hull_" + ("soviet" if faction == "soviet" else "allied")
 	elif unit_id in FLEET_WIDTH:
 		key = "_fleet_" + _fleet_model(unit_id, faction, black_eagle)
+		if faction == "soviet" and unit_id in ["carrier", "wing"]: key += "_red"
 	else:
 		var norm_fac := "soviet" if faction == "soviet" else "allied"
 		key = unit_id + "_" + norm_fac
@@ -167,8 +171,14 @@ func get_icon(item_id: String, faction: String, country := "") -> Texture2D:
 	elif GameData.UNITS.has(item_id):
 		var hull_img: Image
 		var turret_img: Image = null
-		if item_id in FLEET_WIDTH:
+		if item_id in PLA_MODELS:
+			var index := PLA_MODELS.keys().find(item_id)
+			var sheet := _get_sheet_image("pla_icons")
+			var cell := sheet.get_size() / 2
+			hull_img = sheet.get_region(Rect2i(Vector2i(index % 2, index / 2) * cell, cell))
+		elif item_id in FLEET_WIDTH:
 			hull_img = _fleet_portrait_image(_fleet_model(item_id, faction, black_eagle))
+			if item_id == "carrier": hull_img = _paint_faction(hull_img, faction)
 		else:
 			var hull := get_unit_hull(item_id, faction, black_eagle)
 			var turret := get_unit_turret(item_id, faction)
@@ -273,7 +283,7 @@ const INDUSTRY := ["con_yard", "power_plant", "barracks", "refinery",
 const FACILITIES := ["outpost", "oil", "hospital", "depot", "airstrip", "spy_satellite",
 	"shroud_generator", "sensor", "cloning_center", "sentry_gun", "patriot", "flak_cannon",
 	"grand_cannon", "prism_tower", "chronosphere", "iron_curtain"]
-const PLAN_MODELS := {"phase_ranger":[12, Color("54ecff")], "pulse_scout":[13, Color("cf89ff")],
+const TINTED_MODELS := {"pla":[8, Color("90ad56")], "phase_ranger":[12, Color("54ecff")], "pulse_scout":[13, Color("cf89ff")],
 	"sky_lancer":[11, Color("ffb346")], "arc_guard":[10, Color("79eade")]}
 const CREW := {"gi":8, "conscript":8, "engineer":9, "tesla_trooper":10, "sky_trooper":11,
 	"tanya":12, "sniper":13, "spy":14, "guard_dog":15}
@@ -283,9 +293,10 @@ const MAIN_TANKS := ["grizzly_tank", "rhino_tank"]
 # Each ground block holds 32 views with the same camera and heading order as the fleet.
 const GROUND_WIDTH := {"ifv":42.0, "flak_track":44.0, "tank_destroyer":48.0, "demo_truck":46.0,
 	"v3_launcher":53.0, "terror_drone":29.0, "apocalypse_tank":56.0, "prism_tank":48.0,
-	"tesla_tank":48.0, "mirage_tank":48.0}
+	"tesla_tank":48.0, "mirage_tank":48.0, "type99":54.0, "weishi":54.0, "hq9":53.0}
+const PLA_MODELS := {"type99":29, "weishi":31, "hq9":32, "j20":34}
 const GROUND_TURRETS := {"ifv":10, "flak_track":11, "apocalypse_tank":12, "prism_tank":13,
-	"tesla_tank":14, "mirage_tank":15, "harvester":16}
+	"tesla_tank":14, "mirage_tank":15, "harvester":16, "type99":30, "hq9":33}
 const IFV_MOUNTS := {"guard_dog":17, "spy":18, "detonate":19, "charge":20, "control":21,
 	"repair":22, "bullet":23, "sniper":24, "flak_trooper":25, "tesla":26, "chrono_beam":27, "radiation":28}
 
@@ -298,7 +309,7 @@ const SMALL_MODELS := ["cutter", "ferry", "submarine", "dolphin", "squid", "wing
 const HEADINGS := 32
 const FLEET_WIDTH := {"carrier":138.0, "missile_ship":112.0, "aa_cruiser":92.0, "cutter":74.0,
 	"ferry":69.0, "submarine":76.0, "dolphin":44.0, "squid":56.0,
-	"wing":50.0, "transport_heli":66.0, "kirov":119.0}
+	"wing":50.0, "j20":52.0, "transport_heli":66.0, "kirov":119.0}
 
 func heading(angle: float) -> int:
 	return posmod(roundi(angle * HEADINGS / TAU), HEADINGS)
@@ -381,24 +392,33 @@ func _direction_strip(sheet: Image, row: int, faction: String) -> ImageTexture:
 const FLEET_LARGE_FRAME := 160
 const FLEET_SMALL_FRAME := 96
 
-func _fleet_texture(model: String) -> Texture2D:
+func _fleet_texture(model: String, faction := "") -> Texture2D:
 	var sheet := _get_sheet_image("fleet")
 	var rect := _fleet_model_rect(model)
 	var img := sheet.get_region(rect)
 	var target_px := FLEET_LARGE_FRAME if rect.size.x >= 2048 else FLEET_SMALL_FRAME
 	if rect.size.x != target_px * 8:
 		img.resize(target_px * 8, target_px * 4, Image.INTERPOLATE_LANCZOS)
+	if faction == "soviet" and model in ["carrier", "wing"]:
+		img = _paint_faction(img, faction)
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
+# Each PLA block has 32 views at twice the original ground sprite resolution.
 func _ground_texture(index: int) -> ImageTexture:
-	var img := _get_sheet_image("ground").get_region(Rect2i(index % 5 * 640, index / 5 * 320, 640, 320))
+	var img: Image
+	if index >= 29:
+		img = _get_sheet_image("pla_armor").get_region(Rect2i(0, (index - 29) * 640, 1280, 640))
+	else:
+		img = _get_sheet_image("ground").get_region(Rect2i(index % 5 * 640, index / 5 * 320, 640, 320))
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
 func _generate_unit_hull(unit_id: String, faction: String, black_eagle: bool) -> Texture2D:
+	if unit_id in PLA_MODELS:
+		return _ground_texture(PLA_MODELS[unit_id])
 	if unit_id in FLEET_WIDTH:
-		return _fleet_texture(_fleet_model(unit_id, faction, black_eagle))
+		return _fleet_texture(_fleet_model(unit_id, faction, black_eagle), faction)
 	if unit_id in GROUND_WIDTH:
 		return _ground_texture(GROUND_WIDTH.keys().find(unit_id))
 	if unit_id in TRUCKS:
@@ -406,8 +426,8 @@ func _generate_unit_hull(unit_id: String, faction: String, black_eagle: bool) ->
 	if unit_id in MAIN_TANKS:
 		return _direction_strip(_get_sheet_image("armor_field"), 0, faction)
 	var img: Image
-	if unit_id in PLAN_MODELS:
-		var model: Array = PLAN_MODELS[unit_id]
+	if unit_id in TINTED_MODELS:
+		var model: Array = TINTED_MODELS[unit_id]
 		img = _cell(_get_sheet_image("field_units"), model[0], faction, 64)
 		for y in img.get_height():
 			for x in img.get_width():

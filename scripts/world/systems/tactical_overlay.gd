@@ -105,8 +105,9 @@ func _draw() -> void:
 		if cm == BattleWorld.CursorMode.FORCE_FIRE:
 			draw_circle(mouse_world, 4.0, Color(1.0, 0.72, 0.18, 0.90))
 	elif cm == BattleWorld.CursorMode.SUPERWEAPON:
-		var col := Color(1.0, 0.30, 0.15) if world.get_team_faction(GameData.Team.PLAYER) == "soviet" else Color(0.35, 0.85, 1.0)
-		draw_arc(mouse_world, 185.0, 0.0, TAU, 40, Color(col.r, col.g, col.b, 0.65), 2.5)
+		var nuke := world.selected_power == "nuclear_silo"
+		var col := Color(1.0, 0.30, 0.15) if nuke else Color(0.35, 0.85, 1.0)
+		draw_arc(mouse_world, 210.0 if nuke else 180.0, 0.0, TAU, 40, Color(col.r, col.g, col.b, 0.65), 2.5)
 		draw_arc(mouse_world, 24.0, 0.0, TAU, 20, col, 2.0)
 		draw_line(mouse_world - Vector2(36, 0), mouse_world + Vector2(36, 0), col, 2.0)
 		draw_line(mouse_world - Vector2(0, 36), mouse_world + Vector2(0, 36), col, 2.0)
@@ -119,8 +120,19 @@ func _draw() -> void:
 			if zone.is_empty(): _draw_placement_tile(center, false)
 			for cell in zone: _draw_placement_tile(cell, true)
 	elif cm == BattleWorld.CursorMode.SUPPORT:
-		var scol := Color(0.35, 0.92, 1.0) if world.get_team_faction(GameData.Team.PLAYER) == "allied" else Color(1.0, 0.26, 0.22)
-		draw_arc(mouse_world, 140.0, 0.0, TAU, 36, Color(scol.r, scol.g, scol.b, 0.72), 2.2)
+		var chrono := world.selected_power == "chronosphere"
+		var scol := Color(0.35, 0.92, 1.0) if chrono else Color(1.0, 0.26, 0.22)
+		if chrono:
+			var choosing := world.chrono_origin == Vector2.INF
+			var source := mouse_world if choosing else world.chrono_origin
+			var squad := world.chrono_area(source)
+			if not choosing:
+				draw_arc(source, BattleWorld.SUPPORT_RADIUS, 0, TAU, 36, scol, 2)
+				draw_dashed_line(source, mouse_world, scol, 1.5, 8.0)
+			for u in squad: draw_arc(u.position, u.radius + 4, 0, TAU, 24, scol, 2)
+			var label := tr("CHRONO_SOURCE") if choosing else tr("CHRONO_DEST")
+			draw_string(UITheme.FONT, mouse_world + Vector2(18, -18), label % squad.size(), HORIZONTAL_ALIGNMENT_LEFT, -1, 16, scol)
+		draw_arc(mouse_world, BattleWorld.SUPPORT_RADIUS, 0.0, TAU, 36, Color(scol.r, scol.g, scol.b, 0.72), 2.2)
 		draw_circle(mouse_world, 10.0, Color(scol.r, scol.g, scol.b, 0.45))
 
 func _draw_placement_tile(cell: Vector2i, valid: bool) -> void:

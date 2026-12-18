@@ -13,7 +13,7 @@ const UNIT_FIELDS := {
 	"depth_charge": TYPE_DICTIONARY, "detect_spy": TYPE_BOOL, "can_deploy": TYPE_BOOL, "deploy_building": TYPE_STRING,
 	"can_capture": TYPE_BOOL, "can_cloak": TYPE_BOOL, "can_chrono_blink": TYPE_BOOL, "can_harvest": TYPE_BOOL,
 	"harvest_capacity": TYPE_INT, "harvest_interval": TYPE_FLOAT, "self_heal": TYPE_FLOAT,
-	"marine_animal": TYPE_BOOL, "c4_building_damage": TYPE_INT, "squad_size": TYPE_INT, "plane_hp": TYPE_INT,
+	"marine_animal": TYPE_BOOL, "c4_damage": TYPE_INT, "squad_size": TYPE_INT, "plane_hp": TYPE_INT,
 	"requires_plan": TYPE_BOOL, "carrier": TYPE_BOOL, "fuse": TYPE_FLOAT, "reveal_time": TYPE_FLOAT,
 }
 const BUILDING_FIELDS := {

@@ -34,7 +34,7 @@ const DRAW := -1
 const AUTOSAVE_INTERVAL := 120.0
 const BUCKET_SIZE := SpatialIndex.BUCKET_SIZE
 const FORMATIONS := ["BATTLE_SQUARE", "BATTLE_LINE", "BATTLE_COLUMN", "BATTLE_RETAIN"]
-const PRIMARY_BUILDINGS := {"con_yard": true, "barracks": true, "war_factory": true, "dock": true, "airfield": true, "cloning_center": true}
+const PRIMARY_BUILDINGS := {"con_yard": true, "barracks": true, "war_factory": true, "dock": true, "airfield": true, "air_base": true, "cloning_center": true}
 
 var events := preload("res://scripts/world/field_events.gd").new()
 var spatial := SpatialIndex.new()
@@ -73,6 +73,8 @@ var control_groups: Dictionary = {} # int (0..9) -> Array[EntityBase]
 var formation := 0
 var placement_track := "building"
 var selected_power := ""
+var chrono_origin := Vector2.INF
+const SUPPORT_RADIUS := 140.0
 var cursor_mode: int = CursorMode.NORMAL
 var match_ended: bool = false
 var elapsed_time: float = 0.0
@@ -153,6 +155,7 @@ func start_match(config: Dictionary) -> void:
 	match_ended = false
 	elapsed_time = 0.0
 	selected_power = ""
+	chrono_origin = Vector2.INF
 	cursor_mode = CursorMode.NORMAL
 	_low_power_warned = false
 	last_alert_pos = Vector2.ZERO
@@ -386,7 +389,7 @@ func _spawn_starting_base(t: int, fac: String, spawn_cell: Vector2i) -> void:
 		spawn_unit(t, "mcv", center, fac)
 	else:
 		place_building(t, "con_yard", spawn_cell - Vector2i.ONE, true)
-	var starter_inf: String = "gi" if fac == "allied" else "conscript"
+	var starter_inf := GameData.rifleman(fac, team_state[t].country)
 	for i in int(match_config.get("troops", 3)):
 		var offset := Vector2(float(i % 3 - 1) * 28.0, 68.0 * (1 if (i < 3) == (t == 0) else -1))
 		var u := spawn_unit(t, starter_inf, center + offset)
@@ -660,8 +663,8 @@ func infiltrate(spy: Unit, site: Building) -> void:
 func can_queue_item(t: int, item_id: String) -> bool:
 	return production.can_queue_item(t, item_id)
 
-func _free_air_slots(t: int) -> int:
-	return production.free_air_slots(t)
+func air_slots_full(t: int, id: String) -> bool:
+	return id in GameData.FIGHTERS and has_building_type(t, GameData.UNITS[id].producer) and production.free_air_slots(t, id) <= 0
 
 func occupied_air_slots(base: Building) -> Array[int]:
 	return production.occupied_air_slots(base)
@@ -737,7 +740,7 @@ func capture_building(b: Building, new_team: int) -> void:
 
 func spawn_unit(t: int, u_id: String, pos: Vector2, origin_faction := "") -> Unit:
 	var u := Unit.new()
-	var faction: String = GameData.UNITS[u_id].faction
+	var faction := GameData.producer_faction(GameData.UNITS[u_id], team_state[t].country)
 	if faction == "both": faction = get_team_faction(t) if origin_faction.is_empty() else origin_faction
 	u.setup(u_id, t, faction, pos, self)
 	u.died.connect(_on_entity_died)
@@ -748,7 +751,7 @@ func spawn_unit(t: int, u_id: String, pos: Vector2, origin_faction := "") -> Uni
 	u._scan_timer = (units.size() & 7) * 0.03125
 	units.append(u)
 	_register_unit(u)
-	if u_id == "wing": reserve_air_slot(u)
+	if u._is_wing: reserve_air_slot(u)
 	spatial.max_unit_radius = maxf(spatial.max_unit_radius, u.radius)
 	spatial.index_unit(u)
 	u.set_notify_local_transform(true)
@@ -789,6 +792,17 @@ func fire_power(t: int, id: String, target_pos: Vector2, squad: Array[Unit] = []
 		hud_dirty.emit()
 	return true
 
+func chrono_area(center: Vector2) -> Array[Unit]:
+	var squad: Array[Unit] = []
+	for u in nearby_units(center, SUPPORT_RADIUS):
+		if u.team == GameData.Team.PLAYER and u.is_alive and not u.is_air and not u._is_air_def and center.distance_squared_to(u.position) <= SUPPORT_RADIUS * SUPPORT_RADIUS:
+			squad.append(u)
+	squad.sort_custom(func(a: Unit, b: Unit):
+		var da := center.distance_squared_to(a.position)
+		var db := center.distance_squared_to(b.position)
+		return da < db if da != db else a.get_index() < b.get_index())
+	return squad.slice(0, 8)
+
 func _warp_destination(u: Unit, desired: Vector2, reserved: Dictionary) -> Vector2:
 	var center := battle_map.world_to_cell(desired)
 	for r in range(6):
@@ -797,9 +811,9 @@ func _warp_destination(u: Unit, desired: Vector2, reserved: Dictionary) -> Vecto
 				if maxi(absi(dx), absi(dy)) != r: continue
 				var cell := center + Vector2i(dx, dy)
 				if cell in reserved or not battle_map.in_bounds(cell): continue
-				if u.is_naval():
-					if not battle_map.water_passable(cell, u.entity_id == "ferry"): continue
-				elif not u.is_air and not battle_map.is_walkable_tile(cell): continue
+				if u.uses_water_paths():
+					if not battle_map.water_passable(cell, u.amphibious()): continue
+				elif not battle_map.is_walkable_tile(cell): continue
 				var point := battle_map.cell_to_world(cell)
 				var free := true
 				for other in nearby_units(point, u.radius + spatial.max_unit_radius):
@@ -815,11 +829,14 @@ func _warp_destination(u: Unit, desired: Vector2, reserved: Dictionary) -> Vecto
 func _apply_support(t: int, id: String, target_pos: Vector2, squad: Array[Unit]) -> bool:
 	if id == "chronosphere":
 		var candidates: Array[Unit] = []
-		for u in (_get_selected_units() if t == GameData.Team.PLAYER else squad):
-			if u.team == t and u.is_alive and not u.is_parachuting() and u.entity_id != "wing": candidates.append(u)
+		if t == GameData.Team.PLAYER:
+			squad = chrono_area(chrono_origin) if chrono_origin != Vector2.INF else _get_selected_units()
+		for u in squad:
+			if u.team == t and u.is_alive and not u.is_air and not u._is_air_def: candidates.append(u)
 		var max_count: int = mini(8, candidates.size())
 		if max_count == 0:
 			if t == GameData.Team.PLAYER:
+				chrono_origin = Vector2.INF
 				status_message.emit(tr("BATTLE_CHRONO_EMPTY"), Color(0.55, 0.85, 1.0))
 			return false
 		var destinations: Array = []
@@ -851,12 +868,17 @@ func _apply_support(t: int, id: String, target_pos: Vector2, squad: Array[Unit])
 		AudioSynth.play_at(self, "prism", target_pos, 1.0, 0.05, true)
 		if t == GameData.Team.PLAYER: AudioSynth.play_eva("chronosphere", true)
 	else:
-		var rad2: float = 140.0 * 140.0
-		for u in nearby_units(target_pos, 140.0):
-			if not u.is_alive or u.is_infantry or u.position.distance_squared_to(target_pos) > rad2:
+		var rad2 := SUPPORT_RADIUS * SUPPORT_RADIUS
+		for u in nearby_units(target_pos, SUPPORT_RADIUS):
+			if not u.is_alive or u.is_air or u._is_air_def or u.position.distance_squared_to(target_pos) > rad2:
 				continue
 			if u.controller != null and (u.team == t or u.original_team == t):
 				u.controller.release_control()
+			if u.is_infantry:
+				if not allied(t, u.team):
+					fx.spawn_tesla_arc(u.position + Vector2.UP * 36, u.position)
+					u.take_damage(u.hp, "iron", t)
+				continue
 			if u.team == t:
 				u.iron_curtain_timer = 14.0
 				u.chrono_slow_timer = 0.0
@@ -868,7 +890,7 @@ func _apply_support(t: int, id: String, target_pos: Vector2, squad: Array[Unit])
 				u._wake_process()
 				u.queue_redraw()
 		for b in _team_buildings_ref(t):
-			var reach: float = 140.0 + b.radius
+			var reach: float = SUPPORT_RADIUS + b.radius
 			if b.is_alive and b.position.distance_squared_to(target_pos) <= reach * reach:
 				b.iron_curtain_timer = 14.0
 				if not b.demolition.is_empty(): b.disarm()

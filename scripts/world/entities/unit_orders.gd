@@ -7,7 +7,7 @@ const UnitAircraft := preload("res://scripts/world/entities/unit_aircraft.gd")
 
 static func issue(u: Unit, mode: int, value: Variant, append := false, speed := 0.0) -> void:
 	var cmd := {"mode": mode, "value": value, "speed": speed}
-	if u.entity_id == "wing" and not u.ready_for_orders():
+	if u._is_wing and not u.ready_for_orders():
 		if not append: u.orders.clear()
 		u.orders.append(cmd)
 		return
@@ -50,7 +50,7 @@ static func can_target(u: Unit, enemy: EntityBase) -> bool:
 		if enemy.team == GameData.Team.NEUTRAL: return false
 		if enemy is Unit: return enemy.is_infantry and not enemy.is_air and enemy.entity_id not in ["guard_dog", "spy"]
 		return u.world_ref.can_infiltrate(u.team, enemy)
-	var w: Dictionary = u.def_data.weapon if u.entity_id == "wing" or u.is_parachuting() else u.get_active_weapon(enemy)
+	var w: Dictionary = u.def_data.weapon if u._is_wing or u.is_parachuting() else u.get_active_weapon(enemy)
 	return not w.is_empty() and enemy.can_be_hit_by(w)
 
 static func order_attack(u: Unit, enemy: EntityBase) -> void:
@@ -77,8 +77,10 @@ static func order_attack(u: Unit, enemy: EntityBase) -> void:
 	u.order_mode = Unit.OrderMode.ATTACK_TARGET
 	var weapon := u.get_active_weapon(enemy)
 	var reach := u.field_range(weapon.get("range", 0.0))
-	if enemy.is_building():
-		reach = enemy.radius + (26.0 if u.entity_id == "tanya" else reach)
+	if u.uses_c4(enemy):
+		reach = enemy.radius + 26.0
+	elif enemy.is_building():
+		reach += enemy.radius
 	if u.position.distance_to(enemy.position) <= reach and u.has_firing_line(enemy, weapon):
 		u.path.clear()
 		u.path_idx = 0
@@ -90,7 +92,7 @@ static func deployment_available(u: Unit) -> bool:
 	if u.is_parachuting() or u.chrono_lock > 0.0: return false
 	if u.controlled_unit != null: return true
 	if u.entity_id == "mcv" and (u.parasite_team >= 0 or not u.demolition.is_empty()): return false
-	if u.entity_id == "wing": return not u.landed and not u.returning
+	if u._is_wing: return not u.landed and not u.returning
 	if u.capacity > 0: return not u.passengers.is_empty()
 	return u.can_deploy
 
@@ -99,7 +101,7 @@ static func trigger_deploy(u: Unit) -> bool:
 	if u.controlled_unit != null:
 		u.release_control()
 		return true
-	if u.entity_id == "wing":
+	if u._is_wing:
 		UnitAircraft.begin_return(u)
 		return true
 	if u.capacity > 0:

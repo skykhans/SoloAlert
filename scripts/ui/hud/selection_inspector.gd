@@ -123,7 +123,7 @@ static func _refresh_unit(world_ref: BattleWorld, u: Unit, detail_lbl: Label, de
 		if rider_id == "spy": mount += world_ref.tr("SELECTION_SIGHT")
 		detail_lbl.text = world_ref.tr("SELECTION_MOUNT") % [rider_name, mount]
 	elif u._is_wing:
-		var phase := (world_ref.tr("SELECTION_STANDBY") if u.ready_for_orders() else world_ref.tr("SELECTION_REFUEL")) if u.landed else (world_ref.tr("SELECTION_RETURN") if u.returning else world_ref.tr("SELECTION_FLIGHT"))
+		var phase := (world_ref.tr("SELECTION_STANDBY") if u.ready_for_orders() else world_ref.tr("SELECTION_REFUEL")) if u.landed else (world_ref.tr("SELECTION_RETURN") if u.returning else world_ref.tr("SELECTION_STEALTH" if u.cloaked else "SELECTION_FLIGHT"))
 		detail_lbl.text = world_ref.tr("SELECTION_FUEL") % [phase, u.fuel, world_ref.tr("SELECTION_ARMED") if u._fire_cd <= 0.0 else (world_ref.tr("SELECTION_RELOAD") % u._fire_cd if u.landed else world_ref.tr("SELECTION_FIRED"))]
 		if not u.has_air_slot(): detail_lbl.text += world_ref.tr("SELECTION_NO_SLOT")
 		elif u.landed and not u.ready_for_orders() and not u.airfield.is_powered(): detail_lbl.text += world_ref.tr("SELECTION_POWER_STOP")
@@ -132,6 +132,8 @@ static func _refresh_unit(world_ref: BattleWorld, u: Unit, detail_lbl: Label, de
 		detail_lbl.text = world_ref.tr("SELECTION_CARGO") % [u.harvest_status(), u.cargo, u.harvest_capacity]
 	elif u._is_desolator:
 		detail_lbl.text = world_ref.tr("SELECTION_RADIATION_ACTIVE") if u.deployed else world_ref.tr("SELECTION_RADIATION_HINT")
+	elif u.entity_id == "pla":
+		detail_lbl.text = world_ref.tr("SELECTION_SQUAD_ACTIVE") if u.has_squad_support() else world_ref.tr("SELECTION_SQUAD_HINT")
 	elif u.entity_id == "gi":
 		detail_lbl.text = world_ref.tr("SELECTION_SANDBAGS") % (world_ref.tr("SELECTION_ENTRENCHED") if u.deployed else world_ref.tr("SELECTION_MARCHING"))
 	elif u.entity_id == "mcv":
@@ -172,9 +174,9 @@ static func _refresh_building(world_ref: BattleWorld, b: Building, title_lbl: La
 	elif b.entity_id == "refinery" and b.team == GameData.Team.PLAYER:
 		var trucks := b.unload_queue()
 		detail_lbl.text = world_ref.tr("SELECTION_REFINERY_IDLE") if trucks.is_empty() else world_ref.tr("SELECTION_UNLOADING") % [trucks[0].cargo, trucks.size() - 1]
-	elif b.entity_id == "airfield" and b.team == 0:
+	elif b.entity_id in ["airfield", "air_base"] and b.team == 0:
 		var radar := world_ref.tr("SELECTION_ONLINE") if world_ref.is_radar_online(0) else world_ref.tr("SELECTION_OFFLINE")
-		detail_lbl.text = world_ref.tr("SELECTION_SLOTS") % [world_ref.occupied_air_slots(b).size(), GameData.AIR_SLOTS, world_ref.get_item_queue_count(0, "wing"), radar + world_ref.tr("SELECTION_SUPPLY") if b.is_powered() else world_ref.tr("SELECTION_NO_POWER")]
+		detail_lbl.text = world_ref.tr("SELECTION_SLOTS") % [world_ref.occupied_air_slots(b).size(), GameData.AIR_SLOTS, world_ref.get_item_queue_count(0, "j20" if b.entity_id == "air_base" else "wing"), radar + world_ref.tr("SELECTION_SUPPLY") if b.is_powered() else world_ref.tr("SELECTION_NO_POWER")]
 		if b.offers_drop():
 			deploy_btn.disabled = not b.drop_ready()
 			if b.is_powered():

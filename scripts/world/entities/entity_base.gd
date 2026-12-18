@@ -307,6 +307,11 @@ func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
 		var pulse: float = 0.55 + 0.35 * sin(Time.get_ticks_msec() * 0.015)
 		draw_rect(Rect2(-half_size - Vector2(2, 2), half_size * 2.0 + Vector2(4, 4)), Color(0.75, 0.12, 0.16, pulse * 0.45), true)
 		draw_rect(Rect2(-half_size - Vector2(2, 2), half_size * 2.0 + Vector2(4, 4)), Color(1.0, 0.35, 0.25, pulse), false, 2.0)
+		var bar := Vector2(-half_size.x, half_size.y + 6.0)
+		draw_line(bar, bar + Vector2.RIGHT * half_size.x * 2, Color("321919"), 4.0)
+		draw_line(bar, bar + Vector2.RIGHT * half_size.x * 2 * iron_curtain_timer / 14.0, Color("ff6445") if iron_curtain_timer > 3 else Color("ffce73"), 2.5)
+		if selected:
+			draw_string(UITheme.FONT, bar + Vector2(0, 16), "%ds" % ceili(iron_curtain_timer), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("ffce73"))
 
 	if capacity > 0 and (selected or not passengers.is_empty()):
 		var step: float = minf(6.5, (half_size.x * 1.8) / float(maxi(1, capacity)))

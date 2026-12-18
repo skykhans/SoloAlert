@@ -79,6 +79,12 @@ const BUILDINGS := {
 		"requires": ["con_yard", "refinery", "barracks"],
 		"desc": "提供雷达和4个战机机位，停电时雷达与补给暂停。",
 	},
+	"air_base": {
+		"id": "air_base", "name": "空军基地", "country": "中国", "faction": "soviet", "tab": "main",
+		"size": Vector2i(3, 3), "cost": 950, "build_time": 8.5, "hp": 950, "power": -30,
+		"sight": 6, "armor": "building", "requires": ["radar"], "requires_power": true,
+		"desc": "中国专属机场，提供 4 个歼-20 机位。建成作战实验室后可生产战机，停电时暂停补给。",
+	},
 	"airstrip": {
 		"id": "airstrip",
 		"name": "科技机场",
@@ -490,7 +496,7 @@ const BUILDINGS := {
 		"requires": ["con_yard", "tech_center"],
 		"requires_power": true,
 		"superweapon": "weather_storm",
-		"desc": "超级武器：充能完毕后可在地图任意位置召唤大范围毁灭性闪电风暴。",
+		"desc": "移动雷云持续 4 秒，连续两次击中同一位置后再转移，陆地上留下焦痕。",
 	},
 	"nuclear_silo": {
 		"id": "nuclear_silo",
@@ -507,7 +513,7 @@ const BUILDINGS := {
 		"requires": ["con_yard", "tech_center"],
 		"requires_power": true,
 		"superweapon": "nuke",
-		"desc": "超级武器：充能完毕后可向敌方基地发射毁天灭地的战术核导弹。",
+		"desc": "核爆后留下 12 秒辐射区，持续伤害敌方地面部队，范围与伤害逐渐衰减。",
 	},
 	"chronosphere": {
 		"id": "chronosphere",
@@ -524,7 +530,7 @@ const BUILDINGS := {
 		"requires": ["con_yard", "tech_center"],
 		"requires_power": true,
 		"support": "chrono_warp",
-		"desc": "战术支援超武：充能后可将已选中的最多8支部队瞬间传送至地图任意位置！",
+		"desc": "先圈选最多 8 个己方地面或水上单位，再点击落点。无合适位置的单位留在原地。",
 	},
 	"iron_curtain": {
 		"id": "iron_curtain",
@@ -541,6 +547,6 @@ const BUILDINGS := {
 		"requires": ["con_yard", "tech_center"],
 		"requires_power": true,
 		"support": "iron_curtain",
-		"desc": "战术支援超武：充能后使目标区域内的己方装甲与建筑获得14秒绝对无敌护盾！",
+		"desc": "保护范围内的己方地面载具、舰船和建筑 14 秒，消灭敌方地面步兵。友军步兵与飞机不受影响。",
 	},
 }

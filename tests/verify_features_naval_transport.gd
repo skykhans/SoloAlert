@@ -1,6 +1,7 @@
 extends "res://tests/lib/feature_test_base.gd"
 
 func run_suite() -> void:
+	verify_swimmer()
 	verify_patrol_plane()
 	verify_naval_weapons()
 	verify_fleet_screen()
@@ -9,6 +10,37 @@ func run_suite() -> void:
 	verify_partial_unload()
 	verify_passengers()
 	await verify_field()
+
+func verify_swimmer() -> void:
+	main._start_match({"map_id":"split_coast", "seed":2026, "fog_enabled":false})
+	var beach := w.battle_map.cell_to_world(Vector2i(35, 60))
+	var sea := w.battle_map.cell_to_world(Vector2i(35, 42))
+	var swimmer := w.spawn_unit(0, "tanya", beach)
+	check(swimmer.can_travel_to(sea) and not swimmer.is_naval() and not swimmer.swimming(), "Amphibious infantry start ashore and use water routes")
+	var group: Array[Unit] = [swimmer]
+	w.commands.formation_order(group, sea, Unit.OrderMode.MOVE, false)
+	for step in 320:
+		swimmer._physics_process(0.05)
+		if swimmer.position.distance_to(sea) < 10.0: break
+	check(swimmer.swimming() and swimmer.position.distance_to(sea) < 10.0, "Formation order takes the swimmer from shore to deep water")
+	var ship := w.spawn_unit(1, "carrier", sea + Vector2(120, 0))
+	var sub := w.spawn_unit(1, "submarine", sea + Vector2(128, 64))
+	check(not swimmer.uses_c4(sub) and swimmer.uses_c4(ship), "Only surface hulls qualify for demolition")
+	swimmer.order_attack(ship)
+	swimmer._physics_process(0.05)
+	check(ship.hp == ship.max_hp and not swimmer.path.is_empty(), "Inside pistol range, demolition still requires closing on the ship")
+	check(w.save_match() and w.load_match(), "Save and restore a swimming attack")
+	swimmer = w.get_team_units(0).filter(func(u): return u.entity_id == "tanya")[0]
+	ship = w.get_team_units(1).filter(func(u): return u.entity_id == "carrier")[0]
+	for step in 60:
+		swimmer._physics_process(0.05)
+		if not ship.is_alive: break
+	check(not ship.is_alive and swimmer.position.distance_to(ship.position) <= ship.radius + 26, "C4 sinks a carrier only at contact")
+	swimmer.order_move(beach)
+	for step in 360:
+		swimmer._physics_process(0.05)
+		if swimmer.position.distance_to(beach) < 10.0: break
+	check(not swimmer.swimming() and not swimmer._hull_sprite.region_enabled and swimmer.position.distance_to(beach) < 10, "Swimmer returns to land and restores the full infantry sprite")
 
 func verify_patrol_plane() -> void:
 	main._start_match({"map_id":"split_coast", "seed":2026, "fog_enabled":false})

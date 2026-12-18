@@ -187,7 +187,7 @@ func update_ambience(world: BattleWorld) -> void:
 	var center := cam.position - Vector2.RIGHT * (RTSCamera.SIDEBAR_WIDTH * 0.5 / cam.zoom.x)
 	ambience.sample(world.battle_map, center)
 
-func play(sfx_id: String, volume_offset_db: float = 0.0, pitch_jitter: float = 0.05) -> void:
+func play(sfx_id: String, volume_offset_db: float = 0.0, pitch_jitter: float = 0.05, pitch := 1.0) -> void:
 	if muted or not _sfx_enabled:
 		return
 	var stream := _ensure_stream(sfx_id)
@@ -205,10 +205,10 @@ func play(sfx_id: String, volume_offset_db: float = 0.0, pitch_jitter: float = 0
 		return
 	player.stream = stream
 	player.volume_db = volume_offset_db
-	player.pitch_scale = randf_range(1.0 - pitch_jitter, 1.0 + pitch_jitter) if pitch_jitter > 0.0 else 1.0
+	player.pitch_scale = pitch * (randf_range(1.0 - pitch_jitter, 1.0 + pitch_jitter) if pitch_jitter > 0.0 else 1.0)
 	player.play()
 
-func play_at(world: Node, sfx_id: String, world_pos: Vector2, volume_offset_db: float = 0.0, pitch_jitter: float = 0.05, ignore_fog: bool = false) -> void:
+func play_at(world: Node, sfx_id: String, world_pos: Vector2, volume_offset_db: float = 0.0, pitch_jitter: float = 0.05, ignore_fog: bool = false, pitch := 1.0) -> void:
 	if muted or not _sfx_enabled:
 		return
 	var atten_db: float = 0.0
@@ -222,7 +222,7 @@ func play_at(world: Node, sfx_id: String, world_pos: Vector2, volume_offset_db: 
 			if dist > FULL_VOL_DIST:
 				var t := clampf((dist - FULL_VOL_DIST) / (MAX_AUDIBLE_DIST - FULL_VOL_DIST), 0.0, 1.0)
 				atten_db = lerpf(0.0, -18.0, t)
-	play(sfx_id, volume_offset_db + atten_db, pitch_jitter)
+	play(sfx_id, volume_offset_db + atten_db, pitch_jitter, pitch)
 
 func play_eva(cue_id: String, urgent: bool = false) -> void:
 	if muted or not eva_enabled or not is_instance_valid(_eva_player):

@@ -34,6 +34,7 @@ static func begin_return(u: Unit, resume_attack := false) -> void:
 			u.orders.append({"mode": Unit.OrderMode.ATTACK_MOVE, "value": u.target_pos, "speed": u.pace})
 	u._clear_current_order()
 	u.returning = true
+	u._set_cloaked(false)
 
 static func flight(u: Unit, delta: float) -> bool:
 	if not has_air_slot(u):
@@ -51,6 +52,7 @@ static func flight(u: Unit, delta: float) -> bool:
 			return true
 		u.landed = false
 		u.is_air = true
+		if u.entity_id == "j20" and not u.returning: u._set_cloaked(true)
 		u.z_index = 25
 	u.air_altitude = move_toward(u.air_altitude, 24, 32 * delta)
 	u.fuel = maxf(0, u.fuel - delta)

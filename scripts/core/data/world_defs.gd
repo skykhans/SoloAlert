@@ -44,7 +44,7 @@ enum TileType {
 
 const COUNTRIES := {
 	"allied": ["美国", "英国", "法国", "德国", "韩国"],
-	"soviet": ["苏联", "伊拉克", "古巴", "利比亚"]
+	"soviet": ["苏联", "伊拉克", "古巴", "利比亚", "中国"]
 }
 const AIR_SLOTS := 4
 const LAB_BLUEPRINTS := {
@@ -82,7 +82,9 @@ const ARMOR_MULTIPLIERS := {
 	"prism":  {"light": 1.15, "medium": 1.15, "heavy": 1.05, "building": 1.25},
 	"tesla":  {"light": 1.50, "medium": 1.20, "heavy": 1.10, "building": 0.90},
 	"chrono": {"light": 1.20, "medium": 1.20, "heavy": 1.15, "building": 1.00},
-	"c4":     {"light": 0.00, "medium": 0.00, "heavy": 0.00, "building": 10.0},
+	"c4":     {"light": 0.00, "medium": 1.00, "heavy": 1.00, "building": 10.0},
+	"iron":   {"light": 1.00, "medium": 1.00, "heavy": 1.00, "building": 0.00},
+	"fallout":{"light": 1.00, "medium": 0.65, "heavy": 0.35, "building": 0.00},
 }
 
 # Meadow, exposed soil, offshore water, coastal shelf. Also used by the radar.

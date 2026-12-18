@@ -116,6 +116,8 @@ var _rotor: Node2D
 var _turret_sprite: Sprite2D
 var _turret_rest := Vector2.ZERO
 var _recoil := 0.0
+const BURST_INTERVAL := 0.14
+var _burst_delay := 0.0
 var _prone := 0.0
 var _stride := 0.0
 var _wheels := false
@@ -195,6 +197,19 @@ func is_unit() -> bool:
 func is_naval() -> bool:
 	return _is_naval
 
+func uses_water_paths() -> bool:
+	return _is_naval or _is_tanya
+
+func amphibious() -> bool:
+	return _is_ferry or _is_tanya
+
+func swimming() -> bool:
+	return _is_tanya and _map.get_tile(_map.world_to_cell(position)) == GameData.TileType.WATER
+
+func uses_c4(enemy: EntityBase) -> bool:
+	return _is_tanya and (enemy.is_building() or (enemy is Unit and enemy._is_naval and not enemy._is_submerged
+		and _map.get_tile(_map.world_to_cell(enemy.position)) == GameData.TileType.WATER))
+
 func can_be_hit_by(weapon: Dictionary) -> bool:
 	if is_air: return bool(weapon.get("can_hit_air", false))
 	if bool(weapon.get("air_only", false)): return false
@@ -218,7 +233,7 @@ func hidden_from(observer: int) -> bool:
 	return cloaked and not world_ref.has_nearby_detector(position, observer, 105.0)
 
 func can_gain_xp() -> bool:
-	return not can_harvest and not can_capture and (not _base_weapon.is_empty() or def_data.has("c4_building_damage"))
+	return not can_harvest and not can_capture and not _base_weapon.is_empty()
 
 func setup(u_id: String, u_team: int, u_faction: String, spawn_pos: Vector2, world: Node) -> void:
 	entity_id = u_id
@@ -254,11 +269,11 @@ func setup(u_id: String, u_team: int, u_faction: String, spawn_pos: Vector2, wor
 	_is_drone = bool(def_data.get("is_drone", false))
 	_self_heal = float(def_data.get("self_heal", 0.0))
 	_is_fleet = SpriteAtlas.FLEET_WIDTH.has(u_id)
-	_is_wing = u_id == "wing"
+	_is_wing = u_id in GameData.FIGHTERS
 	_is_cutter = u_id == "cutter"
 	_is_ferry = u_id == "ferry"
 	_is_desolator = u_id == "desolator"
-	_is_para_type = u_id == "gi" or u_id == "conscript"
+	_is_para_type = u_id in GameData.RIFLEMEN
 	_is_tanya = u_id == "tanya"
 	_is_spy = u_id == "spy"
 	_is_guard_dog = u_id == "guard_dog"
@@ -368,7 +383,7 @@ func purge_parasite() -> void:
 
 func take_damage(amount: float, damage_type: String, attacker_team: int, attacker_ref: EntityBase = null) -> void:
 	var dmg: float = amount
-	if deployed and entity_id == "gi":
+	if deployed and entity_id == "gi" and damage_type != "iron":
 		dmg *= 0.65
 	var before := hp
 	super.take_damage(dmg, damage_type, attacker_team, attacker_ref)
@@ -492,6 +507,7 @@ func order_stop() -> void:
 	_clear_current_order()
 
 func _clear_current_order() -> void:
+	_burst_delay = 0.0
 	pace = 0.0
 	leader = null
 	path.clear()
@@ -515,8 +531,8 @@ func trigger_deploy() -> bool:
 func _request_path(dest: Vector2) -> void:
 	_path_goal = dest
 	_repath_timer = _repath_interval
-	if _is_naval:
-		path = world_ref.battle_map.water_route(position, dest, _is_ferry)
+	if uses_water_paths():
+		path = world_ref.battle_map.water_route(position, dest, amphibious())
 		path_idx = 0
 		return
 	if _is_air_def:
@@ -593,7 +609,9 @@ func _physics_process(delta: float) -> void:
 	delta = _advance_status(delta)
 	if delta <= 0.0: return
 	_resume_orders(delta)
+	var pending := _burst_delay > 0.0
 	var moved := _run_order(delta)
+	if pending: _burst_delay = maxf(0.0, _burst_delay - delta)
 	_apply_movement_effects(delta, moved)
 	_update_facing(delta, moved)
 	_update_visibility(delta)
@@ -720,12 +738,12 @@ func _update_visibility(delta: float) -> void:
 		if vis_i != _last_fog_vis:
 			_last_fog_vis = vis_i
 			_vis_cd = 0.0
-		if _is_submerged:
+		if _is_submerged or (_is_wing and cloaked):
 			_vis_cd -= delta
 			if _vis_cd <= 0.0:
 				_vis_cd = 0.09
-				var show_sub := vis and not hidden_from(0)
-				if visible != show_sub: visible = show_sub
+				var detected := vis and not hidden_from(0)
+				if visible != detected: visible = detected
 		elif not disguise.is_empty():
 			if visible != vis: visible = vis
 			_vis_cd -= delta
@@ -810,7 +828,7 @@ func _process_combat_and_move(delta: float) -> bool:
 		if _fx.intercept(self, defense):
 			_fire_cd += float(defense.cooldown) * _vet_cd_mult
 
-	if order_mode == OrderMode.MOVE:
+	if order_mode == OrderMode.MOVE and entity_id != "type99":
 		return _advance_route(delta)
 	if order_mode == OrderMode.ATTACK_GROUND:
 		return _attack_ground(w, delta)
@@ -858,11 +876,10 @@ func _attack_selected(w: Dictionary, delta: float) -> bool:
 		min_range = float(w.get("min_range", 0.0))
 	var tpos: Vector2 = target_entity.position
 	var dist: float = position.distance_to(tpos)
-	# Tanya C4 building demolition: run directly up to enemy buildings to plant C4!
-	if _is_tanya and target_entity.is_building():
+	if uses_c4(target_entity):
 		if dist <= target_entity.radius + 26.0:
 			if _fire_cd > 0.0: return false
-			var c4_dmg: float = float(def_data.get("c4_building_damage", 1400.0)) * _vet_dmg_mult
+			var c4_dmg: float = def_data.c4_damage * _vet_dmg_mult
 			_fx.spawn_explosion(tpos, 42.0, true)
 			_fx.spawn_popup(tpos, tr("UNIT_C4"), Color(1.0, 0.55, 0.15))
 			target_entity.take_damage(c4_dmg, "c4", team, self)
@@ -912,7 +929,7 @@ func _acquire_enemy(w: Dictionary) -> void:
 	if target_entity == null and _scan_timer <= 0.0:
 		_scan_timer = _scan_interval
 		var scan_r := field_range(maxf(_aw_range, _aa_range))
-		if order_mode != OrderMode.IDLE:
+		if order_mode != OrderMode.IDLE and order_mode != OrderMode.MOVE:
 			scan_r += 65.0
 			if _is_guard_dog: scan_r = field_sight() * GameData.TILE_SIZE
 		target_entity = world_ref.find_best_target(position, scan_r, team, false, w, self)
@@ -934,6 +951,7 @@ func _engage_enemy(w: Dictionary, delta: float) -> bool:
 		target_entity = null
 	elif d2 <= eff_r * eff_r:
 		_aim_and_fire_pos(tpos, w, delta, target_entity)
+		if order_mode == OrderMode.MOVE: return _advance_route(delta)
 		return false
 	else:
 		var can_pursue := order_mode != OrderMode.GUARD or position.distance_squared_to(target_pos) < 25600.0
@@ -956,7 +974,7 @@ func _advance_route(delta: float) -> bool:
 				_request_path(target_pos)
 			else:
 				order_mode = OrderMode.IDLE
-		if has_turret:
+		if has_turret and target_entity == null:
 			_turret_angle = rotate_toward(_turret_angle, _hull_angle, delta * 5.0)
 		return moved
 
@@ -977,6 +995,17 @@ func _try_terror_infest(target: EntityBase, dist: float, w_range: float) -> bool
 		return host.infest_with(self)
 	return false
 
+func has_squad_support() -> bool:
+	if entity_id != "pla" or is_air: return false
+	const REACH := 3.0 * GameData.TILE_SIZE
+	var nearby := 0
+	for other: Unit in _spatial.nearby_units(position, REACH):
+		if other == self or other.team != team or other.entity_id != "pla" or not other.is_alive or other.is_air: continue
+		if position.distance_squared_to(other.position) > REACH * REACH: continue
+		nearby += 1
+		if nearby == 2: return true
+	return false
+
 func _aim_and_fire(enemy: EntityBase, w: Dictionary, delta: float) -> void:
 	_aim_and_fire_pos(enemy.position, w, delta, enemy)
 
@@ -991,19 +1020,31 @@ func _aim_and_fire_pos(aim_pos: Vector2, w: Dictionary, delta: float, target: En
 	else:
 		_hull_angle = rotate_toward(_hull_angle, aim_ang, delta * 8.5)
 
-	if _fire_cd <= 0.0:
+	# The follow-up uses the same aim, range and order checks, without restarting reload.
+	var follow_up: bool = _burst_delay > 0.0 and _burst_delay <= delta and w.proj_type in ["shell", "dual_shell"]
+	if _fire_cd <= 0.0 or follow_up:
 		var active_ang := _turret_angle if has_turret else _hull_angle
 		var angle_diff: float = absf(angle_difference(active_ang, aim_ang))
 		if angle_diff <= 0.35:
 			var cd: float = _aw_cooldown if use_cached else float(w["cooldown"])
 			var base_dmg: float = _aw_damage if use_cached else float(w["damage"])
-			_fire_cd += cd * _vet_cd_mult
+			if has_squad_support(): cd *= 0.75
+			if follow_up:
+				base_dmg *= 0.35
+			else:
+				_fire_cd += cd * _vet_cd_mult
+				if vet_rank >= 2 and w.proj_type in ["shell", "dual_shell"] and entity_id in ["grizzly_tank", "rhino_tank", "type99", "apocalypse_tank", "tank_destroyer"]:
+					_burst_delay = BURST_INTERVAL
 			var muzzle: Vector2 = position + Vector2.from_angle(active_ang) * (radius + 2.0)
 			if visible and is_infantry and not is_air: _recoil = 0.16
 			if visible and not is_air and not _is_fleet and w.proj_type in ["bullet", "shell", "dual_shell"]:
 				if _turret_sprite != null: _recoil = 0.16
 				var tip := muzzle - Vector2(0, _sprite_lift)
-				_fx.spawn_beam(tip, tip + Vector2.from_angle(active_ang) * 6.0, Color("ffce66"), 3.0)
+				var axis := Vector2.from_angle(active_ang)
+				_fx.spawn_beam(tip, tip + axis * (6.0 + 2.0 * vet_rank), ProjectileFX.TRACERS[vet_rank], 3.0)
+				if is_infantry and vet_rank >= 2:
+					for side in [-1, 1]:
+						_fx.spawn_beam(tip, tip + axis.rotated(0.58 * side) * 7.0, Color("86eaff"), 1.6)
 			var dmg: float = base_dmg * _vet_dmg_mult
 			if (use_cached and _aw_is_detonate) or (not use_cached and w.proj_type == "detonate"):
 				last_attacker = null  # A previous hit did not cause this detonation.
@@ -1030,7 +1071,7 @@ func _step_along_path(delta: float) -> bool:
 	var dy := waypoint.y - pos.y
 	var rem := sqrt(dx * dx + dy * dy)
 	var forward := Vector2(dx / rem, dy / rem) if rem > 0.00001 else Vector2.ZERO
-	if not is_air and not _is_naval:
+	if not is_air and not uses_water_paths():
 		var sx := -forward.y * 32.0
 		var sy := forward.x * 32.0
 		if not _map.is_walkable_xy(floori((waypoint.x + sx) * BattleMap.INV_TS), floori((waypoint.y + sy) * BattleMap.INV_TS)) and not _map.is_walkable_xy(floori((waypoint.x - sx) * BattleMap.INV_TS), floori((waypoint.y - sy) * BattleMap.INV_TS)):
@@ -1057,7 +1098,7 @@ func _passable(point: Vector2) -> bool:
 	if is_air: return true
 	var gx: int = floori(point.x * BattleMap.INV_TS)
 	var gy: int = floori(point.y * BattleMap.INV_TS)
-	if _is_naval: return _map.water_passable(Vector2i(gx, gy), _is_ferry)
+	if uses_water_paths(): return _map.water_passable(Vector2i(gx, gy), amphibious())
 	return _map.is_walkable_xy(gx, gy)
 
 func _move_direct(dir: Vector2, delta: float, remaining := INF) -> bool:
@@ -1086,12 +1127,14 @@ func _move_direct(dir: Vector2, delta: float, remaining := INF) -> bool:
 	var cur_speed: float = move_speed * spd_mult * (0.45 if chrono_slow_timer > 0.0 else 1.0)
 	if pace > 0.0:
 		cur_speed = minf(cur_speed, pace)
-	if not is_air and not _is_naval:
+	if swimming():
+		cur_speed *= 0.7
+	elif not is_air and not _is_naval:
 		cur_speed *= BattleMap.SPEED[_map.get_tile(_map.world_to_cell(position))]
 	var step := minf(cur_speed * delta, remaining)
 	var cur_pos := position
 	var next_pos := Vector2(cur_pos.x + move_dir.x * step, cur_pos.y + move_dir.y * step)
-	if not is_air and not _is_naval:
+	if not is_air and not uses_water_paths():
 		if not _map.is_walkable_xy(floori(next_pos.x * BattleMap.INV_TS), floori(next_pos.y * BattleMap.INV_TS)):
 			move_dir = dir
 			next_pos = Vector2(cur_pos.x + dir.x * step, cur_pos.y + dir.y * step)

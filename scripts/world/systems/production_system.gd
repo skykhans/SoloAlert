@@ -23,13 +23,14 @@ func roster_allows(t: int, item: Dictionary) -> bool:
 	if item.id in GameData.POWER_COOLDOWNS and not world.rule_enabled("superweapons"): return false
 	var tab: String = item.tab
 	if tab == "neutral" or tab == "none": return false
-	if item.has("country") and item.country != world.team_state[t].country: return false
+	if not GameData.country_allows(item, world.team_state[t].country): return false
 	if item.get("requires_plan", false): return item.id in world.team_state[t].stolen_plans
-	var item_fac: String = item.faction
+	var item_fac := GameData.producer_faction(item, world.team_state[t].country)
 	return item_fac == "both" or item_fac == world.get_team_faction(t) or world.find_primary_building(t, GameData.producer_for(item), item_fac) != null
 
 func production_faction(t: int, item: Dictionary) -> String:
-	if item.faction != "both": return item.faction
+	var faction := GameData.producer_faction(item, world.team_state[t].country)
+	if faction != "both": return faction
 	var track := GameData.production_track(item.id)
 	if track in GameData.STRUCTURE_TRACKS and get_ready_building(t, track) == item.id and world.team_state[t].has(GameData.READY_ORIGIN[track]):
 		return world.team_state[t][GameData.READY_ORIGIN[track]]
@@ -47,7 +48,7 @@ func production_roster(t: int, tab: String) -> Dictionary:
 	return roster
 
 func has_production_access(t: int, item: Dictionary, origin: String) -> bool:
-	if (item.faction != "both" and item.faction != origin) or not roster_allows(t, item): return false
+	if GameData.producer_faction(item, world.team_state[t].country) not in ["both", origin] or not roster_allows(t, item): return false
 	if item.id in world.team_state[t].stolen_plans: return world.has_building_type(t, "barracks")
 	if world.find_primary_building(t, GameData.producer_for(item), origin) == null: return false
 	return has_tech_requirements(t, item.requires)
@@ -121,15 +122,18 @@ func can_queue_item(t: int, item_id: String) -> bool:
 	var d: Dictionary = GameData.BUILDINGS.get(item_id, GameData.UNITS.get(item_id, {}))
 	if d.is_empty() or not has_production_access(t, d, production_faction(t, d)): return false
 	if item_id == "dock": return world.battle_map.has_water()
-	return item_id != "wing" or free_air_slots(t) > 0
+	return item_id not in GameData.FIGHTERS or free_air_slots(t, item_id) > 0
 
-func free_air_slots(t: int) -> int:
-	return GameData.AIR_SLOTS * world.count_building_type(t, "airfield") - world.count_unit_type(t, "wing") - get_item_queue_count(t, "wing")
+func air_capacity(t: int, id: String) -> int:
+	return GameData.AIR_SLOTS * world.count_building_type(t, GameData.UNITS[id].producer) - world.count_unit_type(t, id)
+
+func free_air_slots(t: int, id: String) -> int:
+	return air_capacity(t, id) - get_item_queue_count(t, id)
 
 func occupied_air_slots(base: Building) -> Array[int]:
 	var slots: Array[int] = []
 	for u in world._team_units_ref(base.team):
-		if u.entity_id == "wing" and u.airfield == base:
+		if u._is_wing and u.airfield == base:
 			slots.append(u.air_slot)
 	return slots
 
@@ -138,7 +142,7 @@ func reserve_air_slot(plane: Unit) -> void:
 	plane.air_slot = -1
 	var nearest := INF
 	for b in world._team_buildings_ref(plane.team):
-		if b.entity_id != "airfield": continue
+		if b.entity_id != plane.def_data.producer: continue
 		var distance := b.position.distance_squared_to(plane.position)
 		if distance >= nearest: continue
 		var occupied := occupied_air_slots(b)
@@ -157,7 +161,7 @@ func clear_ready_building(t: int, track: String) -> void:
 
 func recheck_production(t: int) -> void:
 	if t == GameData.Team.NEUTRAL: return
-	var slots := GameData.AIR_SLOTS * world.count_building_type(t, "airfield") - world.count_unit_type(t, "wing")
+	var slots := {}
 	var refund := 0
 	for track in GameData.TRACKS:
 		var q := get_queue(t, track)
@@ -167,11 +171,13 @@ func recheck_production(t: int) -> void:
 			var entry: Dictionary = q[i]
 			var item: Dictionary = catalog[entry.id]
 			if not entry.has("faction"): entry.faction = production_faction(t, item)
-			if not has_production_access(t, item, entry.faction) or (entry.id == "wing" and slots <= 0):
+			if entry.id in GameData.FIGHTERS and not slots.has(entry.id):
+				slots[entry.id] = air_capacity(t, entry.id)
+			if not has_production_access(t, item, entry.faction) or (slots.has(entry.id) and slots[entry.id] <= 0):
 				refund += int(entry.paid)
 				q.remove_at(i)
 				continue
-			if entry.id == "wing": slots -= 1
+			if slots.has(entry.id): slots[entry.id] -= 1
 			i += 1
 	for track in GameData.STRUCTURE_TRACKS:
 		var ready := get_ready_building(t, track)
@@ -218,7 +224,7 @@ func enqueue_item(t: int, item_id: String, batch := false) -> bool:
 		if track in GameData.STRUCTURE_TRACKS and get_ready_building(t, track) != "": return false
 		var capacity := 1 if track in GameData.STRUCTURE_TRACKS else 12
 		var count := mini(5 if batch else 1, capacity - q.size())
-		if item_id == "wing": count = mini(count, free_air_slots(t))
+		if item_id in GameData.FIGHTERS: count = mini(count, free_air_slots(t, item_id))
 		if count <= 0: return false
 		var item: Dictionary = GameData.BUILDINGS[item_id] if track in GameData.STRUCTURE_TRACKS else GameData.UNITS[item_id]
 		var source := production_faction(t, item)
@@ -389,7 +395,7 @@ func spawn_produced_unit(t: int, u_id: String, fac_b: Building) -> bool:
 		u.gain_xp(GameData.VETERAN_XP)
 	world.team_state[t].stats.units_built += 1
 	if prod_b_id == "barracks": clone_infantry(u)
-	if u_id == "wing":
+	if u._is_wing:
 		fac_b = u.airfield
 		u.position = u.parking_position()
 	if u.can_harvest or fac_b.rally_point == fac_b.position: return true
@@ -590,7 +596,7 @@ func launch_airdrop(site: Building, target: Vector2) -> bool:
 	if not is_instance_valid(site) or not site.is_alive or site.is_queued_for_deletion() or not site.drop_ready(): return false
 	var zone := EntityBase.Logistics.drop_zone(world, world.battle_map.world_to_cell(target))
 	if zone.is_empty(): return false
-	var infantry := "gi" if world.get_team_faction(site.team) == "allied" else "conscript"
+	var infantry := GameData.rifleman(world.get_team_faction(site.team), world.team_state[site.team].country)
 	if site.entity_id == "airfield":
 		world.team_state[site.team].national_drop = GameData.SUPPORT_COOLDOWN
 	else:

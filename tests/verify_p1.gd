@@ -504,7 +504,7 @@ func _measure_10_attacks(atk_id: String, is_b: bool, dep: bool, rank: int, tgt_i
 		"hits": hit_times.size(),
 		"first_hit": hit_times[0] if not hit_times.is_empty() else -1.0,
 		"ten_span": (hit_times[9] - hit_times[0]) if hit_times.size() >= 10 else -1.0,
-		"expected_span": expected_cd * 9.0,
+		"expected_span": expected_cd * 4.0 + Unit.BURST_INTERVAL if atk_id == "grizzly_tank" and rank == 2 else expected_cd * 9.0,
 		"per_hit": first_dmg,
 		"rem_hp": target.hp,
 	}
@@ -1258,12 +1258,12 @@ func verify_task10_abilities() -> void:
 func verify_task11_countries() -> void:
 	var all_allied: Array = GameData.COUNTRIES.allied
 	var all_soviet: Array = GameData.COUNTRIES.soviet
-	var all_9: Array = all_allied + all_soviet
-	check(all_9.size() == 9, "11 Exactly 9 countries defined")
+	var countries: Array = all_allied + all_soviet
+	check(countries.size() == 10, "11 Exactly 10 countries defined")
 
-	# 11a. Player & AI rules for all 9 countries + cross-country capture
+	# 11a. Player & AI rules for all countries + cross-country capture
 	var c_errors := []
-	for country_v in all_9:
+	for country_v in countries:
 		var country: String = str(country_v)
 		var fac := "allied" if country in all_allied else "soviet"
 		var seats := [
@@ -1286,7 +1286,7 @@ func verify_task11_countries() -> void:
 			var sov_wf := w.place_building(0, "war_factory", Vector2i(22, 62), true, "soviet")
 			w.handle_click(sov_wf.position)
 			w.handle_click(sov_wf.position)
-		var exclusive := {"苏联":"tesla_tank", "英国":"sniper", "法国":"grand_cannon", "德国":"tank_destroyer", "伊拉克":"desolator", "古巴":"terrorist", "利比亚":"demo_truck"}
+		var exclusive := {"苏联":"tesla_tank", "英国":"sniper", "法国":"grand_cannon", "德国":"tank_destroyer", "伊拉克":"desolator", "古巴":"terrorist", "利比亚":"demo_truck", "中国":"pla"}
 		for t in [0, 1]:
 			for nation in exclusive:
 				if w.can_queue_item(t, exclusive[nation]) != (nation == country):
@@ -1313,7 +1313,7 @@ func verify_task11_countries() -> void:
 			if p_wing.max_hp != 330.0 or p_wing.move_speed != 195.0 or p_wing.def_data.weapon.damage != expected_damage or a_wing.def_data.weapon.damage != expected_damage or GameData.UNITS.wing.weapon.damage != 55:
 				c_errors.append(country + ":wing_stats")
 		print("COUNTRY|%s|%s|%s" % [country, fac, GameData.country_description(country)])
-	check(c_errors.is_empty(), "11 All 9 countries verified for Player, AI, HUD and captured-factory gating %s" % [c_errors])
+	check(c_errors.is_empty(), "11 All countries verified for Player, AI, HUD and captured-factory gating %s" % [c_errors])
 
 	# 11b. Default faction-only skirmish configs assign 美国 / 苏联 properly
 	var def_ok := true

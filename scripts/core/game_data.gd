@@ -27,6 +27,8 @@ enum Team {
 const TileType := WorldDefs.TileType
 
 const COUNTRIES: Dictionary = WorldDefs.COUNTRIES
+const RIFLEMEN := ["gi", "conscript", "pla"]
+const FIGHTERS := ["wing", "j20"]
 const AIR_SLOTS: int = WorldDefs.AIR_SLOTS
 const LAB_BLUEPRINTS: Dictionary = WorldDefs.LAB_BLUEPRINTS
 const TRAINING_SITES: Dictionary = WorldDefs.TRAINING_SITES
@@ -61,11 +63,24 @@ static func country_description(country: String) -> String:
 	var side := "盟军" if country in COUNTRIES.allied else "苏军"
 	if country == "美国": return "盟军 · 空指部提供空降部队"
 	if country == "韩国": return "盟军 · 黑鹰战机配备重型空地导弹"
+	if country == "中国": return "苏军 · 解放军三人协同，99式行进射击，卫士五发齐射\n红旗-9 远程防空，歼-20 隐身突袭，可训练间谍和建造航母"
 	for item in UNITS.values():
 		if item.get("country") == country: return side + " · " + item.name
 	for item in BUILDINGS.values():
 		if item.get("country") == country: return side + " · " + item.name
 	return side
+
+static func rifleman(faction: String, country: String) -> String:
+	if faction == "allied": return "gi"
+	return "pla" if country == "中国" else "conscript"
+
+static func country_allows(item: Dictionary, country: String) -> bool:
+	if item.id == "conscript": return country != "中国"
+	return not item.has("country") or item.country == country
+
+static func producer_faction(item: Dictionary, country: String) -> String:
+	if country == "中国" and item.id in ["spy", "carrier"]: return "both"
+	return item.faction
 
 static func faction_item(item: Dictionary, faction: String, country: String) -> Dictionary:
 	var item_id: String = item.id

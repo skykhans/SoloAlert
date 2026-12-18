@@ -15,7 +15,7 @@ static func refresh_ifv_mount(u: Unit) -> void:
 		mount = rider_id
 	if rider_id == "phase_ranger": mount = "sniper"
 	if rider_id == "pulse_scout": mount = "radiation"
-	u._turret_sprite.self_modulate = SpriteAtlas.PLAN_MODELS[rider_id][1] if rider_id in SpriteAtlas.PLAN_MODELS else Color.WHITE
+	u._turret_sprite.self_modulate = SpriteAtlas.TINTED_MODELS[rider_id][1] if rider_id in SpriteAtlas.TINTED_MODELS else Color.WHITE
 	u._turret_sprite.texture = SpriteAtlas.get_unit_turret(u.entity_id, u.faction, "" if mount == "rocket" else mount)
 	if not _mount_supports(u, u.order_mode, u.target_entity): u._clear_current_order()
 	for i in range(u.orders.size() - 1, -1, -1):
@@ -52,8 +52,8 @@ static func can_travel_to(u: Unit, dest: Vector2) -> bool:
 	var cell := map.world_to_cell(dest)
 	if not map.in_bounds(cell): return false
 	if u.def_data.get("is_air", false): return true
-	if u.is_naval():
-		var route := map.water_route(u.position, dest, u.entity_id == "ferry")
+	if u.uses_water_paths():
+		var route := map.water_route(u.position, dest, u.amphibious())
 		return not route.is_empty() and map.world_to_cell(route[-1]) == cell
 	return map.can_walk_between(map.find_nearest_walkable(map.world_to_cell(u.position), 4), cell)
 

@@ -1,9 +1,9 @@
 extends RefCounted
 ## AI superweapon targeting, army defense/attack wave coordination, scouting, and specialist micro.
 
-const _KEY_SITES := {"con_yard": true, "refinery": true, "war_factory": true, "airfield": true, "power_plant": true, "nuclear_reactor": true}
+const _KEY_SITES := {"con_yard": true, "refinery": true, "war_factory": true, "airfield": true, "air_base": true, "power_plant": true, "nuclear_reactor": true}
 const _NEUTRAL_CAP := {"oil": true, "depot": true, "hospital": true, "airstrip": true}
-const _PROD_CAP := {"con_yard": true, "barracks": true, "war_factory": true, "dock": true, "airfield": true}
+const _PROD_CAP := {"con_yard": true, "barracks": true, "war_factory": true, "dock": true, "airfield": true, "air_base": true}
 const _SUPERWEAPONS := ["weather_controller", "nuclear_silo"]
 
 var ai: SkirmishAI
@@ -69,11 +69,11 @@ func objective_value(target: EntityBase) -> float:
 	if ai.world_ref.elapsed_time > 900.0:
 		match target.entity_id:
 			"con_yard", "mcv": return 2800.0
-			"war_factory", "barracks", "dock", "airfield": return 2200.0
+			"war_factory", "barracks", "dock", "airfield", "air_base": return 2200.0
 	match target.entity_id:
 		"refinery", "harvester": return 2500.0 if ai.style == 1 else 1400.0
 		"nuclear_reactor", "power_plant": return 1500.0
-		"con_yard", "war_factory", "airfield": return 1300.0
+		"con_yard", "war_factory", "airfield", "air_base": return 1300.0
 	return 1000.0 if target.is_building() else 100.0
 
 func coordinate_army() -> void:
@@ -368,7 +368,10 @@ func _dispatch_air_and_drops(bases: Array[Building], aircraft: Array[Unit], inte
 		var wing := aircraft[i]
 		if not _in_sortie_range(wing, destination): continue
 		if air_mission == null or wing.can_target(air_mission):
-			wing.order_attack_move(destination)
+			if wing.entity_id == "j20" and air_mission != null:
+				wing.order_attack(air_mission)
+			else:
+				wing.order_attack_move(destination)
 			aircraft.remove_at(i)
 
 func _defend_base(intel: Dictionary, available: Array[Unit], wounded_home: Array[Unit]) -> Dictionary:

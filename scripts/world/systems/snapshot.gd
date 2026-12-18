@@ -1,11 +1,11 @@
 extends RefCounted
 ## Indices refer to the concatenated building and unit lists in this save only.
-const VERSION := 6
+const VERSION := 7
 const OLD_LABS := {"chrono_legion":"allied", "psion":"soviet", "sky_trooper":"allied", "tesla_trooper":"soviet"}
 const COMMON := ["passengers", "iron_curtain_timer", "chrono_slow_timer", "_fire_cd", "_turret_angle"]
 const STRUCTURE := ["oil_timer", "_smoke_timer", "_build_flash", "_repair_credit"]
 const MOBILE := ["unsafe_ore", "avoid_until", "air_slot", "fuel", "landed", "returning", "is_air", "air_altitude", "z_index", "pace", "patrol_end", "target_ore_cell", "target_bridge_id", "_harvest_tick", "_unload_tick", "unload_since", "path", "path_idx",
-	"_path_goal", "_repath_timer", "_blink_cd", "_scan_timer", "_cloak_idle_time", "cloaked", "_hull_angle",
+	"_path_goal", "_repath_timer", "_blink_cd", "_scan_timer", "_cloak_idle_time", "cloaked", "_hull_angle", "_burst_delay",
 	"parasite_team", "parasite_faction", "parasite_hp", "parasite_rank", "parasite_xp", "_parasite_tick"]
 const WORLD := ["rally_ping", "rally_seconds", "spectating", "formation", "last_alert_pos", "alert_ping_timer", "_alert_notify_cd", "_low_power_warned", "_victory_timer", "_fog_timer"]
 const EVENTS := ["crates", "next_drop", "tick_left"]
@@ -50,6 +50,10 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 	if not snapshot.has_all(["entities", "groups", "selected", "ai", "grid", "projectiles", "world", "events", "rng", "storms", "nukes", "regen", "speed"]): return false
 	if not snapshot.projectiles is Array or not snapshot.world is Dictionary or not snapshot.events is Dictionary: return false
 	if not snapshot.storms is Array or not snapshot.nukes is Array or not snapshot.rng is int: return false
+	if not snapshot.get("fallout", []) is Array: return false
+	for zone in snapshot.get("fallout", []):
+		if not zone is Dictionary or not zone.get("center") is Vector2 or not _finite_number(zone.get("left")): return false
+		if zone.left <= 0 or zone.left > ProjectileFX.FALLOUT_SECONDS or not data.team_state.has(str(zone.get("team"))): return false
 	if not _finite_number(snapshot.speed) or snapshot.speed <= 0 or not _finite_number(snapshot.regen): return false
 	if not data.units is Array or not data.buildings is Array: return false
 	var count: int = data.buildings.size()
@@ -115,7 +119,7 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 		if state.has("gripped_by"):
 			var squid = state.gripped_by
 			if not _reference(squid, total, count) or squid == -1 or squid == i or data.units[squid - count].id != "squid": return false
-		if state.get("is_air", false) and unit.id in ["gi", "conscript"]:
+		if state.get("is_air", false) and unit.id in GameData.RIFLEMEN:
 			if not _finite_number(state.get("air_altitude")) or state.air_altitude <= 0 or state.air_altitude > Unit.DROP_HEIGHT: return false
 		var mode = unit.get("order_mode", Unit.OrderMode.IDLE)
 		if state.has("service_since") and (mode != Unit.OrderMode.SEEK_SERVICE or not _finite_number(state.service_since) or state.service_since < 0): return false
@@ -131,13 +135,13 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 		if not _reference(state.get("refinery"), count) or (state.refinery != -1 and data.buildings[state.refinery].id != "refinery"): return false
 		if state.has("unload_since") and (not _finite_number(state.unload_since) or state.unload_since < -1.0): return false
 		if state.has("airfield"):
-			if unit.id != "wing" or not _reference(state.airfield, count): return false
+			if unit.id not in GameData.FIGHTERS or not _reference(state.airfield, count): return false
 			if not _finite_number(state.get("fuel")) or state.fuel < 0 or state.fuel > Unit.MAX_FUEL: return false
 			if not state.get("landed") is bool or not state.get("is_air") is bool or not state.get("returning") is bool: return false
 			if state.landed == state.is_air or (state.landed and state.returning): return false
 			if state.airfield != -1:
 				var airfield: Dictionary = data.buildings[state.airfield]
-				if airfield.id != "airfield" or airfield.team != unit.team or not state.get("air_slot") is int: return false
+				if airfield.id != GameData.UNITS[unit.id].producer or airfield.team != unit.team or not state.get("air_slot") is int: return false
 				if state.air_slot < 0 or state.air_slot >= GameData.AIR_SLOTS: return false
 				var slot := Vector2i(state.airfield, state.air_slot)
 				if slots.has(slot): return false
@@ -174,6 +178,13 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 
 # Upgrade in memory, keeping entity indices stable for orders, groups and projectiles.
 static func migrate(data: Dictionary, snapshot: Dictionary) -> int:
+	if data.version < 7:
+		# Keep deployed spies. Production rechecks the new barracks origin and refunds unavailable orders.
+		for unit in data.units:
+			if unit is Dictionary and unit.get("id") == "spy": unit.faction = "allied"
+		for entity in snapshot.get("entities", []):
+			for rider in entity.passengers:
+				if rider.id == "spy": rider.faction = "allied"
 	for i in data.buildings.size():
 		var building: Dictionary = data.buildings[i]
 		if not snapshot.is_empty():
@@ -183,6 +194,9 @@ static func migrate(data: Dictionary, snapshot: Dictionary) -> int:
 	var returned := 0
 	for key in data.team_state:
 		var state: Dictionary = data.team_state[key]
+		if data.version < 7 and state.get("queues") is Dictionary and state.queues.get("infantry") is Array:
+			for entry in state.queues.infantry:
+				if entry is Dictionary and entry.get("id") == "spy": entry.faction = "allied"
 		for field in ["tech", "research", "research_time"]:
 			state.erase(field)
 		if not state.has("training_sites"): state.training_sites = []
@@ -309,7 +323,7 @@ static func capture(world: Node) -> Dictionary:
 				state.grip_left = e.grip_left
 				state.grip_damage = e.grip_damage
 				state.gripped_by = ids[e.gripped_by]
-			if e.entity_id == "wing":
+			if e._is_wing:
 				state.airfield = ids.get(e.airfield, -1) if is_instance_valid(e.airfield) and e.airfield.team == e.team else -1
 				if state.airfield == -1: state.air_slot = -1
 			state.target = ids.get(e.target_entity, -1)
@@ -345,7 +359,7 @@ static func capture(world: Node) -> Dictionary:
 		if ids.has(ent): sel_ids.append(ids[ent])
 	return {"entities": entries, "groups": groups, "selected": sel_ids,
 		"world": fields(world, WORLD), "ai": world.commanders.values().map(func(ai): return fields(ai, AI)), "regen": world.battle_map._ore_regen_timer,
-		"grid": world.battle_map.grid, "projectiles": projectiles, "storms": world.fx._storms, "nukes": world.fx._nukes,
+		"grid": world.battle_map.grid, "projectiles": projectiles, "storms": world.fx._storms, "nukes": world.fx._nukes, "fallout": world.fx._fallout,
 		"events": fields(world.events, EVENTS), "rng":world.events.rng.state, "speed": Engine.time_scale}
 
 static func restore(world: Node, data: Dictionary) -> void:
@@ -405,6 +419,7 @@ static func restore(world: Node, data: Dictionary) -> void:
 	world.fx.sync_interceptables()
 	world.fx._storms.assign(data.storms)
 	world.fx._nukes.assign(data.nukes)
+	world.fx._fallout.assign(data.get("fallout", []))
 	apply_fields(world, WORLD, data.world)
 	apply_fields(world.events, EVENTS, data.events)
 	world.events.rng.state = data.rng

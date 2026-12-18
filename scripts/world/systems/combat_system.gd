@@ -330,16 +330,17 @@ static func play_weapon_audio(world: BattleWorld, proj_type: String, attacker: E
 	if AudioSynth.muted or SILENT_PROJ.has(proj_type):
 		return
 	var ignore_fog: bool = attacker.team == GameData.Team.PLAYER
+	var pitch := 1.0 - 0.11 * attacker.vet_rank
 	if proj_type == "bullet":
-		AudioSynth.play_at(world, "bullet", muzzle_pos, -6.0, 0.06, ignore_fog)
+		AudioSynth.play_at(world, "bullet", muzzle_pos, -6.0, 0.06, ignore_fog, pitch)
 	elif ROCKET_SFX_PROJ.has(proj_type):
-		AudioSynth.play_at(world, "rocket", muzzle_pos, -3.0, 0.05, ignore_fog)
+		AudioSynth.play_at(world, "rocket", muzzle_pos, -3.0, 0.05, ignore_fog, pitch)
 	elif PRISM_SFX_PROJ.has(proj_type):
-		AudioSynth.play_at(world, "prism", muzzle_pos, -2.0, 0.05, ignore_fog)
+		AudioSynth.play_at(world, "prism", muzzle_pos, -2.0, 0.05, ignore_fog, pitch)
 	elif proj_type == "tesla":
-		AudioSynth.play_at(world, "tesla", muzzle_pos, -2.0, 0.06, ignore_fog)
+		AudioSynth.play_at(world, "tesla", muzzle_pos, -2.0, 0.06, ignore_fog, pitch)
 	else:
-		AudioSynth.play_at(world, "cannon", muzzle_pos, -3.0, 0.05, ignore_fog)
+		AudioSynth.play_at(world, "cannon", muzzle_pos, -3.0, 0.05, ignore_fog, pitch)
 
 static func fire_weapon(world: BattleWorld, attacker: EntityBase, target: EntityBase, weapon: Dictionary, muzzle_pos: Vector2, dmg_override: float = -1.0) -> void:
 	if attacker == null or target == null or not target.is_alive or world.allied(attacker.team, target.team) or not target.can_be_hit_by(weapon):
@@ -397,6 +398,7 @@ static func fire_weapon(world: BattleWorld, attacker: EntityBase, target: Entity
 		else:
 			target.take_damage(dmg, dmg_type, attacker.team, attacker)
 		var splits: int = int(weapon.get("chain_splits", 0))
+		if proj_type == "prism" and attacker.vet_rank >= 2: splits += 2
 		if splits > 0:
 			var candidates: Array[Unit] = []
 			for u in world.nearby_units(tpos, 110.0):
@@ -462,12 +464,26 @@ static func _launch_rounds(world: BattleWorld, attacker: EntityBase, target: Ent
 		return
 	if proj_type in ["shell", "dual_shell"] and attacker is Unit and not attacker._is_naval and attacker.visible:
 		world.fx.cannon_blast(attacker.position, muzzle.direction_to(point), proj_type == "dual_shell")
-	if proj_type == "dual_shell" or proj_type == "salvo":
-		var perp := muzzle.direction_to(point).orthogonal() * 5.0
-		world.fx.spawn_projectile(muzzle - perp, target, point - perp, weapon, attacker.team, damage * 0.55, attacker, target == null)
-		world.fx.spawn_projectile(muzzle + perp, target, point + perp, weapon, attacker.team, damage * 0.55, attacker, target == null)
-	else:
+	if attacker.entity_id == "weishi":
+		# Resolve the footprint at launch. Each rocket flies and can be intercepted independently.
+		var axis := attacker.position.direction_to(point)
+		var side := axis.orthogonal()
+		for offset: Vector2 in [Vector2.ZERO, side * 52.0, -side * 52.0, axis * 40.0, -axis * 40.0]:
+			var tube := attacker.position + side * offset.dot(side) * 0.1
+			world.fx.spawn_projectile(tube, target, point + offset, weapon, attacker.team, damage, attacker, target == null)
+		return
+	var count := 2 if proj_type in ["dual_shell", "salvo"] else 1
+	var scale := 0.55 if count == 2 else 1.0
+	if attacker.vet_rank >= 2 and proj_type in ["rocket", "v3_missile", "salvo"]:
+		count += 1
+		scale = 1.35 / count
+	if count == 1:
 		world.fx.spawn_projectile(muzzle, target, point, weapon, attacker.team, damage, attacker, target == null)
+		return
+	var perp := muzzle.direction_to(point).orthogonal() * 10.0
+	for i in count:
+		var offset := perp * (i - (count - 1) * 0.5)
+		world.fx.spawn_projectile(muzzle + offset, target, point + offset, weapon, attacker.team, damage * scale, attacker, target == null)
 
 static func apply_area_damage(world: BattleWorld, center: Vector2, splash_rad: float, base_dmg: float, dmg_type: String, attacker_team: int, attacker_ref: EntityBase = null, hit_air: bool = false, force_fire: bool = false, air_only := false) -> void:
 	var atk_side := world.team_side(attacker_team)

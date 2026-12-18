@@ -2,7 +2,7 @@ class_name Building
 extends EntityBase
 ## Represents a placed structure: economy, production, radar, superweapon, or active defense turret.
 
-const RALLY_STRUCTURES := {"barracks": true, "war_factory": true, "dock": true, "airfield": true, "cloning_center": true}
+const RALLY_STRUCTURES := {"barracks": true, "war_factory": true, "dock": true, "airfield": true, "air_base": true, "cloning_center": true}
 const Visuals := preload("res://scripts/world/entities/building_visuals.gd")
 
 var oil_timer := 5.0
@@ -117,7 +117,7 @@ func supports_rally() -> bool:
 	return RALLY_STRUCTURES.has(entity_id)
 
 func _reset_rally_point() -> void:
-	rally_point = position if (entity_id == "airfield" or entity_id == "dock") else position + Vector2(0, get_pixel_half_size().y + 38.0)
+	rally_point = position if entity_id in ["airfield", "air_base", "dock"] else position + Vector2(0, get_pixel_half_size().y + 38.0)
 
 func capture_by(new_team: int) -> void:
 	team = new_team

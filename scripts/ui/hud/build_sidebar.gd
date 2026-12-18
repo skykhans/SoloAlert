@@ -3,7 +3,7 @@ extends RefCounted
 
 const BUILD_ORDER := {
 	"power_plant": 0, "refinery": 1, "barracks": 2, "war_factory": 3,
-	"airfield": 4, "radar": 4, "dock": 5, "tech_center": 6,
+	"airfield": 4, "radar": 4, "dock": 5, "tech_center": 6, "air_base": 7,
 }
 
 static func building_hint(w: BattleWorld, item_id: String) -> String:
@@ -340,7 +340,7 @@ static func refresh_slots(hud: BattleHUD) -> void:
 				badge.text = hud.tr("BUILD_BLUEPRINT")
 			elif q_cnt == 0 and GameData.producer_for(slot.def) in sites and slot.def.has("weapon"):
 				badge.text = hud.tr("BUILD_VETERAN")
-			if item_id == "wing" and q_cnt == 0 and w.has_building_type(t, "airfield") and w._free_air_slots(t) <= 0:
+			if q_cnt == 0 and w.air_slots_full(t, item_id):
 				badge.text = hud.tr("BUILD_SLOT_FULL")
 		if bool(slot["ready"]) or bool(slot["ready"]) != prev_ready or bool(slot["active"]) != prev_active or bool(slot["paused"]) != prev_paused or absf(float(slot["progress"]) - prev_prog) > 0.002:
 			ov.queue_redraw()

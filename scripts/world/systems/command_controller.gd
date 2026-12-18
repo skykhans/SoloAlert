@@ -18,6 +18,7 @@ func set_cursor_mode(mode: int) -> void:
 	world._wall_start = Vector2i(-1, -1)
 	world._last_clicked_entity = null
 	world.selected_power = ""
+	world.chrono_origin = Vector2.INF
 	world.cursor_mode = mode
 	world.tactical_overlay.queue_redraw()
 
@@ -325,8 +326,8 @@ func movement_cursor(pos: Vector2, squad: Array[Unit], shape: Control.CursorShap
 	if not world.fog_of_war.is_world_visible(pos): return shape
 	# Preview the pointed tile without running a naval path search on every mouse motion.
 	for unit in squad:
-		if unit.is_naval():
-			if map.water_passable(cell, unit.entity_id == "ferry"): return shape
+		if unit.uses_water_paths():
+			if map.water_passable(cell, unit.amphibious()): return shape
 		elif unit.can_travel_to(pos): return shape
 	return Control.CURSOR_FORBIDDEN
 
@@ -349,6 +350,13 @@ func issue_map_target(world_pos: Vector2, append: bool) -> bool:
 			set_cursor_mode(BattleWorld.CursorMode.NORMAL)
 		BattleWorld.CursorMode.SUPERWEAPON, BattleWorld.CursorMode.SUPPORT:
 			var id := world.selected_power
+			if id == "chronosphere" and world.chrono_origin == Vector2.INF:
+				if world.chrono_area(world_pos).is_empty():
+					world.status_message.emit(world.tr("BATTLE_CHRONO_EMPTY"), Color.ORANGE)
+				else:
+					world.chrono_origin = world_pos
+					world.tactical_overlay.queue_redraw()
+				return true
 			if world.fire_power(GameData.Team.PLAYER, id, world_pos):
 				world.status_message.emit(world.tr("ORDER_POWER") % GameData.BUILDINGS[id].name, Color.LIGHT_GREEN)
 		_:
@@ -580,7 +588,7 @@ func issue_force_fire_order(world_pos: Vector2, append := false) -> void:
 	var fire_pos: Vector2 = clicked_ent.position if clicked_ent != null else world_pos
 	var issued := 0
 	for u in sel_units:
-		var weapon: Dictionary = u.def_data.weapon if u.entity_id == "wing" else u.get_active_weapon()
+		var weapon: Dictionary = u.def_data.weapon if u._is_wing else u.get_active_weapon()
 		if not GameData.can_force_fire(weapon): continue
 		u.issue(Unit.OrderMode.ATTACK_GROUND, fire_pos, append)
 		issued += 1
@@ -759,7 +767,7 @@ func formation_order(squad: Array[Unit], center: Vector2, mode: int, append: boo
 		var off := Vector2(i % cols - (cols - 1) * 0.5, i / cols - ((n - 1) / cols) * 0.5) * 34.0
 		if world.formation == 3: off = u.position - origin
 		var dest := (center + off).clamp(Vector2.ONE * 16, world.battle_map.get_world_size() - Vector2.ONE * 16)
-		if not u.is_naval() and not u._is_air_def:
+		if not u.uses_water_paths() and not u._is_air_def:
 			dest = _ground_formation_slot(u, dest, reserved)
 			if dest == Vector2.INF: continue
 			reserved[world.battle_map.world_to_cell(dest)] = u.radius
@@ -843,7 +851,7 @@ func scatter_selected_units() -> int:
 	var movable: Array[Unit] = []
 	var centroid := Vector2.ZERO
 	for u in sel_units:
-		if u.entity_id == "wing" and u.landed:
+		if u._is_wing and u.landed:
 			continue
 		movable.append(u)
 		centroid += u.position
@@ -857,8 +865,8 @@ func scatter_selected_units() -> int:
 		var dir: Vector2 = offset.normalized() if offset.length_squared() > 4.0 else Vector2.from_angle(float(i) * 2.39996 + u._hull_angle)
 		var desired: Vector2 = (u.position + dir * 72.0).clamp(Vector2.ONE * 16.0, world_bounds - Vector2.ONE * 16.0)
 		var dest: Vector2 = desired
-		if u.is_naval():
-			if not world.battle_map.water_passable(world.battle_map.world_to_cell(desired), u.entity_id == "ferry"):
+		if u.uses_water_paths():
+			if not world.battle_map.water_passable(world.battle_map.world_to_cell(desired), u.amphibious()):
 				dest = u.position
 		elif not u._is_air_def:
 			for step_d: float in [72.0, 48.0]:

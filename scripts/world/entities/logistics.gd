@@ -11,7 +11,7 @@ const FACILITY_RATE := 32.0
 const PASSENGER_TIMERS := ["iron_curtain_timer", "chrono_slow_timer", "_blink_cd", "_fire_cd"]
 
 static func can_carry(host_id: String, rider: Dictionary) -> bool:
-	if host_id == "outpost": return rider.id == "gi" or rider.id == "conscript"
+	if host_id == "outpost": return rider.id in GameData.RIFLEMEN
 	if rider.get("is_air", false) or rider.get("capacity", 0) > 0: return false
 	return rider.tab == "infantry" or (host_id == "ferry" and rider.id != "mcv" and rider.get("producer") != "dock")
 

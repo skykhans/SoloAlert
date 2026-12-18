@@ -443,7 +443,7 @@ func _on_slot_left_click(item_id: String, shift_held: bool) -> void:
 			reason = BuildSidebar.building_hint(world_ref, item_id)
 		elif track in GameData.STRUCTURE_TRACKS and not world_ref.get_ready_building(0, track).is_empty():
 			reason = tr("HUD_PLACE_FIRST")
-		elif item_id == "wing" and world_ref.has_building_type(0, "airfield") and world_ref._free_air_slots(0) <= 0:
+		elif world_ref.air_slots_full(0, item_id):
 			reason = tr("HUD_NO_SLOT")
 		elif world_ref.can_queue_item(0, item_id):
 			reason = tr("HUD_BUSY") if track in GameData.STRUCTURE_TRACKS else tr("HUD_QUEUE_FULL")
