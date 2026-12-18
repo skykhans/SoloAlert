@@ -219,6 +219,18 @@ func _check_large_map(id: String) -> void:
 func verify_primary_and_unload() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
 	w.camera.edge_scroll_enabled = false
+	var yard := w.find_first_building(0, "con_yard")
+	w.camera.jump_to(yard.position)
+	mouse_order(yard.position)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var label := hud._selection_detail
+	var detail := label.get_global_rect()
+	var deploy := hud._cmd_deploy_btn.get_global_rect()
+	var width := label.get_theme_font("font").get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, label.get_theme_font_size("font_size")).x
+	check(width <= detail.size.x or label.get_line_count() > 1, "Long construction yard instructions wrap next to the deploy button")
+	check(hud._cmd_deploy_btn.is_visible_in_tree() and detail.end.x <= deploy.position.x and hud._selection_panel.get_global_rect().encloses(deploy), "Construction yard details leave room for the deploy button")
+	mouse_order(yard.position, MOUSE_BUTTON_RIGHT)
 	var first := w.place_building(0, "barracks", Vector2i(16, 62), true)
 	var second := w.place_building(0, "barracks", Vector2i(21, 62), true)
 	w.place_building(0, "power_plant", Vector2i(10, 62), true)

@@ -273,6 +273,7 @@ func _build_readouts(readouts: MarginContainer) -> void:
 	_selection_panel.add_child(row)
 	var info := VBoxContainer.new()
 	info.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info.custom_maximum_size.x = 340
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_child(info)
