@@ -57,6 +57,13 @@ const NON_CONTROL_UNITS := {"psion": true, "guard_dog": true, "terror_drone": tr
 
 static var _faction_item_cache: Dictionary = {}
 
+func _ready() -> void:
+	var validator := preload("res://scripts/core/data/definition_validator.gd").new()
+	validator.validate()
+	if not validator.failures.is_empty():
+		for message in validator.failures: push_error(message)
+		get_tree().quit(1)
+
 func _exit_tree() -> void:
 	_faction_item_cache.clear()
 
