@@ -11,6 +11,83 @@ func run_suite() -> void:
 	await verify_frame_input()
 	verify_timing()
 	verify_unit_effects()
+	await verify_battle_presentation()
+
+func verify_battle_presentation() -> void:
+	main._start_match({"map_id":"tidal_bay", "seed":2026, "fog_enabled":false})
+	w.process_mode = Node.PROCESS_MODE_DISABLED
+	var fx := w.fx
+	var map := w.battle_map
+	var center := map.cell_to_world(Vector2i(42,42))
+	w.camera.jump_to(center)
+	var yard := w.place_building(0, "war_factory", Vector2i(38,38), true)
+	yard.reveal_construction(0)
+	for ratio in [0.7, 0.45, 0.2, 1.0]:
+		var puffs := fx._smokes.size()
+		yard.hp = yard.max_hp * ratio
+		yard._process(0.6)
+		var level: int = {0.7:1, 0.45:2, 0.2:3, 1.0:0}[ratio]
+		check(yard.machinery.damage_stage == level, "Damage and repair stage %d" % level)
+		check(fx._smokes.size() == puffs + int(level >= 2), "Smoke emission at damage stage %d" % level)
+		await get_tree().process_frame
+	var land := Vector2i(46, 40)
+	map.set_tile(land, GameData.TileType.DIRT)
+	var tank := w.spawn_unit(0, "grizzly_tank", map.cell_to_world(land) - Vector2.RIGHT * 140)
+	w.fire_weapon_at_pos(tank, map.cell_to_world(land), tank.def_data.weapon, tank.position)
+	check(fx._tracks.size() == 2 and fx._tracks[0].dust.y * fx._tracks[1].dust.y < 0, "Tank muzzle kicks up dust on both sides")
+	fx._process(0.15)
+	await get_tree().process_frame
+	fx._process(0.21)
+	check(fx._craters.size() == 1 and fx._explosions.back().shock, "Shell impact produces a ground crater and shock wave")
+	var water := Vector2i(42,44)
+	map.set_tile(water, GameData.TileType.WATER)
+	var ship := w.spawn_unit(0, "cutter", map.cell_to_world(water))
+	ship.take_damage(99999, "siege", 1)
+	check(ship not in w.units and fx._wrecks.size() == 1 and fx._explosions.back().water and fx._craters.size() == 1, "Sinking ship leaves the simulation immediately and makes no crater")
+	var heli := w.spawn_unit(0, "transport_heli", map.cell_to_world(land))
+	var losses: int = w.team_state[0].stats.units_lost
+	heli.take_damage(99999, "siege", 1)
+	check(heli not in w.units and fx._falling.size() == 1, "Airborne hull falls independently of the removed aircraft")
+	fx._process(0.2)
+	await get_tree().process_frame
+	var impact: Vector2 = fx._falling[0].end
+	map.set_tile(map.world_to_cell(impact), GameData.TileType.DIRT)
+	var witness := w.spawn_unit(0, "gi", impact)
+	fx._process(0.4)
+	check(fx._falling.is_empty() and fx._craters.size() == 2 and witness.hp == witness.max_hp and w.team_state[0].stats.units_lost == losses + 1, "Crash lands once without damage or a second kill")
+	await get_tree().process_frame
+	fx._process(1.2)
+	await get_tree().process_frame
+	fx._process(18.0)
+	check(fx._wrecks.is_empty() and fx._craters.is_empty() and fx._tracks.is_empty(), "Transient wrecks, dust and ground scars expire")
+	w.notify_under_attack(yard)
+	var count := w.battle_log.size()
+	w.notify_under_attack(yard)
+	check(w.battle_log.size() == count and w.battle_log.front().pos == yard.position, "Repeated hits at the same location merge")
+	for i in 32: w.log_event("Event %d" % i, center, Color.GOLD)
+	w.camera.jump_to(Vector2.ZERO)
+	await get_tree().process_frame
+	mouse_at_pixel(hud._log_toggle.get_global_rect().get_center())
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var log_list := hud._log_list
+	check(log_list.visible and log_list.item_count == 30 and log_list.get_item_text(0).ends_with("Event 31"), "Battle log opens newest first with 30 records")
+	mouse_at_pixel(log_list.global_position + log_list.get_item_rect(0).get_center() + Vector2(17,10))
+	check(w.camera.position.is_equal_approx(center), "Clicking a report moves the camera to its original position")
+	var ambient := AudioSynth.ambience
+	for tile in [GameData.TileType.WATER, GameData.TileType.MARSH, GameData.TileType.DUNE, GameData.TileType.SNOW, GameData.TileType.HIGHLAND, GameData.TileType.LAVA]:
+		map.set_tile(water, tile)
+		var previous := ambient.current
+		ambient.sample(map, map.cell_to_world(water))
+		var clip: AudioStreamWAV = ambient._voices[0].stream
+		check(ambient.current != previous and clip.loop_mode == AudioStreamWAV.LOOP_FORWARD and clip.loop_end * 2 == clip.data.size(), "Looping terrain audio · " + ambient.current)
+	AudioSynth.stop_bgm()
+	check(ambient.current == "" and ambient._voices.all(func(p): return not p.playing), "Leaving battle stops both ambient voices")
+	main._restart_match()
+	check(w.battle_log.is_empty() and not log_list.visible and log_list.item_count == 0, "Restart clears battle reports")
+	check(w.save_match(), "Save before a new event")
+	w.log_event("After save", center, Color.RED)
+	check(w.load_match() and w.battle_log.is_empty(), "Loading clears events from the previous timeline")
 
 func verify_unit_effects() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
@@ -523,6 +600,13 @@ func verify_sidebar() -> void:
 	await get_tree().process_frame
 	var scroll: ScrollContainer = hud._pages.main.scroll
 	var zoom := w.camera.zoom
+	var funding := hud._funding_buttons
+	mouse_at_pixel(funding.naval.get_global_rect().get_center())
+	check(w.team_state[0].priority_track == "naval" and funding.naval.button_pressed and hud.active_tab == "main", "Naval funding can be selected without changing tabs")
+	mouse_at_pixel(funding.vehicle.get_global_rect().get_center())
+	check(w.team_state[0].priority_track == "vehicle" and not funding.naval.button_pressed and funding.vehicle.button_pressed, "Switching funding clears the previous priority")
+	mouse_at_pixel(funding.vehicle.get_global_rect().get_center())
+	check(w.team_state[0].priority_track == "" and not funding.vehicle.button_pressed, "Clicking again restores equal funding")
 	mouse_at_pixel(hud._item_slots[2].btn.get_global_rect().get_center(), MOUSE_BUTTON_WHEEL_DOWN)
 	var offset := scroll.scroll_vertical
 	var first: Button = hud._item_slots.front().btn
@@ -876,22 +960,35 @@ func verify_timing() -> void:
 func _check_audio_controls() -> void:
 	var music: HSlider = hud._pause_overlay.find_child("music_volume", true, false)
 	var sfx: HSlider = hud._pause_overlay.find_child("sfx_volume", true, false)
+	var eva: HSlider = hud._pause_overlay.find_child("eva_volume", true, false)
+	var eva_switch: CheckButton = eva.get_parent().get_child(0)
+	var speech := AudioServer.get_bus_index("EVA")
 	var music_switch: CheckButton = music.get_parent().get_child(0)
 	var sfx_switch: CheckButton = sfx.get_parent().get_child(0)
 	var player := AudioSynth._bgm_player
 	music.value = 0.25
 	sfx.value = 0.5
+	eva.value = 0.65
 	check(AudioSynth.muted and not player.playing, "Channel sliders respect master mute")
 	hud._mute_btn.pressed.emit()
 	check(player.playing and player.stream == AudioSynth._ensure_stream("bgm_allied"), "Unmuting a match started muted plays its faction track")
+	AudioSynth.update_ambience(w)
+	check(not AudioSynth.ambience.current.is_empty(), "Camera terrain plays after unmuting")
 	var bgm := AudioServer.get_bus_index("BGM")
 	var effects := AudioServer.get_bus_index("SFX")
 	check(is_equal_approx(AudioServer.get_bus_volume_db(bgm), linear_to_db(0.25) - 7.0) and is_equal_approx(AudioServer.get_bus_volume_db(effects), linear_to_db(0.5)), "Music and effects have independent levels")
 	sfx_switch.button_pressed = false
-	check(player.playing and ["SFX", "UI", "EVA"].all(func(bus): return AudioServer.is_bus_mute(AudioServer.get_bus_index(bus))), "Disabling effects silences combat, clicks and speech only")
+	AudioSynth.update_ambience(w)
+	check(AudioSynth.ambience.current.is_empty(), "Disabling effects stops terrain audio and prevents a restart")
+	AudioSynth.play_eva("base_under_attack", true)
+	check(player.playing and ["SFX", "UI"].all(func(bus): return AudioServer.is_bus_mute(AudioServer.get_bus_index(bus))) and AudioSynth._eva_player.playing and not AudioServer.is_bus_mute(speech), "Tactical speech still plays with effects off")
+	check(is_equal_approx(AudioServer.get_bus_volume_db(speech), linear_to_db(0.65) + 1.0), "Speech volume is independently mixed")
 	var disk := ConfigFile.new()
-	check(disk.load(Profile.FILE) == OK and disk.get_value("options", "music_volume") == 0.25 and disk.get_value("options", "sfx_volume") == 0.5 and not disk.get_value("options", "sfx"), "Channel levels and switches persist independently")
+	check(disk.load(Profile.FILE) == OK and disk.get_value("options", "music_volume") == 0.25 and disk.get_value("options", "sfx_volume") == 0.5 and is_equal_approx(disk.get_value("options", "eva_volume"), 0.65) and not disk.get_value("options", "sfx"), "Three channel levels and switches persist independently")
 	sfx_switch.button_pressed = true
+	eva_switch.button_pressed = false
+	check(not AudioSynth._eva_player.playing and AudioServer.is_bus_mute(speech) and not AudioServer.is_bus_mute(effects) and player.playing, "Disabling speech stops its pending and playing cues only")
+	eva_switch.button_pressed = true
 	music_switch.button_pressed = false
 	check(not player.playing and not AudioServer.is_bus_mute(effects), "Disabling music leaves effects on")
 	music_switch.button_pressed = true

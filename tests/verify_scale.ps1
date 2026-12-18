@@ -3,7 +3,8 @@ param(
     [ValidateSet('bench','stress','checks','simulate','maps','soak','ffa','tournament','render')][string]$Mode = 'bench',
     [ValidateRange(1,86400)][int]$Seconds = 3600,
     [ValidatePattern('^[a-z_]+$')][string]$StartMap,
-    [ValidateRange(0,999)][int]$Round = 0
+    [ValidateRange(0,999)][int]$Round = 0,
+    [ValidateRange(1,2147483647)][int]$MatchSeed
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '_common.ps1')
@@ -19,8 +20,10 @@ try {
     $argsList = $display + @('--audio-driver','Dummy','--path',"`"$root`"",'res://tests/verify_scale.tscn','--',$Mode,$Seconds)
     if ($StartMap -and $Mode -notin 'ffa','tournament') { throw 'StartMap requires ffa or tournament mode' }
     if ($Round -and $Mode -ne 'tournament') { throw 'Round requires tournament mode' }
+    if ($MatchSeed -and ($Mode -ne 'tournament' -or -not $StartMap)) { throw 'MatchSeed requires tournament mode and StartMap' }
     if ($Mode -eq 'tournament') {
         $argsList += $Round
+        if ($MatchSeed) { $argsList += $MatchSeed }
     }
     if ($StartMap) { $argsList += $StartMap }
     $watch = [Diagnostics.Stopwatch]::StartNew()

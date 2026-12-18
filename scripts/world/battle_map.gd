@@ -372,7 +372,7 @@ func find_path(from_world: Vector2, to_world: Vector2) -> PackedVector2Array:
 				for x in range(-r, r + 1):
 					if maxi(absi(x), absi(y)) != r: continue
 					var c := center + Vector2i(x, y)
-					if not is_walkable_tile(c): continue
+					if not can_walk_between(start_cell, c): continue
 					var wp := cell_to_world(c)
 					var score := wp.distance_to(to_world) + wp.distance_to(from_world) * 0.1
 					if score < best:

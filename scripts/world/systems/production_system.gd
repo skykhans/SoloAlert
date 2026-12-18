@@ -278,70 +278,88 @@ func production_speed(t: int, count: int) -> float:
 
 func process_queues(delta: float) -> void:
 	for t in world.team_state:
-		var qs: Dictionary = world.team_state[t]["queues"]
-		for track in GameData.STRUCTURE_TRACKS:
-			var bq: Array = qs[track]
-			if bq.is_empty(): continue
-			var cy_count := world.count_building_type(t, "con_yard", bq[0].faction)
-			if advance_queue_entry(t, bq[0], delta * production_speed(t, cy_count)):
-				var built: Dictionary = bq.pop_front()
-				world.team_state[t]["ready_" + track] = built.id
-				world.team_state[t][GameData.READY_ORIGIN[track]] = built.faction
-				if built.has("wall_line"):
-					world.commands.place_wall_segment(t, built.wall_line)
-				elif t == GameData.Team.PLAYER:
-					world.production_finished.emit(built.id)
-					AudioSynth.play("ready")
-					AudioSynth.play_eva("construction_complete")
-					world.status_message.emit(world.tr("PRODUCTION_READY") % GameData.faction_item(GameData.BUILDINGS[built.id], built.faction, world.team_state[t].country).name, Color(0.35, 0.95, 0.45))
-					world.hud_dirty.emit()
-
-		for track in GameData.UNIT_TRACKS:
-			var q: Array = qs[track]
-			if q.is_empty(): continue
+		var state: Dictionary = world.team_state[t]
+		var progress := {}
+		var due := {}
+		var total := 0
+		# Quote all active heads against the same balance before charging any line.
+		for track in GameData.TRACKS:
+			var q: Array = state.queues[track]
+			if q.is_empty() or q[0].paused: continue
 			var entry: Dictionary = q[0]
-			var producer := GameData.producer_for(GameData.UNITS[entry.id])
-			var origin: String = "both" if entry.id in world.team_state[t].stolen_plans else entry.faction
-			var fac_count := world.count_building_type(t, producer, origin)
-			if advance_queue_entry(t, entry, delta * production_speed(t, fac_count)):
-				var factory := world.find_primary_building(t, producer, origin)
-				if not spawn_produced_unit(t, entry.id, factory): continue
-				q.remove_at(0)
-				if t == GameData.Team.PLAYER:
-					world.production_finished.emit(entry.id)
-					AudioSynth.play("ready")
-					AudioSynth.play_eva("unit_ready")
-					world.hud_dirty.emit()
+			var producer := "con_yard" if track in GameData.STRUCTURE_TRACKS else GameData.producer_for(GameData.UNITS[entry.id])
+			var origin: String = "both" if entry.id in state.stolen_plans else entry.faction
+			var speed := production_speed(t, world.count_building_type(t, producer, origin))
+			var next := minf(1.0, entry.progress + delta * speed / maxf(0.5, entry.duration))
+			progress[track] = next
+			due[track] = maxi(0, floori(next * entry.cost) - int(entry.paid))
+			total += due[track]
 
-func advance_queue_entry(t: int, entry: Dictionary, eff_delta: float) -> bool:
-	if bool(entry["paused"]):
-		return false
-	var dur: float = maxf(0.5, float(entry["duration"]))
-	var total_cost: int = int(entry["cost"])
-	var prev_prog: float = float(entry["progress"])
-	var next_prog: float = minf(1.0, prev_prog + eff_delta / dur)
-	var desired_paid: int = int(floor(next_prog * float(total_cost)))
-	var paid: int = int(entry["paid"])
-	var owed: int = desired_paid - paid
-	if owed > 0:
-		var avail: int = world.get_credits(t)
-		if avail <= 0:
-			if t == GameData.Team.PLAYER:
-				AudioSynth.play_eva("insufficient_funds")
-			return false
-		if avail < owed:
-			world.team_state[t]["credits"] = 0
-			entry["paid"] = paid + avail
-			entry["progress"] = float(paid + avail) / total_cost
-			if t == GameData.Team.PLAYER:
-				world.hud_dirty.emit()
-			return false
-		world.team_state[t]["credits"] = avail - owed
-		entry["paid"] = desired_paid
-		if t == GameData.Team.PLAYER:
-			world.hud_dirty.emit()
-	entry["progress"] = next_prog
-	return next_prog >= 1.0
+		var balance := world.get_credits(t)
+		var funded := due if total <= balance else _share_funds(state, due, balance)
+		if total > balance and t == GameData.Team.PLAYER:
+			AudioSynth.play_eva("insufficient_funds")
+		for track in progress:
+			var entry: Dictionary = state.queues[track][0]
+			var amount: int = funded.get(track, 0)
+			entry.paid = int(entry.paid) + amount
+			if amount == due[track]:
+				entry.progress = progress[track]
+			elif amount > 0:
+				entry.progress = float(entry.paid) / entry.cost
+		world.spend_credits(t, mini(total, balance))
+		for track in progress:
+			var q: Array = state.queues[track]
+			if q[0].progress >= 1.0: _finish_order(t, track, q)
+
+static func _share_funds(state: Dictionary, due: Dictionary, budget: int) -> Dictionary:
+	var funded := {}
+	var priority: String = state.priority_track
+	if due.get(priority, 0) > 0:
+		funded[priority] = mini(budget, due[priority])
+		budget -= funded[priority]
+	if budget == 0: return funded
+
+	# Cap each share at the current bill. Rotate indivisible credits across ticks.
+	var pending: Array[String] = []
+	for i in GameData.TRACKS.size():
+		var track: String = GameData.TRACKS[(state.funding_cursor + i) % GameData.TRACKS.size()]
+		if track != priority and due.get(track, 0) > 0:
+			pending.append(track)
+			funded[track] = 0
+	while budget > 0:
+		var share := maxi(1, budget / pending.size())
+		for track in pending:
+			var amount := mini(share, due[track] - funded[track])
+			funded[track] += amount
+			budget -= amount
+			if budget == 0:
+				state.funding_cursor = (GameData.TRACKS.find(track) + 1) % GameData.TRACKS.size()
+				return funded
+		pending = pending.filter(func(track): return funded[track] < due[track])
+	return funded
+
+func _finish_order(t: int, track: String, q: Array) -> void:
+	var state: Dictionary = world.team_state[t]
+	var entry: Dictionary = q[0]
+	var structure := track in GameData.STRUCTURE_TRACKS
+	if structure:
+		state["ready_" + track] = entry.id
+		state[GameData.READY_ORIGIN[track]] = entry.faction
+	else:
+		var origin: String = "both" if entry.id in state.stolen_plans else entry.faction
+		var factory := world.find_primary_building(t, GameData.producer_for(GameData.UNITS[entry.id]), origin)
+		if not spawn_produced_unit(t, entry.id, factory): return
+	q.pop_front()
+	if entry.has("wall_line"):
+		world.commands.place_wall_segment(t, entry.wall_line)
+	elif t == GameData.Team.PLAYER:
+		world.production_finished.emit(entry.id)
+		AudioSynth.play("ready")
+		AudioSynth.play_eva("construction_complete" if structure else "unit_ready")
+		if structure:
+			world.status_message.emit(world.tr("PRODUCTION_READY") % GameData.faction_item(GameData.BUILDINGS[entry.id], entry.faction, state.country).name, Color(0.35, 0.95, 0.45))
+		world.hud_dirty.emit()
 
 func ground_exit(factory: Building, radius: float) -> Vector2:
 	var front := factory.position + Vector2(0.0, factory.get_pixel_half_size().y + 20.0)
@@ -540,6 +558,10 @@ func capture_building(b: Building, new_team: int) -> void:
 			if GameData.producer_for(item) == b.entity_id or b._provides in item.requires:
 				new_access.append(item.id)
 	EntityBase.Logistics.unload(b)
+	if new_team == GameData.Team.PLAYER:
+		world.log_event(world.tr("LOG_CAPTURE") % b.display_name, b.position, Color.LIGHT_GREEN)
+	elif old_team == GameData.Team.PLAYER and new_team != GameData.Team.NEUTRAL:
+		world.log_event(world.tr("LOG_TAKEN") % b.display_name, b.position, Color.ORANGE)
 	b.capture_by(new_team)
 	for u in world.units:
 		if b.entity_id == "tesla_coil" and u.entity_id == "tesla_trooper" and u.team == old_team:

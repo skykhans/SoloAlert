@@ -111,6 +111,15 @@ msgstr "待出港"
 msgid "BUILD_FUNDS"
 msgstr "缺资金"
 
+msgid "BUILD_PRIORITY"
+msgstr "优先"
+
+msgid "BUILD_TANKS"
+msgstr "战车"
+
+msgid "BUILD_PRIORITY_HINT"
+msgstr "资金不足时先付%s生产线本次所需费用，余款均分。\n再次点击取消优先。暂停或空闲的生产线不占资金。"
+
 msgid "BUILD_POWER"
 msgstr " | 电力+%d"
 
@@ -343,7 +352,31 @@ msgid "MAP_WALL_COST"
 msgstr "%d 段 · 还需 $%d"
 
 msgid "MATCH_AUDIO_HINT"
-msgstr "战场音效、界面提示音和战术语音"
+msgstr "战斗声、地形环境声和界面提示音"
+
+msgid "LOG_TITLE"
+msgstr "战报 · %d"
+
+msgid "LOG_HINT"
+msgstr "最近 30 条战场事件，点击记录定位"
+
+msgid "LOG_ATTACK"
+msgstr "%s 遭到攻击"
+
+msgid "LOG_LOST"
+msgstr "%s 被摧毁"
+
+msgid "LOG_TAKEN"
+msgstr "%s 被占领"
+
+msgid "LOG_CAPTURE"
+msgstr "我方占领 %s"
+
+msgid "LOG_BRIDGE_DOWN"
+msgstr "大桥被炸毁"
+
+msgid "MATCH_EVA"
+msgstr "战术语音"
 
 msgid "MATCH_BUILDINGS"
 msgstr "建造建筑"

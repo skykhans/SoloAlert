@@ -198,12 +198,12 @@ func plan_units() -> void:
 	var w: BattleWorld = ai.world_ref
 	var t: int = ai.team
 	var credits: int = w.get_credits(t)
-	if credits < 120: return
-	var troops: Array[Unit] = w._team_units_ref(t)
 	var needs_lift: bool = not ai._crossing.is_empty() and not ai._crossing.get("blocked", false) and w.count_unit_type(t, "ferry") == 0 and w.can_queue_item(t, "ferry")
 	if needs_lift and w.count_unit_type(t, "harvester") > 0:
 		if w.get_item_queue_count(t, "ferry") == 0: w.enqueue_item(t, "ferry")
 		if credits < GameData.UNITS.ferry.cost: return
+	if credits < 120: return
+	var troops: Array[Unit] = w._team_units_ref(t)
 
 	# Ensure Harvesters if refinery exists
 	var ref_count: int = w.count_building_type(t, "refinery")
@@ -319,7 +319,12 @@ func pick_vehicle(troops: Array[Unit] = []) -> String:
 		elif not enemy.is_infantry and not enemy._is_naval and not enemy.can_harvest and enemy.def_data.has("weapon"): armor += 1
 	var counter := counter_unit(["ifv", "flak_track"], aircraft, air_target, troops)
 	if not counter.is_empty(): return counter
-	if not ai._crossing.is_empty() and not ai._crossing.get("blocked", false) and w.count_unit_type(t, "ferry") > 0:
+	var has_lift: bool = not ai._crossing.is_empty() and not ai._crossing.get("blocked", false) and w.count_unit_type(t, "ferry") > 0
+	if w.elapsed_time > 900.0 and ai.difficulty != "easy" and (ai._crossing.is_empty() or has_lift):
+		# One siege vehicle per two known sites, up to two including queued orders.
+		counter = counter_unit(["prism_tank", "v3_launcher"], mini(4, ai._known_bases.size()))
+		if not counter.is_empty(): return counter
+	if has_lift:
 		var list: Array[Unit] = troops if not troops.is_empty() else w._team_units_ref(t)
 		var has_rider := false
 		for u in list:
@@ -486,6 +491,22 @@ func find_nearest_local_ore_dist() -> float:
 	if ore_c == Vector2i(-1, -1):
 		return 99.0
 	return Vector2(w.battle_map.world_to_cell(hq.position) - ore_c).length()
+
+func relocate_mcv(mcv: Unit) -> void:
+	# Factory exits rarely have a free 3x3 footprint. Keep the army active in transit.
+	if not mcv.deployment_available() or mcv.order_mode == Unit.OrderMode.SEEK_SERVICE: return
+	var w: BattleWorld = ai.world_ref
+	var map := w.battle_map
+	if mcv.order_mode == Unit.OrderMode.MOVE and not mcv.path.is_empty() and w.can_deploy_at(map.world_to_cell(mcv.target_pos), mcv): return
+	var origin := map.world_to_cell(mcv.position)
+	for r in range(1, 13):
+		for y in range(-r, r + 1):
+			for x in range(-r, r + 1):
+				if maxi(absi(x), absi(y)) != r: continue
+				var cell := origin + Vector2i(x, y)
+				if map.can_walk_between(origin, cell) and w.can_deploy_at(cell, mcv):
+					mcv.order_move(map.cell_to_world(cell))
+					return
 
 func manage_expansion_mcv() -> void:
 	var w: BattleWorld = ai.world_ref

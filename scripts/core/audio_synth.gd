@@ -40,6 +40,7 @@ var _players: Array[AudioStreamPlayer] = []
 var _ui_players: Array[AudioStreamPlayer] = []
 var _bgm_player: AudioStreamPlayer
 var _eva_player: AudioStreamPlayer
+var ambience := preload("res://scripts/core/terrain_ambience.gd").new()
 var _sfx_cursor: int = 0
 var _ui_cursor: int = 0
 var _eva_pending: String = ""
@@ -55,6 +56,7 @@ var _sfx_enabled := true
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_setup_buses()
+	add_child(ambience)
 	for i in range(POOL_SIZE):
 		var p := AudioStreamPlayer.new()
 		p.bus = "SFX"
@@ -96,16 +98,19 @@ func _setup_buses() -> void:
 			AudioServer.set_bus_name(idx, bus_name)
 			AudioServer.set_bus_send(idx, "Master")
 
-func set_channel_volumes(sfx: float, music: float) -> void:
+func set_channel_volumes(sfx: float, music: float, eva: float) -> void:
 	if _sfx_enabled and sfx == 0.0:
 		_stop_effects()
 	_sfx_enabled = sfx > 0.0
 	_bgm_enabled = music > 0.0
+	eva_enabled = eva > 0.0
+	if not eva_enabled: _stop_speech()
 	for bus in ["SFX", "UI", "EVA"]:
 		var idx := AudioServer.get_bus_index(bus)
-		AudioServer.set_bus_mute(idx, not _sfx_enabled)
-		if _sfx_enabled:
-			AudioServer.set_bus_volume_db(idx, linear_to_db(sfx) + (1.0 if bus == "EVA" else 0.0))
+		var level := eva if bus == "EVA" else sfx
+		AudioServer.set_bus_mute(idx, level == 0.0)
+		if level > 0.0:
+			AudioServer.set_bus_volume_db(idx, linear_to_db(level) + (1.0 if bus == "EVA" else 0.0))
 	if _bgm_enabled:
 		AudioServer.set_bus_volume_db(AudioServer.get_bus_index("BGM"), linear_to_db(music) - 7.0)
 	_sync_bgm()
@@ -136,21 +141,18 @@ func set_muted(value: bool) -> void:
 	_sync_bgm()
 	if muted:
 		_stop_effects()
+		_stop_speech()
 
-func _stop_effects() -> void:
+func _stop_speech() -> void:
 	_eva_pending = ""
 	_eva_player.stop()
+
+func _stop_effects() -> void:
+	ambience.stop()
 	for p in _players:
 		p.stop()
 	for up in _ui_players:
 		up.stop()
-
-func set_eva_enabled(value: bool) -> void:
-	eva_enabled = value
-	if not eva_enabled:
-		_eva_pending = ""
-		if is_instance_valid(_eva_player):
-			_eva_player.stop()
 
 func start_battle_bgm(faction: String = "") -> void:
 	if faction == "allied":
@@ -173,12 +175,17 @@ func _sync_bgm() -> void:
 
 func stop_bgm() -> void:
 	_active_bgm_id = ""
-	_eva_pending = ""
+	ambience.stop()
+	_stop_speech()
 	if is_instance_valid(_bgm_player):
 		_bgm_player.stop()
 		_bgm_player.stream = null
-	if is_instance_valid(_eva_player):
-		_eva_player.stop()
+
+func update_ambience(world: BattleWorld) -> void:
+	if muted or not _sfx_enabled: return
+	var cam := world.camera
+	var center := cam.position - Vector2.RIGHT * (RTSCamera.SIDEBAR_WIDTH * 0.5 / cam.zoom.x)
+	ambience.sample(world.battle_map, center)
 
 func play(sfx_id: String, volume_offset_db: float = 0.0, pitch_jitter: float = 0.05) -> void:
 	if muted or not _sfx_enabled:
@@ -218,7 +225,7 @@ func play_at(world: Node, sfx_id: String, world_pos: Vector2, volume_offset_db: 
 	play(sfx_id, volume_offset_db + atten_db, pitch_jitter)
 
 func play_eva(cue_id: String, urgent: bool = false) -> void:
-	if muted or not _sfx_enabled or not eva_enabled or not is_instance_valid(_eva_player):
+	if muted or not eva_enabled or not is_instance_valid(_eva_player):
 		return
 	var stream := _ensure_eva_stream(cue_id)
 	if stream == null:
@@ -244,7 +251,7 @@ func play_eva(cue_id: String, urgent: bool = false) -> void:
 	_eva_player.play()
 
 func _on_eva_finished() -> void:
-	if muted or not _sfx_enabled or not eva_enabled or _eva_pending.is_empty():
+	if muted or not eva_enabled or _eva_pending.is_empty():
 		_eva_pending = ""
 		return
 	var next_id := _eva_pending

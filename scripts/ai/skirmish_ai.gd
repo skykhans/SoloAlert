@@ -102,8 +102,9 @@ func _tick_ai() -> void:
 	if not world_ref.has_building_type(team, "con_yard"):
 		for u: Unit in world_ref.get_team_units(team):
 			if u.entity_id == "mcv":
-				world_ref.deploy_mcv(u)
-				return
+				if world_ref.deploy_mcv(u): return
+				_economy.relocate_mcv(u)
+				break
 	else:
 		_economy.manage_expansion_mcv()
 

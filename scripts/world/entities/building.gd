@@ -201,7 +201,9 @@ func _process(delta: float) -> void:
 	if not is_alive:
 		return
 
-	if team == GameData.Team.NEUTRAL: return
+	if team == GameData.Team.NEUTRAL:
+		_update_damage(delta)
+		return
 	if _is_facility:
 		servicing_count = Logistics.service(self, delta)
 	if entity_id == "airstrip" and drop_left > 0.0:
@@ -247,17 +249,7 @@ func _process(delta: float) -> void:
 		elif paid < cost_req:
 			is_repairing = false
 
-	# Damage smoke
-	var hp_ratio := get_hp_ratio()
-	var tint := Color("906958") if hp_ratio < 0.25 else Color("c3b8a9") if hp_ratio < 0.55 else Color.WHITE
-	if _sprite.self_modulate != tint: _sprite.self_modulate = tint
-	if hp_ratio < 0.55 and visible:
-		_smoke_timer -= delta
-		if _smoke_timer <= 0.0:
-			_smoke_timer = 0.22 if hp_ratio < 0.25 else 0.48
-			if world_ref != null and world_ref.fx != null:
-				var off := Vector2(randf_range(-radius * 0.5, radius * 0.5), randf_range(-radius * 0.5, radius * 0.5))
-				world_ref.fx.spawn_smoke(position + off, hp_ratio < 0.25)
+	_update_damage(delta)
 
 	# Active turret defense logic
 	if _has_weapon:
@@ -266,7 +258,6 @@ func _process(delta: float) -> void:
 	var online := is_powered()
 	if machinery:
 		machinery.advance(delta, online)
-		machinery.self_modulate = tint
 	if not online:
 		_power_blink_cd -= delta
 		if _power_blink_cd <= 0.0:
@@ -275,6 +266,25 @@ func _process(delta: float) -> void:
 	else:
 		if _power_blink_cd > 0.0: queue_redraw()
 		_power_blink_cd = 0.0
+
+func _update_damage(delta: float) -> void:
+	var health := get_hp_ratio()
+	var stage := 3 if health < 0.25 else 2 if health < 0.55 else 1 if health < 0.8 else 0
+	var tint := Color("906958") if stage == 3 else Color("c3b8a9") if stage == 2 else Color.WHITE
+	if _sprite.self_modulate != tint: _sprite.self_modulate = tint
+	if machinery and machinery.damage_stage != stage:
+		machinery.damage_stage = stage
+		machinery.queue_redraw()
+	if stage < 2 or not visible: return
+	_smoke_timer -= delta
+	if _smoke_timer > 0.0: return
+	_smoke_timer = 0.18 if stage == 3 else 0.48
+	if not world_ref.fx._visible_rect().has_point(position): return
+	if machinery and team == GameData.Team.NEUTRAL: machinery.queue_redraw()
+	var vent := Vector2.ZERO
+	if machinery:
+		vent = machinery.position + machinery.scale * Visuals.BREACHES[int(world_ref.elapsed_time * 5) % (2 if stage == 3 else 1)]
+	world_ref.fx.spawn_smoke(position + vent, stage == 3, true)
 
 func _process_defense_weapon(delta: float) -> void:
 	if _relay_frame == Engine.get_process_frames(): return

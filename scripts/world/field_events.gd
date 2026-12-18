@@ -32,6 +32,7 @@ func tick(delta: float) -> void:
 				crates.pop_front()
 			crates.append({"pos": world.battle_map.cell_to_world(cell), "kind": rng.randi_range(0, 2)})
 			world.status_message.emit(tr("CRATE_ARRIVED") % [cell.x, cell.y], Color.GOLD)
+			world.log_event(tr("CRATE_ARRIVED") % [cell.x, cell.y], world.battle_map.cell_to_world(cell), Color.GOLD)
 			dirty = true
 	if not crates.is_empty():
 		var pickup_r2 := 36.0 * 36.0

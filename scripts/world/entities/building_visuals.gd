@@ -16,6 +16,8 @@ const LIGHTS := {
 const FACTORY_DOOR := Rect2(52, 52, 32, 27)
 const BARRACKS_DOOR := Rect2(51, 76, 8, 9)
 const WELD := Color("aefaff")
+const BREACHES := [Vector2(39, 56), Vector2(65, 68)]
+var damage_stage := 0
 
 var site: Building
 var clock := 0.0
@@ -76,6 +78,26 @@ static func weld(layer: Node2D, p: Vector2, time: float) -> void:
 		var tip := p + ray * t + Vector2.DOWN * 9 * t * t
 		layer.draw_line(tip - ray * 0.21, tip, Color(1, 0.78, 0.27, 1.0 - t), 1.1)
 
+func _draw_damage() -> void:
+	for i in (2 if damage_stage > 1 else 1):
+		var p: Vector2 = BREACHES[i]
+		var dir := 1.0 if i == 0 else -1.0
+		var crack := PackedVector2Array([p + Vector2(-7 * dir, -16), p + Vector2(2 * dir, -5),
+			p, p + Vector2(7 * dir, 4), p + Vector2(4 * dir, 8), p + Vector2(10 * dir, 17)])
+		draw_polyline(crack, Color("dfbd8980"), 3.4, true)
+		draw_polyline(crack, Color("221b18"), 2.1, true)
+		draw_line(p, p + Vector2(-10 * dir, 6), Color("342720"), 1.4, true)
+		if damage_stage < 2: continue
+		draw_circle(p, 9, Color("21171366"))
+		draw_circle(p, 5, Color("150f0d99"))
+		if damage_stage < 3: continue
+		var time := float(site.world_ref.elapsed_time) * 12 + i * 3.6 + site.position.x * 0.1
+		var size := Vector2(27 + 3 * sin(time), 44 + 7 * sin(time * 0.73))
+		var frame := 4 + int(time) % 3
+		draw_texture_rect_region(ProjectileFX.NAVAL_FX, Rect2(p - size * Vector2(0.5, 0.72), size),
+			Rect2(frame * 160, 480, 160, 160))
+		_glow(p - Vector2(0, 4), Color("ff7619"), 5 + sin(time))
+
 func _draw() -> void:
 	var id := site.entity_id
 	if site._build_flash > 0:
@@ -94,6 +116,7 @@ func _draw() -> void:
 		_gun()
 	elif id == "war_factory" or id == "barracks":
 		_door(FACTORY_DOOR if id == "war_factory" else BARRACKS_DOOR)
+	if damage_stage > 0: _draw_damage()
 	if site.is_repairing:
 		var t: float = site.world_ref.elapsed_time
 		weld(self, Vector2(50 + 30 * sin(3.3 * t), 58 + 20 * sin(5.1 * t)), t)

@@ -6,6 +6,7 @@ signal hud_dirty
 signal production_finished(id: String)
 signal match_finished(victory: bool, stats: Dictionary)
 signal status_message(text: String, color: Color)
+signal event_log_changed
 signal pause_requested
 
 enum CursorMode {
@@ -97,6 +98,7 @@ var _fog_timer: float = 0.0
 var _victory_timer: float = 0.0
 var _low_power_warned: bool = false
 var last_alert_pos: Vector2 = Vector2.ZERO
+var battle_log: Array[Dictionary] = []
 var rally_ping := Vector2.ZERO
 var rally_seconds := 0.0
 var spectating := false
@@ -309,6 +311,8 @@ func _make_team_state(fac: String, start_credits: int) -> Dictionary:
 	return {
 		"faction": fac,
 		"credits": start_credits,
+		"priority_track": "",
+		"funding_cursor": 0,
 		"power_produced": 0,
 		"blackout": 0.0,
 		"radar_jam": 0.0,
@@ -335,6 +339,8 @@ func _make_team_state(fac: String, start_credits: int) -> Dictionary:
 	}
 
 func _clear_world() -> void:
+	battle_log.clear()
+	event_log_changed.emit()
 	formation = 0
 	placement_track = "building"
 	spectating = false
@@ -696,9 +702,6 @@ func cancel_queue(t: int, track: String) -> void:
 func _process_queues(delta: float) -> void:
 	production.process_queues(delta)
 
-func _advance_queue_entry(t: int, entry: Dictionary, eff_delta: float) -> bool:
-	return production.advance_queue_entry(t, entry, eff_delta)
-
 func ground_exit(factory: Building, radius: float) -> Vector2:
 	return production.ground_exit(factory, radius)
 
@@ -940,23 +943,38 @@ func apply_area_damage(center: Vector2, splash_rad: float, base_dmg: float, dmg_
 # -----------------------------------------------------------------------------
 # Alerts & Entity Lifecycle
 # -----------------------------------------------------------------------------
+func log_event(text: String, point: Vector2, color: Color, attack := false) -> void:
+	battle_log.push_front({"time":elapsed_time, "text":text, "pos":point, "color":color, "attack":attack})
+	if battle_log.size() > 30: battle_log.pop_back()
+	event_log_changed.emit()
+
 func notify_under_attack(ent: EntityBase) -> void:
 	if ent == null or not is_instance_valid(ent):
 		return
 	last_alert_pos = ent.position
 	alert_ping_timer = 4.5
+	if not _recent_attack_near(ent.position):
+		log_event(tr("LOG_ATTACK") % ent.display_name, ent.position, Color.SALMON, true)
 	if _alert_notify_cd <= 0.0:
 		_alert_notify_cd = 6.5
 		AudioSynth.play("alert", 0.0)
 		AudioSynth.play_eva("base_under_attack", true)
 		status_message.emit(tr("BATTLE_ATTACKED") % [ent.display_name, Profile.key_name(KEY_SPACE)], Color(1.0, 0.34, 0.28))
 
+func _recent_attack_near(point: Vector2) -> bool:
+	for event in battle_log:
+		if elapsed_time - event.time >= 6.5: break
+		if event.attack and point.distance_squared_to(event.pos) < 160.0 * 160.0: return true
+	return false
+
 func _on_bridge_destroyed(_bridge_id: int, center: Vector2) -> void:
+	log_event(tr("LOG_BRIDGE_DOWN"), center, Color.ORANGE)
 	fx.spawn_explosion(center, 72.0, false)
 	AudioSynth.play_at(self, "explosion", center, 1.0, 0.05, true)
 	status_message.emit(tr("BATTLE_BRIDGE_DESTROYED"), Color(1.0, 0.62, 0.22))
 
 func _on_bridge_repaired(_bridge_id: int, center: Vector2) -> void:
+	log_event(tr("BATTLE_BRIDGE_RESTORED"), center, Color.LIGHT_GREEN)
 	fx.spawn_popup(center, tr("BATTLE_BRIDGE_RESTORED"), Color(0.35, 1.0, 0.45))
 	status_message.emit(tr("BATTLE_ENGINEER_BRIDGE"), Color(0.35, 0.95, 0.45))
 
@@ -965,6 +983,8 @@ func _on_entity_died(entity: EntityBase, killer_team: int) -> void:
 		entity.last_attacker.gain_xp(entity.xp_reward)
 	if entity.is_building():
 		var b := entity as Building
+		if b.team == GameData.Team.PLAYER and b.entity_id != "wall":
+			log_event(tr("LOG_LOST") % b.display_name, b.position, Color.ORANGE_RED)
 		if team_state.has(killer_team) and not allied(killer_team, b.team):
 			team_state[killer_team]["stats"]["buildings_destroyed"] = int(team_state[killer_team]["stats"]["buildings_destroyed"]) + 1
 		var lost_team: int = b.team
@@ -1030,6 +1050,7 @@ func request_support(point: Vector2) -> void:
 	for t in commanders:
 		if allied(0, t): sent += commanders[t]._tactical.send_support(point)
 	status_message.emit(tr("BATTLE_PING") % sent, Color.AQUAMARINE)
+	log_event(tr("BATTLE_PING") % sent, point, Color.AQUAMARINE)
 	AudioSynth.play("move")
 	tactical_overlay.queue_redraw()
 

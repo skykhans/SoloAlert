@@ -1,0 +1,87 @@
+extends Node
+## Two alternating SFX voices keep terrain transitions out of the combat sound pool.
+
+const RATE := 11025
+const SAMPLES := RATE * 6
+const CLIMATES := {
+	"polar_sound":"snow", "frostfall":"snow", "oasis":"sand", "caldera":"lava",
+	"mangrove":"marsh", "metro":"city", "sky_pass":"ridge", "iron_fortress":"ridge",
+}
+
+var current := ""
+var _clips := {}
+var _voices: Array[AudioStreamPlayer] = []
+var _fade: Tween
+
+func _ready() -> void:
+	for i in 2:
+		var player := AudioStreamPlayer.new()
+		player.bus = "SFX"
+		add_child(player)
+		_voices.append(player)
+
+func stop() -> void:
+	if _fade: _fade.kill()
+	for voice in _voices: voice.stop()
+	current = ""
+
+func sample(map: BattleMap, point: Vector2) -> void:
+	var kind: String = CLIMATES.get(map.map_id, "field")
+	match map.get_tile(map.world_to_cell(point)):
+		GameData.TileType.WATER, GameData.TileType.POOL: kind = "water"
+		GameData.TileType.MARSH: kind = "marsh"
+		GameData.TileType.DUNE: kind = "sand"
+		GameData.TileType.ICE, GameData.TileType.SNOW: kind = "snow"
+		GameData.TileType.LAVA: kind = "lava"
+		GameData.TileType.HIGHLAND: kind = "ridge"
+	if kind == current: return
+	current = kind
+	if not _clips.has(kind): _clips[kind] = _synthesize(kind)
+	if _fade: _fade.kill()
+	_voices.reverse()
+	var next := _voices[0]
+	var old := _voices[1]
+	next.stream = _clips[kind]
+	next.volume_linear = 0.0
+	next.play()
+	_fade = create_tween().set_parallel().set_ignore_time_scale(true)
+	_fade.tween_property(next, "volume_linear", 0.42, 0.5)
+	_fade.tween_property(old, "volume_linear", 0.0, 0.5)
+	_fade.chain().tween_callback(old.stop)
+
+func _synthesize(kind: String) -> AudioStreamWAV:
+	# Filtered wind, with surf, insects, gusts, industrial hum or volcanic rumble.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = kind.hash()
+	var pcm := PackedByteArray()
+	pcm.resize(SAMPLES * 2)
+	var low := 0.0
+	var mid := 0.0
+	for i in SAMPLES:
+		var t := float(i) / RATE
+		var noise := rng.randf_range(-1.0, 1.0)
+		low += 0.028 * (noise - low)
+		mid += 0.19 * (noise - mid)
+		var gust := 0.5 + 0.5 * sin(TAU * t / 3.0 + sin(TAU * t / 6.0))
+		var wave := low * (0.45 + 0.35 * gust)
+		match kind:
+			"water": wave += (mid + noise * 0.08) * (0.08 + 0.45 * gust * gust)
+			"marsh", "field":
+				var pitch := 2850 if kind == "marsh" else 1740
+				var chirp := maxf(0, sin(TAU * t * 4)) * maxf(0, sin(TAU * t * 0.5))
+				wave += 0.046 * chirp * sin(TAU * pitch * t + 18 * sin(t * 32))
+			"snow", "ridge":
+				var pitch := 530 if kind == "snow" else 235
+				wave += gust * (mid * 0.14 + 0.048 * sin(TAU * pitch * t + 30 * sin(t * 1.8)))
+			"sand": wave += (noise - mid) * gust * 0.12
+			"lava": wave += 0.08 * sin(TAU * 48 * t + 2 * gust) + (noise if noise > 0.998 else 0.0) * 0.44
+			"city": wave += 0.05 * sin(TAU * 100 * t) + gust * 0.035 * sin(TAU * 151 * t)
+		var edge := smoothstep(0.0, 0.06, minf(t, 6.0 - t))
+		pcm.encode_s16(i * 2, int(clampf(wave * edge, -1, 1) * 32767))
+	var clip := AudioStreamWAV.new()
+	clip.format = AudioStreamWAV.FORMAT_16_BITS
+	clip.mix_rate = RATE
+	clip.data = pcm
+	clip.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	clip.loop_end = SAMPLES
+	return clip

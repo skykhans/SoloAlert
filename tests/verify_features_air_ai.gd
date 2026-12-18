@@ -8,6 +8,114 @@ func run_suite() -> void:
 	verify_airdrop()
 	verify_ai_economy()
 	verify_ai_tactics()
+	verify_ai_endgame()
+	verify_ai_beachhead()
+
+func verify_ai_endgame() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "enemy_faction":"soviet"})
+	var ai := w.ai_commander
+	var map := w.battle_map
+	w.elapsed_time = 1000.0
+	var yard := w.find_first_building(1, "con_yard")
+	w._remove_entity(yard)
+	for y in range(24, 34):
+		for x in range(44, 58): map.set_tile(Vector2i(x, y), GameData.TileType.GRASS)
+	w.place_building(1, "war_factory", Vector2i(50, 27), true)
+	var truck := w.spawn_unit(1, "mcv", map.cell_to_world(Vector2i(49, 28)))
+	check(not w.can_deploy_at(map.world_to_cell(truck.position), truck), "Factory blocks the replacement yard")
+	ai._tick_ai()
+	check(truck.order_mode == Unit.OrderMode.MOVE and w.can_deploy_at(map.world_to_cell(truck.target_pos), truck), "Blocked MCV finds an open footprint")
+	check(ai._scout_cd > 0.0, "Army still receives orders during a blocked deployment")
+	for i in 100:
+		truck._physics_process(0.05)
+		if truck.order_mode == Unit.OrderMode.IDLE: break
+	ai._tick_ai()
+	check(w.has_building_type(1, "con_yard") and w.count_unit_type(1, "mcv") == 0, "Replacement yard deploys after moving")
+	var group: Array[Unit] = []
+	for i in 9: group.append(w.spawn_unit(1, "rhino_tank", map.cell_to_world(Vector2i(45 + i, 33))))
+	ai._scout_index = 0
+	ai._tactical._dispatch_scouts(group, [])
+	check(group.filter(func(u): return u.order_mode == Unit.OrderMode.ATTACK_MOVE).size() == 4, "Late scouting retains a reserve")
+	var edge := map.find_nearest_walkable(w.spawn_points[0] + Vector2i.LEFT * 8)
+	check(group.any(func(u): return u.target_pos == map.cell_to_world(edge)), "Scouts check the edge of the last enemy spawn")
+	for u in group: u.order_stop()
+	var enemy := w.find_first_building(0, "con_yard")
+	ai._contacts.assign([enemy])
+	ai._attack_cd = 0
+	ai._coordinate_army()
+	check(group.all(func(u): return u.order_mode == Unit.OrderMode.ATTACK_MOVE and u.target_pos == enemy.position), "A large late wave advances together and can fire en route")
+	check(ai._attack_cd == 3.5, "A full normal wave shortens the reinforcement interval")
+	for u in group: u.order_stop()
+	ai._contacts.clear()
+	ai._known_bases[enemy.position] = enemy.cost
+	ai._last_seen = map.cell_to_world(Vector2i(40, 30))
+	ai._memory_time = 20.0
+	ai._attack_cd = 0.0
+	ai._coordinate_army()
+	check(group.all(func(u): return u.target_pos == enemy.position), "Remembered structures take precedence over a stale mobile contact")
+	w.place_building(1, "radar", Vector2i(40, 25), true)
+	w.place_building(1, "tech_center", Vector2i(40, 30), true)
+	check(ai._pick_vehicle() == "v3_launcher", "A known land base prompts ranged siege production")
+	w.place_building(1, "service", Vector2i(46, 25), true)
+	group[0].hp = group[0].max_hp * 0.6
+	group[1].hp = group[1].max_hp * 0.2
+	group[2].parasite_team = 0
+	ai._manage_specialists()
+	check(group[0].order_mode == Unit.OrderMode.ATTACK_MOVE and group[1].order_mode == Unit.OrderMode.SEEK_SERVICE, "Only critically damaged armor abandons a late assault for repairs")
+	check(group[2].order_mode == Unit.OrderMode.SEEK_SERVICE, "Infested armor still requests immediate service at full health")
+
+func verify_ai_beachhead() -> void:
+	main._start_match({"map_id":"split_coast", "seed":2026, "enemy_faction":"allied"})
+	var map := w.battle_map
+	var ai := w.ai_commander
+	w.elapsed_time = 1000.0
+	for u in w.get_team_units(1): w._remove_entity(u)
+	var home := map.cell_to_world(Vector2i(45, 25))
+	var beach := map.cell_to_world(Vector2i(45, 51))
+	var shore := map.cell_to_world(Vector2i(45, 34))
+	var ferry := w.spawn_unit(1, "ferry", shore)
+	EntityBase.Logistics.board(w.spawn_unit(1, "gi", shore), ferry)
+	ai._crossing = {"enemy":0, "pickup":shore, "landing":beach, "goal":beach, "deadline":0.0, "outbound":true}
+	var reserve := w.spawn_unit(1, "grizzly_tank", home)
+	var field := w.place_building(1, "airfield", Vector2i(55, 24), true)
+	var wing := w.spawn_unit(1, "wing", field.position)
+	wing.landed = false
+	wing.is_air = true
+	wing.fuel = 6.0
+	ai._scout_cd = 8.0
+	ai._coordinate_army()
+	check(wing.order_mode == Unit.OrderMode.IDLE and wing.orders.is_empty(), "Out-of-range cover is not dispatched or queued")
+	wing.fuel = Unit.MAX_FUEL
+	ai._scout_cd = 0.0
+	ai._coordinate_army()
+	check(reserve.order_mode == Unit.OrderMode.ATTACK_MOVE and reserve.target_pos == shore, "Next wave assembles at the ferry pickup instead of roaming")
+	check(wing.target_pos == beach, "A sortie covers the loaded convoy even without visible enemies")
+	var waiting: Array[Unit] = []
+	for i in ferry.capacity: waiting.append(w.spawn_unit(1, "gi", home))
+	check(ai._naval.stage_reinforcements(waiting, w.get_team_units(1)).size() == 1, "Reinforcements en route count toward the next load")
+	var landed := w.spawn_unit(1, "grizzly_tank", beach)
+	var target := w.place_building(0, "power_plant", Vector2i(45, 55), true)
+	ai._contacts.assign([target])
+	wing.order_stop()
+	ai._coordinate_army()
+	check(landed.target_entity == target and reserve.target_pos == shore, "Forward armor attacks across the strait independently of the first home unit")
+	check(wing.target_pos == target.position, "Air support strikes a sighted beach defense")
+	ai._contacts.clear()
+	ai._known_bases[target.position] = target.cost
+	ai._crossing.outbound = false
+	ai._manage_ferry()
+	check(ai._crossing.goal.distance_to(target.position) <= 3 * BattleMap.TS and map.can_walk_between(map.world_to_cell(beach), map.world_to_cell(ai._crossing.goal)), "Follow-up landing pursues a reachable remembered site")
+	ai._crossing.blocked = true
+	reserve.order_stop()
+	check(ai._naval.stage_reinforcements([reserve], w.get_team_units(1)) == [reserve], "Blocked route releases reserves")
+	w._remove_entity(ferry)
+	w.place_building(1, "dock", ai._find_build_spot("dock"), true)
+	w.place_building(1, "refinery", Vector2i(67, 24), true)
+	w.team_state[1].credits = 0
+	ai._crossing.blocked = false
+	ai._plan_units()
+	ai._plan_units()
+	check(w.get_item_queue_count(1, "ferry") == 1 and w.get_active_queue_entry(1, "naval").paid == 0, "An active crossing queues one replacement ferry while waiting for ore")
 
 func verify_airfields() -> void:
 	main._start_match({"map_id":"ore_valley", "starting_credits":20000})

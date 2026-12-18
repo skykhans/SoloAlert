@@ -124,6 +124,7 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 			countries[seat.country] = true
 			faction_index[seat.faction] += 1
 		var match_seed := 3026 + games + series * maps.size()
+		if tournament and args.size() == 5: match_seed = int(args[3])
 		seed(match_seed)
 		world.start_match({"map_id":map_id, "seed":match_seed, "seats":seats, "mobile_start":free_for_all, "starting_credits":10000, "ai_difficulty":"normal"})
 		if free_for_all:
@@ -180,7 +181,7 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 				print("PROGRESS seconds=%d map=%s game=%.1f units=%d bases=%s kills=%d" % [clock, map_id, world.elapsed_time, world.units.size(), bases, world._sum_alliance_stats(true).units_killed + world._sum_alliance_stats(false).units_killed])
 				next_report += 60
 		if not index_valid(): return false
-		if free_for_all and not world.match_ended:
+		if free_for_all and world.surviving_sides().size() > 1:
 			for t in 8:
 				if world.remaining_bases(t) == 0: continue
 				var ai: SkirmishAI = player if t == 0 else world.commanders[t]
@@ -188,7 +189,10 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 				for u in world.get_team_units(t):
 					var key := "%s/%s" % [u.entity_id, Unit.OrderMode.keys()[u.order_mode]]
 					forces[key] = forces.get(key, 0) + 1
-				print("SURVIVOR seat=", t, " funds=", world.get_credits(t), " income=", world.team_state[t].stats.credits_earned, " intel=", ai._known_bases.size(), " crossing=", ai._crossing, " forces=", forces)
+				var sites := {}
+				for b in world.get_team_buildings(t):
+					if b.def_data.tab != "neutral" and b.entity_id != "wall": sites[b.grid_origin] = b.entity_id
+				print("SURVIVOR seat=", t, " funds=", world.get_credits(t), " income=", world.team_state[t].stats.credits_earned, " intel=", ai._known_bases.size(), " crossing=", ai._crossing, " forces=", forces, " sites=", sites)
 		if per_map:
 			for t in 8:
 				var seat: Dictionary = world.team_state[t]
@@ -303,6 +307,15 @@ func verify_routes() -> void:
 	check(carrier.passengers.size() == 1 and index_valid(), "Boarding removes the passenger from the index")
 	carrier.trigger_deploy()
 	check(carrier.passengers.is_empty() and index_valid(), "Unloading restores the passenger to the index")
+	# A pocket on the near side of an occupied tile is cut off on all four sides.
+	for y in range(22, 27):
+		for x in range(29, 36): map.set_tile(Vector2i(x, y), GameData.TileType.GRASS)
+	var center := Vector2i(33, 24)
+	map.set_building_footprint(center, Vector2i.ONE, true)
+	for cell in [Vector2i(31, 24), Vector2i(32, 23), Vector2i(32, 25)]:
+		map.set_tile(cell, GameData.TileType.WATER)
+	var approach := map.find_path(map.cell_to_world(Vector2i(29, 24)), map.cell_to_world(center))
+	check(not approach.is_empty() and approach[-1].distance_to(map.cell_to_world(center)) <= BattleMap.TS, "A trapped near edge does not block an approach from another side")
 
 func verify_crossing() -> void:
 	world.start_match({"map_id":"split_coast", "seed":2026, "starting_credits":10000})

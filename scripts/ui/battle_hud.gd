@@ -26,6 +26,7 @@ var _minimap: MinimapView
 var _repair_btn: Button
 var _sell_btn: Button
 var _power_buttons := {}
+var _funding_buttons := {}
 @onready var _power_meter: Control = %Meter
 var _tab_buttons: Dictionary = {}
 @onready var _vehicle_groups: HBoxContainer = %VehicleGroups
@@ -45,6 +46,8 @@ var _cmd_deploy_btn: Button
 
 # Top status alert
 var _alert_label: Label
+var _log_toggle := Button.new()
+var _log_list := ItemList.new()
 var _threats := Label.new()
 var _ranking := GridContainer.new()
 var _alert_timer: float = 0.0
@@ -61,6 +64,7 @@ var _pause_edge_btn: Button
 var _item_slots: Array[Dictionary]:
 	get: return _pages[active_tab].slots
 var _refresh_accum: float = 0.0
+var _ambient_timer := 0.0
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -77,11 +81,15 @@ func _disable_button_focus(root: Node) -> void:
 
 func bind_world(w: BattleWorld) -> void:
 	world_ref = w
+	_ambient_timer = 0.0
 	if not world_ref.hud_dirty.is_connected(_on_hud_dirty):
 		world_ref.hud_dirty.connect(_on_hud_dirty)
 		world_ref.production_finished.connect(_on_production_finished)
 	if not world_ref.status_message.is_connected(_on_status_message):
 		world_ref.status_message.connect(_on_status_message)
+		world_ref.event_log_changed.connect(_refresh_log)
+	_log_toggle.button_pressed = false
+	_refresh_log()
 	if not world_ref.match_finished.is_connected(_on_match_finished):
 		world_ref.match_finished.connect(_on_match_finished)
 	if not world_ref.pause_requested.is_connected(_on_pause_requested):
@@ -111,6 +119,10 @@ func bind_world(w: BattleWorld) -> void:
 func _process(delta: float) -> void:
 	if not visible:
 		return
+	_ambient_timer -= delta / Engine.time_scale
+	if _ambient_timer <= 0 and world_ref != null:
+		_ambient_timer = 0.6
+		AudioSynth.update_ambience(world_ref)
 	if _alert_timer > 0.0:
 		_alert_timer -= delta
 		if _alert_timer <= 0.0:
@@ -145,6 +157,7 @@ func _build_ui() -> void:
 	_minimap = MinimapView.new()
 	_radar_frame.add_child(_minimap)
 	_build_tools(%Tools)
+	_build_funding(%Funding)
 	_build_production(%Tabs, %Production)
 	_build_support()
 	_build_readouts(%Readouts)
@@ -219,6 +232,29 @@ func _build_tools(tools_row: HBoxContainer) -> void:
 	_power_meter.draw.connect(BuildSidebar.draw_power_meter.bind(self))
 	_power_meter.tooltip_text = tr("HUD_POWER_HINT")
 
+func _build_funding(row: HBoxContainer) -> void:
+	var label := Label.new()
+	label.text = tr("BUILD_PRIORITY")
+	label.add_theme_font_size_override("font_size", 13)
+	label.add_theme_color_override("font_color", Color("ffcf60"))
+	row.add_child(label)
+	var names := {"building":"CMD_BUILDINGS", "defense":"CMD_DEFENSE", "infantry":"CMD_INFANTRY",
+		"vehicle":"BUILD_TANKS", "naval":"BUILD_GROUP_NAVAL", "air":"BUILD_GROUP_AIR"}
+	for track in names:
+		var button := Button.new()
+		button.text = tr(names[track])
+		button.tooltip_text = tr("BUILD_PRIORITY_HINT") % button.text
+		button.add_theme_font_size_override("font_size", 13)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.toggle_mode = true
+		button.pressed.connect(func() -> void:
+			world_ref.team_state[0].priority_track = track if button.button_pressed else ""
+			AudioSynth.play("click")
+			_refresh_hud()
+		)
+		row.add_child(button)
+		_funding_buttons[track] = button
+
 func _build_production(tab_row: HBoxContainer, production: PanelContainer) -> void:
 	for t_id in ["main", "defense", "infantry", "vehicle"]:
 		var tb := Button.new()
@@ -277,13 +313,45 @@ func _build_support() -> void:
 		_power_buttons[id] = button
 
 func _build_readouts(readouts: MarginContainer) -> void:
+	var reports := VBoxContainer.new()
+	reports.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	reports.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	reports.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	readouts.add_child(reports)
+	_log_toggle.toggle_mode = true
+	_log_toggle.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_log_toggle.custom_minimum_size.x = 92
+	_log_toggle.tooltip_text = tr("LOG_HINT")
+	_log_toggle.toggled.connect(func(open: bool):
+		_log_list.visible = open
+		if open: _refresh_log()
+	)
+	reports.add_child(_log_toggle)
+	_log_list.custom_minimum_size = Vector2(300, 212)
+	_log_list.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_log_list.focus_mode = Control.FOCUS_NONE
+	_log_list.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.READOUT))
+	_log_list.add_theme_font_size_override("font_size", 14)
+	_log_list.add_theme_constant_override("v_separation", 7)
+	_log_list.item_clicked.connect(func(index: int, _at: Vector2, button: int):
+		if button != MOUSE_BUTTON_LEFT: return
+		var point: Vector2 = world_ref.battle_log[index].pos
+		world_ref.camera.jump_to(point)
+		world_ref.fx.spawn_move_marker(point, false)
+	)
+	_log_list.hide()
+	reports.add_child(_log_list)
+	var banner := MarginContainer.new()
+	banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	banner.add_theme_constant_override("margin_left", 100)
+	readouts.add_child(banner)
 	_alert_label = Label.new()
 	_alert_label.custom_maximum_size.x = 720
 	_alert_label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_alert_label.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	_alert_label.add_theme_font_override("font", UITheme.get_bold_font())
 	_alert_label.add_theme_stylebox_override("normal", UITheme.plate(UITheme.Plate.READOUT))
-	readouts.add_child(_alert_label)
+	banner.add_child(_alert_label)
 	_threats.size_flags_horizontal = Control.SIZE_SHRINK_END
 	_threats.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	_threats.add_theme_stylebox_override("normal", UITheme.plate(UITheme.Plate.READOUT))
@@ -415,6 +483,17 @@ func _on_production_finished(id: String) -> void:
 				break
 	UITheme.illuminate(target, Color(1.4, 2.2, 1.6), 0.52)
 
+func _refresh_log() -> void:
+	_log_toggle.text = tr("LOG_TITLE") % world_ref.battle_log.size()
+	UITheme.set_button_disabled(_log_toggle, world_ref.battle_log.is_empty())
+	if _log_toggle.disabled: _log_toggle.button_pressed = false
+	_log_list.clear()
+	if not _log_list.visible: return
+	for event in world_ref.battle_log:
+		var seconds := int(event.time)
+		var index := _log_list.add_item("%02d:%02d   %s" % [seconds / 60, seconds % 60, event.text])
+		_log_list.set_item_custom_fg_color(index, event.color)
+
 func _on_status_message(text: String, color: Color) -> void:
 	_alert_label.text = text
 	_alert_label.add_theme_color_override("font_color", color.lightened(0.22))
@@ -430,6 +509,10 @@ func _refresh_hud() -> void:
 		return
 	var t: int = GameData.Team.PLAYER
 	_credits_label.text = "$ %d" % world_ref.get_credits(t)
+	for track in _funding_buttons:
+		var button: Button = _funding_buttons[track]
+		button.button_pressed = world_ref.team_state[t].priority_track == track
+		UITheme.set_button_disabled(button, world_ref.spectating)
 	var secs := maxi(0, BattleWorld.MATCH_LIMIT - int(world_ref.elapsed_time))
 	_timer_label.text = "%02d:%02d" % [secs / 60, secs % 60]
 

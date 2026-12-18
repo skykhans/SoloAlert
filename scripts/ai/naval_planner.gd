@@ -198,8 +198,42 @@ func _update_crossing_goal(map: BattleMap) -> bool:
 		if approach == Vector2.INF: continue
 		ai._crossing.goal = approach
 		best = value
+	if best == -INF and ai.world_ref.elapsed_time > 900.0:
+		var nearest := INF
+		for pos: Vector2 in ai._known_bases:
+			var distance := pos.distance_squared_to(ai._crossing.landing)
+			if distance >= nearest: continue
+			var approach := map.approach_point(ai._crossing.landing, pos, 3 * BattleMap.TS)
+			if approach == Vector2.INF: continue
+			ai._crossing.goal = approach
+			nearest = distance
 	var goal_cell := map.find_nearest_walkable(map.world_to_cell(ai._crossing.goal))
 	return map.can_walk_between(landing, goal_cell)
+
+func stage_reinforcements(available: Array[Unit], troops: Array[Unit]) -> Array[Unit]:
+	var plan := ai._crossing
+	if plan.get("blocked", false) or plan.get("returning", false): return available
+	var map: BattleMap = ai.world_ref.battle_map
+	if map.can_walk_between(map.world_to_cell(plan.pickup), map.world_to_cell(plan.landing)): return available
+	var seats := 0
+	for u in troops:
+		if u.entity_id == "ferry": seats += u.capacity
+		elif u.order_mode == Unit.OrderMode.BOARD and u.target_entity is Unit and u.target_entity.entity_id == "ferry": seats -= 1
+		elif u.order_mode == Unit.OrderMode.ATTACK_MOVE and u.target_pos == plan.pickup and can_embark(u, "ferry", plan.pickup): seats -= 1
+	if seats <= 0: return available
+	var others: Array[Unit] = []
+	var candidates: Array[Unit] = []
+	for u in available:
+		if can_embark(u, "ferry", plan.pickup): candidates.append(u)
+		else: others.append(u)
+	candidates.sort_custom(func(a, b): return a.position.distance_squared_to(plan.pickup) < b.position.distance_squared_to(plan.pickup))
+	for u in candidates:
+		if seats <= 0:
+			others.append(u)
+			continue
+		seats -= 1
+		if u.position.distance_squared_to(plan.pickup) > 96.0 * 96.0: u.order_attack_move(plan.pickup)
+	return others
 
 func _stage_and_board_ferries(fleet: Array[Unit], troops: Array[Unit], loaded: int, capacity: int) -> void:
 	var world: BattleWorld = ai.world_ref

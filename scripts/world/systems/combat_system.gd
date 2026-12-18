@@ -460,6 +460,8 @@ static func _launch_rounds(world: BattleWorld, attacker: EntityBase, target: Ent
 	if proj_type == "depth_charge" and attacker.position.distance_to(point) > weapon.range * 0.6:
 		if not world.fx.has_sortie(attacker): world.fx.launch_sortie(attacker, muzzle, target, point, damage, false)
 		return
+	if proj_type in ["shell", "dual_shell"] and attacker is Unit and not attacker._is_naval and attacker.visible:
+		world.fx.cannon_blast(attacker.position, muzzle.direction_to(point), proj_type == "dual_shell")
 	if proj_type == "dual_shell" or proj_type == "salvo":
 		var perp := muzzle.direction_to(point).orthogonal() * 5.0
 		world.fx.spawn_projectile(muzzle - perp, target, point - perp, weapon, attacker.team, damage * 0.55, attacker, target == null)

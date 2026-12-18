@@ -17,6 +17,9 @@ func _ready() -> void:
 		config.set_value("options", "sfx_volume", volume)
 		config.set_value("options", "music_volume", volume)
 		config.erase_section_key("options", "volume")
+	if not config.has_section_key("options", "eva_volume"):
+		config.set_value("options", "eva_volume", channel_volume("sfx"))
+		config.set_value("options", "eva", option("sfx", true))
 	apply_audio()
 	AudioSynth.set_muted(option("mute", false))
 	if config.has_section_key("options", "size"):
@@ -28,7 +31,8 @@ func channel_volume(channel: String) -> float:
 func apply_audio() -> void:
 	AudioSynth.set_channel_volumes(
 		channel_volume("sfx") if option("sfx", true) else 0.0,
-		channel_volume("music") if option("music", true) else 0.0)
+		channel_volume("music") if option("music", true) else 0.0,
+		channel_volume("eva") if option("eva", true) else 0.0)
 
 func option(key: String, default_value: Variant) -> Variant:
 	return config.get_value("options", key, default_value)

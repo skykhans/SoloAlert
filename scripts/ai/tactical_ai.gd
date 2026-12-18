@@ -89,7 +89,7 @@ func coordinate_army() -> void:
 	if intel.threat == Vector2.ZERO:
 		_try_offensive_iron_curtain(forces.active_armor)
 	# A lone raider must not pin the entire army to its own perimeter.
-	var pursue_base: bool = w.elapsed_time > 900 and intel.primary is Unit and intel.primary.entity_id != "mcv"
+	var pursue_base: bool = w.elapsed_time > 900 and (intel.primary == null or (intel.primary is Unit and intel.primary.entity_id != "mcv"))
 	if pursue_base or (intel.objective == Vector2.ZERO and intel.threat == Vector2.ZERO):
 		var base := _resolve_known_base_objective(intel.home, available, aircraft)
 		if base != Vector2.ZERO:
@@ -106,7 +106,11 @@ func coordinate_army() -> void:
 	if intel.ally_attacker != null and available.size() >= 2:
 		available = _reinforce_ally(intel.ally_attacker, available)
 		forces.available = available
-	if intel.objective == Vector2.ZERO and (not available.is_empty() or not aircraft.is_empty()) and ai._scout_cd <= 0.0:
+	if w.elapsed_time > 900.0 and intel.threat == Vector2.ZERO and not ai._crossing.is_empty():
+		available = ai._naval.stage_reinforcements(available, troops)
+		forces.available = available
+	var searching: bool = pursue_base and ai._known_bases.is_empty() and intel.threat == Vector2.ZERO
+	if (intel.objective == Vector2.ZERO or searching) and (not available.is_empty() or not aircraft.is_empty()) and ai._scout_cd <= 0.0:
 		_dispatch_scouts(available, aircraft)
 		return
 	_launch_attack_wave(intel, forces)
@@ -160,6 +164,12 @@ func _assess_threats_and_targets(bases: Array[Building], troops: Array[Unit]) ->
 	var air_primary: EntityBase
 	var best_air := -INF
 	var sample_ground := _find_sample_ground(troops)
+	var landed: Unit
+	if not ai._crossing.is_empty() and sample_ground != null and not can_reach(sample_ground, ai._crossing.landing):
+		for u in troops:
+			if not u._is_naval and not u._is_air_def and not u.get_active_weapon().is_empty() and can_reach(u, ai._crossing.landing):
+				landed = u
+				break
 	for target in ai._contacts:
 		if target.entity_id == "wall": continue
 		var tpos: Vector2 = target.position
@@ -178,11 +188,14 @@ func _assess_threats_and_targets(bases: Array[Building], troops: Array[Unit]) ->
 				if yard.position.distance_squared_to(tpos) < ally_threat_r2:
 					ally_attacker = target
 					break
+		if ai.world_ref.elapsed_time > 900.0 and target is Building and target.def_data.tab == "neutral": continue
 		var value := objective_value(target) - home.distance_to(tpos) * 0.1
 		if value > best_air:
 			best_air = value
 			air_primary = target
-		if sample_ground != null and not can_reach(sample_ground, tpos): continue
+		if sample_ground != null and not can_reach(sample_ground, tpos):
+			# The first ground unit can be on the opposite shore from the landing force.
+			if landed == null or not target is Building or target.team != ai._crossing.enemy or not can_reach(landed, tpos): continue
 		if value > best:
 			secondary = primary
 			secondary_value = best
@@ -310,7 +323,7 @@ func _resolve_known_base_objective(home: Vector2, available: Array[Unit], aircra
 	for pos: Vector2 in ai._known_bases:
 		var distance := home.distance_squared_to(pos)
 		if distance >= nearest: continue
-		var reachable := not aircraft.is_empty()
+		var reachable := aircraft.any(func(wing: Unit): return _in_sortie_range(wing, pos))
 		if not reachable:
 			for u in available:
 				if can_reach(u, pos):
@@ -320,6 +333,10 @@ func _resolve_known_base_objective(home: Vector2, available: Array[Unit], aircra
 		objective = pos
 		nearest = distance
 	return objective
+
+func _in_sortie_range(wing: Unit, point: Vector2) -> bool:
+	var required := wing.position.distance_to(point) + point.distance_to(wing.parking_position())
+	return required < wing.fuel * wing.move_speed
 
 func _dispatch_air_and_drops(bases: Array[Building], aircraft: Array[Unit], intel: Dictionary) -> void:
 	var w: BattleWorld = ai.world_ref
@@ -332,6 +349,14 @@ func _dispatch_air_and_drops(bases: Array[Building], aircraft: Array[Unit], inte
 	var air_objective := air_primary.position if air_primary != null else objective
 	var destination := threat if threat != Vector2.ZERO else (ally_attacker.position if ally_attacker != null else air_objective)
 	var air_mission: EntityBase = attacker if threat != Vector2.ZERO else (ally_attacker if ally_attacker != null else (air_primary if air_primary != null else primary))
+	var crossing := ai._crossing
+	if threat == Vector2.ZERO and ally_attacker == null and crossing.get("outbound", false) and not crossing.get("blocked", false) and not crossing.get("returning", false):
+		destination = crossing.landing
+		air_mission = null
+		for contact in ai._contacts:
+			if contact.position.distance_squared_to(crossing.landing) > 420.0 * 420.0 or (contact is Unit and contact.is_air): continue
+			if air_mission == null or objective_value(contact) > objective_value(air_mission): air_mission = contact
+		if air_mission != null: destination = air_mission.position
 	if destination == Vector2.ZERO:
 		return
 	for site: Building in bases:
@@ -339,8 +364,12 @@ func _dispatch_air_and_drops(bases: Array[Building], aircraft: Array[Unit], inte
 		var map: BattleMap = w.battle_map
 		var cell := map.find_nearest_walkable(map.world_to_cell(destination))
 		w.launch_airdrop(site, map.cell_to_world(cell))
-	for wing in aircraft:
-		if air_mission == null or wing.can_target(air_mission): wing.order_attack_move(destination)
+	for i in range(aircraft.size() - 1, -1, -1):
+		var wing := aircraft[i]
+		if not _in_sortie_range(wing, destination): continue
+		if air_mission == null or wing.can_target(air_mission):
+			wing.order_attack_move(destination)
+			aircraft.remove_at(i)
 
 func _defend_base(intel: Dictionary, available: Array[Unit], wounded_home: Array[Unit]) -> Dictionary:
 	var w: BattleWorld = ai.world_ref
@@ -402,24 +431,31 @@ func _dispatch_scouts(available: Array[Unit], aircraft: Array[Unit]) -> void:
 	# Once the original bases have been checked, search for expansions.
 	var map: BattleMap = w.battle_map
 	if w.elapsed_time > 120.0:
+		if w.elapsed_time > 900.0:
+			# Sweep around former yards first, including the edges hidden by shroud.
+			for spawn in destinations.duplicate():
+				for offset in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+					var edge: Vector2i = spawn + offset * 8
+					if map.in_bounds(edge): destinations.append(edge)
 		destinations.append_array(map.ore_spawners)
 		for y in range(5, map.side, 10):
 			for x in range(5, map.side, 10):
 				destinations.append(Vector2i(x, y))
 	ai._scout_cd = 8.0 if w.elapsed_time > 300.0 else 18.0
 	var air_scouts := mini(aircraft.size(), 3 if w.elapsed_time > 600.0 else 1)
-	for i in air_scouts:
-		aircraft[i].order_attack_move(map.cell_to_world(destinations[ai._scout_index % destinations.size()]))
-		ai._scout_index += 1
 	var scouts := available.size() if w.elapsed_time > 120 and available.size() >= 3 else mini(1, available.size())
-	var limit := ai._scout_index + destinations.size()
-	for i in scouts:
-		var scout := available[i]
+	if w.elapsed_time > 900:
+		scouts = mini(scouts, 4)
+		available.sort_custom(func(a: Unit, b: Unit): return a._is_air_def and not b._is_air_def)
+	for i in air_scouts + scouts:
+		var scout := aircraft[i] if i < air_scouts else available[i - air_scouts]
+		var limit := ai._scout_index + destinations.size()
 		while ai._scout_index < limit:
 			var cell := destinations[ai._scout_index % destinations.size()]
 			ai._scout_index += 1
-			if not scout.is_air: cell = map.find_nearest_walkable(cell)
+			if not scout._is_air_def: cell = map.find_nearest_walkable(cell)
 			var dest := map.cell_to_world(cell)
+			if scout._is_wing and not _in_sortie_range(scout, dest): continue
 			if can_reach(scout, dest):
 				scout.order_attack_move(dest)
 				break
@@ -450,7 +486,8 @@ func _launch_attack_wave(intel: Dictionary, forces: Dictionary) -> void:
 		if available.size() < needed: return
 	var main_force: Array[Unit] = []
 	var flank := 0
-	if ai.difficulty != "easy" and secondary_value >= 1000.0 and secondary.position.distance_squared_to(objective) > 9216.0 and available.size() >= ai._wave_threshold:
+	var siege := w.elapsed_time > 900.0 and available.size() >= ai._wave_threshold and (primary == null or primary is Building)
+	if not siege and ai.difficulty != "easy" and secondary_value >= 1000.0 and secondary.position.distance_squared_to(objective) > 9216.0 and available.size() >= ai._wave_threshold:
 		flank = available.size() / 3
 		available.sort_custom(func(a: Unit, b: Unit): return a.position.distance_squared_to(secondary.position) < b.position.distance_squared_to(secondary.position))
 	var sent := 0
@@ -473,7 +510,7 @@ func _launch_attack_wave(intel: Dictionary, forces: Dictionary) -> void:
 				chrono_squad.append(u)
 		if chrono_squad.size() >= 3 or (chrono_squad.size() >= 2 and w.elapsed_time > 240.0):
 			w.fire_power(t, "chronosphere", objective, chrono_squad)
-	var focus := primary != null and (primary.entity_id in ["harvester", "mcv"] or (w.elapsed_time > 900.0 and primary.entity_id == "con_yard"))
+	var focus := primary != null and primary.entity_id in ["harvester", "mcv"]
 	for u in main_force:
 		if not can_reach(u, objective): continue
 		if primary != null and ai.difficulty != "easy" and (focus or u.position.distance_to(objective) < 320.0):
@@ -483,7 +520,7 @@ func _launch_attack_wave(intel: Dictionary, forces: Dictionary) -> void:
 	if sent > 0:
 		var base_cd := 22.0 if ai.difficulty == "easy" else (14.0 if ai.difficulty == "normal" else 10.0)
 		ai._attack_cd = base_cd * ([1.0, 0.75, 1.25][ai.style])
-		if w.elapsed_time > 900.0: ai._attack_cd *= 0.5
+		if w.elapsed_time > 900.0: ai._attack_cd *= 0.25 if sent >= ai._wave_threshold else 0.5
 
 func spy_target(origin: Vector2) -> Building:
 	var w: BattleWorld = ai.world_ref
@@ -567,13 +604,17 @@ func nearby_shelter(unit: Unit, shelters: Array[Building], occupied: Dictionary)
 func assign_service(troops: Array[Unit], facilities: Array[Building], reserved: Dictionary) -> bool:
 	var helpers: Array[Unit] = []
 	var patients: Array[Unit] = []
+	var late: bool = ai.world_ref.elapsed_time > 900.0
 	for u in troops:
 		var om := u.order_mode
 		if om == Unit.OrderMode.BOARD or om == Unit.OrderMode.CHARGE or om == Unit.OrderMode.CAPTURE_OR_REPAIR or om == Unit.OrderMode.REPAIR_BRIDGE or om == Unit.OrderMode.SERVICE or om == Unit.OrderMode.SEEK_SERVICE: continue
 		if reserved.has(u) or u.entity_id == "ferry": continue
 		if u.is_repair_vehicle() and (om == Unit.OrderMode.IDLE or om == Unit.OrderMode.GUARD) and u.parasite_team < 0:
 			helpers.append(u)
-		if EntityBase.Logistics.needs_service(u) and (not u.demolition.is_empty() or u.parasite_team >= 0 or u.get_hp_ratio() < 0.75): patients.append(u)
+		if not EntityBase.Logistics.needs_service(u): continue
+		var attacking := om == Unit.OrderMode.ATTACK_MOVE or om == Unit.OrderMode.ATTACK_TARGET
+		var threshold := 0.28 if late and attacking and not u._is_naval else 0.75
+		if not u.demolition.is_empty() or u.parasite_team >= 0 or u.get_hp_ratio() < threshold: patients.append(u)
 	patients.sort_custom(func(a: Unit, b: Unit):
 		if a.demolition.is_empty() != b.demolition.is_empty(): return not a.demolition.is_empty()
 		if (a.parasite_team >= 0) != (b.parasite_team >= 0): return a.parasite_team >= 0

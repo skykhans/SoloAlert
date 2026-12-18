@@ -154,7 +154,7 @@ static func build_pause_overlay(hud: BattleHUD) -> void:
 	p_panel.add_child(p_pad)
 
 	var pause_vbox := VBoxContainer.new()
-	pause_vbox.add_theme_constant_override("separation", 12)
+	pause_vbox.add_theme_constant_override("separation", 8)
 	p_pad.add_child(pause_vbox)
 
 	var p_title := Label.new()
@@ -186,6 +186,7 @@ static func build_pause_overlay(hud: BattleHUD) -> void:
 
 	_add_audio_row(pause_vbox, "music", hud.tr("MATCH_MUSIC"))
 	_add_audio_row(pause_vbox, "sfx", hud.tr("MATCH_SFX"))
+	_add_audio_row(pause_vbox, "eva", hud.tr("MATCH_EVA"))
 	hud._pause_edge_btn = CheckButton.new()
 	hud._pause_edge_btn.text = hud.tr("MATCH_EDGE_SCROLL")
 	hud._pause_edge_btn.custom_minimum_size.y = 36
