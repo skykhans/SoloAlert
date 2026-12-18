@@ -12,7 +12,7 @@ const UNIT_FIELDS := {
 	"is_drone": TYPE_BOOL, "capacity": TYPE_INT, "submerged": TYPE_BOOL, "sonar": TYPE_BOOL,
 	"depth_charge": TYPE_DICTIONARY, "detect_spy": TYPE_BOOL, "can_deploy": TYPE_BOOL, "deploy_building": TYPE_STRING,
 	"can_capture": TYPE_BOOL, "can_cloak": TYPE_BOOL, "can_chrono_blink": TYPE_BOOL, "can_harvest": TYPE_BOOL,
-	"harvest_capacity": TYPE_INT, "harvest_rate": TYPE_FLOAT, "self_heal": TYPE_FLOAT,
+	"harvest_capacity": TYPE_INT, "harvest_interval": TYPE_FLOAT, "self_heal": TYPE_FLOAT,
 	"marine_animal": TYPE_BOOL, "c4_building_damage": TYPE_INT, "squad_size": TYPE_INT, "plane_hp": TYPE_INT,
 	"carrier": TYPE_BOOL, "fuse": TYPE_FLOAT, "reveal_time": TYPE_FLOAT,
 }
@@ -52,8 +52,11 @@ func validate() -> void:
 	for id in GameData.UNITS:
 		var d: Dictionary = GameData.UNITS[id]
 		var w := "unit." + str(id)
-		_check_common(w, id, d, UNIT_FIELDS, UNIT_TABS, known_requires, all_countries)
-		_positive(w, d, ["speed", "radius"])
+		var required := ["speed", "radius"]
+		if d.get("can_harvest", false): required.append_array(["harvest_capacity", "harvest_interval"])
+		if not _check_common(w, id, d, UNIT_FIELDS, UNIT_TABS, known_requires, all_countries, required): continue
+		_positive(w, d, required)
+		if id == "mcv" and not d.has("deploy_building"): fail(w, "missing deploy_building")
 		if d.has("producer") and not GameData.BUILDINGS.has(d.producer): fail(w, "unknown producer '%s'" % d.producer)
 		if d.has("deploy_building") and not GameData.BUILDINGS.has(d.deploy_building): fail(w, "unknown deploy_building '%s'" % d.deploy_building)
 		for key in ["weapon", "deployed_weapon", "anti_air_weapon", "depth_charge"]:
@@ -61,12 +64,13 @@ func validate() -> void:
 	for id in GameData.BUILDINGS:
 		var d: Dictionary = GameData.BUILDINGS[id]
 		var w := "building." + str(id)
-		_check_common(w, id, d, BUILDING_FIELDS, BUILDING_TABS, known_requires, all_countries)
+		if not _check_common(w, id, d, BUILDING_FIELDS, BUILDING_TABS, known_requires, all_countries, ["size"]): continue
 		if d.get("size") is Vector2i and (d.size.x <= 0 or d.size.y <= 0): fail(w, "size must be positive")
 		if d.get("weapon") is Dictionary: _check_weapon(w + ".weapon", d.weapon)
 		if (d.has("superweapon") or d.has("support")) and not GameData.POWER_COOLDOWNS.has(id):
 			fail(w, "power building has no POWER_COOLDOWNS entry")
 
+	if not failures.is_empty(): return
 	# Faction variants produced at runtime must remain internally consistent too.
 	for id in GameData.UNITS:
 		for faction in ["allied", "soviet"]:
@@ -74,29 +78,32 @@ func validate() -> void:
 				var v: Dictionary = GameData.faction_item(GameData.UNITS[id], faction, country)
 				if v.get("weapon") is Dictionary: _check_weapon("variant.%s.%s" % [id, country], v.weapon)
 
-func _check_common(w: String, id: String, d: Dictionary, fields: Dictionary, tabs: Array, known_requires: Dictionary, countries: Array) -> void:
+func _check_common(w: String, id: String, d: Dictionary, fields: Dictionary, tabs: Array, known_requires: Dictionary, countries: Array, required: Array) -> bool:
+	var before := failures.size()
 	for key in d:
 		checks += 1
 		if not fields.has(key):
 			fail(w, "unknown field '%s' (typo or missing from validator whitelist)" % key)
 		elif not _type_ok(d[key], fields[key]):
 			fail(w, "field '%s' expected %s, got %s" % [key, type_string(fields[key]), type_string(typeof(d[key]))])
-	for key in ["id", "name", "faction", "tab", "cost", "build_time", "hp", "sight", "armor", "requires", "desc"]:
+	for key in ["id", "name", "faction", "tab", "cost", "build_time", "hp", "sight", "armor", "requires", "desc"] + required:
 		checks += 1
 		if not d.has(key): fail(w, "missing required field '%s'" % key)
-	if d.get("id") != id: fail(w, "id '%s' does not match dictionary key" % d.get("id"))
+	if failures.size() != before: return false
+	if d.id != id: fail(w, "id '%s' does not match dictionary key" % d.get("id"))
 	if not FACTIONS.has(d.get("faction")): fail(w, "invalid faction '%s'" % d.get("faction"))
 	if not tabs.has(d.get("tab")): fail(w, "invalid tab '%s'" % d.get("tab"))
 	if not ARMORS.has(d.get("armor")): fail(w, "invalid armor '%s'" % d.get("armor"))
 	if d.has("country") and not countries.has(d.country): fail(w, "invalid country '%s'" % d.country)
 	if float(d.get("cost", -1)) < 0: fail(w, "cost must be >= 0")
 	_positive(w, d, ["build_time", "hp", "sight"])
-	if not d.get("requires") is Array: return
 	for req in d.requires:
 		checks += 1
 		if not known_requires.has(req): fail(w, "requires unknown building '%s'" % req)
+	return true
 
 func _check_weapon(w: String, weapon: Dictionary) -> void:
+	var before := failures.size()
 	for key in weapon:
 		checks += 1
 		if not WEAPON_FIELDS.has(key):
@@ -106,11 +113,13 @@ func _check_weapon(w: String, weapon: Dictionary) -> void:
 	for key in ["damage", "cooldown", "range", "proj_type"]:
 		checks += 1
 		if not weapon.has(key): fail(w, "missing weapon field '%s'" % key)
+	if failures.size() != before: return
 	if weapon.has("damage_type") and not GameData.ARMOR_MULTIPLIERS.has(weapon.damage_type):
 		fail(w, "damage_type '%s' has no armor multipliers" % weapon.damage_type)
 	if float(weapon.get("damage", 0)) < 0: fail(w, "damage must be >= 0")
 	_positive(w, weapon, ["cooldown", "range"])
-	if float(weapon.get("min_range", 0.0)) >= float(weapon.get("range", INF)): fail(w, "min_range must be < range")
+	var minimum: float = weapon.get("min_range", 0.0)
+	if minimum < 0 or minimum >= weapon.range: fail(w, "min_range must be >= 0 and < range")
 	if weapon.get("air_only", false) and not weapon.get("can_hit_air", false): fail(w, "air_only requires can_hit_air")
 	var proj := str(weapon.get("proj_type", ""))
 	if proj.is_empty(): fail(w, "empty projectile type")

@@ -131,9 +131,10 @@ static func process_harvester(u: Unit, delta: float) -> bool:
 	return u._follow_route(ore_world, delta)
 
 static func collect_ore(u: Unit, cell: Vector2i, delta: float) -> void:
+	var interval: float = u.def_data.harvest_interval
 	u._harvest_tick += delta
-	while u._harvest_tick >= 0.42 - 0.000001:
-		u._harvest_tick = maxf(0.0, u._harvest_tick - 0.42)
+	while u._harvest_tick >= interval - 0.000001:
+		u._harvest_tick = maxf(0.0, u._harvest_tick - interval)
 		var gained: int = u.world_ref.battle_map.harvest_cell(cell)
 		if gained == 0: break
 		u.cargo = mini(u.harvest_capacity, u.cargo + gained)

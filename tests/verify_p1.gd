@@ -145,7 +145,7 @@ func verify_task06_stats() -> void:
 	check(u_errors.is_empty(), "06 All %d units and variants match GameData runtime fields %s" % [GameData.UNITS.size(), u_errors])
 
 	# Runtime discrepancy verification for Task 06:
-	# 1) Harvester real harvest rate vs unused harvest_rate=140.0
+	# 1) Harvester yield at the configured 0.42 s interval
 	var ore_c := Vector2i(36, 36)
 	var gem_c := Vector2i(38, 36)
 	w.battle_map.set_tile(ore_c, GameData.TileType.ORE)

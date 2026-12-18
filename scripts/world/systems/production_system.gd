@@ -483,7 +483,7 @@ func deploy_mcv(mcv: Unit) -> bool:
 	var t: int = mcv.team
 	var selected := mcv in world.selected_entities
 	world._remove_entity(mcv)
-	var yard := place_building(t, "con_yard", origin, true, mcv.faction)
+	var yard := place_building(t, mcv.def_data.deploy_building, origin, true, mcv.faction)
 	yard.hp = yard.max_hp * mcv.get_hp_ratio()
 	if t == GameData.Team.PLAYER:
 		if selected: world._add_to_selection(yard)

@@ -15,12 +15,12 @@ func _ready() -> void:
 		code += FileAccess.get_file_as_string(path)
 	for proj in validator.projectiles:
 		if not code.contains('"%s"' % proj): validator.fail(proj, "no projectile handler")
-	var invalid: Dictionary = GameData.UNITS.gi.weapon.duplicate()
-	invalid["min_ragne"] = 1.0
-	var probe := preload("res://scripts/core/data/definition_validator.gd").new()
-	probe._check_weapon("probe", invalid)
-	if probe.failures.size() != 1 or not probe.failures[0].contains("min_ragne"):
-		validator.fail("probe", "misspelled weapon field was not identified")
+	for change in [{"min_ragne": 1.0}, {"range": []}, {"min_range": -1}, {"min_range": GameData.UNITS.gi.weapon.range}]:
+		var invalid: Dictionary = GameData.UNITS.gi.weapon.merged(change, true)
+		var probe := preload("res://scripts/core/data/definition_validator.gd").new()
+		probe._check_weapon("probe", invalid)
+		if probe.failures.size() != 1 or not probe.failures[0].contains(change.keys()[0]):
+			validator.fail("probe", "invalid weapon field was not identified: " + str(change))
 	for message in validator.failures: printerr("[FAIL] ", message)
 	var failures := validator.failures
 	var checks := validator.checks

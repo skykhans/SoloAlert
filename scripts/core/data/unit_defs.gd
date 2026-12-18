@@ -403,7 +403,7 @@ const UNITS := {
 		"has_turret": false,
 		"can_harvest": true,
 		"harvest_capacity": 700,
-		"harvest_rate": 140.0,
+		"harvest_interval": 0.42,
 		"requires": ["war_factory", "refinery"],
 		"desc": "自动寻找矿脉采集矿石与宝石并运回精炼厂换取资金。",
 	},
