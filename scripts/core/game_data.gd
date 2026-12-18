@@ -24,17 +24,7 @@ enum Team {
 	NEUTRAL = 8,
 }
 
-enum TileType {
-	GRASS = 0,
-	DIRT = 1,
-	ROAD = 2,
-	WATER = 3,
-	BRIDGE = 4,
-	CLIFF = 5,
-	ORE = 6,
-	GEM = 7,
-	TREE = 8,
-}
+const TileType := WorldDefs.TileType
 
 const COUNTRIES: Dictionary = WorldDefs.COUNTRIES
 const AIR_SLOTS: int = WorldDefs.AIR_SLOTS

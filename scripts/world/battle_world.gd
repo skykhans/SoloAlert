@@ -3,6 +3,7 @@ extends Node2D
 ## Core RTS match simulation, selection, orders, production queues, power, and win/loss controller.
 
 signal hud_dirty
+signal production_finished(id: String)
 signal match_finished(victory: bool, stats: Dictionary)
 signal status_message(text: String, color: Color)
 signal pause_requested
@@ -187,6 +188,7 @@ func start_match(config: Dictionary) -> void:
 	for t in team_state:
 		_spawn_starting_base(t, get_team_faction(t), spawn_points[t])
 
+	if map_id == "metro": _place_city_blocks()
 	var sites := {"oil":Vector2i(26, 24), "hospital":Vector2i(56, 56), "depot":Vector2i(34, 61), "outpost":Vector2i(24, 57)}
 	if battle_map.side == BattleMap.LARGE:
 		sites = BattleMap.MapGenerator.large_sites(map_id)
@@ -210,7 +212,6 @@ func start_match(config: Dictionary) -> void:
 		for point in [Vector2i(31, 42), Vector2i(52, 42)]:
 			var site := battle_map.nearest_buildable(point * factor, GameData.BUILDINGS.oil.size, 3, occupied)
 			if site.x >= 0: place_building(GameData.Team.NEUTRAL, "oil", site, true)
-
 	else:
 		_place_contested_sites(map_id, occupied)
 
@@ -222,7 +223,19 @@ func start_match(config: Dictionary) -> void:
 	camera.jump_to(battle_map.cell_to_world(spawn_points[GameData.Team.PLAYER]))
 	hud_dirty.emit()
 
-# -----------------------------------------------------------------------------
+func _place_city_blocks() -> void:
+	# Twelve residential blocks, four reserved for mines. Keep both carriageways clear.
+	var scale_factor := battle_map.side / BattleMap.W
+	var lots := [Vector2i(2,2), Vector2i(6,6)] if scale_factor == 1 else [Vector2i(4,4), Vector2i(14,14), Vector2i(4,14), Vector2i(14,4)]
+	for row in 2:
+		for col in 4:
+			if row == 1 and col in [1,3]: continue
+			var block := Vector2i(22 + col * 10, 22 + row * 10) * scale_factor
+			for lot: Vector2i in lots:
+				var cell := block + lot
+				place_building(GameData.Team.NEUTRAL, "outpost", cell, true)
+				place_building(GameData.Team.NEUTRAL, "outpost", Vector2i.ONE * (battle_map.side - 2) - cell, true)
+
 # Mirror both the oil and its two garrisons around the map centre.
 func _place_contested_sites(map_id: String, occupied: Dictionary) -> void:
 	const ANCHORS := {
@@ -231,10 +244,11 @@ func _place_contested_sites(map_id: String, occupied: Dictionary) -> void:
 		"iron_fortress":[Vector2i(34, 42), Vector2i(59, 81)],
 		"split_coast":[Vector2i(36, 30), Vector2i(81, 48)],
 		"tidal_bay":[Vector2i(31, 24), Vector2i(49, 49)],
-		"polar_sound":[Vector2i(28, 83), Vector2i(28, 83)],
-		"coral_sea":[Vector2i(49, 51), Vector2i(49, 51)],
+		"polar_sound":[Vector2i(28, 83)],
+		"coral_sea":[Vector2i(49, 51)],
 	}
-	var origin: Vector2i = ANCHORS[map_id][int(battle_map.side == BattleMap.LARGE)]
+	var origin := Vector2i(32, 23) * (battle_map.side / BattleMap.W)
+	if map_id in ANCHORS: origin = ANCHORS[map_id][-1 if battle_map.side == BattleMap.LARGE else 0]
 	var edge := Vector2i.ONE * battle_map.side
 	for offset: Vector2i in [Vector2i.ZERO, Vector2i(-4, -2), Vector2i(3, 2)]:
 		var id := "oil" if offset == Vector2i.ZERO else "outpost"
@@ -822,6 +836,7 @@ func _apply_support(t: int, id: String, target_pos: Vector2, squad: Array[Unit])
 			var u: Unit = entry.unit
 			var dest: Vector2 = entry.dest
 			fx.spawn_beam(u.position, dest, Color(0.40, 0.92, 1.0), 3.2)
+			fx.phase_shift(u, u.position, dest)
 			u.position = dest
 			u.order_stop()
 			if u.grip_left > 0.0: u.break_grip()

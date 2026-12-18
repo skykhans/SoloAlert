@@ -2,6 +2,7 @@ shader_type canvas_item;
 render_mode unshaded;
 
 uniform float field_time;
+uniform int climate;
 varying float phase;
 
 // Four columns in SpriteAtlas.TERRAIN_OBJECTS. Anchor each crown at its trunk.
@@ -17,6 +18,14 @@ void vertex() {
 }
 
 void fragment() {
+	if (UV.x >= 0.75) {
+		if (climate == 5) {
+			float frost = smoothstep(0.17,0.45,COLOR.g) * 0.89;
+			COLOR.rgb = mix(COLOR.rgb,vec3(0.9,0.96,1.0),frost);
+		} else if (climate == 3 || climate == 4) {
+			COLOR.rgb *= vec3(0.93,1.23,1.07);
+		}
+	}
 	if (UV.x >= 0.25 && UV.x < 0.75) {
 		vec2 local = fract(UV * vec2(4.0, 8.0)) - 0.5;
 		float sweep = fract(field_time * 0.29 + phase) * 2.0 - 1.0;

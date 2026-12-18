@@ -59,6 +59,11 @@ func setup(world: Node, ai_team: int, ai_faction: String, ai_diff: String) -> vo
 			_income_mult = 1.0
 			_think_timer = 0.9
 
+	# Distribute expensive observation ticks while rotating initiative with the seed.
+	var seats: int = world.team_state.size()
+	if seats > 2:
+		var slot := posmod(team + int(world.match_config.seed), seats)
+		_think_timer -= minf(_think_timer, 0.8) * slot / seats
 	_wave_threshold += [0, -2, 2][style]
 
 func get_income_multiplier() -> float:
@@ -180,7 +185,7 @@ func _observe_units(my_side: int, zones: Array, has_zones: bool, unrestricted: b
 	for u: Unit in world_ref.units:
 		if u._side == my_side:
 			if need_grid_scan:
-				var r: float = float(u.sight_range) * ts_f
+				var r: float = float(u.field_sight()) * ts_f
 				observers.append(Vector3(u.position.x, u.position.y, r * r))
 		elif u.team != GameData.Team.NEUTRAL:
 			if unrestricted and (not has_zones or not world_ref._inside_shroud(u.position, zones)):

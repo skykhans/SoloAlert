@@ -377,6 +377,13 @@ func verify_task07_combat() -> void:
 		{"id": "sentry_gun", "b": true, "dep": false, "rank": 0, "tgt": "grizzly_tank", "dist": 100.0},
 		{"id": "tesla_coil", "b": true, "dep": false, "rank": 0, "tgt": "grizzly_tank", "dist": 180.0},
 		{"id": "prism_tower", "b": true, "dep": false, "rank": 0, "tgt": "rhino_tank", "dist": 180.0},
+		{"id": "grand_cannon", "b": true, "dep": false, "rank": 0, "tgt": "rhino_tank", "dist": 210.0},
+		{"id": "patriot", "b": true, "dep": false, "rank": 0, "tgt": "kirov", "dist": 220.0},
+		{"id": "flak_cannon", "b": true, "dep": false, "rank": 0, "tgt": "kirov", "dist": 220.0},
+		{"id": "phase_ranger", "b": false, "dep": false, "rank": 1, "tgt": "conscript", "dist": 140.0},
+		{"id": "pulse_scout", "b": false, "dep": false, "rank": 1, "tgt": "conscript", "dist": 140.0},
+		{"id": "sky_lancer", "b": false, "dep": false, "rank": 1, "tgt": "sky_trooper", "dist": 140.0},
+		{"id": "arc_guard", "b": false, "dep": false, "rank": 1, "tgt": "grizzly_tank", "dist": 160.0},
 	]
 	var cadence_ok := true
 	for sc in scenarios:

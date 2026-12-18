@@ -5,7 +5,7 @@ extends Camera2D
 const MIN_ZOOM: float = 0.55
 const MAX_ZOOM: float = 2.6
 const DEPTH := 0.72
-const FIELD_ZOOM := Vector2(1.12, 1.12 * DEPTH)
+const FIELD_ZOOM := Vector2(1.32, 1.32 * DEPTH)
 const PAN_SPEED: float = 820.0
 const EDGE_MARGIN: float = 14.0
 const SIDEBAR_WIDTH: float = 304.0

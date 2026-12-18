@@ -8,6 +8,7 @@ const TILE_PX: int = GameData.TILE_SIZE
 
 const SHEET_PATHS := {
 	"industry": "res://art/industry.png",
+	"city": "res://art/city.png",
 	"facilities": "res://art/facilities.png",
 	"field_units": "res://art/field_units.png",
 	"armor_field": "res://art/armor_field.png",
@@ -17,7 +18,10 @@ const SHEET_PATHS := {
 	"naval_icons": "res://art/naval_icons.png",
 }
 
+var ground_shadow: ImageTexture
 var wake_material := ShaderMaterial.new()
+const DRIVE_FRAMES := 24
+var drive_materials: Array[ShaderMaterial] = []
 var tileset: TileSet
 var _terrain_grain: ImageTexture
 var _building_cache: Dictionary = {}
@@ -32,6 +36,21 @@ var _purge_scheduled: bool = false
 
 func _ready() -> void:
 	wake_material.shader = preload("res://art/shaders/wake.gdshader")
+	# Share one rotation cycle per drive type, independent of the number of vehicles.
+	for wheels in [false, true]:
+		for frame in DRIVE_FRAMES:
+			var material := ShaderMaterial.new()
+			material.shader = preload("res://art/shaders/running_gear.gdshader")
+			material.set_shader_parameter("wheels", wheels)
+			material.set_shader_parameter("phase", TAU * frame / DRIVE_FRAMES)
+			drive_materials.append(material)
+	var shadow := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	for y in 64:
+		for x in 64:
+			var r := Vector2(x - 31.5, y - 31.5).length() / 32.0
+			shadow.set_pixel(x, y, Color(0.03, 0.06, 0.10, 0.64 - 0.24 * smoothstep(0.72, 0.84, r) - 0.4 * smoothstep(0.88, 1.0, r)))
+	shadow.generate_mipmaps()
+	ground_shadow = ImageTexture.create_from_image(shadow)
 	_build_terrain_tileset()
 	_build_crests()
 	release_source_sheets()
@@ -94,6 +113,18 @@ func get_terrain_grain() -> ImageTexture:
 func get_faction_crest(faction: String) -> Texture2D:
 	return _crest_cache.get(faction, null)
 
+func city_texture(cell: Vector2i) -> Texture2D:
+	var index := absi(hash(cell)) % 4
+	var key := "city_%d" % index
+	if not _building_cache.has(key):
+		var sheet := _get_sheet_image("city")
+		var size := sheet.get_size() / 2
+		var img := sheet.get_region(Rect2i(Vector2i(index % 2, index / 2) * size, size).grow(-2))
+		img.resize(192, 192, Image.INTERPOLATE_LANCZOS)
+		img.generate_mipmaps()
+		_building_cache[key] = ImageTexture.create_from_image(img)
+	return _building_cache[key]
+
 func get_building_texture(building_id: String, faction: String) -> Texture2D:
 	var norm_fac := "soviet" if faction == "soviet" else "allied"
 	var key := building_id + "_" + norm_fac
@@ -150,7 +181,7 @@ func get_icon(item_id: String, faction: String, country := "") -> Texture2D:
 				if turret != null:
 					turret_img = turret.get_image().get_region(Rect2i(80 if item_id in MAIN_TANKS else 240, 0, 80, 80))
 			else:
-				hull_img = hull.get_image()
+				hull_img = hull.get_image().get_region(Rect2i(0, 0, 64, 64))
 				if turret != null:
 					turret_img = turret.get_image()
 		tex = _make_cameo_icon_from_images(hull_img, turret_img, faction, item_id in GROUND_TURRETS)
@@ -382,13 +413,47 @@ func _generate_unit_hull(unit_id: String, faction: String, black_eagle: bool) ->
 			for x in img.get_width():
 				var pixel := img.get_pixel(x, y)
 				if pixel.a > 0.5 and pixel.v > 0.35:
-					img.set_pixel(x, y, pixel.lerp(model[1] * pixel.v, 0.58))
+					img.set_pixel(x, y, Color(pixel.lerp(model[1] * pixel.v, 0.58), pixel.a))
 	elif CREW.has(unit_id):
 		img = _cell(_get_sheet_image("field_units"), CREW[unit_id], faction, 64)
 	elif unit_id in SUPPORT:
 		img = _cell(_get_sheet_image("specialists"), SUPPORT.find(unit_id), faction, 64)
+	if not GameData.UNITS[unit_id].get("is_air", false):
+		img = _infantry_poses(img, unit_id == "guard_dog")
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
+
+# Keep the portrait in frame zero. Pose the thighs and shins independently,
+# planting the supporting foot while the other passes underneath the hip.
+const WALK_FRAMES := 8
+const FIRING_FRAME := WALK_FRAMES + 1
+
+func _infantry_poses(src: Image, dog: bool) -> Image:
+	var strip := Image.create(64 * (FIRING_FRAME + 1), 64, false, Image.FORMAT_RGBA8)
+	strip.blit_rect(src, Rect2i(0, 0, 64, 64), Vector2i.ZERO)
+	var hip := 42 if dog else 36
+	var split := 31 if dog else 27
+	for frame in range(1, FIRING_FRAME + 1):
+		var firing := frame == FIRING_FRAME
+		var phase := TAU * (frame - 1) / WALK_FRAMES
+		var x0 := 64 * frame
+		var crouch := 3 if firing else roundi(2.0 * absf(sin(phase)))
+		for leg in 2:
+			var stride := phase + PI * leg
+			var step := (1.0 if leg else -1.0) if firing else sin(stride)
+			var lift := 0.0 if firing else maxf(0, cos(stride))
+			var left := 0 if leg == 0 else split
+			var width := split if leg == 0 else 64 - split
+			for y in range(hip, 64):
+				var h := float(y - hip) / (64 - hip)
+				var bend := sin(h * PI)
+				var dx := h * (step - (1 if leg else -1)) * 10 + bend * (2 + 5 * lift)
+				var dy := crouch * (1 - h) - lift * h * 6
+				var start := maxi(left, -roundi(dx))
+				var end := mini(left + width, 64 - roundi(dx))
+				strip.blend_rect(src, Rect2i(start, y, end - start, 1), Vector2i(x0 + start + roundi(dx), y + roundi(dy)))
+		strip.blit_rect(src, Rect2i(0, 0, 64, hip), Vector2i(x0, crouch))
+	return strip
 
 func _generate_unit_turret(unit_id: String, faction: String, mount: String) -> Texture2D:
 	var def := GameData.faction_item(GameData.UNITS[unit_id], faction, "")

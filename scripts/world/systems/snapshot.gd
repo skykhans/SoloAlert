@@ -220,16 +220,7 @@ static func migrate(data: Dictionary, snapshot: Dictionary) -> int:
 					var track := GameData.production_track(entry.id)
 					state.queues[track if track in ["defense", "air", "naval"] else old].append(entry)
 		if data.version >= 3:
-			if data.version < 6 and state.get("stolen_plans") is Array and state.get("faction") in GameData.LAB_BLUEPRINTS:
-				for i in state.stolen_plans.size():
-					var old_id = state.stolen_plans[i]
-					if old_id not in OLD_LABS: continue
-					var new_id: String = GameData.LAB_BLUEPRINTS[state.faction][OLD_LABS[old_id]]
-					state.stolen_plans[i] = new_id
-					for entry in state.queues.infantry:
-						if entry.id == old_id:
-							entry.id = new_id
-							entry.faction = state.faction
+			if data.version < 6 and not _migrate_plans(state): return -1
 			continue
 		state.stolen_plans = []
 		# Keep existing two-tile stations in place. The new airfield needs a larger footprint.
@@ -245,6 +236,37 @@ static func migrate(data: Dictionary, snapshot: Dictionary) -> int:
 		state.credits += refund
 		if int(key) == GameData.Team.PLAYER: returned = refund
 	return returned
+
+static func _migrate_plans(state: Dictionary) -> bool:
+	if not state.get("stolen_plans") is Array or state.get("faction") not in GameData.LAB_BLUEPRINTS: return false
+	if not state.get("queues") is Dictionary or not state.queues.get("infantry") is Array: return false
+	var replacements := {}
+	var plans := []
+	for id in state.stolen_plans:
+		if id not in OLD_LABS or id in replacements: return false
+		if state.faction == "allied" and id in ["sky_trooper", "tesla_trooper"]: return false
+		var next: String = GameData.LAB_BLUEPRINTS[state.faction][OLD_LABS[id]]
+		replacements[id] = next
+		if next not in plans: plans.append(next)
+	state.stolen_plans = plans
+	for entry in state.queues.infantry:
+		if not entry is Dictionary or not entry.get("id") is String: return false
+		if entry.id not in replacements: continue
+		var old: Dictionary = GameData.UNITS[entry.id]
+		var unit: Dictionary = GameData.UNITS[replacements[entry.id]]
+		if entry.get("cost") != old.cost or entry.get("duration") != old.build_time: return false
+		if not _finite_number(entry.get("paid")) or entry.paid < 0 or entry.paid > old.cost: return false
+		# Early Soviet saves could use the more expensive Allied plans.
+		if old.cost != unit.cost:
+			if not _finite_number(state.get("credits")): return false
+			var paid := floori(float(entry.paid) * unit.cost / old.cost)
+			state.credits += entry.paid - paid
+			entry.paid = paid
+		entry.id = unit.id
+		entry.faction = state.faction
+		entry.cost = unit.cost
+		entry.duration = unit.build_time
+	return true
 
 static func fields(node: Node, keys: Array) -> Dictionary:
 	var values := {}

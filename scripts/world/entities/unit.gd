@@ -118,6 +118,12 @@ var _turret_rest := Vector2.ZERO
 var _recoil := 0.0
 var _prone := 0.0
 var _stride := 0.0
+var _wheels := false
+var _exit_origin := Vector2.ZERO
+var _exit_time := 0.0
+var _exit_offset := Vector2.ZERO
+var _weld_left := 0.0
+var _scoop_left := 0.0
 var _track_pos := Vector2.ZERO
 var _disguise_sprite: Sprite2D
 var _rider_arms: Dictionary = {}
@@ -226,6 +232,7 @@ func setup(u_id: String, u_team: int, u_faction: String, spawn_pos: Vector2, wor
 	team = u_team
 	faction = u_faction
 	position = spawn_pos
+	_track_pos = position
 	set_process(false)
 
 	var shared_def: Dictionary = GameData.faction_item(GameData.UNITS[u_id], faction, world.team_state[team].country)
@@ -444,9 +451,18 @@ func can_target(enemy: EntityBase) -> bool:
 func order_attack(enemy: EntityBase) -> void:
 	UnitOrders.order_attack(self, enemy)
 
+func on_highland() -> bool:
+	return not _is_air_def and not _is_naval and _map.get_tile(_map.world_to_cell(position)) == GameData.TileType.HIGHLAND
+
+func field_sight() -> int:
+	return sight_range + (2 if on_highland() else 0)
+
+func field_range(reach: float) -> float:
+	return reach + BattleMap.TS if reach >= 3 * BattleMap.TS and on_highland() else reach
+
 func order_attack_ground(dest: Vector2) -> void:
 	if deployed and entity_id == "gi":
-		if global_position.distance_to(dest) > float(get_active_weapon().get("range", 195.0)):
+		if global_position.distance_to(dest) > field_range(get_active_weapon().get("range", 195.0)):
 			deployed = false
 			queue_redraw()
 	target_entity = null
@@ -544,6 +560,11 @@ func hits_hull(world_pos: Vector2) -> bool:
 
 func selection_position() -> Vector2:
 	return position + _hull_sprite.position - Vector2(0, _sprite_lift)
+
+func leave_factory(factory: Building) -> void:
+	_exit_origin = factory.position + factory.machinery.open_door()
+	_exit_time = UnitVisuals.EXIT_DURATION
+	UnitVisuals.advance_exit(self, 0.0)
 
 func begin_descent(height := DROP_HEIGHT) -> void:
 	UnitAircraft.begin_descent(self, height)
@@ -674,11 +695,15 @@ func _apply_movement_effects(delta: float, moved: bool) -> void:
 			_crush_cd = 0.0
 
 func _update_facing(delta: float, moved: bool) -> void:
+	if _weld_left > 0.0:
+		_weld_left = maxf(0.0, _weld_left - delta)
+		queue_redraw()
 	if _is_fleet:
 		_update_fleet(delta, moved)
 	else:
+		if _exit_time > 0.0: UnitVisuals.advance_exit(self, delta)
 		if not is_air and visible:
-			UnitVisuals.update_ground(self, delta, moved)
+			UnitVisuals.update_ground(self, delta, moved or _exit_time > 0.0)
 		if is_air and _hull_sprite.position.y != -air_altitude:
 			_hull_sprite.position.y = -air_altitude
 		if _hull_angle != _last_hull_angle:
@@ -720,6 +745,7 @@ func _update_visibility(delta: float) -> void:
 				_vis_cd = 0.09
 				var detected: bool = world_ref.has_nearby_detector(position, GameData.Team.PLAYER, 105.0)
 				if _disguise_sprite != null:
+					if _disguise_sprite.visible == detected: queue_redraw()
 					_disguise_sprite.visible = not detected
 					_hull_sprite.visible = detected
 					if _turret_sprite != null:
@@ -815,7 +841,7 @@ func _attack_ground(w: Dictionary, delta: float) -> bool:
 		order_mode = OrderMode.IDLE
 		return false
 	var dist: float = position.distance_to(target_pos)
-	if dist <= _aw_range and dist >= _aw_min_range:
+	if dist <= field_range(_aw_range) and dist >= _aw_min_range:
 		_aim_and_fire_pos(target_pos, w, delta)
 		return false
 	elif dist < _aw_min_range:
@@ -846,7 +872,7 @@ func _attack_selected(w: Dictionary, delta: float) -> bool:
 	if _is_terror_drone and _try_terror_infest(target_entity, dist, w_range):
 		return false
 
-	var effective_range: float = w_range + (target_entity.radius if target_entity.is_building() else 0.0)
+	var effective_range: float = field_range(w_range) + (target_entity.radius if target_entity.is_building() else 0.0)
 	if dist <= effective_range and dist >= min_range and ((not _aw_needs_water_line and not _has_alt_weapon) or has_firing_line(target_entity, w)):
 		_aim_and_fire_pos(tpos, w, delta, target_entity)
 		return false
@@ -885,10 +911,10 @@ func _acquire_enemy(w: Dictionary) -> void:
 			_scan_timer = 0.0
 	if target_entity == null and _scan_timer <= 0.0:
 		_scan_timer = _scan_interval
-		var scan_r := maxf(_aw_range, _aa_range)
+		var scan_r := field_range(maxf(_aw_range, _aa_range))
 		if order_mode != OrderMode.IDLE:
 			scan_r += 65.0
-			if _is_guard_dog: scan_r = sight_range * GameData.TILE_SIZE
+			if _is_guard_dog: scan_r = field_sight() * GameData.TILE_SIZE
 		target_entity = world_ref.find_best_target(position, scan_r, team, false, w, self)
 		if target_entity != null: _repath_timer = 0.0
 
@@ -903,7 +929,7 @@ func _engage_enemy(w: Dictionary, delta: float) -> bool:
 	var d2: float = position.distance_squared_to(tpos)
 	if _is_terror_drone and _try_terror_infest(target_entity, sqrt(d2), w_range):
 		return false
-	var eff_r: float = w_range + (target_entity.radius if target_entity.is_building() else 0.0)
+	var eff_r: float = field_range(w_range) + (target_entity.radius if target_entity.is_building() else 0.0)
 	if (min_range > 0.0 and d2 < min_range * min_range) or ((_aw_needs_water_line or _has_alt_weapon) and not has_firing_line(target_entity, w)):
 		target_entity = null
 	elif d2 <= eff_r * eff_r:
@@ -973,8 +999,9 @@ func _aim_and_fire_pos(aim_pos: Vector2, w: Dictionary, delta: float, target: En
 			var base_dmg: float = _aw_damage if use_cached else float(w["damage"])
 			_fire_cd += cd * _vet_cd_mult
 			var muzzle: Vector2 = position + Vector2.from_angle(active_ang) * (radius + 2.0)
+			if visible and is_infantry and not is_air: _recoil = 0.16
 			if visible and not is_air and not _is_fleet and w.proj_type in ["bullet", "shell", "dual_shell"]:
-				if _turret_sprite != null or is_infantry: _recoil = 0.16
+				if _turret_sprite != null: _recoil = 0.16
 				var tip := muzzle - Vector2(0, _sprite_lift)
 				_fx.spawn_beam(tip, tip + Vector2.from_angle(active_ang) * 6.0, Color("ffce66"), 3.0)
 			var dmg: float = base_dmg * _vet_dmg_mult
@@ -1050,6 +1077,7 @@ func _move_direct(dir: Vector2, delta: float, remaining := INF) -> bool:
 				var old_p := position
 				position = _map.cell_to_world(land_cell)
 				_blink_cd = 2.8
+				_fx.phase_shift(self, old_p, position)
 				_fx.spawn_beam(old_p, position, Color(0.45, 0.94, 1.0), 3.0)
 				_request_path(target_pos)
 				return true
@@ -1058,6 +1086,8 @@ func _move_direct(dir: Vector2, delta: float, remaining := INF) -> bool:
 	var cur_speed: float = move_speed * spd_mult * (0.45 if chrono_slow_timer > 0.0 else 1.0)
 	if pace > 0.0:
 		cur_speed = minf(cur_speed, pace)
+	if not is_air and not _is_naval:
+		cur_speed *= BattleMap.SPEED[_map.get_tile(_map.world_to_cell(position))]
 	var step := minf(cur_speed * delta, remaining)
 	var cur_pos := position
 	var next_pos := Vector2(cur_pos.x + move_dir.x * step, cur_pos.y + move_dir.y * step)

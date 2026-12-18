@@ -39,6 +39,10 @@ func _draw() -> void:
 				var footprint := Rect2(Vector2(base_cell - Vector2i.ONE) * GameData.TILE_SIZE, Vector2(GameData.BUILDINGS.con_yard.size) * GameData.TILE_SIZE)
 				var possible: bool = source.deployment_available() and world.can_deploy_at(base_cell, source)
 				draw_rect(footprint, Color("74e49d") if possible else Color("ff725e"), false, 2.0)
+			if source is Unit and source.team == GameData.Team.PLAYER and source.on_highland():
+				var reach: float = source.get_active_weapon().get("range", 0.0)
+				if source.field_range(reach) > reach:
+					draw_arc(source.position, source.field_range(reach), 0.0, TAU, 80, Color("f7d071bf"), 1.5)
 			if source is Building and source.team == GameData.Team.PLAYER and source.def_data.has("weapon"):
 				var weapon: Dictionary = source.def_data.weapon
 				draw_arc(source.position, weapon.range, 0.0, TAU, 80, Color(0.38, 0.95, 0.55, 0.65), 1.5)

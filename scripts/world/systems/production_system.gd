@@ -290,6 +290,7 @@ func process_queues(delta: float) -> void:
 				if built.has("wall_line"):
 					world.commands.place_wall_segment(t, built.wall_line)
 				elif t == GameData.Team.PLAYER:
+					world.production_finished.emit(built.id)
 					AudioSynth.play("ready")
 					AudioSynth.play_eva("construction_complete")
 					world.status_message.emit(world.tr("PRODUCTION_READY") % GameData.faction_item(GameData.BUILDINGS[built.id], built.faction, world.team_state[t].country).name, Color(0.35, 0.95, 0.45))
@@ -307,6 +308,7 @@ func process_queues(delta: float) -> void:
 				if not spawn_produced_unit(t, entry.id, factory): continue
 				q.remove_at(0)
 				if t == GameData.Team.PLAYER:
+					world.production_finished.emit(entry.id)
 					AudioSynth.play("ready")
 					AudioSynth.play_eva("unit_ready")
 					world.hud_dirty.emit()
@@ -363,6 +365,8 @@ func spawn_produced_unit(t: int, u_id: String, fac_b: Building) -> bool:
 		spawn_world = ground_exit(fac_b, GameData.UNITS[u_id].radius)
 		if spawn_world == Vector2.INF: return false
 	var u: Unit = world.spawn_unit(t, u_id, spawn_world, fac_b.faction)
+	if prod_b_id in ["war_factory", "barracks"] and not u.is_air:
+		u.leave_factory(fac_b)
 	if u_id in world.team_state[t].stolen_plans or prod_b_id in world.team_state[t].training_sites:
 		u.gain_xp(GameData.VETERAN_XP)
 	world.team_state[t].stats.units_built += 1
@@ -410,6 +414,9 @@ func placement_error(t: int, b_id: String, origin: Vector2i) -> String:
 		for dx in range(sz.x):
 			var c := origin + Vector2i(dx, dy)
 			if not world.battle_map.is_buildable_tile(c):
+				var tile := world.battle_map.get_tile(c)
+				if tile in BattleMap.TERRAIN_HINTS and tile != GameData.TileType.HIGHLAND:
+					return BattleMap.TERRAIN_HINTS[tile]
 				return world.tr("ORDER_TERRAIN")
 			var cell_center: Vector2 = world.battle_map.cell_to_world(c)
 			for u in world.nearby_units(cell_center, world.spatial.max_unit_radius + 14.0):

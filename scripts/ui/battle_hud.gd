@@ -72,12 +72,14 @@ func _disable_button_focus(root: Node) -> void:
 	for ch in root.get_children():
 		if ch is Button:
 			(ch as Button).focus_mode = Control.FOCUS_NONE
+			UITheme.setup_button(ch)
 		_disable_button_focus(ch)
 
 func bind_world(w: BattleWorld) -> void:
 	world_ref = w
 	if not world_ref.hud_dirty.is_connected(_on_hud_dirty):
 		world_ref.hud_dirty.connect(_on_hud_dirty)
+		world_ref.production_finished.connect(_on_production_finished)
 	if not world_ref.status_message.is_connected(_on_status_message):
 		world_ref.status_message.connect(_on_status_message)
 	if not world_ref.match_finished.is_connected(_on_match_finished):
@@ -223,7 +225,6 @@ func _build_production(tab_row: HBoxContainer, production: PanelContainer) -> vo
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tb.custom_minimum_size = Vector2(0, 36)
 		tb.toggle_mode = true
-		tb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		tb.button_pressed = (t_id == active_tab)
 		tb.pressed.connect(func() -> void:
 			_switch_tab(t_id)
@@ -242,6 +243,7 @@ func _build_production(tab_row: HBoxContainer, production: PanelContainer) -> vo
 				AudioSynth.play("tab")
 				_vehicle_track = track
 				_pages.vehicle.scroll.scroll_vertical = 0
+				UITheme.reveal_panel(_pages.vehicle.grid)
 			_refresh_hud()
 		)
 		_vehicle_groups.add_child(button)
@@ -338,6 +340,7 @@ func _switch_tab(tab_id: String, reset := false) -> void:
 			page.roster = null
 	elif active_tab != tab_id:
 		AudioSynth.play("tab")
+		UITheme.reveal_panel(_pages[tab_id].grid)
 	_tooltip_label.hide()
 	active_tab = tab_id
 	_vehicle_groups.visible = active_tab == "vehicle"
@@ -392,6 +395,7 @@ func _on_pause_requested() -> void:
 
 func _set_paused(paused: bool) -> void:
 	_pause_overlay.visible = paused
+	if paused: UITheme.reveal_panel(_pause_overlay)
 	if get_tree() != null:
 		get_tree().paused = paused
 
@@ -400,10 +404,22 @@ func _set_game_speed(spd: float) -> void:
 	for k: float in _pause_speed_btns:
 		(_pause_speed_btns[k] as Button).button_pressed = is_equal_approx(k, spd)
 
+func _on_production_finished(id: String) -> void:
+	var item: Dictionary = GameData.BUILDINGS[id] if id in GameData.BUILDINGS else GameData.UNITS[id]
+	var target: Control = _tab_buttons[item.tab]
+	if item.tab == active_tab:
+		if active_tab == "vehicle": target = _vehicle_buttons[GameData.production_track(id)]
+		for slot in _item_slots:
+			if slot.id == id:
+				target = slot.btn
+				break
+	UITheme.illuminate(target, Color(1.4, 2.2, 1.6), 0.52)
+
 func _on_status_message(text: String, color: Color) -> void:
 	_alert_label.text = text
 	_alert_label.add_theme_color_override("font_color", color.lightened(0.22))
 	_alert_label.visible = true
+	UITheme.reveal_panel(_alert_label)
 	_alert_timer = 4.2
 
 func _on_match_finished(victory: bool, summary: Dictionary) -> void:
@@ -445,7 +461,7 @@ func _refresh_hud() -> void:
 		if not button.visible: continue
 		var rem := ceili(timers[id])
 		var label: String = GameData.BUILDINGS[id].name
-		button.disabled = not world_ref.power_ready(t, id)
+		UITheme.set_button_disabled(button, not world_ref.power_ready(t, id))
 		var state := "%02d:%02d" % [rem / 60, rem % 60] if rem > 0 else tr("HUD_READY")
 		if not world_ref.has_sufficient_power(t): state = tr("HUD_OFFLINE")
 		button.tooltip_text = label + " · " + state

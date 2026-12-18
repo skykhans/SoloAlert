@@ -22,6 +22,7 @@ var _tex: ImageTexture
 var _sprite: Sprite2D
 var _source_max_sight: PackedByteArray = PackedByteArray()
 var _active_cells: PackedInt32Array = PackedInt32Array()
+var _coverage_delta := PackedInt32Array()
 var _prev_state: PackedByteArray = PackedByteArray()
 
 func _ready() -> void:
@@ -40,6 +41,7 @@ func _resize(new_side: int) -> void:
 	state.resize(side * side)
 	state.fill(Vis.UNEXPLORED)
 	_prev_state = state.duplicate()
+	_coverage_delta.resize(side * (side + 1))
 	_source_max_sight.resize(side * side)
 	_source_max_sight.fill(0)
 
@@ -121,10 +123,7 @@ func recompute(sources: Array, satellite := false, jammers: Array = []) -> void:
 				_source_max_sight[idx] = sight
 			elif sight > _source_max_sight[idx]:
 				_source_max_sight[idx] = sight
-		for idx in _active_cells:
-			var sight: int = _source_max_sight[idx]
-			_source_max_sight[idx] = 0
-			reveal_circle(Vector2i(idx % side, idx / side), sight)
+		_reveal_sources()
 	_sync_image()
 
 ## Zero-Dictionary fast path used by BattleWorld._update_fog().
@@ -152,17 +151,41 @@ func recompute_from_entities(buildings: Array[Building], units: Array[Unit], wor
 				var cy := floori(u.position.y * INV_TS)
 				if cx >= 0 and cx < side and cy >= 0 and cy < side:
 					var idx := cy * side + cx
-					var sight := u.sight_range
+					var sight := u.field_sight()
 					if _source_max_sight[idx] == 0:
 						_active_cells.append(idx)
 						_source_max_sight[idx] = sight
 					elif sight > _source_max_sight[idx]:
 						_source_max_sight[idx] = sight
+		_reveal_sources()
+	_sync_image()
+
+func _reveal_sources() -> void:
+	if _active_cells.size() < side:
 		for idx in _active_cells:
 			var sight: int = _source_max_sight[idx]
 			_source_max_sight[idx] = 0
 			reveal_circle(Vector2i(idx % side, idx / side), sight)
-	_sync_image()
+		return
+	# Large formations overlap heavily. Count span starts and ends once per row.
+	_coverage_delta.fill(0)
+	for idx in _active_cells:
+		var r := _source_max_sight[idx]
+		_source_max_sight[idx] = 0
+		var spans := _get_spans(r)
+		var cx := idx % side
+		var cy := idx / side
+		for y in range(maxi(0, cy - r), mini(side, cy + r + 1)):
+			var row := y * (side + 1)
+			var dx := spans[y - cy + r]
+			_coverage_delta[row + maxi(0, cx - dx)] += 1
+			_coverage_delta[row + mini(side, cx + dx + 1)] -= 1
+	for y in side:
+		var coverage := 0
+		var row := y * side
+		for i in range(row, row + side):
+			coverage += _coverage_delta[i + y]
+			if coverage > 0: state[i] = Vis.VISIBLE
 
 func is_cell_visible(c: Vector2i) -> bool:
 	if not fog_enabled:

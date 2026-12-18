@@ -6,14 +6,42 @@ const BattleWorldScene := preload("res://scenes/world/battle_world.tscn")
 const BattleHUDScene := preload("res://scenes/ui/battle_hud.tscn")
 const LobbyScreenScene := preload("res://scenes/ui/lobby_screen.tscn")
 
-var _world_viewport_catcher: Control
+class BattlefieldInput extends Control:
+	var world: BattleWorld
+	var _pixel: Vector2
+	var _camera_transform: Transform2D
+	var _mode := -1
+	var _refresh_left := 0.0
+
+	func _init(battle: BattleWorld) -> void:
+		world = battle
+		gui_input.connect(world.handle_world_input)
+
+	func _get_tooltip(at_position: Vector2) -> String:
+		var map := world.battle_map
+		var cell := map.world_to_cell(world.get_canvas_transform().affine_inverse() * at_position)
+		if not map.in_bounds(cell) or not world.fog_of_war.is_cell_explored(cell): return ""
+		return BattleMap.TERRAIN_HINTS.get(map.get_tile(cell), "")
+
+	func _get_cursor_shape(at_position: Vector2) -> int:
+		_pixel = at_position
+		_camera_transform = world.get_canvas_transform()
+		_mode = world.cursor_mode
+		_refresh_left = 0.12
+		return world.battlefield_cursor(_camera_transform.affine_inverse() * at_position)
+
+	func _process(delta: float) -> void:
+		if not visible or get_viewport().gui_get_hovered_control() != self: return
+		# The target can move under a stationary pointer.
+		_refresh_left -= delta
+		if _refresh_left <= 0 or _mode != world.cursor_mode or _camera_transform != world.get_canvas_transform():
+			DisplayServer.cursor_set_shape(get_cursor_shape(_pixel) as DisplayServer.CursorShape)
+
+var _world_viewport_catcher: BattlefieldInput
 var _battle_world: BattleWorld
 var _battle_hud: BattleHUD
 var _lobby_screen: LobbyScreen
 var _ui_layer: CanvasLayer
-var _last_cursor_pos: Vector2 = Vector2.INF
-var _last_cursor_mode: int = -1
-var _cursor_accum: float = 0.0
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -29,10 +57,9 @@ func _ready() -> void:
 	add_child(_ui_layer)
 
 	# Fullscreen catcher placed underneath HUD panels so UI clicks never leak to world box-select
-	_world_viewport_catcher = Control.new()
+	_world_viewport_catcher = BattlefieldInput.new(_battle_world)
 	_world_viewport_catcher.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_world_viewport_catcher.mouse_filter = Control.MOUSE_FILTER_STOP
-	_world_viewport_catcher.gui_input.connect(_on_world_gui_input)
 	_world_viewport_catcher.visible = false
 	_ui_layer.add_child(_world_viewport_catcher)
 
@@ -49,21 +76,6 @@ func _ready() -> void:
 	_lobby_screen.start_game_requested.connect(_start_match)
 	_lobby_screen.load_save_requested.connect(_load_saved_match)
 	_ui_layer.add_child(_lobby_screen)
-
-func _process(delta: float) -> void:
-	if _battle_world.visible and get_viewport().gui_get_hovered_control() == _world_viewport_catcher:
-		var mpos := _battle_world.get_global_mouse_position()
-		var cmode := _battle_world.cursor_mode
-		_cursor_accum += delta
-		if cmode != _last_cursor_mode or mpos.distance_squared_to(_last_cursor_pos) >= 1.0 or _cursor_accum >= 0.12:
-			_last_cursor_pos = mpos
-			_last_cursor_mode = cmode
-			_cursor_accum = 0.0
-			_world_viewport_catcher.mouse_default_cursor_shape = _battle_world.battlefield_cursor(mpos)
-
-func _on_world_gui_input(event: InputEvent) -> void:
-	if _battle_world != null and _battle_world.visible:
-		_battle_world.handle_world_input(event)
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if _battle_world != null and _battle_world.visible:

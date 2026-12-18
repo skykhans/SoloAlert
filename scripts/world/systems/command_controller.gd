@@ -774,7 +774,7 @@ func pick_entity_at(world_pos: Vector2) -> EntityBase:
 	var best := INF
 	var padding := 7.0 / world.camera.zoom.x
 	for u in world.nearby_units(world_pos, world.spatial.max_unit_radius + padding + Unit.DROP_HEIGHT):
-		if not u.is_alive or not u.visible: continue
+		if not u.is_alive or not u.visible or u.modulate.a == 0.0: continue
 		var distance := u.selection_position().distance_squared_to(world_pos)
 		if distance > best: continue
 		if distance > (u.radius + padding) ** 2 and not u.hits_hull(world_pos): continue

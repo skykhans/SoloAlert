@@ -23,6 +23,8 @@ func run() -> void:
 		for size in [500, 1000]:
 			benchmark(size)
 			await get_tree().process_frame
+	elif args[0] == "render":
+		await verify_rendering()
 	elif args[0] == "stress":
 		for size in [500, 1000]:
 			stress(size)
@@ -96,29 +98,34 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 	var maps := GameData.MAPS
 	var games := 0
 	var args := OS.get_cmdline_user_args()
-	if free_for_all and args.size() > 2:
-		games = maps.find_custom(func(m): return m.id == args[2])
+	var tournament := per_map and free_for_all
+	var series := int(args[2]) if tournament else 0
+	var start_map := args.size() > (3 if tournament else 2)
+	if start_map:
+		games = maps.find_custom(func(m): return m.id == args[-1])
 		if games < 0:
-			printerr("Unknown map ", args[2])
+			printerr("Unknown map ", args[-1])
 			return false
-	while (games < maps.size() if per_map else clock < seconds):
+	var last := games + 1 if start_map else maps.size()
+	while (games < last if per_map else clock < seconds):
 		var map_id: String = maps[games % maps.size()].id
-		if per_map and free_for_all:
+		if tournament:
 			var countries_by_seat: Array = GameData.COUNTRIES.allied + GameData.COUNTRIES.soviet
 			for i in seats.size():
-				var nation: String = countries_by_seat[(i + games) % countries_by_seat.size()]
+				var nation: String = countries_by_seat[(i + games + series) % countries_by_seat.size()]
 				seats[i].faction = "allied" if nation in GameData.COUNTRIES.allied else "soviet"
 				seats[i].country = nation
-				seats[i].spawn = (i + 3 * games) % seats.size()
-				seats[i].style = (i + games) % 3
+				seats[i].spawn = (i + 3 * games + 4 * series) % seats.size()
+				seats[i].style = (i + games + series * (games + 2)) % 3
 		var faction_index := {"allied":games, "soviet":games}
 		for seat in seats:
 			var roster: Array = GameData.COUNTRIES[seat.faction]
-			if not (per_map and free_for_all): seat.country = roster[faction_index[seat.faction] % roster.size()]
+			if not tournament: seat.country = roster[faction_index[seat.faction] % roster.size()]
 			countries[seat.country] = true
 			faction_index[seat.faction] += 1
-		seed(3026 + games)
-		world.start_match({"map_id":map_id, "seed":3026 + games, "seats":seats, "mobile_start":free_for_all, "starting_credits":10000, "ai_difficulty":"normal"})
+		var match_seed := 3026 + games + series * maps.size()
+		seed(match_seed)
+		world.start_match({"map_id":map_id, "seed":match_seed, "seats":seats, "mobile_start":free_for_all, "starting_credits":10000, "ai_difficulty":"normal"})
 		if free_for_all:
 			check(world.commanders.size() == 7 and range(1, 8).all(func(t): return not world.allied(0, t)), "Player faces seven local opponents")
 		games += 1
@@ -141,6 +148,9 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 				if not world.save_match() or not world.load_match():
 					printerr("Save/load failed: ", world.load_error)
 					return false
+				# The observer's stand-in is outside the saved commander list.
+				player._contacts.clear()
+				player._contact_set.clear()
 				var after := match_state()
 				if after != before or not index_valid():
 					for i in mini(before.size(), after.size()):
@@ -151,7 +161,7 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 					return false
 				loaded = true
 				reloads += 1
-				next_load = next_load + 300.0 if realtime else INF
+				next_load = next_load + 300.0 if realtime or not per_map else INF
 			clock = (Time.get_ticks_msec() - start) / 1000.0 if realtime else simulated + world.elapsed_time
 			if ticks % 30 == 0:
 				for u in world.units:
@@ -183,7 +193,7 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 			for t in 8:
 				var seat: Dictionary = world.team_state[t]
 				print("SEAT map=%s country=%s side=%d income=%d ore=%d kills=%d losses=%d bases=%d" % [map_id, seat.country, seat.side, seat.stats.credits_earned, seat.stats.get("ore_delivered", 0), seat.stats.units_killed, seat.stats.units_lost, world.remaining_bases(t)])
-			print("MAP id=%s seed=%d time=%.1f resumed=%s ended=%s" % [map_id, 3025 + games, world.elapsed_time, loaded, world.match_ended])
+			print("MAP id=%s seed=%d time=%.1f resumed=%s ended=%s" % [map_id, match_seed, world.elapsed_time, loaded, world.match_ended])
 			if world.elapsed_time >= 90 and not loaded: return false
 			if free_for_all and not world.match_ended: return false
 		world.remove_child(player)
@@ -195,7 +205,7 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 			var survivors := world.team_state.keys().filter(func(t): return world.remaining_bases(t) > 0)
 			print("RESULT map=%s time=%.1f winner=%d survivors=%s allies=%s enemies=%s" % [map_id,world.elapsed_time,world.leading_side(world.surviving_sides()),survivors,world._sum_alliance_stats(true),world._sum_alliance_stats(false)])
 	print("OBSERVED ", observed, " reloads=", reloads, " countries=", countries.keys())
-	if (per_map or (realtime and seconds >= 3600)) and countries.size() != GameData.COUNTRIES.allied.size() + GameData.COUNTRIES.soviet.size(): return false
+	if ((per_map and not start_map) or (realtime and seconds >= 3600)) and countries.size() != GameData.COUNTRIES.allied.size() + GameData.COUNTRIES.soviet.size(): return false
 	print("RUN mode=%s elapsed=%.1f simulated=%.1f rounds=%d resumed=%d peak_units=%d ticks=%d" % ["realtime" if realtime else "accelerated",clock,simulated,rounds,resumed,peak,ticks])
 	return ticks > 0 and peak >= 8 and (seconds < 100 or resumed > 0) and (seconds < 900 or rounds > 0)
 
@@ -466,7 +476,47 @@ func verify_combat(size: int) -> void:
 	print("COMBAT units=%d avg_ms=%.3f p95_ms=%.3f" % [size, total / 120000.0, times[113] / 1000.0])
 	check(world.units.size() < size and index_valid(), "Combat removed %d units without stale entries" % (size - world.units.size()))
 
-func stress(size: int) -> void:
+func verify_rendering() -> void:
+	var window := get_window()
+	window.title = "SoloAlert Render Test"
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var hud: BattleHUD = preload("res://scenes/ui/battle_hud.tscn").instantiate()
+	hud.theme = UITheme.create_theme()
+	layer.add_child(hud)
+	print("GPU ", RenderingServer.get_video_adapter_name())
+	for resolution: Vector2i in [Vector2i(1280, 720), Vector2i(1600, 900)]:
+		window.size = resolution
+		await get_tree().process_frame
+		for size in [500, 1000]:
+			spawn_stress(size)
+			world.camera.zoom = Vector2(0.74, 0.74 * RTSCamera.DEPTH)
+			world.camera.jump_to(world.battle_map.cell_to_world(Vector2i(47, 41)))
+			hud.bind_world(world)
+			var times := PackedInt64Array()
+			var last := Time.get_ticks_usec()
+			var draws := 0
+			for frame in 210:
+				step(1.0 / 30.0)
+				await RenderingServer.frame_post_draw
+				var now := Time.get_ticks_usec()
+				if frame >= 30:
+					times.append(now - last)
+					draws += int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+				last = now
+			times.sort()
+			var elapsed := 0
+			for dt in times: elapsed += dt
+			print("RENDER size=%s units=%d end=%d mean_fps=%.2f p95_ms=%.2f draws=%d" % [window.size, size, world.units.size(), 180000000.0 / elapsed, times[170] / 1000.0, draws / 180])
+			var image := window.get_texture().get_image()
+			check(draws > 0 and index_valid() and window.size == resolution and not image.is_empty(), "Rendered battle with valid spatial index")
+			var palette := {}
+			for y in range(0, image.get_height(), 32):
+				for x in range(0, image.get_width() / 2, 32):
+					palette[image.get_pixel(x, y).to_rgba32()] = true
+			check(palette.size() > 100 and hud._sidebar.get_global_rect().end.x <= hud.size.x, "Battlefield is populated and sidebar fits the viewport")
+
+func spawn_stress(size: int) -> float:
 	seed(20261218 + size)
 	var seats := [
 		{"side": 0, "spawn": 0, "faction": "allied", "style": 0},
@@ -549,8 +599,10 @@ func stress(size: int) -> void:
 			u.order_attack_move(goal)
 			spawned += 1
 	check(spawned == size, "Mixed stress spawns %d units" % size)
-	var spawn_ms := (Time.get_ticks_usec() - spawn_start) / 1000.0
+	return (Time.get_ticks_usec() - spawn_start) / 1000.0
 
+func stress(size: int) -> void:
+	var spawn_ms := spawn_stress(size)
 	var times := PackedInt64Array()
 	var total := 0
 	for frame in 120:

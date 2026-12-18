@@ -86,6 +86,7 @@ class TargetSearch:
 		w_min = float(weapon.get("min_range", 0.0))
 		w_min2 = w_min * w_min
 		w_reach = float(weapon.get("range", max_range))
+		if shooter != null: w_reach = shooter.field_range(w_reach)
 		w_reach2 = w_reach * w_reach
 		w_can_air = bool(weapon.get("can_hit_air", false))
 		w_air_only = bool(weapon.get("air_only", false))
@@ -161,7 +162,7 @@ class TargetSearch:
 				var active_min: float = active.get("min_range", 0.0)
 				if d2 < active_min * active_min:
 					continue
-				var reach: float = active.get("range", max_range)
+				var reach := shooter.field_range(active.get("range", max_range))
 				needs_chase = d2 > reach * reach
 				if needs_chase and shooter_idle:
 					continue
@@ -254,7 +255,7 @@ class TargetSearch:
 					best = b
 
 static func specialist_detects(world: BattleWorld, target: Unit, observer: int, sensor: String) -> bool:
-	var radius: float = float(GameData.UNITS.guard_dog.sight if sensor == "detect_spy" else GameData.UNITS.dolphin.sight) * GameData.TILE_SIZE
+	var radius: float = float(GameData.UNITS.pulse_scout.sight if sensor == "detect_spy" else GameData.UNITS.dolphin.sight) * GameData.TILE_SIZE
 	var my_side: int = world.team_side(observer)
 	var tpos: Vector2 = target.position
 	var spatial := world.spatial

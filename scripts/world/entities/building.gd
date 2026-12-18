@@ -3,6 +3,7 @@ extends EntityBase
 ## Represents a placed structure: economy, production, radar, superweapon, or active defense turret.
 
 const RALLY_STRUCTURES := {"barracks": true, "war_factory": true, "dock": true, "airfield": true, "cloning_center": true}
+const Visuals := preload("res://scripts/world/entities/building_visuals.gd")
 
 var oil_timer := 5.0
 var drop_left := GameData.SUPPORT_COOLDOWN
@@ -23,6 +24,7 @@ var _has_weapon: bool = false
 var _is_aa_intercept: bool = false
 var _provides: String = ""
 var _sprite: Sprite2D
+var machinery: Visuals
 var _visual_size: Vector2
 var _repair_credit := 0.0
 var _turret_angle: float = 0.0
@@ -75,21 +77,29 @@ func setup(b_id: String, b_team: int, b_faction: String, origin: Vector2i, world
 	_reset_rally_point()
 
 	_sprite = Sprite2D.new()
-	_sprite.texture = SpriteAtlas.get_building_texture(entity_id, faction)
+	var urban: bool = entity_id == "outpost" and world.battle_map.map_id == "metro"
+	_sprite.texture = SpriteAtlas.city_texture(origin) if urban else SpriteAtlas.get_building_texture(entity_id, faction)
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	var base := Vector2(grid_size) * ts
 	_visual_size = base if entity_id == "wall" else Vector2(base.x, base.x / RTSCamera.DEPTH)
+	if urban: _visual_size *= Vector2(1.16, 1.3)
 	_sprite.scale = _visual_size / _sprite.texture.get_size()
 	_sprite.position.y = (base.y - _visual_size.y) * 0.5
 	add_child(_sprite)
+	if entity_id != "wall":
+		machinery = Visuals.new(self)
+		add_child(machinery)
+		if entity_id in Visuals.MOUNTS: reveal_construction(0.0)
 
 func reveal_construction(left := 0.6) -> void:
 	_build_flash = left
 	var size := _sprite.texture.get_size()
-	var cut := floorf(size.y * 0.9 * left / 0.6)
+	var cut := floorf(size.y * maxf(0.9 * left / 0.6, Visuals.MOUNTS.get(entity_id, 0.0)))
 	_sprite.region_enabled = cut > 0
 	_sprite.region_rect = Rect2(0, cut, size.x, size.y - cut)
 	_sprite.position.y = get_pixel_half_size().y - (size.y - cut) * _sprite.scale.y * 0.5
+	queue_redraw()
+	if machinery: machinery.queue_redraw()
 
 func unload_queue() -> Array[Unit]:
 	var waiting: Array[Unit] = []
@@ -126,11 +136,16 @@ func get_pixel_half_size() -> Vector2:
 
 func get_selection_rect() -> Rect2:
 	var hs: Vector2 = get_pixel_half_size()
-	return Rect2(position + Vector2(-hs.x, hs.y - _visual_size.y), _visual_size)
+	return Rect2(position + Vector2(-_visual_size.x * 0.5, hs.y - _visual_size.y), _visual_size)
 
 func hit_test(point: Vector2) -> bool:
 	var hs := get_pixel_half_size()
-	return Rect2(position - hs, hs * 2).has_point(point) or (get_selection_rect().has_point(point) and _sprite.is_pixel_opaque(_sprite.to_local(point)))
+	if Rect2(position - hs, hs * 2).has_point(point): return true
+	if not get_selection_rect().has_point(point): return false
+	if entity_id in Visuals.MOUNTS and _build_flash <= 0:
+		var local := machinery.to_local(point)
+		if absf(local.x - 50) < 26 and local.y < Visuals.MOUNTS[entity_id] * 100: return true
+	return _sprite.is_pixel_opaque(_sprite.to_local(point))
 
 func is_powered() -> bool:
 	if not _needs_power:
@@ -248,12 +263,17 @@ func _process(delta: float) -> void:
 	if _has_weapon:
 		_process_defense_weapon(delta)
 
-	if not is_powered():
+	var online := is_powered()
+	if machinery:
+		machinery.advance(delta, online)
+		machinery.self_modulate = tint
+	if not online:
 		_power_blink_cd -= delta
 		if _power_blink_cd <= 0.0:
 			_power_blink_cd = 0.16
 			queue_redraw()
 	else:
+		if _power_blink_cd > 0.0: queue_redraw()
 		_power_blink_cd = 0.0
 
 func _process_defense_weapon(delta: float) -> void:
@@ -272,7 +292,7 @@ func _process_defense_weapon(delta: float) -> void:
 	if target == null:
 		return
 
-	_turret_angle = position.angle_to_point(target.position)
+	aim_defense(target.position)
 	_fire_cd += float(w["cooldown"]) * get_cooldown_mult()
 	var dmg: float = float(w["damage"]) * get_damage_mult()
 	if entity_id == "tesla_coil" and world_ref.has_sufficient_power(team):
@@ -287,7 +307,7 @@ func _process_defense_weapon(delta: float) -> void:
 		for h_tower in helpers:
 			h_tower._relay_frame = Engine.get_process_frames()
 			h_tower._fire_cd = h_tower.def_data.weapon.cooldown * h_tower.get_cooldown_mult()
-			h_tower._turret_angle = h_tower.position.angle_to_point(position)
+			h_tower.aim_defense(position)
 			h_tower.queue_redraw()
 			world_ref.fx.spawn_beam(h_tower._emitter(), _emitter(), Color(0.55, 0.92, 1.0), 2.5)
 
@@ -297,8 +317,16 @@ func _process_defense_weapon(delta: float) -> void:
 	world_ref.fire_weapon(self, target, w, muzzle, dmg)
 	queue_redraw()
 
+func aim_defense(point: Vector2) -> void:
+	_turret_angle = position.angle_to_point(point)
+	machinery.fire()
+
+func visual_muzzle() -> Vector2:
+	return position + machinery.position + machinery.muzzle() * machinery.scale
+
 func _emitter() -> Vector2:
-	return position + Vector2(0, get_pixel_half_size().y - _visual_size.y * (0.8 if (entity_id == "prism_tower" or entity_id == "tesla_coil") else 0.55))
+	var height := 0.86 if entity_id == "prism_tower" else 0.91 if entity_id == "tesla_coil" else 0.55
+	return position + Vector2(0, get_pixel_half_size().y - _visual_size.y * height)
 
 func _on_destroyed(attacker_team: int) -> void:
 	if not passengers.is_empty() and world_ref != null:
@@ -318,7 +346,8 @@ func _draw() -> void:
 	var hs: Vector2 = get_pixel_half_size()
 	var ground := Transform2D(Vector2.RIGHT, Vector2(-0.48, 0.38), Vector2(0, hs.y))
 	draw_set_transform_matrix(ground)
-	draw_texture_rect(_sprite.texture, Rect2(Vector2(-hs.x, -_visual_size.y), _visual_size), false, Color(0.03, 0.05, 0.09, 0.47))
+	var height := _visual_size.y * (1.0 - _build_flash * 1.5)
+	draw_texture_rect(_sprite.texture, Rect2(-_visual_size.x * 0.5, -height, _visual_size.x, height), false, Color(0.03, 0.05, 0.09, 0.47))
 	draw_set_transform(Vector2.ZERO)
 	var roof := hs.y - _visual_size.y
 	if not is_powered():

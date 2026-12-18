@@ -20,6 +20,7 @@ var _map_size := Label.new()
 var _map_desc := Label.new()
 @onready var _map_preview_rect: TextureRect = %Preview
 var _map_preview_cache: Dictionary = {}
+var _map_seed: int
 var _load_save_btn: Button
 @onready var _backdrop: TextureRect = %Backdrop
 
@@ -35,20 +36,19 @@ func _ready() -> void:
 		_troops = last.troops
 		_rules = last.rules.duplicate()
 	_build_ui(last.get("seats", []))
+	for button in find_children("*", "Button", true, false):
+		UITheme.setup_button(button)
 	set_backdrop_active(true)
 	_refresh_selection_states()
 
 func set_backdrop_active(active: bool) -> void:
 	if active:
 		if _backdrop.texture == null:
+			_map_seed = randi()
 			_backdrop.texture = ResourceLoader.load(_BACKDROP_PATH, "", ResourceLoader.CACHE_MODE_IGNORE)
 	else:
 		_backdrop.texture = null
-		if _map_preview_cache.size() > 1:
-			var cur_tex := _map_preview_rect.texture
-			_map_preview_cache.clear()
-			if cur_tex != null:
-				_map_preview_cache[_map_id + str(_roster.seats.map(func(seat): return [seat.spawn,seat.color]))] = cur_tex
+		_map_preview_cache.clear()
 
 func _build_ui(saved: Array) -> void:
 	var casing: StyleBoxTexture = UITheme.plate(UITheme.Plate.FRAME).duplicate()
@@ -204,7 +204,7 @@ func _build_actions(rules: VBoxContainer, maps: VBoxContainer, manual: AcceptDia
 			"starting_credits": _credits, "fog_enabled": _fog_enabled, "rules": _rules.duplicate()}
 		Profile.put("skirmish", config.duplicate(true))
 		config.seats = _roster.resolved_seats()
-		config.seed = randi()
+		config.seed = _map_seed
 		start_game_requested.emit(config)
 	)
 	_menu_button(cta_row, tr("MENU_BACK"), _show_setup.bind(false)).size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -248,6 +248,7 @@ func _show_setup(open: bool) -> void:
 	_backdrop.self_modulate = Color("a6b1bb") if open else Color.WHITE
 	_menu.visible = not open
 	_setup.visible = open
+	UITheme.reveal_panel(_setup if open else _menu)
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if is_visible_in_tree() and _setup.visible and event.is_action_pressed("ui_cancel"):
@@ -284,16 +285,16 @@ func _choices(row: HBoxContainer, values: Dictionary, current: Variant, select: 
 
 func refresh_save_button() -> void:
 	if _load_save_btn != null:
-		_load_save_btn.disabled = not BattleWorld.SLOTS.keys().any(func(path): return FileAccess.file_exists(path))
+		UITheme.set_button_disabled(_load_save_btn, not BattleWorld.SLOTS.keys().any(func(path): return FileAccess.file_exists(path)))
 
 func _get_map_preview(mid: String) -> Texture2D:
 	var key := mid + str(_roster.seats.map(func(seat): return [seat.spawn,seat.color]))
 	if _map_preview_cache.has(key):
 		return _map_preview_cache[key]
 	var bm := BattleMap.new()
-	bm.setup_map(mid, 1337, false, BattleMap.size_for(mid, _roster.seats.size()))
+	bm.setup_map(mid, _map_seed, false, BattleMap.size_for(mid, _roster.seats.size()))
 	var fixed := _roster.seats.filter(func(seat): return seat.spawn != _roster.RANDOM_SPAWN)
-	var spots := bm.prepare_spawns(fixed, 1337, false)
+	var spots := bm.prepare_spawns(fixed, _map_seed, false)
 	var w := bm.side
 	var h := bm.side
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
@@ -304,7 +305,7 @@ func _get_map_preview(mid: String) -> Texture2D:
 			var cell := Vector2i(x, y)
 			var t := bm.get_tile(cell)
 			var color := colors[t]
-			if t == GameData.TileType.WATER:
+			if t == GameData.TileType.WATER or t == GameData.TileType.POOL:
 				for step in BattleMap.CARDINALS:
 					if bm.in_bounds(cell + step) and bm.get_tile(cell + step) != t:
 						color = shoal
@@ -342,7 +343,7 @@ func _get_map_preview(mid: String) -> Texture2D:
 
 func _refresh_selection_states() -> void:
 	var seats := _roster.seats
-	_start_btn.disabled = seats.all(func(seat): return seat.side == seats[0].side)
+	UITheme.set_button_disabled(_start_btn, seats.all(func(seat): return seat.side == seats[0].side))
 	_start_btn.text = tr("MENU_TEAMS_REQUIRED") if _start_btn.disabled else tr("MENU_START")
 	var side := BattleMap.size_for(_map_id, seats.size())
 	_map_size.text = tr("MENU_DIMENSIONS") % [side, side, seats.size()]

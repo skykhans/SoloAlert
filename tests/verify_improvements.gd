@@ -31,12 +31,49 @@ func _run() -> void:
 	verify_fuel_crash_dps()
 	verify_balance_and_visual_fixes()
 	verify_building_spatial_index()
+	verify_mass_visibility()
+	verify_contested_sites()
 	verify_audio_buses_and_eva()
 	verify_ai_anti_stalemate()
 	verify_command_and_allied_fixes()
 
 	print("Feature failures: %d" % failures)
 	get_tree().quit(0 if failures == 0 else 1)
+
+func verify_contested_sites() -> void:
+	for map in GameData.MAPS:
+		if map.id == "ring_road": continue
+		for count in [2, 8]:
+			var seats := []
+			for i in count: seats.append({"faction":"allied", "spawn":i, "side":i})
+			world.start_match({"map_id":map.id, "seats":seats, "seed":7331})
+			var edge := Vector2i.ONE * world.battle_map.side
+			var pairs := {"oil":0, "outpost":0}
+			for site in world.buildings:
+				if site.entity_id not in pairs: continue
+				var other := edge - site.grid_size - site.grid_origin
+				if other == site.grid_origin: continue
+				for b in world.buildings:
+					if b.grid_origin == other and b.entity_id == site.entity_id:
+						pairs[site.entity_id] += 1
+						break
+			check(pairs.oil == 2 and pairs.outpost == (4 + 24 * (world.battle_map.side / BattleMap.W) if map.id == "metro" else 4), "Mirrored oil fields and garrisons on %s for %d seats" % [map.id, count])
+
+func verify_mass_visibility() -> void:
+	var fog := world.fog_of_war
+	fog.set_fog_enabled(true)
+	var sources := []
+	for i in 500:
+		sources.append({"cell":Vector2i(i % fog.side, (i * 7 + i / fog.side) % fog.side), "sight": 2 + (i % 8)})
+	var jam := [{"cell":Vector2i(2, 7), "sight":20}]
+	for satellite in [false, true]:
+		fog.reset_fog()
+		fog._begin_recompute(satellite, jam)
+		for src in sources: fog.reveal_circle(src.cell, src.sight)
+		var reference := fog.state.duplicate()
+		fog.reset_fog()
+		fog.recompute(sources, satellite, jam)
+		check(fog.state == reference, "Mass visibility matches individual circles with jamming and satellite=" + str(satellite))
 
 func verify_iron_curtain_and_mind_control() -> void:
 	world.start_match({"map_id": "ore_valley", "seed": 2026, "fog_enabled": false})
@@ -252,6 +289,18 @@ func verify_ai_anti_stalemate() -> void:
 				attacking_far += 1
 	check(defending >= 1 and defending <= 3 and attacking_far >= 4,
 		"Single raider draws proportional defense (%d) without freezing offensive wave (%d)" % [defending, attacking_far])
+
+	world.elapsed_time = 1200
+	ai._contacts.assign([raider])
+	ai._known_bases = {p_base: 2500}
+	ai._attack_cd = 0
+	for tank in tanks: tank.order_attack_move(p_base)
+	ai._coordinate_army()
+	check(tanks.filter(func(u): return u.target_pos == p_base).size() >= 8, "One raider can recall at most two advancing tanks")
+	for tank in tanks: tank.order_stop()
+	ai._attack_cd = 0
+	ai._coordinate_army()
+	check(tanks.any(func(u): return u.target_pos == p_base), "Late reserves attack the last sighted base while guards handle the diversion")
 
 func verify_command_and_allied_fixes() -> void:
 	world.start_match({"map_id": "ore_valley", "seed": 2026, "fog_enabled": false, "seats": [

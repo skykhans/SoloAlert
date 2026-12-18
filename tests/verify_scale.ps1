@@ -1,8 +1,9 @@
 param(
     [string]$Godot = '',
-    [ValidateSet('bench','stress','checks','simulate','maps','soak','ffa','tournament')][string]$Mode = 'bench',
+    [ValidateSet('bench','stress','checks','simulate','maps','soak','ffa','tournament','render')][string]$Mode = 'bench',
     [ValidateRange(1,86400)][int]$Seconds = 3600,
-    [ValidatePattern('^[a-z_]+$')][string]$StartMap
+    [ValidatePattern('^[a-z_]+$')][string]$StartMap,
+    [ValidateRange(0,999)][int]$Round = 0
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '_common.ps1')
@@ -14,16 +15,19 @@ New-Item -ItemType Directory -Path $runDir | Out-Null
 try {
     $env:APPDATA = $runDir
     $log = Join-Path $runDir 'scale.log'
-    $argsList = @('--headless','--audio-driver','Dummy','--path',"`"$root`"",'--max-fps','30','res://tests/verify_scale.tscn','--',$Mode,$Seconds)
-    if ($StartMap) {
-        if ($Mode -ne 'ffa') { throw 'StartMap requires ffa mode' }
-        $argsList += $StartMap
+    $display = if ($Mode -eq 'render') { @('--windowed','--disable-vsync') } else { @('--headless','--max-fps','30') }
+    $argsList = $display + @('--audio-driver','Dummy','--path',"`"$root`"",'res://tests/verify_scale.tscn','--',$Mode,$Seconds)
+    if ($StartMap -and $Mode -notin 'ffa','tournament') { throw 'StartMap requires ffa or tournament mode' }
+    if ($Round -and $Mode -ne 'tournament') { throw 'Round requires tournament mode' }
+    if ($Mode -eq 'tournament') {
+        $argsList += $Round
     }
+    if ($StartMap) { $argsList += $StartMap }
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $proc = Start-GodotProcess $Godot $argsList $log
     $peak = 0L
     $report = 60
-    $limit = if ($Mode -in 'bench','stress','checks') { 180 } elseif ($Mode -in 'maps','tournament') { 8 * $Seconds + 120 } else { $Seconds + 120 }
+    $limit = if ($Mode -in 'bench','stress','checks','render') { 180 } elseif ($Mode -in 'maps','tournament') { 8 * $Seconds + 120 } else { $Seconds + 120 }
     while (-not $proc.WaitForExit(500)) {
         if ($watch.Elapsed.TotalSeconds -gt $limit) { throw 'Scale test timed out' }
         if (Select-String -Path "$log.err" -Pattern 'SCRIPT ERROR|^ERROR: (?!Failed to read the root certificate store)' -Quiet) {

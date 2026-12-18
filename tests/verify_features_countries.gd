@@ -35,6 +35,18 @@ func verify_blueprints() -> void:
 		file.close()
 		check(w.load_match() and w.team_state[0].stolen_plans == expected and w.get_item_queue_count(0, expected[1]) == 1 and w.get_active_queue_entry(0, "infantry").paid == entry.paid, "Version 5 plans and paid orders migrate for " + faction)
 
+		if faction == "soviet":
+			old.version = 4
+			legacy.stolen_plans = ["chrono_legion", "psion"]
+			entry.merge({"id":"psion", "cost":950, "duration":8.0, "paid":760, "progress":0.8}, true)
+			var total := int(legacy.credits) + 760
+			file = FileAccess.open(w.SAVE_PATH, FileAccess.WRITE)
+			file.store_string(JSON.stringify(old))
+			file.close()
+			check(w.load_match() and w.team_state[0].stolen_plans == expected and w.get_credits(0) + w.get_active_queue_entry(0, "infantry").paid == total, "Version 4 foreign plan keeps the paid balance")
+			w._process_queues(20)
+			check(w.units.back().entity_id == "arc_guard" and w.get_credits(0) == total - 480, "The converted order completes at its new cost")
+
 func verify_standard_rules() -> void:
 	var seats := [{"country":"韩国", "faction":"allied", "side":0, "spawn":0}, {"country":"伊拉克", "faction":"soviet", "side":1, "spawn":1}]
 	main._start_match({"seed":7331, "map_id":"tidal_bay", "seats":seats, "ai_difficulty":"brutal", "fog_enabled":false})

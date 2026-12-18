@@ -11,6 +11,26 @@ const CONSOLE := preload("res://art/console.png")
 enum Plate { FRAME, WELL, BUTTON, HOVER, ACTIVE, DISABLED, PRIMARY, HOT, DOWN, HEADER, READOUT }
 static var _plates: Dictionary = {}
 
+static func illuminate(control: Control, start: Color, duration := 0.16) -> void:
+	if control.has_meta(&"illumination"):
+		control.get_meta(&"illumination").kill()
+	control.modulate = start
+	var tween := control.create_tween().set_ignore_time_scale(true)
+	control.set_meta(&"illumination", tween)
+	tween.tween_property(control, "modulate", Color.WHITE, duration).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tween.tween_callback(control.remove_meta.bind(&"illumination"))
+
+static func setup_button(button: Button) -> void:
+	set_button_disabled(button, button.disabled)
+	button.button_down.connect(illuminate.bind(button, Color("a9b5c1")))
+
+static func set_button_disabled(button: Button, disabled: bool) -> void:
+	button.disabled = disabled
+	button.mouse_default_cursor_shape = Control.CURSOR_FORBIDDEN if disabled else Control.CURSOR_POINTING_HAND
+
+static func reveal_panel(panel: Control) -> void:
+	illuminate(panel, Color(0.79, 0.88, 0.96, 0.48))
+
 static func get_bold_font() -> FontVariation:
 	if _bold_font == null:
 		var fv := FontVariation.new()

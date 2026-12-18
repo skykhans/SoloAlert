@@ -4,6 +4,8 @@ render_mode unshaded;
 // The full-resolution mask follows navigation cells. Coarser mip levels
 // measure how enclosed the water is, even around moving bridge boundaries.
 uniform sampler2D grain : repeat_enable, filter_linear;
+uniform sampler2D terrain_mask : repeat_disable, filter_linear;
+uniform int climate;
 uniform float cell_size;
 uniform float field_time;
 uniform vec4 meadow : source_color;
@@ -20,6 +22,85 @@ float rock_height(vec2 p) {
 	float fold = noise_at(p / vec2(2500.0, 3340.0));
 	float crack = noise_at(p / vec2(685.0, 870.0));
 	return 0.47 - abs(fold + 0.27 * crack) - 0.32 * abs(crack) + noise_at(p / 168.0) * 0.048;
+}
+
+vec3 district(vec2 p, vec2 cells, float road, float grit, float speck, vec3 base) {
+	vec2 block = abs(mod(cells + 5.0, 10.0) - 5.0);
+	vec2 lot = mod(cells,10.0);
+	cells = abs(cells);
+	float lane = min(block.x, block.y);
+	float along = max(block.x, block.y);
+	if (max(cells.x, cells.y) < 21.0 && road < 0.04) {
+		vec2 slab = abs(fract(p / 18.0) - 0.5);
+		float join = smoothstep(0.44, 0.5, max(slab.x,slab.y));
+		float lawn = min(length(lot - vec2(2.5,6.5)),length(lot - vec2(7.5,3.5)));
+		base = mix(base, vec3(0.61,0.60,0.56),0.68) + grit * 0.10 - join * 0.065;
+		base = mix(vec3(0.30,0.44,0.20) + grit * 0.28,base,smoothstep(1.18,1.29,lawn));
+	}
+	if (road > 0.24) {
+		base = vec3(0.245,0.265,0.28) + grit * 0.065 + speck * 0.064;
+		float curb = smoothstep(0.82,0.93,lane);
+		base += curb * 0.36 - 0.10 * smoothstep(0.71,0.8,lane);
+		if (along > 1.58 || max(cells.x, cells.y) > 21.0) {
+			float paint = (1.0 - smoothstep(0.025,0.05,lane)) * step(0.36,fract(along * 1.25));
+			base += vec3(0.66,0.51,0.20) * paint;
+			base += 0.45 * (1.0 - smoothstep(0.01,0.034,abs(lane - 0.71)));
+		} else if (along > 1.08 && along < 1.48 && lane < 0.72) {
+			base += step(0.47,fract(lane * 6.0)) * 0.52;
+		}
+	}
+	return base;
+}
+
+vec3 landscape(vec2 p, vec2 uv, vec2 texel, vec3 base, float broad, float tuft, float grit) {
+	vec4 detail = texture(terrain_mask, uv);
+	float soft = smoothstep(0.17,0.82,detail.g + tuft * 0.21);
+	if (climate == 3 && soft > 0.0) {
+		float ripple = noise_at(p / vec2(228.0,91.0) + vec2(field_time * 0.015,0.0));
+		float reed = noise_at(p / vec2(19.0,82.0));
+		float mire = smoothstep(-0.08,0.10,broad + tuft * 0.77);
+		vec3 mud = mix(vec3(0.19,0.26,0.18),vec3(0.44,0.44,0.21),mire);
+		mud += (1.0 - mire) * vec3(0.29,0.56,0.54) * (0.18 + ripple * 0.56);
+		mud += smoothstep(0.19,0.37,reed + grit * 0.38) * vec3(0.29,0.35,0.08);
+		base = mix(base, mud + grit * 0.14,soft);
+	} else if (climate == 4) {
+		float wind = p.y + 0.32 * p.x + broad * 86.0 + tuft * 8.0;
+		float dune = fract(wind / 105.0);
+		float crest = smoothstep(0.03,0.78,dune) - smoothstep(0.78,0.82,dune);
+		float lee = smoothstep(0.76,0.83,dune) * (1.0 - smoothstep(0.83,1.0,dune));
+		float ripples = sin(wind * 0.63 + grit) * 0.028;
+		vec3 sand = vec3(0.84,0.58,0.31) + vec3(0.19,0.24,0.20) * crest - lee * 0.17;
+		base = mix(base, sand + ripples + grit * 0.10,soft);
+	} else if (climate == 5) {
+		float drift = noise_at((p + broad * 38.0) / vec2(760.0,138.0));
+		base = mix(base, vec3(0.89,0.95,1.0) + drift * 0.24 + grit * 0.09,soft);
+		if (detail.b > 0.01) {
+			float split = abs(noise_at(p / 820.0) + tuft * 0.17 + grit * 0.022);
+			float seam = 1.0 - smoothstep(0.0,0.016,split);
+			vec3 ice = mix(vec3(0.31,0.61,0.75),vec3(0.70,0.91,0.98),0.51 + drift + broad);
+			ice += seam * 0.37 + grit * 0.06 + smoothstep(0.21,0.32,tuft) * 0.12;
+			base = mix(base,ice,smoothstep(0.18,0.82,detail.b));
+		}
+	}
+	if (climate == 2 || climate == 6) {
+		float top = smoothstep(0.25,0.65,detail.r);
+		float north = smoothstep(0.25,0.65,texture(terrain_mask,uv - vec2(0.0,texel.y * 0.78)).r);
+		float south = smoothstep(0.25,0.65,texture(terrain_mask,uv + vec2(0.0,texel.y * 0.35)).r);
+		vec3 mesa = mix(meadow.rgb,vec3(0.89,0.75,0.38),0.42) * (1.02 + tuft * 0.46 + broad * 0.35);
+		base = mix(base,mesa + grit * 0.14,top);
+		base *= 1.0 - max(0.0,north - top) * (0.52 + grit * 0.22);
+		base += max(0.0,south - top) * 0.26;
+		if (detail.a > 0.01) {
+			float magma = noise_at(p / 480.0 + vec2(0.013,-0.009) * field_time);
+			float cracks = abs(magma + tuft * 0.42 + grit * 0.18);
+			float heat = 1.0 - smoothstep(0.02,0.24,cracks);
+			vec3 lava = mix(vec3(0.29,0.065,0.039),vec3(1.0,0.29,0.025),heat);
+			lava += vec3(0.24,0.51,0.19) * (1.0 - smoothstep(0.0,0.043,cracks));
+			base += vec3(0.58,0.095,0.0) * detail.a;
+			base = mix(base,lava,smoothstep(0.18,0.70,detail.a));
+		}
+	}
+	return base;
 }
 
 void fragment() {
@@ -39,8 +120,13 @@ void fragment() {
 		float flecks = smoothstep(0.23, 0.36, grit + speck * 0.37);
 		ground = mix(meadow.rgb, earth.rgb, soil) * (0.96 + relief + slope * 0.48);
 		ground += speck * 0.083 + flecks * vec3(0.12, 0.105, 0.066);
+		if (climate > 1) {
+			ground = landscape(p, uv, TEXTURE_PIXEL_SIZE, ground, broad, tuft, grit);
+		}
 		float road = texture(TEXTURE, UV).g + grit * 0.08;
-		if (road > 0.04) {
+		if (climate == 1) {
+			ground = district(p, (UV - 0.5) * 84.0, road, grit, speck, ground);
+		} else if (road > 0.04) {
 			vec2 joint = abs(fract(p / 48.0) - 0.5);
 			float seam = smoothstep(0.465, 0.50, max(joint.x, joint.y));
 			vec3 pavement = vec3(0.32,0.33,0.335) + grit * 0.09 + speck * 0.08 - seam * 0.065;
@@ -67,6 +153,9 @@ void fragment() {
 			vec3 rock = mix(vec3(0.39,0.36,0.32),earth.rgb,0.30);
 			vec3 moss = mix(rock, meadow.rgb, smoothstep(0.12,0.34,broad + tuft * 0.38) * 0.67);
 			vec3 stone = mix(rock * (0.27 + plane * 0.72), moss * (0.62 + height * 1.16 + facet + ledge_light * 0.23), top);
+			if (climate == 5) {
+				stone = mix(stone, vec3(0.84,0.92,0.98) + facet * 0.5, top * smoothstep(0.13,0.37,height));
+			}
 			stone += rock * (lip * 0.59 + 0.12 * veins);
 			ground = mix(ground,stone + grit * 0.15,smoothstep(0.26,0.46,max(cliff,ledge)));
 		}
@@ -90,6 +179,7 @@ void fragment() {
 		float foam = 1.0 - smoothstep(0.01,0.14,abs(shore - tide));
 		float breaker = 0.30 + 0.075 * sin(field_time * 2.3 + broad * 9.0 + tuft * 2.1);
 		foam += (1.0 - smoothstep(0.025,0.16,abs(shore - tide - breaker))) * 0.57;
+		if (climate == 3 || climate == 4) { foam *= 0.17; }
 		ground = mix(ground,vec3(0.89,0.98,1.0),foam * clamp(0.69 + speck + chop,0.12,0.98));
 	}
 	COLOR = vec4(ground, 1.0);

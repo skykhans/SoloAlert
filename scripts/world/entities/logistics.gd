@@ -236,6 +236,7 @@ static func nearest_service(unit: Unit, candidates: Array) -> EntityBase:
 	return best
 
 static func _restore(unit: Unit, amount: float) -> void:
+	if not unit.is_infantry and unit.visible: unit._weld_left = 0.14
 	if not unit.demolition.is_empty(): unit.disarm()
 	if unit.parasite_team >= 0: unit.purge_parasite()
 	if unit.hp < unit.max_hp: unit.heal(amount)

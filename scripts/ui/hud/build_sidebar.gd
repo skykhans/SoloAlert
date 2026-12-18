@@ -103,6 +103,7 @@ static func rebuild_grid_slots(hud: BattleHUD, roster: Dictionary) -> void:
 static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) -> Dictionary:
 	var item_id: String = str(item_def["id"])
 	var btn := Button.new()
+	UITheme.setup_button(btn)
 	btn.custom_minimum_size = Vector2(112, 89)
 	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn.clip_contents = true
@@ -269,10 +270,10 @@ static func vehicle_roster(hud: BattleHUD, roster: Dictionary) -> Dictionary:
 		var button: Button = hud._vehicle_buttons[track]
 		var count := w.get_queue_size(0, track)
 		button.text = hud.tr(hud.VEHICLE_GROUPS[track]) + (" · %d" % count if count else "")
-		button.disabled = count == 0 and not groups[track].keys().any(func(id):
+		var locked: bool = count == 0 and not groups[track].keys().any(func(id):
 			return w._has_production_access(0, GameData.UNITS[id], roster[id])
 		)
-		button.mouse_default_cursor_shape = Control.CURSOR_FORBIDDEN if button.disabled else Control.CURSOR_POINTING_HAND
+		UITheme.set_button_disabled(button, locked)
 		button.tooltip_text = vehicle_group_hint(w, track) if button.disabled else ""
 		if not button.disabled: available.append(track)
 	if available.is_empty(): available.append("vehicle")
@@ -310,8 +311,7 @@ static func refresh_slots(hud: BattleHUD) -> void:
 		var prev_paused: bool = bool(slot["paused"])
 		var prev_prog: float = float(slot["progress"])
 
-		btn.disabled = not unlocked and q_cnt == 0
-		btn.mouse_default_cursor_shape = Control.CURSOR_FORBIDDEN if btn.disabled else Control.CURSOR_POINTING_HAND
+		UITheme.set_button_disabled(btn, not unlocked and q_cnt == 0)
 		slot.icon.modulate = Color("777777") if btn.disabled else Color.WHITE
 		if ready_b == item_id:
 			slot["ready"] = true

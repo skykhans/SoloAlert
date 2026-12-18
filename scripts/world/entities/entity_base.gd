@@ -244,6 +244,11 @@ func _process(delta: float) -> void:
 func _on_destroyed(_attacker_team: int) -> void:
 	pass
 
+func _draw_flag(half_height: float, color: Color) -> void:
+	var flag := Rect2(-6, -half_height - 14, 12, 4)
+	draw_rect(flag.grow(1), Color("11151c"))
+	draw_rect(flag, color)
+
 func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
 	if not demolition.is_empty():
 		var center := Vector2(half_size.x + 4.0, -half_size.y)
@@ -251,9 +256,7 @@ func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
 		draw_circle(center, 6.0, Color("29191b"))
 		draw_arc(center, 5.0, -PI / 2, TAU * remaining - PI / 2, 22, Color("ff713d"), 2.0)
 		draw_circle(center, 1.5, Color.WHITE)
-	var flag := Rect2(-6, -half_size.y - 14, 12, 4)
-	draw_rect(flag.grow(1), Color("11151c"))
-	draw_rect(flag, get_team_color())
+	_draw_flag(half_size.y, get_team_color())
 	var ratio: float = get_hp_ratio()
 	var show_hp: bool = selected or ratio < 0.999 or vet_rank > 0
 	if selected:
@@ -296,7 +299,7 @@ func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
 			var star_col := Color(1.0, 0.88, 0.22) if vet_rank == 1 else Color(1.0, 0.48, 0.16)
 			for i in range(star_count):
 				var sx: float = bx + 3.0 + float(i) * 6.0
-				var sy: float = by - 8.0
+				var sy: float = by - 10.0
 				draw_circle(Vector2(sx, sy), 2.3, Color(0.08, 0.06, 0.02))
 				draw_circle(Vector2(sx, sy), 1.6, star_col)
 

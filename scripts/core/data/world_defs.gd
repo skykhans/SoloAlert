@@ -33,6 +33,13 @@ enum TileType {
 	ORE = 6,
 	GEM = 7,
 	TREE = 8,
+	MARSH = 9,
+	DUNE = 10,
+	SNOW = 11,
+	ICE = 12,
+	HIGHLAND = 13,
+	LAVA = 14,
+	POOL = 15,
 }
 
 const COUNTRIES := {
@@ -81,20 +88,26 @@ const ARMOR_MULTIPLIERS := {
 # Meadow, exposed soil, offshore water, coastal shelf. Also used by the radar.
 const LANDSCAPES := {
 	"coral_sea": [Color("568345"), Color("ba945b"), Color("0b3856"), Color("2aa697")],
-	"polar_sound": [Color("94a5a7"), Color("726e69"), Color("172d4e"), Color("4c97b3")],
+	"polar_sound": [Color("cedee7"), Color("96a9bc"), Color("172d4e"), Color("4c97b3")],
 	"split_coast": [Color("596c33"), Color("94734c"), Color("0d344e"), Color("267b83")],
 	"tidal_bay": [Color("547848"), Color("aa8e61"), Color("103d4b"), Color("499784")],
 	"ring_road": [Color("75733e"), Color("966244"), Color("224555"), Color("42797e")],
 	"twin_bridges": [Color("507040"), Color("93764e"), Color("1b4557"), Color("437e80")],
 	"ore_valley": [Color("aa824e"), Color("7e452e"), Color("16445c"), Color("3b7b82")],
 	"iron_fortress": [Color("576359"), Color("716356"), Color("1d344c"), Color("527983")],
+	"metro": [Color("878d82"), Color("a09683"), Color("234257"), Color("447782")],
+	"sky_pass": [Color("748855"), Color("856a55"), Color("1d4550"), Color("67928b")],
+	"mangrove": [Color("537641"), Color("79623c"), Color("153e38"), Color("437b61")],
+	"oasis": [Color("dfb979"), Color("c88c50"), Color("17676e"), Color("4cb8a4")],
+	"frostfall": [Color("cedee7"), Color("98afc3"), Color("253856"), Color("4c97b3")],
+	"caldera": [Color("554d4b"), Color("805040"), Color("292432"), Color("504343")],
 }
 
 const MAPS := [
 	{"id": "coral_sea", "name": "珊瑚列岛 (Coral Sea)", "desc": "八座岛屿环绕开阔外海。沿岸设厂，舰队可从中央海域直航或绕岛包抄。"},
 	{"id": "polar_sound", "name": "极地水道 (Polar Sound)", "desc": "东西两岸隔海相望。中央岛链分隔航线，抢占机场与宝石矿可控制中路。"},
 	{"id": "split_coast", "name": "断潮海峡 (Split Coast)", "desc": "两岸没有陆路。沿海建造船厂，用运输艇将部队送上对岸。"},
-	{"id": "ring_road", "name": "环山公路 (Ring Road)", "desc": "环线公路连接四角矿区，穿过山口可直抵中心宝石矿。"},
+	{"id": "ring_road", "name": "环山公路 (Ring Road)", "desc": "环线公路连接四角矿区。占领山腰高地，穿过山口争夺中心街区与宝石矿。"},
 	{"id": "tidal_bay", "name": "潮汐湾 (Tidal Bay)", "desc": "南北两岸隔海相望，岸边船厂可生产舰船和两栖运输艇。西侧陆桥连接两岸。"},
 	{
 		"id": "twin_bridges",
@@ -111,4 +124,10 @@ const MAPS := [
 		"name": "铁幕要塞 (Iron Fortress)",
 		"desc": "多条山地峡谷与中央高地矿区，天然关隘易守难攻。",
 	},
+	{"id": "metro", "name": "中央城区 (Central District)", "desc": "十六个街区围绕中心矿场。步兵可驻楼封锁十字路口，装甲部队可沿外环包抄。"},
+	{"id": "sky_pass", "name": "云岭天关 (Sky Pass)", "desc": "穿过错落的山口抢占台地。地面部队在高地上视野增加两格，远程武器射程增加一格。"},
+	{"id": "mangrove", "name": "雨林泽国 (Mangrove Delta)", "desc": "滩池间散布泥沼，地面部队涉泥减速四成。争夺堤道可保障矿车和增援通行。"},
+	{"id": "oasis", "name": "流金沙海 (Amber Oasis)", "desc": "风蚀岩与绿洲夹出两条商路。沙丘减速两成，沿公路绕行或切过沙海突袭。"},
+	{"id": "frostfall", "name": "极光雪原 (Frostfall)", "desc": "冻河可快速通过，深雪减速四分之一。冰面和深雪不能建造，抢占两岸的坚实雪地。"},
+	{"id": "caldera", "name": "熔火裂谷 (Caldera)", "desc": "熔岩封锁峡谷，岩脊间留有多处通道。占据火山口的高地，掩护宝石矿与侧翼。"},
 ]

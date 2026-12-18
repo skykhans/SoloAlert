@@ -69,14 +69,14 @@ static func order_attack(u: Unit, enemy: EntityBase) -> void:
 		u.order_mode = Unit.OrderMode.CAPTURE_OR_REPAIR
 		return
 	if u.deployed:
-		var eff_r: float = float(u.get_active_weapon().get("range", 180.0)) + (enemy.radius if enemy.is_building() else 0.0)
+		var eff_r: float = u.field_range(u.get_active_weapon().get("range", 180.0)) + (enemy.radius if enemy.is_building() else 0.0)
 		if u.entity_id == "desolator" or u.global_position.distance_to(enemy.global_position) > eff_r:
 			u.deployed = false
 			u.queue_redraw()
 	u.target_entity = enemy
 	u.order_mode = Unit.OrderMode.ATTACK_TARGET
 	var weapon := u.get_active_weapon(enemy)
-	var reach: float = weapon.get("range", 0.0)
+	var reach := u.field_range(weapon.get("range", 0.0))
 	if enemy.is_building():
 		reach = enemy.radius + (26.0 if u.entity_id == "tanya" else reach)
 	if u.position.distance_to(enemy.position) <= reach and u.has_firing_line(enemy, weapon):

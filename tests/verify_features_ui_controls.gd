@@ -14,6 +14,7 @@ func run_suite() -> void:
 
 func verify_unit_effects() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
+	check(w.camera.zoom.is_equal_approx(RTSCamera.FIELD_ZOOM), "New matches use the battlefield zoom")
 	var yard := w.find_first_building(0, "con_yard")
 	var base := yard._sprite.position.y + yard._visual_size.y * 0.5
 	yard.reveal_construction()
@@ -28,6 +29,16 @@ func verify_unit_effects() -> void:
 	tank._update_facing(0.1, true)
 	check(w.fx._tracks.size() == 1, "Moving armor leaves tracks")
 	var soldier := w.spawn_unit(1, "conscript", tank.position + Vector2(90,0))
+	soldier._update_facing(0.1, true)
+	var step := soldier._hull_sprite.frame
+	soldier._update_facing(0.1, true)
+	check(step > 0 and soldier._hull_sprite.frame != step, "Infantry advance through walking poses")
+	soldier._aim_and_fire(tank, soldier.get_active_weapon(), 1.0)
+	soldier._update_facing(0.04, false)
+	check(soldier._hull_sprite.frame == SpriteAtlas.FIRING_FRAME, "Firing interrupts the walking pose")
+	soldier._update_facing(0.2, false)
+	soldier._update_facing(0.04, false)
+	check(soldier._hull_sprite.frame == 0 and soldier._hull_sprite.position == Vector2.ZERO, "Infantry return to standing after recoil")
 	tank._aim_and_fire(soldier, tank.get_active_weapon(), 1.0)
 	tank._update_facing(0.05, false)
 	check(tank._turret_sprite.position != tank._turret_rest, "Firing starts recoil")
@@ -49,6 +60,40 @@ func verify_unit_effects() -> void:
 	check(w.fx._wrecks.size() == 1 and w.fx._wrecks[0].has("size"), "Building leaves a collapsing facade")
 	w.fx._process(12.1)
 	check(w.fx._wrecks.is_empty(), "Rubble fades after twelve seconds")
+	var factory := w.place_building(0, "war_factory", Vector2i(30,30), true)
+	check(w.production.spawn_produced_unit(0, "grizzly_tank", factory), "Factory has room to deploy")
+	var produced := w.units.back() as Unit
+	var exit := produced.position
+	check(factory.machinery.door_time > 0 and produced._exit_offset != Vector2.ZERO, "Factory opens its door at rollout")
+	produced._update_facing(0.25, false)
+	produced._update_facing(0.4, false)
+	factory._process(0.9)
+	check(factory.machinery.door_time == 0 and produced.position == exit and produced._hull_sprite.position.is_zero_approx() and produced._turret_sprite.position.is_equal_approx(produced._turret_rest), "Rollout finishes without moving the logical spawn or turret mount")
+	EntityBase.Logistics._restore(produced, 1.0)
+	check(produced._weld_left > 0, "Vehicle service starts welding")
+	produced._update_facing(0.2, false)
+	check(produced._weld_left == 0, "Welding ends when service stops")
+	var radar := w.place_building(0, "radar", Vector2i(34,30), true)
+	var angle := radar.machinery.clock
+	w.team_state[0].blackout = 1.0
+	radar._process(0.1)
+	check(radar.machinery.clock == angle, "Radar stops during a blackout")
+	w.team_state[0].blackout = 0.0
+	w.team_state[0].power_produced = 9999
+	radar._process(0.1)
+	check(radar.machinery.clock > angle, "Radar resumes on power restoration")
+	var gun := w.place_building(0, "pillbox", Vector2i(37,30), true)
+	var target := w.spawn_unit(1, "conscript", gun.position + Vector2.LEFT * 110)
+	gun._process_defense_weapon(0.05)
+	var shot: Dictionary = w.fx._projectiles.back()
+	check(shot.target == target and shot.pos.is_equal_approx(gun.visual_muzzle()) and shot.pos.x < gun.position.x, "Defense fire starts at the aimed barrel")
+	gun.machinery.advance(0.2, true)
+	check(gun.machinery.kick == 0 and gun.visual_muzzle().x < shot.pos.x, "The barrel settles after recoil")
+	w.fx.phase_shift(produced, exit, exit + Vector2.RIGHT * 100)
+	w.fx.transfer_ore(exit, factory.position, true)
+	check(w.fx._echoes.size() == 2 and w.fx._transfers.size() == 1, "Visible teleport endpoints and ore transfer are animated")
+	w.fx._process(Unit.UNLOAD_SECONDS + 0.5)
+	check(w.fx._echoes.is_empty() and w.fx._transfers.is_empty(), "Transfer effects expire")
 
 func click_menu(panel: Control, caption: String) -> void:
 	for button in panel.find_children("*", "Button", true, false):
@@ -128,7 +173,7 @@ func verify_lobby_and_hud() -> void:
 	for map in GameData.MAPS:
 		main._start_match({"map_id":map.id, "seed":7331, "seats":seats, "ai_difficulty":"brutal"})
 		await get_tree().process_frame
-		check(w.commanders.size() == 7 and w.buildings.size() == (27 if map.id == "ring_road" else 19) and w.units.size() == 24 and w.count_building_type(8, "airstrip") == 1, "Eight bases and a neutral airstrip · " + map.id)
+		check(w.commanders.size() == 7 and w.buildings.size() == ({"ring_road":27, "metro":67}.get(map.id, 19)) and w.units.size() == 24 and w.count_building_type(8, "airstrip") == 1, "Eight bases and a neutral airstrip · " + map.id)
 		check(w.allied(0, 2) and w.fog_of_war.is_cell_visible(w.spawn_points[2]), "Allied vision · " + map.id)
 		_check_large_map(map.id)
 	check(BattleMap.size_for("ring_road", 4) == 84 and BattleMap.size_for("ring_road", 5) == 168 and BattleMap.size_for("coral_sea", 2) == 168, "Map scale follows game size and naval layout")
@@ -428,6 +473,18 @@ func verify_battlefield_cursor() -> void:
 	var enemy := w.spawn_unit(1, "conscript", land + Vector2(128,0))
 	var tank := w.spawn_unit(0, "grizzly_tank", land + Vector2(64,0))
 	var soldier := w.spawn_unit(0, "gi", land + Vector2(0,64))
+	var field := main._world_viewport_catcher
+	var motion := InputEventMouseMotion.new()
+	motion.position = w.get_canvas_transform() * yard.position
+	get_viewport().push_input(motion, true)
+	check(get_viewport().gui_get_hovered_control() == field and field.get_cursor_shape(motion.position) == Control.CURSOR_POINTING_HAND, "Hovering a building shows a pointing finger on the first motion")
+	if DisplayServer.get_name() != "headless":
+		check(Input.get_current_cursor_shape() == Input.CURSOR_POINTING_HAND, "The window applies the pointing hand immediately")
+	check(field.get_cursor_shape(w.get_canvas_transform() * land) == Control.CURSOR_ARROW, "Leaving the building restores the terrain cursor")
+	check(hud._repair_btn.get_cursor_shape() == Control.CURSOR_POINTING_HAND and hud._sell_btn.get_cursor_shape() == Control.CURSOR_POINTING_HAND, "Sidebar tools use the pointing hand")
+	for slot in hud._item_slots:
+		var expected := Control.CURSOR_FORBIDDEN if slot.btn.disabled else Control.CURSOR_POINTING_HAND
+		check(slot.btn.get_cursor_shape() == expected, "Build card cursor follows availability for " + slot.id)
 	check(w.battlefield_cursor(land) == Control.CURSOR_ARROW and w.battlefield_cursor(tank.position) == Control.CURSOR_POINTING_HAND, "Idle cursor distinguishes terrain from selectable units")
 	w._add_to_selection(tank)
 	check(w.battlefield_cursor(land) == Control.CURSOR_MOVE and w.battlefield_cursor(water) == Control.CURSOR_FORBIDDEN, "Tank cursor distinguishes visible land from water")

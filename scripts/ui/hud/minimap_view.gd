@@ -6,7 +6,9 @@ extends Control
 static func terrain_colors(map_id: String) -> Array[Color]:
 	var palette: Array = GameData.WorldDefs.LANDSCAPES[map_id]
 	return [palette[0].darkened(0.13), palette[1], Color("888b83"), palette[2].lerp(palette[3], 0.19),
-		Color("c7bd98"), Color("534f4d"), Color("ffd244"), Color("ee80ff"), Color("1a372e")]
+		Color("c7bd98"), Color("534f4d"), Color("ffd244"), Color("ee80ff"), Color("1a372e"),
+		Color("748743"), Color("b5773b"), Color("f1f8ff"), Color("68b6dd"), Color("bec16f"),
+		Color("fa5622"), palette[2]]
 
 const _UNEXPLORED_COLOR := Color(0.025, 0.035, 0.048)
 
@@ -72,10 +74,14 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		_dragging = false
 
+func _interactive() -> bool:
+	return world_ref != null and not world_ref.match_ended and (world_ref.spectating or world_ref.is_radar_online(GameData.Team.PLAYER))
+
+func _get_cursor_shape(_at_position: Vector2) -> int:
+	return CURSOR_POINTING_HAND if _interactive() else CURSOR_ARROW
+
 func _gui_input(event: InputEvent) -> void:
-	if world_ref == null or world_ref.battle_map == null:
-		return
-	if world_ref.match_ended or not (world_ref.spectating or world_ref.is_radar_online(GameData.Team.PLAYER)):
+	if not _interactive():
 		_dragging = false
 		return
 	if event is InputEventMouseButton:

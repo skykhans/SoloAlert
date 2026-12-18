@@ -101,6 +101,8 @@ var _projectiles: Array[Dictionary] = []
 var _beams: Array[Dictionary] = []
 var _explosions: Array[Dictionary] = []
 var _tracks: Array[Dictionary] = []
+var _transfers: Array[Dictionary] = []
+var _echoes: Array[Dictionary] = []
 var _wrecks: Array[Dictionary] = []
 var _craters: Array[Dictionary] = []
 var _smokes: Array[Dictionary] = []
@@ -159,6 +161,8 @@ func clear_all() -> void:
 	_beams.clear()
 	_explosions.clear()
 	_tracks.clear()
+	_transfers.clear()
+	_echoes.clear()
 	_wrecks.clear()
 	_craters.clear()
 	_smokes.clear()
@@ -211,6 +215,9 @@ func spawn_projectile(from_pos: Vector2, target: EntityBase, target_pos: Vector2
 			_spawn_burst(muzzle, 26.0, 0.32, false)
 	elif attacker_ref is Unit and attacker_ref.is_air and proj_type != "bomb":
 		shot.deck_offset = Vector2.UP * attacker_ref.air_altitude
+	elif attacker_ref is Building and attacker_ref._has_weapon and attacker_ref.entity_id in Building.Visuals.MOUNTS:
+		shot.pos = attacker_ref.visual_muzzle()
+		shot.deck_offset = shot.pos - from_pos
 	_projectiles.append(shot)
 	if _is_interceptable_type(proj_type):
 		_salvo_count += 1
@@ -293,7 +300,10 @@ func intercept(defender: EntityBase, weapon: Dictionary) -> bool:
 		best_eta = eta
 	if aircraft == null and best < 0: return false
 	var launch := dpos
-	if defender is Unit and defender.entity_id == "aa_cruiser":
+	if defender is Building:
+		defender.aim_defense(aircraft.air_position() if aircraft != null else _projectiles[best].pos)
+		launch = defender.visual_muzzle()
+	elif defender is Unit and defender.entity_id == "aa_cruiser":
 		launch = defender.deck_muzzle(dpos)
 		_spawn_burst(launch, 22.0, 0.3, false)
 	if aircraft != null:
@@ -350,9 +360,23 @@ func _over_water(pos: Vector2) -> bool:
 	var map: BattleMap = world_ref.battle_map
 	return map.get_tile(map.world_to_cell(pos)) == GameData.TileType.WATER
 
-func leave_tracks(start: Vector2, end: Vector2) -> void:
+func leave_tracks(start: Vector2, end: Vector2, heavy := true) -> void:
 	if _tracks.size() >= 320: return
-	_tracks.append({"pos":start, "end":end, "offset":start.direction_to(end).orthogonal() * 8.0, "life":3.0})
+	_tracks.append({"pos":start, "end":end, "offset":start.direction_to(end).orthogonal() * 8.0,
+		"heavy":heavy, "life":3.0 if heavy else 0.46})
+
+func transfer_ore(start: Vector2, end: Vector2, gem := false) -> void:
+	_transfers.append({"pos":start, "end":end, "gem":gem, "life":Unit.UNLOAD_SECONDS})
+
+func phase_shift(u: Unit, departure: Vector2, arrival: Vector2) -> void:
+	if u.cloaked: return
+	var sprite := u._hull_sprite
+	var size := sprite.texture.get_size() / Vector2(sprite.hframes, sprite.vframes)
+	for point: Vector2 in [departure, arrival]:
+		if not world_ref.fog_of_war.is_world_visible(point): continue
+		_echoes.append({"pos":point, "arrival":point == arrival, "texture":sprite.texture,
+			"src":Rect2(Vector2(sprite.frame_coords) * size, size), "dest":sprite.get_rect(),
+			"scale":sprite.scale * Vector2(-1 if sprite.flip_h else 1, 1), "life":0.42})
 
 func collapse(site: Building) -> void:
 	if _wrecks.size() >= 48: return
@@ -481,6 +505,7 @@ func _process(delta: float) -> void:
 		not _projectiles.is_empty() or not _beams.is_empty() or not _explosions.is_empty()
 		or not _smokes.is_empty() or not _popups.is_empty() or not _tracks.is_empty() or not _wrecks.is_empty()
 		or not _move_markers.is_empty() or not _nukes.is_empty() or not _storms.is_empty()
+		or not _transfers.is_empty() or not _echoes.is_empty()
 	)
 	if has_active or crater_changed or _had_visuals:
 		_had_visuals = has_active
@@ -623,6 +648,8 @@ func _update_decay_lists(delta: float) -> void:
 	if not _explosions.is_empty(): _decay_simple(_explosions, delta, _exp_pool)
 	if not _craters.is_empty(): _decay_simple(_craters, delta)
 	if not _tracks.is_empty(): _decay_simple(_tracks, delta)
+	if not _transfers.is_empty(): _decay_simple(_transfers, delta)
+	if not _echoes.is_empty(): _decay_simple(_echoes, delta)
 	if not _wrecks.is_empty(): _decay_simple(_wrecks, delta)
 	if not _move_markers.is_empty(): _decay_simple(_move_markers, delta)
 	if not _smokes.is_empty():
@@ -679,6 +706,13 @@ func _draw_surface() -> void:
 	var vis := _visible_rect(220.0)
 	for mark in _tracks:
 		if not vis.has_point(mark.pos): continue
+		var age: float = (3.0 if mark.heavy else 0.46) - mark.life
+		if age < 0.46:
+			var t := age / 0.46
+			var size := Vector2.ONE * (13 + 21 * t)
+			var center: Vector2 = mark.pos + Vector2(2, -7) * t
+			_surface.draw_texture_rect_region(NAVAL_FX, Rect2(center - size * 0.5, size), Rect2(640,800,160,160), Color(0.82,0.69,0.47,0.58 * (1 - t)))
+		if not mark.heavy: continue
 		var tint := Color(0.10, 0.07, 0.04, mark.life * 0.075)
 		_surface.draw_line(mark.pos + mark.offset, mark.end + mark.offset, tint, 4.0)
 		_surface.draw_line(mark.pos - mark.offset, mark.end - mark.offset, tint, 4.0)
@@ -704,6 +738,26 @@ func _draw_surface() -> void:
 
 func _draw() -> void:
 	var vis := _visible_rect(220.0)
+	for packet in _transfers:
+		if not vis.has_point(packet.pos): continue
+		var color := Color("dc88ff") if packet.gem else Color("ffc340")
+		for i in 7:
+			var t: float = (1.0 - packet.life / Unit.UNLOAD_SECONDS) * 1.5 - i * 0.08
+			if t < 0 or t > 1: continue
+			var spray := Vector2(sin(i * 5.0) * 10, -12 - i * 1.7)
+			var p: Vector2 = packet.pos.lerp(packet.end, t) + spray * (4 * t * (1 - t))
+			draw_circle(p, 2.4, color.darkened(0.48))
+			draw_circle(p - Vector2(0.5,0.7), 1.6, color)
+			draw_circle(p - Vector2(1,1), 0.8, Color.WHITE)
+	for echo in _echoes:
+		if not vis.has_point(echo.pos): continue
+		var alpha: float = echo.life / 0.42
+		var spread := alpha if echo.arrival else 1.0 - alpha
+		draw_arc(echo.pos, 6 + 24 * spread, 0, TAU, 28, Color(0.45,1,1,alpha), 1.6)
+		for i in 3:
+			draw_set_transform(echo.pos + Vector2.UP * spread * (i + 1) * 7, 0, echo.scale)
+			draw_texture_rect_region(echo.texture, echo.dest, echo.src, Color(0.31,1.65,2.2,alpha * 0.55))
+		draw_set_transform(Vector2.ZERO)
 	for c in _craters:
 		var cpos: Vector2 = c["pos"]
 		if not vis.has_point(cpos): continue

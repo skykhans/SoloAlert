@@ -1,6 +1,10 @@
 extends RefCounted
 ## Procedural symmetric skirmish map generators for BattleMap.
 
+const T := GameData.TileType
+# Climate uniforms used by terrain.gdshader and field_objects.gdshader.
+const REGIONS := {"metro":1, "sky_pass":2, "mangrove":3, "oasis":4, "frostfall":5, "caldera":6}
+
 const SEA_BASES := {
 	"coral_sea": [Vector2i(28,139), Vector2i(139,28), Vector2i(28,28), Vector2i(139,139),
 		Vector2i(25,83), Vector2i(142,84), Vector2i(83,25), Vector2i(84,142)],
@@ -31,9 +35,17 @@ static func generate(map: BattleMap, map_id: String, rng: RandomNumberGenerator)
 	map.grid.fill(GameData.TileType.GRASS)
 	_paint_organic_dirt(map, rng)
 
+	if map_id in REGIONS:
+		_generate_regions(map, map_id, rng)
+		return
+
 	if map.side == BattleMap.LARGE:
 		_generate_large(map, map_id, rng)
-		return
+	else:
+		_generate_compact(map, map_id, rng)
+	if map_id in ["iron_fortress", "ring_road"]: _plateaus(map)
+
+static func _generate_compact(map: BattleMap, map_id: String, rng: RandomNumberGenerator) -> void:
 	match map_id:
 		"split_coast":
 			_generate_strait(map, rng)
@@ -47,11 +59,138 @@ static func generate(map: BattleMap, map_id: String, rng: RandomNumberGenerator)
 			_generate_ore_valley(map, rng)
 		"iron_fortress":
 			_generate_iron_fortress(map, rng)
-		_:
-			_generate_twin_bridges(map, rng)
 
 	clear_spawn_zone(map, map.player_spawn)
 	clear_spawn_zone(map, map.enemy_spawn)
+
+# Existing land maps keep their passes. Only exposed ground around summits gains height.
+static func _plateaus(map: BattleMap) -> void:
+	var depth := 3 * (map.side / BattleMap.W)
+	for y in range(16, map.side - 16):
+		for x in range(16, map.side - 16):
+			var cell := Vector2i(x, y)
+			if map.get_tile(cell) != T.CLIFF: continue
+			for dir: Vector2i in BattleMap.CARDINALS:
+				for step in range(1, depth + 1):
+					var p := cell + dir * step
+					if map.get_tile(p) not in [T.GRASS, T.DIRT]: break
+					_raw_set(map, p, T.HIGHLAND)
+
+static func _generate_regions(map: BattleMap, id: String, rng: RandomNumberGenerator) -> void:
+	# Shape the battlefield in 84-cell coordinates. Mirror the actual tiles, including
+	# vegetation and ore, so a different seed never favours the opposite starting seat.
+	var scale := map.side / BattleMap.W
+	var edge := Vector2i.ONE * (map.side - 1)
+	var phase := rng.randf_range(-PI, PI)
+	for y in map.side / 2:
+		for x in map.side:
+			var p := Vector2i(x, y)
+			var q := (Vector2(p) + Vector2.ONE * 0.5) / scale - Vector2(42, 42)
+			var fold := sin(q.x * 0.44 + q.y * 0.25 + phase) + 0.5 * sin(q.y * 0.87 - q.x * 0.54)
+			var tile := _region_tile(id, q, fold, rng)
+			if tile < 0: continue
+			_raw_set(map, p, tile)
+			_raw_set(map, edge - p, tile)
+
+	map.player_spawn = Vector2i(10,73)
+	map.enemy_spawn = Vector2i(73,10)
+	var bases := map.base_locations()
+	map.player_spawn = bases[0]
+	map.enemy_spawn = bases[1]
+	for base in bases:
+		clear_spawn_zone(map, base)
+	for i in range(0, 8, 2):
+		var base: Vector2i = bases[i]
+		var axis := Vector2i.RIGHT if i < 6 else Vector2i.DOWN
+		var offset := axis * (11 if scale == 1 else -11)
+		if i >= 4:
+			offset = Vector2i(6,-10) if i == 4 else Vector2i(10,6)
+		_mirror_mine(map, base + offset, 3 + scale, T.ORE, rng)
+		if scale == 2:
+			_mirror_mine(map, base + (axis * 13 if i < 4 else -offset), 3, T.ORE, rng)
+	var gem := Vector2i(36,36)
+	var ore := Vector2i(26,46)
+	match id:
+		"metro":
+			for x in [24,34,44,54]:
+				for y in [28,38]:
+					var tree := Vector2i(x, y) * scale
+					_raw_set(map, tree, T.TREE)
+					_raw_set(map, edge - tree, T.TREE)
+		"sky_pass": gem = Vector2i(39,35)
+		"mangrove":
+			gem = Vector2i(37,33)
+			ore = Vector2i(25,40)
+		"oasis":
+			gem = Vector2i(39,37)
+			ore = Vector2i(27,44)
+		"frostfall": gem = Vector2i(40,32)
+		"caldera": ore = Vector2i(19,48)
+	_mirror_mine(map, gem * scale, 1 + scale, T.GEM, rng)
+	_mirror_mine(map, ore * scale, 3, T.ORE, rng)
+
+static func _mirror_mine(map: BattleMap, center: Vector2i, radius: int, kind: int, rng: RandomNumberGenerator) -> void:
+	var edge := Vector2i.ONE * (map.side - 1)
+	for y in range(-radius, radius + 1):
+		for x in range(-radius, radius + 1):
+			var cell := center + Vector2i(x, y)
+			if x*x + y*y <= radius*radius and map.get_tile(cell) != T.ROAD:
+				_raw_set(map, cell, T.DIRT)
+	paint_ore_patch(map, center, radius, kind, rng)
+	map.ore_spawners.append(edge - center)
+	for y in range(-radius, radius + 1):
+		for x in range(-radius, radius + 1):
+			if x*x + y*y > radius*radius: continue
+			var cell := center + Vector2i(x, y)
+			_raw_set(map, edge - cell, map.get_tile(cell))
+			if map.ore_amounts.has(cell):
+				map.ore_amounts[edge - cell] = map.ore_amounts[cell]
+
+static func _region_tile(id: String, q: Vector2, fold: float, rng: RandomNumberGenerator) -> int:
+	var a := q.abs()
+	var radius := q.length()
+	match id:
+		"metro":
+			var street := (q + Vector2(5,5)).posmod(10.0) - Vector2(5,5)
+			if (a.x < 21 and a.y < 21 and minf(absf(street.x), absf(street.y)) < 1.0) or minf(a.x, a.y) < 1.0:
+				return T.ROAD
+			if maxf(a.x, a.y) < 20: return T.DIRT
+			if maxf(a.x, a.y) < 25 and minf(a.x, a.y) > 4 and fold > 0.48 and rng.randf() < 0.55: return T.TREE
+		"sky_pass":
+			var slope := absf(a.x - 14.0 - 4.0 * cos(q.y * 0.22) + fold)
+			var gap := minf(a.y, absf(a.y - 18.0))
+			if gap < 1.4 and a.x < 29: return T.ROAD
+			if slope < 2.6 and gap > 3.0 and a.y < 30: return T.CLIFF
+			if slope < 7.2 and a.y < 28 or radius + fold < 9: return T.HIGHLAND
+			if a.x > 20 and fold > 0.6 and rng.randf() < 0.64: return T.TREE
+		"mangrove":
+			var channel := absf(a.x - 12.0 - 5.0 * sin(q.y * 0.29) + fold)
+			if absf(a.y - 12) < 1.0 and a.x < 32 or a.x < 1.0: return T.ROAD
+			if channel < 2.4 and a.y < 32 and a.y > 3: return T.POOL
+			if channel < 6.7 or radius < 7.0 + fold: return T.MARSH
+			if fold > 0.54 and rng.randf() < 0.62: return T.TREE
+		"oasis":
+			var spring := (a - Vector2(14, 11)).length() + fold * 0.73
+			if spring < 3.2: return T.POOL
+			if spring < 5.4: return T.TREE if rng.randf() < 0.25 else T.GRASS
+			if absf(a.x - 5.0 - a.y * 0.5) < 1.1 and a.y < 31: return T.ROAD
+			if absf(a.x - 23 - fold) < 2.4 and a.y < 8: return T.CLIFF
+			if sin(q.y * 0.48 + q.x * 0.23 + fold * 0.88) > 0.18: return T.DUNE
+		"frostfall":
+			var bank := absf(q.y - 5.5 * sin(q.x * 0.17) + fold * 0.83)
+			if bank < 4: return T.ICE
+			if absf(a.x - 11) < 1.0 and a.y < 30: return T.ROAD
+			if bank < 7 or fold > 0.55: return T.SNOW
+			if a.y < 28 and fold < -0.74 and rng.randf() < 0.74: return T.TREE
+		"caldera":
+			var rim := absf(radius - 17.5 + 1.7 * fold)
+			var pass_width := minf(minf(a.x, a.y), absf(a.x - a.y) * 0.71)
+			if pass_width < 1.1 and radius < 31 and radius > 10: return T.ROAD
+			if rim < 2.5 and pass_width > 2.8: return T.LAVA
+			if rim < 4.4 and pass_width > 4.0: return T.CLIFF
+			if radius < 11.0 + fold: return T.HIGHLAND
+			if absf(a.x - a.y) < 2.4 + fold and radius > 30 and radius < 39: return T.LAVA
+	return -1
 
 static func _generate_large(map: BattleMap, id: String, rng: RandomNumberGenerator) -> void:
 	var bases := large_bases(id)

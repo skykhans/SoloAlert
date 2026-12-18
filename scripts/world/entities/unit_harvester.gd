@@ -47,11 +47,12 @@ static func process_harvester(u: Unit, delta: float) -> bool:
 	var bmap: BattleMap = u.world_ref.battle_map
 	if u.has_turret:
 		var w := u.get_active_weapon()
+		var reach := u.field_range(w.range)
 		if u._scan_timer <= 0.0:
 			u._scan_timer = u._scan_interval
-			u.target_entity = u.world_ref.find_best_target(u.position, w.range, u.team, true, w)
+			u.target_entity = u.world_ref.find_best_target(u.position, reach, u.team, true, w)
 		if is_instance_valid(u.target_entity) and u.can_target(u.target_entity) and not u.world_ref.allied(u.team, u.target_entity.team):
-			if u.position.distance_to(u.target_entity.position) <= w.range + (u.target_entity.radius if u.target_entity.is_building() else 0.0):
+			if u.position.distance_to(u.target_entity.position) <= reach + (u.target_entity.radius if u.target_entity.is_building() else 0.0):
 				u._aim_and_fire(u.target_entity, w, delta)
 	if u.order_mode == Unit.OrderMode.IDLE:
 		u.order_mode = Unit.OrderMode.HARVEST
@@ -71,6 +72,7 @@ static func process_harvester(u: Unit, delta: float) -> bool:
 				if landing == Vector2.INF:
 					order_return_refinery(u)
 					return false
+				u._fx.phase_shift(u, u.position, landing)
 				u.position = landing
 			else:
 				if u.path.is_empty() or u._path_goal == dock_pos or not bmap.can_walk_between(bmap.world_to_cell(u.position), bmap.world_to_cell(u._path_goal)):
@@ -80,6 +82,8 @@ static func process_harvester(u: Unit, delta: float) -> bool:
 		if u.cargo > 0:
 			if u.unload_since < 0.0: u.unload_since = u.world_ref.elapsed_time
 			if u.target_refinery.unload_queue().find(u) != 0: return false
+			if u.visible and u._unload_tick == 0.0:
+				u._fx.transfer_ore(u.position + Vector2.UP * 12, dock_pos + Vector2.UP * 21)
 		u._unload_tick += delta
 		if u._unload_tick >= Unit.UNLOAD_SECONDS - 0.000001:
 			u._unload_tick = 0.0
@@ -138,6 +142,9 @@ static func collect_ore(u: Unit, cell: Vector2i, delta: float) -> void:
 		u._harvest_tick = maxf(0.0, u._harvest_tick - interval)
 		var gained: int = u.world_ref.battle_map.harvest_cell(cell)
 		if gained == 0: break
+		if u.visible:
+			u._scoop_left = 0.32
+			u._fx.transfer_ore(u._map.cell_to_world(cell), u.position + Vector2.UP * 13, gained == GameData.GEM_UNIT_VALUE)
 		u.cargo = mini(u.harvest_capacity, u.cargo + gained)
 		u.queue_redraw()
 		if u.cargo >= u.harvest_capacity:

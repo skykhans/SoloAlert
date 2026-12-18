@@ -1,6 +1,8 @@
 extends RefCounted
 ## Stateless unit sprite construction, fleet wake/rotor animation, muzzle projection, and tactical _draw rendering.
 
+const EXIT_DURATION := 0.58
+
 static func build_sprites(u: Unit, world: Node) -> void:
 	u.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	u._hull_sprite = Sprite2D.new()
@@ -34,7 +36,9 @@ static func build_sprites(u: Unit, world: Node) -> void:
 		u._hull_sprite.hframes = 4
 		set_upright_sprite(u, 48.0, 0.12)
 	elif u.is_infantry:
+		if not u.is_air: u._hull_sprite.hframes = SpriteAtlas.FIRING_FRAME + 1
 		set_upright_sprite(u, 19.0 if u.entity_id == "guard_dog" else 24.0, 0.34)
+	u._wheels = u.entity_id in ["harvester", "ifv", "flak_track", "demo_truck", "v3_launcher"]
 	u.add_child(u._hull_sprite)
 	if u.entity_id == "transport_heli":
 		u._rotor = Node2D.new()
@@ -138,26 +142,52 @@ static func update_fleet(u: Unit, delta: float, moved: bool) -> void:
 			u._rotor.position = u._hull_sprite.position + Vector2.from_angle(heading) * 2.0 - Vector2(0, 9.5)
 			u._rotor.rotation += delta * 23.0
 
+static func advance_exit(u: Unit, delta: float) -> void:
+	u._exit_time = maxf(0.0, u._exit_time - delta)
+	var t := 1.0 - u._exit_time / EXIT_DURATION
+	var offset := (u._exit_origin - u.position) * (1.0 - smoothstep(0.12, 1, t))
+	u._hull_sprite.position += offset - u._exit_offset
+	if u._turret_sprite: u._turret_sprite.position += offset - u._exit_offset
+	u._exit_offset = offset
+	u.modulate.a = smoothstep(0.12, 0.38, t)
+	u.queue_redraw()
+
 static func update_ground(u: Unit, delta: float, moved: bool) -> void:
 	if u.is_infantry:
+		if not moved and u._prone <= 0 and u._recoil <= 0 and u._stride == 0 and u._hull_sprite.frame == 0 and u._hull_sprite.rotation == 0: return
 		u._prone = maxf(0.0, u._prone - delta)
-		u._stride = u._stride + delta * 16.0 if moved else 0.0
+		u._stride = fposmod(u._stride + delta * 16.0, TAU) if moved else 0.0
 		var prone := u._prone > 0 and not moved and not u.deployed
-		u._hull_sprite.rotation = (1.27 if not u._hull_sprite.flip_h else -1.27) if prone else sin(u._stride) * 0.055
-		u._hull_sprite.position = Vector2(-cos(u._hull_angle) * u._recoil * 12.0, -absf(sin(u._stride)) * 1.6 + (5.0 if prone else 0.0))
+		var pose := 1 + int(u._stride * SpriteAtlas.WALK_FRAMES / TAU) if moved else 0
+		if u._recoil > 0 and not prone: pose = SpriteAtlas.FIRING_FRAME
+		if u._hull_sprite.frame != pose: u._hull_sprite.frame = pose
+		u._hull_sprite.rotation = (1.27 if not u._hull_sprite.flip_h else -1.27) if prone else 0.0
+		u._hull_sprite.position = u._exit_offset + Vector2(-cos(u._hull_angle) * u._recoil * 12.0, 5.0 if prone else 0.0)
 		if u._recoil > 0.0 and not prone: u._hull_sprite.rotation -= cos(u._hull_angle) * u._recoil
-	elif u.can_crush and not u.cloaked:
+	elif not u._is_drone and not u.cloaked:
+		if u.can_harvest and u._scoop_left > 0.0:
+			u._scoop_left = maxf(0, u._scoop_left - delta)
+			u._hull_sprite.rotation = sin(u._scoop_left * TAU / 0.32) * 0.09 * cos(u._hull_angle)
+		if moved:
+			var radius := 6.8 if u._wheels else 3.9
+			u._stride = fposmod(u._stride + u.move_speed * delta * 1.8 / radius, TAU)
+			var frame := int(u._stride * SpriteAtlas.DRIVE_FRAMES / TAU)
+			u._hull_sprite.material = SpriteAtlas.drive_materials[frame + (SpriteAtlas.DRIVE_FRAMES if u._wheels else 0)]
 		var distance := u._track_pos.distance_squared_to(u.position)
-		if not moved or distance > 900.0:
+		if not moved or distance > 900.0 or u._exit_time > 0:
 			u._track_pos = u.position
 		elif distance > 144.0:
-			u._fx.leave_tracks(u._track_pos, u.position)
+			u._fx.leave_tracks(u._track_pos, u.position, u.can_crush)
 			u._track_pos = u.position
 	if u._recoil > 0.0:
 		u._recoil = maxf(0.0, u._recoil - delta)
-		if u._turret_sprite != null: u._turret_sprite.position = u._turret_rest - Vector2.from_angle(u._turret_angle) * (u._recoil * 19.0)
+		if u._turret_sprite != null: u._turret_sprite.position = u._turret_rest + u._exit_offset - Vector2.from_angle(u._turret_angle) * (u._recoil * 19.0)
 
 static func draw_unit(u: Unit) -> void:
+	if u.cloaked and u._side != u._player_side and not u._hull_sprite.visible: return
+	if u._weld_left > 0.0:
+		var time: float = u.world_ref.elapsed_time
+		Building.Visuals.weld(u, Vector2(-u.radius, -u._sprite_lift + sin(time * 8) * 4), time)
 	if u.chrono_primed:
 		u.draw_arc(Vector2.ZERO, u.radius + 8.0, 0, TAU, 32, Color("ff954e"), 2.0)
 	if u.chrono_lock > 0.0:
@@ -188,10 +218,8 @@ static func draw_unit(u: Unit) -> void:
 		u.draw_circle(Vector2(5, 0), u.radius * 0.65, Color("08101966"))
 	elif not u.cloaked:
 		var size := u.radius * 0.72 if u.is_infantry else u.radius
-		u.draw_set_transform(Vector2(size * 0.28, size * 0.18), 0.0, Vector2(1.25, 0.64))
-		u.draw_circle(Vector2.ZERO, size, Color("08101966"), true, -1.0, true)
-		u.draw_circle(Vector2.ZERO, size * 0.8, Color("08101966"), true, -1.0, true)
-		u.draw_set_transform(Vector2.ZERO)
+		var origin := u._exit_offset + Vector2(-0.97, -0.46) * size
+		u.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(origin, Vector2(2.5, 1.28) * size), false)
 
 	if u.deployed and u.entity_id == "desolator":
 		u.draw_circle(Vector2.ZERO, u.def_data.weapon.splash, Color(0.52, 1.0, 0.16, 0.16))
@@ -231,11 +259,10 @@ static func draw_unit(u: Unit) -> void:
 		u.draw_line(mark - Vector2(3, 3), mark + Vector2(3, 3), Color(1.0, 0.92, 0.65), 1.4)
 		u.draw_line(mark - Vector2(-3, 3), mark + Vector2(-3, 3), Color(1.0, 0.92, 0.65), 1.4)
 
-	if not u.disguise.is_empty() and u.hidden_from(0):
-		if u.world_ref.team_state.size() > 2 or u.world_ref.color_index(u.disguise.team) != u.disguise.team:
-			u.draw_rect(Rect2(-5, -u.radius - 15, 10, 4), GameData.COLORS[u.world_ref.color_index(u.disguise.team)])
-		return
 	u.draw_set_transform(u._hull_sprite.position - Vector2(0, u._sprite_lift))
+	if not u.disguise.is_empty() and u.hidden_from(0):
+		u._draw_flag(u.radius + 2.0 + u._sprite_lift * 0.8, GameData.COLORS[u.world_ref.color_index(u.disguise.team)])
+		return
 	if u._is_fleet:
 		var length: float = SpriteAtlas.FLEET_WIDTH[u.entity_id] * 0.45
 		var width := length * (0.53 if u._wake != null else 0.63)

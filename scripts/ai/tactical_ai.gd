@@ -66,6 +66,10 @@ func reserved_vehicles(troops: Array[Unit]) -> Dictionary:
 
 func objective_value(target: EntityBase) -> float:
 	if GameData.POWER_COOLDOWNS.has(target.entity_id) and ai.world_ref.power_ready(target.team, target.entity_id): return 3000.0
+	if ai.world_ref.elapsed_time > 900.0:
+		match target.entity_id:
+			"con_yard", "mcv": return 2800.0
+			"war_factory", "barracks", "dock", "airfield": return 2200.0
 	match target.entity_id:
 		"refinery", "harvester": return 2500.0 if ai.style == 1 else 1400.0
 		"nuclear_reactor", "power_plant": return 1500.0
@@ -84,12 +88,18 @@ func coordinate_army() -> void:
 	var aircraft: Array[Unit] = forces.aircraft
 	if intel.threat == Vector2.ZERO:
 		_try_offensive_iron_curtain(forces.active_armor)
-	if intel.objective == Vector2.ZERO and intel.threat == Vector2.ZERO:
-		intel.objective = _resolve_known_base_objective(intel.home, available, aircraft)
+	# A lone raider must not pin the entire army to its own perimeter.
+	var pursue_base: bool = w.elapsed_time > 900 and intel.primary is Unit and intel.primary.entity_id != "mcv"
+	if pursue_base or (intel.objective == Vector2.ZERO and intel.threat == Vector2.ZERO):
+		var base := _resolve_known_base_objective(intel.home, available, aircraft)
+		if base != Vector2.ZERO:
+			intel.objective = base
+			intel.primary = null
+			intel.secondary_value = -INF
 	_dispatch_air_and_drops(bases, aircraft, intel)
 	if intel.threat != Vector2.ZERO:
 		var defense := _defend_base(intel, available, forces.wounded_home)
-		if defense.stop:
+		if defense.stop or intel.primary == intel.attacker:
 			return
 		available = defense.available
 		forces.available = available
@@ -216,6 +226,7 @@ func _classify_troops(troops: Array[Unit], intel: Dictionary) -> Dictionary:
 	var service_bay: Building = w.find_first_building(t, "service")
 	var hospital_site: Building = w.find_first_building(t, "hospital")
 	var harv_count := 0
+	var defenders := 0
 	for u in troops:
 		if u.can_harvest:
 			harv_count += 1
@@ -231,14 +242,16 @@ func _classify_troops(troops: Array[Unit], intel: Dictionary) -> Dictionary:
 			if _handle_wounded_unit(u, home, hospital_site, service_bay): wounded_home.append(u)
 			continue
 		if u._is_desolator and _handle_desolator_deploy(u): continue
-		if attacker != null and (om == Unit.OrderMode.ATTACK_MOVE or om == Unit.OrderMode.PATROL) and u.position.distance_squared_to(protected_site) <= site_threat_r2:
+		if attacker != null and defenders < intel.raiders * 2 and (om == Unit.OrderMode.ATTACK_MOVE or om == Unit.OrderMode.PATROL) and u.position.distance_squared_to(protected_site) <= site_threat_r2:
 			if u.can_target(attacker) and can_reach(u, threat):
+				defenders += 1
 				if u.target_pos != threat: u.order_attack_move(threat)
 				continue
 		if om == Unit.OrderMode.IDLE or om == Unit.OrderMode.GUARD: available.append(u)
 		elif om == Unit.OrderMode.ATTACK_MOVE or om == Unit.OrderMode.ATTACK_TARGET:
 			if om == Unit.OrderMode.ATTACK_MOVE: advance = u
 			if not u.is_infantry and not u.is_air and u.iron_curtain_timer <= 0.0: active_armor.append(u)
+	intel.defenders = defenders
 	return {"available": available, "wounded_home": wounded_home, "advance": advance, "active_armor": active_armor, "aircraft": aircraft, "harv_count": harv_count}
 
 func _handle_wounded_unit(u: Unit, home: Vector2, hospital_site: Building, service_bay: Building) -> bool:
@@ -339,17 +352,17 @@ func _defend_base(intel: Dictionary, available: Array[Unit], wounded_home: Array
 	var defense_pool: Array[Unit] = available.duplicate()
 	defense_pool.append_array(wounded_home)
 	defense_pool.sort_custom(func(a: Unit, b: Unit): return a.position.distance_squared_to(threat) < b.position.distance_squared_to(threat))
-	var defenders := raiders * 2 if attacker != null else defense_pool.size()
+	var defenders: int = raiders * 2 - intel.defenders if attacker != null else defense_pool.size()
 	var committed := {}
 	for u in defense_pool:
+		if defenders <= 0: break
 		if attacker != null and not u.can_target(attacker): continue
 		if can_reach(u, threat):
 			u.order_attack_move(threat)
 			committed[u] = true
 			defenders -= 1
-			if defenders == 0: break
 	w.fire_power(t, "iron_curtain", protected_site)
-	if attacker == null or raiders >= 3:
+	if attacker == null or (raiders >= 3 and defenders > 0):
 		return {"stop": true, "available": available}
 	var leftovers: Array[Unit] = []
 	for u in available:
@@ -460,9 +473,10 @@ func _launch_attack_wave(intel: Dictionary, forces: Dictionary) -> void:
 				chrono_squad.append(u)
 		if chrono_squad.size() >= 3 or (chrono_squad.size() >= 2 and w.elapsed_time > 240.0):
 			w.fire_power(t, "chronosphere", objective, chrono_squad)
+	var focus := primary != null and (primary.entity_id in ["harvester", "mcv"] or (w.elapsed_time > 900.0 and primary.entity_id == "con_yard"))
 	for u in main_force:
 		if not can_reach(u, objective): continue
-		if primary != null and ai.difficulty != "easy" and (primary.entity_id == "harvester" or u.position.distance_to(objective) < 320.0):
+		if primary != null and ai.difficulty != "easy" and (focus or u.position.distance_to(objective) < 320.0):
 			u.issue(Unit.OrderMode.ATTACK_TARGET, primary)
 		else: u.issue(Unit.OrderMode.ATTACK_MOVE, objective)
 		sent += 1
