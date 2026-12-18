@@ -23,6 +23,10 @@ func run() -> void:
 		for size in [500, 1000]:
 			benchmark(size)
 			await get_tree().process_frame
+	elif args[0] == "stress":
+		for size in [500, 1000]:
+			stress(size)
+			await get_tree().process_frame
 	elif args[0] == "checks":
 		verify_routes()
 		verify_commanders()
@@ -450,3 +454,101 @@ func verify_combat(size: int) -> void:
 	for value in times: total += value
 	print("COMBAT units=%d avg_ms=%.3f p95_ms=%.3f" % [size, total / 120000.0, times[113] / 1000.0])
 	check(world.units.size() < size and index_valid(), "Combat removed %d units without stale entries" % (size - world.units.size()))
+
+func stress(size: int) -> void:
+	seed(20261218 + size)
+	var seats := [
+		{"side": 0, "spawn": 0, "faction": "allied", "style": 0},
+		{"side": 1, "spawn": 1, "faction": "soviet", "style": 1},
+		{"side": 0, "spawn": 2, "faction": "allied", "style": 2},
+		{"side": 1, "spawn": 3, "faction": "soviet", "style": 0},
+	]
+	world.start_match({"map_id": "tidal_bay", "seed": 20261218, "seats": seats, "fog_enabled": true})
+	for u in world.units.duplicate():
+		world._remove_entity(u)
+	var map := world.battle_map
+	var mid := map.side / 2
+	var land_west: Array[Vector2i] = []
+	var land_east: Array[Vector2i] = []
+	var water_west: Array[Vector2i] = []
+	var water_east: Array[Vector2i] = []
+	for y in range(10, map.side - 10):
+		for x in range(10, map.side - 10):
+			var c := Vector2i(x, y)
+			if map.is_walkable_tile(c):
+				if x >= mid - 26 and x <= mid - 4 and y >= mid - 22 and y <= mid + 22:
+					land_west.append(c)
+				elif x >= mid + 4 and x <= mid + 26 and y >= mid - 22 and y <= mid + 22:
+					land_east.append(c)
+			elif map.water_passable(c, false):
+				if x < mid:
+					water_west.append(c)
+				else:
+					water_east.append(c)
+	var land_center_w := map.cell_to_world(land_west[land_west.size() / 2])
+	var land_center_e := map.cell_to_world(land_east[land_east.size() / 2])
+	var water_center_w := map.cell_to_world(water_west[water_west.size() / 2])
+	var water_center_e := map.cell_to_world(water_east[water_east.size() / 2])
+
+	var allied_inf := ["gi", "gi", "sky_trooper"]
+	var soviet_inf := ["conscript", "flak_trooper", "tesla_trooper"]
+	var allied_veh := ["grizzly_tank", "ifv", "prism_tank"]
+	var soviet_veh := ["rhino_tank", "flak_track", "apocalypse_tank"]
+	var allied_air := ["sky_trooper", "transport_heli"]
+	var soviet_air := ["kirov"]
+	var allied_nav := ["cutter", "aa_cruiser", "dolphin"]
+	var soviet_nav := ["cutter", "submarine", "missile_ship", "squid"]
+
+	var spawn_start := Time.get_ticks_usec()
+	var spawned := 0
+	for i in size:
+		var team := i % 4
+		var is_west := (team % 2 == 0)
+		var is_allied: bool = (seats[team].faction == "allied")
+		var bucket := (i / 4) % 20
+		var uid := ""
+		var pos := Vector2.ZERO
+		var goal := Vector2.ZERO
+		if bucket < 8: # 40% infantry
+			var pool := allied_inf if is_allied else soviet_inf
+			uid = pool[(i / 4) % pool.size()]
+			var cells := land_west if is_west else land_east
+			pos = map.cell_to_world(cells[i % cells.size()])
+			goal = land_center_e if is_west else land_center_w
+		elif bucket < 14: # 30% vehicles
+			var pool := allied_veh if is_allied else soviet_veh
+			uid = pool[(i / 4) % pool.size()]
+			var cells := land_west if is_west else land_east
+			pos = map.cell_to_world(cells[(i * 7) % cells.size()])
+			goal = land_center_e if is_west else land_center_w
+		elif bucket < 17: # 15% air
+			var pool := allied_air if is_allied else soviet_air
+			uid = pool[(i / 4) % pool.size()]
+			var cells := land_west if is_west else land_east
+			pos = map.cell_to_world(cells[(i * 11) % cells.size()])
+			goal = land_center_e if is_west else land_center_w
+		else: # 15% naval
+			var pool := allied_nav if is_allied else soviet_nav
+			uid = pool[(i / 4) % pool.size()]
+			var cells := water_west if is_west else water_east
+			pos = map.cell_to_world(cells[(i * 13) % cells.size()])
+			goal = water_center_e if is_west else water_center_w
+		var u := world.spawn_unit(team, uid, pos)
+		if u != null:
+			u.order_attack_move(goal)
+			spawned += 1
+	check(spawned == size, "Mixed stress spawns %d units" % size)
+	var spawn_ms := (Time.get_ticks_usec() - spawn_start) / 1000.0
+
+	var times := PackedInt64Array()
+	var total := 0
+	for frame in 120:
+		var start := Time.get_ticks_usec()
+		step(1.0 / 30.0)
+		var elapsed := Time.get_ticks_usec() - start
+		times.append(elapsed)
+		total += elapsed
+	times.sort()
+	print("STRESS units=%d end_units=%d avg_ms=%.3f p95_ms=%.3f max_ms=%.3f spawn_ms=%.1f" % [
+		size, world.units.size(), total / 120000.0, times[113] / 1000.0, times[-1] / 1000.0, spawn_ms])
+	check(index_valid(), "Spatial index valid after %d-unit mixed stress" % size)

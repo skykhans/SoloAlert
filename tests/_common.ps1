@@ -12,7 +12,7 @@ function Resolve-GodotExe([string]$Godot) {
         if ($cmd) { return $cmd.Source }
     }
     $parent = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-    foreach ($name in 'Godot_v4.7.2-stable_win64_console.exe', 'Godot_v4.7.2-stable_win64.exe') {
+    foreach ($name in 'Godot_v4.7.2-stable_win64.exe', 'Godot_v4.7.2-stable_win64_console.exe') {
         $candidate = Join-Path $parent $name
         if (Test-Path -LiteralPath $candidate) { return $candidate }
     }

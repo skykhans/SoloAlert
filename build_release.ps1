@@ -17,21 +17,9 @@ $ExePath = Join-Path $SourceDir "SoloAlert.exe"
 $ZipPath = Join-Path $StageDir ("SoloAlert_v{0}_Portable.zip" -f $AppVersion)
 $SetupPath = Join-Path $StageDir "SoloAlert_Setup.exe"
 
-if ([string]::IsNullOrWhiteSpace($GodotExe)) {
-    if (-not [string]::IsNullOrWhiteSpace($env:GODOT_EXE) -and (Test-Path -LiteralPath $env:GODOT_EXE)) {
-        $GodotExe = $env:GODOT_EXE
-    } elseif (Test-Path -LiteralPath "C:\Test\Godot_v4.7.2-stable_win64_console.exe") {
-        $GodotExe = "C:\Test\Godot_v4.7.2-stable_win64_console.exe"
-    } else {
-        $cmd = Get-Command "godot" -ErrorAction SilentlyContinue
-        if ($cmd) { $GodotExe = $cmd.Source }
-    }
-}
-
 Write-Host "=== [1/5] 检查 Godot 4.7.2 环境 ===" -ForegroundColor Cyan
-if ([string]::IsNullOrWhiteSpace($GodotExe) -or -not (Test-Path -LiteralPath $GodotExe)) {
-    throw "未找到 Godot 可执行文件，请通过 -GodotExe 或环境变量 GODOT_EXE 指定路径。"
-}
+. (Join-Path $ProjectRoot 'tests\_common.ps1')
+$GodotExe = Resolve-GodotExe $GodotExe
 
 if (-not $SkipTests) {
     Write-Host "=== [2/5] 运行后台自动化测试 (Headless) ===" -ForegroundColor Cyan

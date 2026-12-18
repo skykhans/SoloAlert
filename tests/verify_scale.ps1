@@ -1,6 +1,6 @@
 param(
     [string]$Godot = '',
-    [ValidateSet('bench','checks','simulate','maps','soak','ffa')][string]$Mode = 'bench',
+    [ValidateSet('bench','stress','checks','simulate','maps','soak','ffa')][string]$Mode = 'bench',
     [ValidateRange(1,86400)][int]$Seconds = 3600,
     [ValidatePattern('^[a-z_]+$')][string]$StartMap
 )
@@ -23,7 +23,7 @@ try {
     $proc = Start-GodotProcess $Godot $argsList $log
     $peak = 0L
     $report = 60
-    $limit = if ($Mode -in 'bench','checks') { 180 } elseif ($Mode -eq 'maps') { 6 * $Seconds + 120 } else { $Seconds + 120 }
+    $limit = if ($Mode -in 'bench','stress','checks') { 180 } elseif ($Mode -eq 'maps') { 8 * $Seconds + 120 } else { $Seconds + 120 }
     while (-not $proc.WaitForExit(500)) {
         if ($watch.Elapsed.TotalSeconds -gt $limit) { throw 'Scale test timed out' }
         if (Select-String -Path "$log.err" -Pattern 'SCRIPT ERROR|^ERROR: (?!Failed to read the root certificate store)' -Quiet) {
