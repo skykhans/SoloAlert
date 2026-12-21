@@ -5,6 +5,16 @@ on:
     branches: [main, master]
   pull_request:
   workflow_dispatch:
+    inputs:
+      map:
+        description: 地图 ID
+        default: ore_valley
+        required: true
+      round:
+        description: 赛程轮次（0 至 44）
+        default: 1
+        type: number
+        required: true
 
 concurrency:
   group: tests-${{ github.ref }}
@@ -60,6 +70,7 @@ jobs:
         shell: pwsh
         run: |
           ./tests/verify_scale.ps1 -Mode checks
+          ./tests/verify_scale.ps1 -Mode duel
           ./tests/verify_scale.ps1 -Mode bench
           ./tests/verify_scale.ps1 -Mode stress
 
@@ -102,6 +113,11 @@ jobs:
           & $env:GODOT_EXE --headless --path . --import 2>&1 | Out-Host
           exit $LASTEXITCODE
 
-      - name: Multi-map tournament balance run
+      - name: Paired tournament games
         shell: pwsh
-        run: ./tests/verify_scale.ps1 -Mode tournament -Seconds 2701
+        env:
+          MAP_ID: ${{ inputs.map }}
+          ROUND_ID: ${{ inputs.round }}
+        run: |
+          ./tests/verify_scale.ps1 -Mode tournament -Seconds 2701 -StartMap $env:MAP_ID -Round $env:ROUND_ID
+          ./tests/verify_scale.ps1 -Mode tournament -Seconds 2701 -StartMap $env:MAP_ID -Round $env:ROUND_ID -SwapSpawns

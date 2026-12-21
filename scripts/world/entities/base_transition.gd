@@ -26,7 +26,8 @@ func _init(yard: Building, truck: Unit, unfolding: bool) -> void:
 	_truck = hull.texture
 	_frame = Rect2(Vector2(hull.frame_coords) * hull.get_rect().size, hull.get_rect().size)
 	_flip = hull.flip_h
-	_truck_rect = Rect2(hull.get_rect().position * hull.scale, hull.get_rect().size * hull.scale)
+	var scale_factor := Vector2(1, 1.0 / RTSCamera.DEPTH) * truck._hull_scale
+	_truck_rect = Rect2(hull.get_rect().position * scale_factor, hull.get_rect().size * scale_factor)
 	_truck_offset = truck.position - _site
 	var source: EntityBase = truck if unfolding else yard
 	var previous := source.get_node_or_null("BaseTransition")

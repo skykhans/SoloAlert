@@ -8,7 +8,7 @@ signal load_save_requested(path: String)
 var _roster := preload("res://scripts/ui/skirmish_roster.gd").new()
 var _start_btn := Button.new()
 var _map_id: String = "coral_sea"
-var _rules := {"superweapons":true, "crates":true, "repack":true}
+var _rules := {"superweapons":true, "crates":true, "repack":true, "coalition":true}
 var _troops := 3
 var _credits: int = 5000
 var _fog_enabled: bool = true
@@ -35,7 +35,7 @@ func _ready() -> void:
 		_credits = last.starting_credits
 		_fog_enabled = last.fog_enabled
 		_troops = last.troops
-		_rules = last.rules.duplicate()
+		_rules.merge(last.rules, true)
 	_build_ui(last.get("seats", []))
 	for button in find_children("*", "Button", true, false):
 		UITheme.setup_button(button)
@@ -122,18 +122,22 @@ func _build_rules(rules: VBoxContainer, saved: Array) -> void:
 	rules.add_spacer(false)
 	rules.add_child(_roster)
 	if not saved.is_empty(): _roster.restore(saved)
+	_roster.set_coalition(_rules.coalition)
 	_roster.set_map(_map_id)
 	_roster.changed.connect(_refresh_selection_states)
 	rules.add_spacer(false)
 	_choices(_rule_row(rules, tr("MENU_TROOPS")), {0:tr("MENU_NONE"), 3:tr("MENU_THREE"), 6:tr("MENU_SIX")}, _troops, func(n): _troops = n)
 	var toggles := _rule_row(rules, tr("MENU_RULES"))
-	var labels := {"superweapons":tr("MENU_SUPERWEAPONS"), "crates":tr("MENU_CRATES"), "repack":tr("MENU_REPACK")}
+	var labels := {"superweapons":tr("MENU_SUPERWEAPONS"), "crates":tr("MENU_CRATES"), "repack":tr("MENU_REPACK"), "coalition":"电脑联军"}
 	for key in labels:
 		var toggle := CheckBox.new()
 		toggle.text = labels[key]
 		toggle.button_pressed = _rules[key]
 		toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		toggle.toggled.connect(func(on): _rules[key] = on)
+		if key == "coalition":
+			toggle.tooltip_text = "玩家独占 1 队。电脑统一为 2 队，共享视野、协同进攻。关闭后可为电脑分队。"
+			toggle.toggled.connect(_roster.set_coalition)
 		toggles.add_child(toggle)
 	_choices(_rule_row(rules, tr("MENU_FUNDS")), {3000:"$3000", 5000:"$5000", 10000:"$10000"}, _credits, func(value): _credits = value)
 	_choices(_rule_row(rules, tr("MENU_FOG")), {true:tr("MENU_ON"), false:tr("MENU_OFF")}, _fog_enabled, func(enabled): _fog_enabled = enabled)
@@ -196,6 +200,7 @@ func _build_actions(rules: VBoxContainer, maps: VBoxContainer, manual: AcceptDia
 	cta_row.add_theme_constant_override("separation", 12)
 	rules.add_child(cta_row)
 
+	_start_btn.text = tr("MENU_START")
 	_start_btn.custom_minimum_size.y = 50
 	_start_btn.add_theme_font_size_override("font_size", 20)
 	UITheme.style_primary_cta(_start_btn)
@@ -348,8 +353,6 @@ func _get_map_preview(mid: String) -> Texture2D:
 
 func _refresh_selection_states() -> void:
 	var seats := _roster.seats
-	UITheme.set_button_disabled(_start_btn, seats.all(func(seat): return seat.side == seats[0].side))
-	_start_btn.text = tr("MENU_TEAMS_REQUIRED") if _start_btn.disabled else tr("MENU_START")
 	var side := BattleMap.size_for(_map_id, seats.size())
 	_map_size.text = tr("MENU_DIMENSIONS") % [side, side, seats.size()]
 	_map_preview_rect.texture = _get_map_preview(_map_id)

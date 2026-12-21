@@ -2,6 +2,7 @@ extends "res://tests/lib/feature_test_base.gd"
 
 func run_suite() -> void:
 	verify_skirmish()
+	verify_elimination()
 	verify_legacy_save()
 	verify_time_limit()
 	await verify_rules_and_allies()
@@ -110,7 +111,7 @@ func verify_rules_and_allies() -> void:
 	_select(rows[0].spawn, 8)
 	_select(rows[2].spawn, 8)
 	lobby._troops = 6
-	lobby._rules = {"superweapons":false,"crates":false,"repack":false}
+	lobby._rules.merge({"superweapons":false,"crates":false,"repack":false}, true)
 	lobby._start_btn.pressed.emit()
 	var seats: Array = w.match_config.seats.duplicate(true)
 	check(lobby._roster.seats[1].country == "" and seats[0].country == "中国" and seats[0].faction == "china" and w.count_unit_type(0, "pla") == 6, "Random remains last and the player starts with PLA troops")
@@ -119,6 +120,7 @@ func verify_rules_and_allies() -> void:
 	check(spawns.size() == 8 and not spawns.has(8) and seats[1].spawn == 1 and seats[1].country in GameData.COUNTRIES[seats[1].faction], "Mixed fixed and random spawns are unique with a valid country")
 	check(w.color_index(0) == 4 and w.color_index(4) == 0 and w.commanders[1].difficulty == "brutal" and w.units.size() == 56, "Swapped colors, individual difficulty and six starting troops")
 	check(w.save_match() and w.load_match() and not w.rule_enabled("repack") and not w.rule_enabled("crates") and not w.roster_allows(0, GameData.BUILDINGS.weather_controller) and not w.roster_allows(0, GameData.BUILDINGS.nuclear_silo), "Rule switches survive restore")
+	check(range(1, 8).all(func(t): return not w.allied(0, t) and w.allied(1, t) and w.commanders[t].coalition_enemy), "Seven allied opponents face a single player after loading")
 	main._restart_match()
 	check(w.match_config.seats == seats, "Restart retains drawn seats")
 	var restored := preload("res://scenes/ui/lobby_screen.tscn").instantiate()
@@ -235,12 +237,43 @@ func verify_skirmish() -> void:
 	w.place_building(1, "wall", Vector2i(45, 10), true)
 	for b in w.get_team_buildings(1):
 		if b.entity_id != "wall": b.take_damage(99999, "siege", 0)
-	w._check_win_loss()
-	check(w.match_ended and hud._end_title.text.contains("VICTORY"), "Walls alone cannot prevent victory")
+	check(not w.match_ended and w.remaining_bases(1) == 1, "A standing wall is still a building")
+	w.find_first_building(1, "wall").take_damage(99999, "siege", 0)
+	check(w.match_ended and hud._end_title.text.contains("VICTORY"), "Last structure immediately triggers victory")
 	main._restart_match()
 	for b in w.get_team_buildings(0): b.take_damage(99999, "siege", 1)
+	check(w.match_ended and hud._end_title.text == "我方已灭亡", "Losing all buildings immediately shows elimination")
+
+func verify_elimination() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "mobile_start":true, "troops":0,
+		"rules":{"coalition":true}, "seats":[{"side":0,"spawn":0,"faction":"china"},
+		{"side":1,"spawn":1,"faction":"soviet"}, {"side":1,"spawn":2,"faction":"allied"}]})
 	w._check_win_loss()
-	check(w.match_ended and hud._end_title.text.contains("DEFEAT"), "Losing all bases ends battle")
+	check(not w.match_ended, "Initial mobile bases have time to deploy")
+	for t in 3: check(w.get_team_units(t)[0].trigger_deploy(), "Deploy seat %d" % t)
+	var yard := w.find_first_building(1, "con_yard")
+	w.spawn_unit(1, "mcv", yard.position)
+	var tank := w.spawn_unit(1, "rhino_tank", yard.position)
+	var psion := w.spawn_unit(0, "psion", yard.position + Vector2(90, 0))
+	psion.take_control(tank)
+	check(tank.team == 0, "Enemy armor is temporarily under player control")
+	yard.take_damage(99999, "siege", 0)
+	check(not tank.is_alive and psion.controlled_unit == null, "Controlled armor cannot return to an eliminated seat")
+	check(not w.match_ended and w.get_team_units(1).is_empty() and hud._alert_label.text.contains("电脑 1") and hud._alert_label.text.contains("已灭亡"), "An eliminated coalition member is named immediately and cannot rebuild")
+	check(w.save_match() and w.load_match() and w.team_state[1].eliminated, "Elimination persists while another opponent survives")
+	var oil := w.find_first_building(8, "oil")
+	w.capture_building(oil, 0)
+	w.sell_building(w.find_first_building(0, "con_yard"))
+	check(not w.match_ended and w.remaining_bases(0) == 1, "A captured oil derrick keeps its owner alive")
+	var start := w.battle_map.cell_to_world(w.spawn_points[0])
+	var heli := w.spawn_unit(0, "transport_heli", start)
+	check(EntityBase.Logistics.board(w.spawn_unit(0, "mcv", start), heli), "Load the spare MCV")
+	w.capture_building(oil, 2)
+	check(w.match_ended and hud._end_title.text == "我方已灭亡", "Losing the last site ends play even with an embarked MCV")
+	check(hud._ranking.get_children().filter(func(label): return label.text.contains("已灭亡")).size() == 2, "Results retain both fallen commanders after reloading")
+	main._restart_match()
+	w.get_team_units(0)[0].take_damage(99999, "siege", 1)
+	check(w.match_ended, "Losing the initial MCV before deployment ends play")
 
 func verify_legacy_save() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})

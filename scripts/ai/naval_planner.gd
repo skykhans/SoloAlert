@@ -576,6 +576,7 @@ func screen_ship(ship: Unit, station: Vector2, sonar: bool) -> void:
 
 func _naval_priority(target: EntityBase) -> int:
 	if target.entity_id in ["ferry", "hainan"] and not target.passengers.is_empty(): return 3
+	if ai.style == SkirmishAI.Style.NAVAL and target.entity_id == "dock": return 3
 	if target.entity_id in ["carrier", "missile_ship"]: return 2
 	return int(target.entity_id == "dock")
 

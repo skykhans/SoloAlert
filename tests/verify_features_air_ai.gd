@@ -1,6 +1,8 @@
 extends "res://tests/lib/feature_test_base.gd"
 
 func run_suite() -> void:
+	verify_strategy()
+	verify_coalition()
 	verify_joint_operations()
 	verify_airfields()
 	verify_sortie_orders()
@@ -13,6 +15,23 @@ func run_suite() -> void:
 	verify_ai_beachhead()
 	verify_landing_ship()
 	verify_air_cover()
+
+func verify_coalition() -> void:
+	var seats := [{"side":0,"spawn":0,"faction":"allied"}, {"side":0,"spawn":1,"faction":"soviet"}, {"side":2,"spawn":2,"faction":"allied"}]
+	main._start_match({"map_id":"ore_valley", "seed":2026, "troops":0, "rules":{"coalition":true}, "seats":seats})
+	var first: SkirmishAI = w.commanders[1]
+	var second: SkirmishAI = w.commanders[2]
+	var point := w.battle_map.cell_to_world(w.spawn_points[0])
+	for i in 5:
+		w.spawn_unit(1, "rhino_tank", w.battle_map.cell_to_world(Vector2i(42 + i, 38)))
+		w.spawn_unit(2, "grizzly_tank", w.battle_map.cell_to_world(Vector2i(42 + i, 39)))
+	first._observe()
+	first._coordinate_army()
+	second._coordinate_army()
+	check(first._contacts.is_empty() and first._offensive.get("point") == point and first._attack_cd == 8.0, "A full squad probes the player's spawn through fog without hidden intel")
+	check(w.get_team_units(2).filter(func(u): return u.order_mode == Unit.OrderMode.ATTACK_MOVE and u.target_pos == point).size() == 3, "Second AI joins the opening attack at the occupied player spawn")
+	main._start_match({"map_id":"ore_valley", "seed":2026, "rules":{"coalition":false}, "seats":seats})
+	check(not w.allied(0, 1) and not w.allied(1, 2) and not w.commanders[1].coalition_enemy, "Even legacy custom teams cannot assign the player an ally")
 
 func verify_joint_operations() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "troops":0, "fog_enabled":false, "seats":[
@@ -29,7 +48,7 @@ func verify_joint_operations() -> void:
 	check(ai.remembered_count("armor", 0) == 4, "Scouts retain armor counts through a short loss of vision")
 	ai._offensive = {"point":point, "start":0.0, "size_sent":6}
 	ally._coordinate_army()
-	check(w.get_team_units(2).filter(func(u): return u.order_mode == Unit.OrderMode.ATTACK_MOVE and u.target_pos == point).size() == 2, "Ally sends half its reserve to join an offensive")
+	check(w.get_team_units(2).filter(func(u): return u.order_mode == Unit.OrderMode.ATTACK_MOVE and u.target_pos == point).size() == 3, "Ally commits three quarters of its reserve to a joint offensive")
 	var lone := w.spawn_unit(1, "rhino_tank", point + Vector2.UP * 90)
 	lone.order_attack_move(point)
 	lone.offensive_start = 0.0
@@ -137,7 +156,7 @@ func verify_ai_endgame() -> void:
 	ai._attack_cd = 0
 	ai._coordinate_army()
 	check(group.all(func(u): return u.order_mode == Unit.OrderMode.ATTACK_MOVE and u.target_pos == enemy.position), "A large late wave advances together and can fire en route")
-	check(ai._attack_cd == 3.5, "A full normal wave shortens the reinforcement interval")
+	check(ai._attack_cd == 2.0, "A full normal wave shortens the reinforcement interval")
 	for u in group: u.order_stop()
 	ai._contacts.clear()
 	ai._known_bases[enemy.position] = enemy.cost
@@ -425,6 +444,15 @@ func verify_ai_economy() -> void:
 	var aircraft := w.spawn_unit(0, "kirov", w.battle_map.cell_to_world(Vector2i(48, 25)))
 	ai._contacts.assign([aircraft])
 	check(ai._pick_infantry() == "flak_trooper", "Soviet barracks respond to an uncovered air threat")
+	ai._contacts.clear()
+	ai.style = SkirmishAI.Style.ARMOR
+	w.team_state[1].credits = 6000
+	w.place_building(1, "war_factory", Vector2i(54, 26), true)
+	w.place_building(1, "war_factory", Vector2i(60, 26), true)
+	for i in 3: ai._plan_units()
+	check(w.get_queue_size(1, "vehicle") == 3, "Three factories receive three armor orders")
+	w._process_queues(0.5)
+	check(w.get_team_buildings(1).filter(func(site): return site.entity_id == "war_factory" and site.producing).size() == 3, "All three AI factories build in parallel")
 
 func verify_ai_tactics() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "enemy_faction":"allied", "ai_difficulty":"normal", "fog_enabled":false})
@@ -474,3 +502,50 @@ func verify_ai_tactics() -> void:
 	ai._known_bases[silo.position] = silo.cost
 	ai._try_fire_superweapon()
 	check(w.fx._storms.size() == 1 and w.fx._storms[0].center == silo.position, "A visible ready superweapon takes priority over cached building value")
+
+func verify_strategy() -> void:
+	var seats := [{"side":0, "spawn":0, "faction":"allied"}]
+	for i in range(1, 8):
+		seats.append({"side":i, "spawn":i, "faction":"soviet", "style":i + 1, "difficulty":"fair"})
+	main._start_match({"map_id":"ore_valley", "seed":2026, "seats":seats, "starting_credits":12000, "fog_enabled":false})
+	for t in range(1, 8):
+		var commander: SkirmishAI = w.commanders[t]
+		commander._process(2.0)
+		check(commander.hard and commander._think_timer == 0.35 and w.add_credits(t, 100) == 100 and commander.style == t + 1, "Fair difficulty and strategy %d" % commander.style)
+	var ai: SkirmishAI = w.commanders[7]
+	var home := w.find_first_building(7, "con_yard").position
+	var point := w.battle_map.cell_to_world(Vector2i(45,45))
+	var mine := w.place_building(0, "refinery", Vector2i(44,44), true)
+	var truck := w.units.back() as Unit
+	var power := w.place_building(0, "power_plant", Vector2i(42,42), true)
+	var other := w.place_building(0, "power_plant", Vector2i(38,42), true)
+	ai._contacts.assign([mine, truck, power])
+	ai._remember_composition()
+	check(ai._tactical.objective_value(truck) > ai._tactical.objective_value(power), "Single observed refinery exposes its harvester")
+	ai._contacts.append(other)
+	for i in 3: ai._contacts.append(w.place_building(0,"pillbox",Vector2i(43 + 2 * i, 49),true))
+	ai._remember_composition()
+	check(ai._tactical.objective_value(power) > ai._tactical.objective_value(truck) and ai._tactical._fortified(point), "Scouts identify clustered power and a fortified front")
+	w.elapsed_time = 10
+	for i in 2:
+		ai._offensive = {"point":point, "start":0.0, "size_sent":6}
+		ai._tactical._regroup_survivors([], home)
+	check(ai.failed_waves == 2 and ai._tactical._flank(home, point) not in [point, Vector2.ZERO], "Lost waves trigger a new approach")
+	var resumed := w.save_match() and w.load_match()
+	check(resumed and w.commanders[7].failed_waves == 2 and w.commanders[7].difficulty == "fair" and w.commanders[7].style == SkirmishAI.Style.TECH, "Strategy and assault history survive load")
+	main._start_match({"map_id":"ore_valley", "seed":2026, "troops":0})
+	ai = w.commanders[1]
+	var yard := w.find_first_building(1, "con_yard")
+	yard.hp = yard.max_hp * 0.22
+	var enemy := w.spawn_unit(0, "grizzly_tank", yard.position + Vector2.DOWN * 140)
+	ai._contacts.assign([enemy])
+	check(not ai._economy.evacuate_yard(), "AI keeps its last building to avoid elimination")
+	w.place_building(1, "power_plant", Vector2i(54, 12), true)
+	check(ai._economy.evacuate_yard(), "Besieged last yard evacuates toward a safe ore field")
+	if ai._expansion_target == Vector2.ZERO: return
+	var mcv := w.units.back() as Unit
+	ai._tick_ai()
+	check(is_instance_valid(mcv) and mcv.order_mode == Unit.OrderMode.MOVE and not mcv.selected and not w.has_building_type(1, "con_yard"), "Escaping MCV stays mobile and never takes player selection")
+	mcv.position = ai._expansion_target
+	ai._tick_ai()
+	check(w.has_building_type(1, "con_yard"), "MCV rebuilds at the refuge")

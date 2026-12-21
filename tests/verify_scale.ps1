@@ -1,9 +1,9 @@
 param(
     [string]$Godot = '',
-    [ValidateSet('bench','stress','profile','checks','simulate','maps','soak','ffa','tournament','render')][string]$Mode = 'bench',
+    [ValidateSet('bench','stress','profile','checks','simulate','maps','soak','ffa','tournament','duel','render')][string]$Mode = 'bench',
     [ValidateRange(1,86400)][int]$Seconds = 3600,
     [ValidatePattern('^[a-z_]+$')][string]$StartMap,
-    [ValidateRange(0,999)][int]$Round = 0,
+    [ValidateRange(0,44)][int]$Round = 0,
     [ValidateRange(1,2147483647)][int]$MatchSeed,
     [switch]$SwapSpawns
 )
@@ -20,10 +20,11 @@ try {
     $display = if ($Mode -eq 'render') { @('--windowed','--disable-vsync') } else { @('--headless','--max-fps','30') }
     $argsList = $display + @('--audio-driver','Dummy','--path',"`"$root`"",'res://tests/verify_scale.tscn','--',$Mode,$Seconds)
     if ($StartMap -and $Mode -notin 'ffa','tournament') { throw 'StartMap requires ffa or tournament mode' }
-    if ($Round -and $Mode -ne 'tournament') { throw 'Round requires tournament mode' }
+    if ($PSBoundParameters.ContainsKey('Round') -and $Mode -ne 'tournament') { throw 'Round requires tournament mode' }
     if ($MatchSeed -and ($Mode -ne 'tournament' -or -not $StartMap)) { throw 'MatchSeed requires tournament mode and StartMap' }
     if ($Mode -eq 'tournament') {
-        $argsList += $Round
+        $full = -not ($PSBoundParameters.ContainsKey('Round') -or $MatchSeed -or $SwapSpawns)
+        $argsList += $(if ($full) { -1 } else { $Round })
         if ($MatchSeed) { $argsList += $MatchSeed }
     }
     if ($StartMap) { $argsList += $StartMap }
@@ -35,7 +36,8 @@ try {
     $proc = Start-GodotProcess $Godot $argsList $log
     $peak = 0L
     $report = 60
-    $limit = if ($Mode -in 'bench','stress','profile','checks','render') { 180 } elseif ($Mode -in 'maps','tournament') { 8 * $Seconds + 120 } else { $Seconds + 120 }
+    $limit = if ($Mode -in 'bench','stress','profile','checks','render','duel') { 180 } elseif ($Mode -in 'maps','tournament') { 8 * $Seconds + 120 } else { $Seconds + 120 }
+    if ($Mode -eq 'tournament' -and $full) { $limit *= 90 }
     while (-not $proc.WaitForExit(500)) {
         if ($watch.Elapsed.TotalSeconds -gt $limit) { throw 'Scale test timed out' }
         if (Select-String -Path "$log.err" -Pattern 'SCRIPT ERROR|^ERROR: (?!Failed to read the root certificate store)' -Quiet) {

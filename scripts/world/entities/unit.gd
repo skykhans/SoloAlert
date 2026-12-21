@@ -78,10 +78,16 @@ var _blink_cd: float = 0.0
 
 var stance := Stance.HOLD
 var offensive_start := -1.0
+const PRIORITIES := ["自动", "防空", "火炮", "装甲", "建筑"]
+var priority := 0
+var maneuver := {}
 var focus_armor := ""
 var drive_weight := 1.0
 var _drive_load := 0.0
+var _flyby := false
 var _bank_heading := 0.0
+var _tilt := 0.0
+var _hull_scale: float
 var _pose_time := 0.0
 var _light_tile := -1
 var _surface_version := -1
@@ -89,7 +95,10 @@ var _surface_cell := Vector2i.MIN
 var _surface_tile := 0
 var impact_mark := Vector2.INF
 var yield_until := 0.0
-var order_mode: int = OrderMode.IDLE
+var order_mode: int = OrderMode.IDLE:
+	set(value):
+		order_mode = value
+		if not maneuver.is_empty(): maneuver = {}
 var service_since := -1.0
 var target_pos: Vector2 = Vector2.ZERO
 var target_entity: EntityBase = null:
@@ -441,8 +450,8 @@ var pace := 0.0
 var patrol_end := Vector2.ZERO
 var leader: Unit
 
-func issue(mode: int, value: Variant, append := false, speed := 0.0) -> void:
-	UnitOrders.issue(self, mode, value, append, speed)
+func issue(mode: int, value: Variant, append := false, speed := 0.0, plan := {}) -> void:
+	UnitOrders.issue(self, mode, value, append, speed, plan)
 
 func _execute(cmd: Dictionary) -> void:
 	UnitOrders.execute(self, cmd)
@@ -477,16 +486,18 @@ func can_travel_to(dest: Vector2) -> bool:
 func can_follow(other: Unit) -> bool:
 	return UnitTransport.can_follow(self, other)
 
-func order_move(dest: Vector2) -> void:
+func order_move(dest: Vector2, plan := {}) -> void:
 	if deployed:
 		deployed = false
 		queue_redraw()
 	target_entity = null
 	target_pos = dest
 	order_mode = OrderMode.MOVE
+	if plan.has("reverse"): _scan_timer = 0.0
+	maneuver = plan
 	_request_path(dest)
 
-func order_attack_move(dest: Vector2) -> void:
+func order_attack_move(dest: Vector2, plan := {}) -> void:
 	_scan_timer = 0.0
 	if deployed:
 		deployed = false
@@ -494,6 +505,7 @@ func order_attack_move(dest: Vector2) -> void:
 	target_entity = null
 	target_pos = dest
 	order_mode = OrderMode.ATTACK_MOVE
+	maneuver = plan
 	_request_path(dest)
 
 func cancel_charging(tower: Building = null) -> void:
@@ -595,6 +607,15 @@ func _request_path(dest: Vector2) -> void:
 	elif _is_air_def:
 		path = PackedVector2Array([dest])
 		return
+	elif dest == target_pos and maneuver.has("via"):
+		var via: Vector2 = maneuver.via
+		var cell := _map.world_to_cell(via)
+		if position.distance_to(via) < BattleMap.TS or not _map.can_walk_between(_map.world_to_cell(position), cell) or not _map.can_walk_between(cell, _map.world_to_cell(dest)):
+			maneuver.erase("via")
+			path = _map.find_path(position, dest)
+		else:
+			path = _map.find_path(position, via)
+			path.append_array(_map.find_path(via, dest).slice(1))
 	else:
 		path = _map.find_path(position, dest)
 	if path.is_empty(): return
@@ -604,7 +625,7 @@ func _request_path(dest: Vector2) -> void:
 	if dest == target_pos and order_mode in [OrderMode.MOVE, OrderMode.ATTACK_MOVE, OrderMode.PATROL] \
 			and _map.world_to_cell(path[-1]) == _map.world_to_cell(dest):
 		path[-1] = dest
-		if not uses_water_paths() and path_idx < path.size() - 1 and _map.can_straighten_path(position, path):
+		if not maneuver.has("via") and not uses_water_paths() and path_idx < path.size() - 1 and _map.can_straighten_path(position, path):
 			path_idx = path.size() - 1
 
 # A blocked route waits for a retry. A completed one keeps its final waypoint.
@@ -639,14 +660,17 @@ func selection_position() -> Vector2:
 	# Keep the ground contact point inside the pick circle as artwork grows taller.
 	return position + _hull_sprite.position - Vector2(0, minf(_sprite_lift, radius))
 
+static func fleet_extent(width: float, frame: int, naval: bool) -> Vector2:
+	var length := width * 0.45
+	var beam := length * (0.74 if naval else 0.63)
+	var axis := Vector2.from_angle(frame * TAU / SpriteAtlas.HEADINGS).abs()
+	return axis * length + Vector2(axis.y, axis.x) * beam
+
 func get_selection_rect() -> Rect2:
 	var center := position + _hull_sprite.position - Vector2(0, _sprite_lift)
 	var half_size: Vector2
 	if _is_fleet:
-		var length := _visual_width * 0.45
-		var beam := length * (0.74 if _is_naval else 0.63)
-		var axis := Vector2.from_angle(_hull_sprite.frame * TAU / SpriteAtlas.HEADINGS).abs()
-		half_size = (axis * length + Vector2(axis.y, axis.x) * beam).max(Vector2.ONE * radius)
+		half_size = fleet_extent(_visual_width, _hull_sprite.frame, _is_naval).max(Vector2.ONE * radius)
 	else:
 		half_size = Vector2(0.34, 0.45) if is_infantry else Vector2(0.44, 0.42)
 		half_size *= Vector2(_visual_width, _visual_width / RTSCamera.DEPTH)
@@ -1029,6 +1053,7 @@ func _attack_selected(w: Dictionary, delta: float) -> bool:
 func _acquire_enemy(w: Dictionary) -> void:
 	if target_entity != null:
 		var valid := is_instance_valid(target_entity) and target_entity.is_alive and not target_entity.is_queued_for_deletion() and target_entity._side != _side
+		if valid and maneuver.has("area") and not maneuver.area.has_point(target_entity.position): valid = false
 		if valid and target_entity.incoming_damage >= target_entity.hp: valid = false
 		if valid:
 			if target_entity is Unit:
@@ -1058,6 +1083,9 @@ func _acquire_enemy(w: Dictionary) -> void:
 	if target_entity == null and _scan_timer <= 0.0:
 		_scan_timer = _scan_interval * (1.4 if order_mode == OrderMode.IDLE and not selected else 1.0)
 		var scan_r := field_range(maxf(_aw_range, _aa_range)) if order_mode == OrderMode.IDLE or order_mode == OrderMode.MOVE or order_mode == OrderMode.FOLLOW else guard_radius()
+		if maneuver.has("area"):
+			var area: Rect2 = maneuver.area
+			scan_r = maxf(scan_r, position.distance_to(area.get_center()) + area.size.length() * 0.5)
 		target_entity = world_ref.find_best_target(position, scan_r, team, false, w, self)
 		focus_armor = ""
 		if target_entity != null: _repath_timer = 0.0
@@ -1091,7 +1119,7 @@ func _engage_enemy(w: Dictionary, delta: float) -> bool:
 		var close_attack := order_mode != OrderMode.IDLE and (_is_guard_dog or _is_squid) and d2 <= float(sight_range * GameData.TILE_SIZE) * float(sight_range * GameData.TILE_SIZE)
 		var adv_r := maxf(eff_r + 120.0, guard_radius()) if stance == Stance.AGGRESSIVE else eff_r + 120.0
 		var advancing := (order_mode == OrderMode.ATTACK_MOVE or order_mode == OrderMode.PATROL or order_mode == OrderMode.GUARD) and d2 <= adv_r * adv_r
-		if can_pursue and (close_attack or advancing):
+		if can_pursue and (close_attack or advancing or maneuver.has("area")):
 			return _follow_route(tpos, delta, true)
 		target_entity = null
 	return _advance_route(delta)
@@ -1105,6 +1133,8 @@ func _advance_route(delta: float) -> bool:
 				target_pos = patrol_end
 				patrol_end = prev
 				_request_path(target_pos)
+			elif maneuver.has("heading") and absf(angle_difference(_hull_angle, maneuver.heading)) > 0.01:
+				_hull_angle = rotate_toward(_hull_angle, maneuver.heading, delta * 6.5 / drive_weight)
 			else:
 				order_mode = OrderMode.IDLE
 		if has_turret and target_entity == null:

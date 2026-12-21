@@ -7,7 +7,7 @@ const OLD_LABS := {"chrono_legion":"allied", "psion":"soviet", "sky_trooper":"al
 # Russian-only equipment stays in the field, and the queue recheck refunds lost access.
 static func _china_origin(record: Dictionary, catalog: Dictionary) -> void:
 	var id: String = record.id
-	if id in ["spy", "carrier"]:
+	if id in GameData.CHINA_VARIANTS:
 		record.faction = "china"
 	elif record.get("faction") == "soviet":
 		if id == "radar": record.id = "joint_command"

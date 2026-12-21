@@ -170,6 +170,8 @@ static func known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
 		var state = data.team_state[key]
 		if not state is Dictionary: return false
 		if not GameData.COUNTRIES.has(state.get("faction", "")): return false
+		var style = state.get("style", 0)
+		if not Validation._finite_number(style) or style != int(style) or int(style) not in SkirmishAI.Style.values(): return false
 		for timer in ["blackout", "radar_jam"]:
 			if not Validation._finite_number(state.get(timer, -1)) or state[timer] < 0 or state[timer] > GameData.SABOTAGE_DURATION: return false
 		if not state.get("power_timers") is Dictionary: return false
@@ -191,7 +193,8 @@ static func known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
 			if idx < 0 or idx >= seats.size() or not seats[idx] is Dictionary: return false
 			var seat: Dictionary = seats[idx]
 			if seat.get("faction", "") != state.faction or (state.has("country") and seat.get("country", state.country) != state.country): return false
-			if seat.get("difficulty", "normal") not in ["easy", "normal", "brutal"]: return false
+			if seat.get("difficulty", "normal") not in SkirmishAI.DIFFICULTIES: return false
+			if seat.get("style", 0) != style: return false
 			var color = seat.get("color", idx)
 			if not Validation._finite_number(color) or color != int(color) or color < 0 or color >= 8 or colors.has(int(color)): return false
 			colors[int(color)] = true
@@ -223,8 +226,7 @@ static func known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
 					if ready.get("tab") not in ["main", "defense"] or GameData.production_track(id) != track: return false
 					if not state.queues[line].is_empty(): return false
 					var source: String = GameData.READY_ORIGIN[track]
-					if ready.has("country") and ready.country != state.get("country"): return false
-					if state.has(source) and (not GameData.COUNTRIES.has(state[source]) or ready.faction not in ["both", state[source]]): return false
+					if not valid_origin({"faction":state[source]} if state.has(source) else {}, ready, state): return false
 			for entry in state.queues[line]:
 				if not entry is Dictionary or not entry.has_all(["id", "cost", "duration", "paid", "progress"]): return false
 				var item: Dictionary = catalog.get(entry.id, {})
@@ -285,7 +287,7 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 		world.load_error = world.tr("FILE_SKIRMISH")
 		return false
 	var ai_diff: String = str(data.get("ai_diff", "normal"))
-	if ai_diff not in ["easy", "normal", "brutal"]: ai_diff = "normal"
+	if ai_diff not in SkirmishAI.DIFFICULTIES: ai_diff = "normal"
 	var map_size: int = int(data.get("config", {}).get("map_size", BattleMap.W)) if data.get("config", {}) is Dictionary else BattleMap.W
 	if map_size not in [BattleMap.size_for(data.map_id, 2), BattleMap.LARGE] or not GameData.WorldDefs.LANDSCAPES.has(data.map_id): return false
 	var snapshot: Dictionary = {}

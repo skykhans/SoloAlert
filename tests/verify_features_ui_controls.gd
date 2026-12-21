@@ -9,6 +9,8 @@ func run_suite() -> void:
 	await verify_portraits()
 	verify_battlefield_cursor()
 	verify_focus_target()
+	await verify_group_badges()
+	await verify_maneuvers()
 	verify_field_feedback()
 	verify_deployment_motion()
 	await verify_controls()
@@ -18,6 +20,7 @@ func run_suite() -> void:
 	await verify_frame_input()
 	verify_timing()
 	verify_unit_effects()
+	verify_building_aspect()
 	await verify_battle_presentation()
 
 func verify_portraits() -> void:
@@ -43,6 +46,39 @@ func verify_portraits() -> void:
 	await get_tree().process_frame
 	mouse_at_pixel(hud.get_viewport_rect().get_center())
 	check(not get_tree().paused and hud._portrait_overlay == null, "Click closes inspection")
+
+func verify_building_aspect() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
+	for id in GameData.BUILDINGS:
+		var site := Building.new()
+		site.setup(id, 0, "allied", Vector2i(32, 32), w)
+		_check_structure(site)
+		site.free()
+	for id in GameData.UNITS:
+		var unit := Unit.new()
+		var faction: String = GameData.UNITS[id].faction
+		unit.setup(id, 0, "allied" if faction == "both" else faction, Vector2.ZERO, w)
+		Unit.UnitVisuals.tilt_hull(unit, 0.23)
+		for sprite: Sprite2D in [unit._hull_sprite, unit._turret_sprite]:
+			if not sprite: continue
+			var projected := sprite.transform.scaled(w.camera.zoom)
+			var frame := sprite.texture.get_size() / Vector2(sprite.hframes, sprite.vframes)
+			check(is_equal_approx(projected.x.length(), projected.y.length()) and is_zero_approx(projected.x.normalized().dot(projected.y.normalized())) and frame.x == frame.y, "Undistorted unit frame for " + id)
+		unit.free()
+	main._start_match({"map_id":"metro", "seed":2026, "fog_enabled":false})
+	for site in w.buildings:
+		if site.entity_id == "outpost": _check_structure(site)
+
+func _check_structure(site: Building) -> void:
+	var base := Vector2(site.grid_size) * BattleMap.TS
+	var sprite := site._sprite
+	var scale := sprite.scale * w.camera.zoom
+	check(is_equal_approx(scale.x, scale.y) and (sprite.texture.get_size() * scale).is_equal_approx(base * w.camera.zoom.x), "Source aspect and tile dimensions for " + site.entity_id)
+	check(is_equal_approx(site.get_selection_rect().end.y, site.position.y + base.y * 0.5), "Near edge remains anchored for " + site.entity_id)
+	if site.entity_id in ["war_factory", "barracks"]:
+		var door := Building.Visuals.FACTORY_DOOR if site.entity_id == "war_factory" else Building.Visuals.BARRACKS_DOOR
+		var end := site.machinery.transform * Vector2(door.get_center().x, door.end.y)
+		check(site.machinery.door_exit().is_equal_approx(end), "Production preview and animated door agree")
 
 func verify_battle_presentation() -> void:
 	main._start_match({"map_id":"tidal_bay", "seed":2026, "fog_enabled":false})
@@ -90,7 +126,9 @@ func verify_battle_presentation() -> void:
 	fx._process(1.2)
 	await get_tree().process_frame
 	fx._process(18.0)
-	check(fx._wrecks.is_empty() and fx._craters.is_empty() and fx._tracks.is_empty(), "Transient wrecks, dust and ground scars expire")
+	check(fx._wrecks.is_empty() and fx._craters.size() == 2 and fx._tracks.is_empty(), "Ground scars outlast wrecks and dust")
+	fx.clear_all()
+	check(fx._craters.is_empty(), "Ground scars reset with the battle")
 	w.notify_under_attack(yard)
 	var count := w.battle_log.size()
 	w.notify_under_attack(yard)
@@ -130,12 +168,6 @@ func verify_unit_effects() -> void:
 	check(yard._sprite.region_enabled and is_equal_approx(yard._sprite.position.y + yard._sprite.region_rect.size.y * yard._sprite.scale.y * 0.5, base), "Construction reveal preserves ground contact")
 	yard._process(0.3)
 	check(not yard._sprite.region_enabled, "Construction completes with full artwork")
-	for id in ["war_factory", "refinery", "nuclear_reactor", "tech_center"]:
-		var site := Building.new()
-		site.setup(id, 0, "allied", Vector2i(20, 45), w)
-		var screen_size := site._sprite.get_rect().size * site._sprite.scale * w.camera.zoom
-		check(is_equal_approx(screen_size.aspect(), 1.5) and is_equal_approx(site.get_selection_rect().end.y, site.position.y + 32), id + " artwork follows its 3 by 2 footprint and front edge")
-		site.free()
 	var pos := yard.position + Vector2(100,0)
 	var tank := w.spawn_unit(0, "grizzly_tank", pos)
 	tank._update_facing(0.1, false)
@@ -242,14 +274,22 @@ func verify_lobby_and_hud() -> void:
 	var rows := roster.rows
 	await get_tree().process_frame
 	var panel_rect: Rect2 = lobby._setup.get_child(0).get_global_rect()
-	_select(rows[1].team, 0)
-	check(lobby._start_btn.disabled, "A single team cannot start a skirmish")
-	_select(rows[1].team, 1)
+	check(rows[0].team.disabled and rows[0].team.text == "1", "Player always commands team one alone")
 	_set_opponents(lobby, 7)
 	await get_tree().process_frame
 	await get_tree().process_frame
 	check(controls_fit(lobby) and rows[7].row.is_visible_in_tree() and rows[7].row.get_viewport() == lobby.get_viewport(), "Eight seats fit directly on the skirmish page")
 	check(roster.seats.size() == 8 and not lobby._start_btn.disabled, "Eight seats configurable")
+	var coalition: CheckBox = lobby._setup.find_children("*", "CheckBox", true, false).filter(func(b): return b.text == "电脑联军")[0]
+	check(coalition.button_pressed and rows[7].team.disabled and rows[7].team.text == "2" and roster.resolved_seats().slice(1).all(func(s): return s.side == 1), "Enemy AI share one team by default")
+	coalition.button_pressed = false
+	check(rows[7].team.text == "8" and rows.slice(1).all(func(row): return not row.team.disabled and row.team.get_item_text(0) == "2"), "Manual teams exclude team one for every AI")
+	_select(rows[2].team, 3)
+	coalition.button_pressed = true
+	check(roster.resolved_seats()[2].side == 1 and roster.seats[2].side == 4, "Coalition preserves the custom computer teams")
+	_select(lobby._map_picker, 1)
+	await get_tree().process_frame
+	check(rows[7].spawn.text == "东岸偏南" and controls_fit(lobby), "Polar Sound fits all eight seats")
 	var preview := lobby._map_preview_rect
 	check(preview.texture != null and rows[7].row.get_global_rect().end.x < preview.global_position.x and panel_rect.encloses(preview.get_global_rect()), "Map preview fits to the right of the roster")
 	click_menu(lobby._setup, tr("MENU_GUIDE"))
@@ -262,7 +302,6 @@ func verify_lobby_and_hud() -> void:
 	_select(rows[2].spawn, 1)
 	check(roster.seats[1].spawn == 2 and roster.seats[2].spawn == 1 and rows[1].spawn.selected == 2, "Occupied spawns swap without duplicates")
 	_select(rows[2].spawn, 2)
-	_select(rows[2].team, 0)
 	_select(rows[7].style, 2)
 	_select(lobby._map_picker, 2)
 	await get_tree().process_frame
@@ -275,9 +314,9 @@ func verify_lobby_and_hud() -> void:
 	_set_opponents(lobby, 1)
 	_set_opponents(lobby, 7)
 	check(roster.seats == seats, "Reducing then restoring the roster keeps every seat's choices")
+	seats = roster.resolved_seats()
 	_select(rows[0].country, GameData.ALL_COUNTRIES.find("美国"))
 	_select(rows[1].country, GameData.ALL_COUNTRIES.find("俄罗斯"))
-	_select(rows[2].team, 2)
 	_select(rows[7].style, 1)
 	_set_opponents(lobby, 1)
 	click_menu(lobby._setup, tr("MENU_BACK"))
@@ -304,7 +343,7 @@ func verify_lobby_and_hud() -> void:
 		main._start_match({"map_id":map.id, "seed":7331, "seats":seats, "ai_difficulty":"brutal"})
 		await get_tree().process_frame
 		check(w.commanders.size() == 7 and w.buildings.size() == {"ring_road":27, "metro":67}.get(map.id, 19) and w.units.size() == 24 and w.count_building_type(8, "airstrip") == 1, "Eight bases and a neutral airstrip · " + map.id)
-		check(w.allied(0, 2) and w.fog_of_war.is_cell_visible(w.spawn_points[2]), "Allied vision · " + map.id)
+		check(w.allied(1, 2) and not w.allied(0, 2) and not w.fog_of_war.is_cell_visible(w.spawn_points[2]), "Player has no coalition vision · " + map.id)
 		_check_large_map(map.id)
 	# The formation test below requires unobstructed ground at its fixed waypoints.
 	main._start_match({"map_id":"iron_fortress", "seed":7331, "seats":seats, "ai_difficulty":"brutal"})
@@ -349,8 +388,8 @@ func verify_lobby_and_hud() -> void:
 	check(w.cursor_mode == BattleWorld.CursorMode.SELL and not hud._repair_btn.button_pressed, "Sell button replaces repair without issuing a map order")
 	w.cancel_action()
 	var friend := w.get_team_units(2)[0]
-	friend.take_damage(100, "siege", 0)
-	check(friend.hp == friend.max_hp and w.find_best_target(friend.position, 100, 0, true) == null, "No targeting or damage across alliance")
+	friend.take_damage(100, "siege", 1)
+	check(friend.hp == friend.max_hp and w.find_best_target(friend.position, 100, 1, true) == null, "No targeting or damage across alliance")
 	var ai := w.commanders[3] as SkirmishAI
 	ai._observe()
 	check(ai._contacts.is_empty(), "Unscouted bases hidden from AI")
@@ -386,6 +425,16 @@ func verify_lobby_and_hud() -> void:
 	await get_tree().process_frame
 	var pause_button: Button = hud.get_node("%TopRow").get_child(-1)
 	check(pause_button.size == hud._mute_btn.size and pause_button.tooltip_text.contains("暂停"), "Header sound and pause buttons match")
+	w._add_to_selection(w.get_team_units(0)[0])
+	w.command(KEY_K)
+	press_key(KEY_ESCAPE)
+	check(w.cursor_mode == BattleWorld.CursorMode.NORMAL and not w.selected_entities.is_empty(), "Escape cancels the active tool first")
+	press_key(KEY_ESCAPE)
+	press_key(KEY_ESCAPE)
+	check(w.selected_entities.is_empty() and not get_tree().paused and not hud._pause_overlay.visible, "Escape clears selection without opening the pause menu")
+	mouse_at_pixel(pause_button.get_global_rect().get_center())
+	press_key(KEY_ESCAPE)
+	check(not get_tree().paused and not hud._pause_overlay.visible, "Escape dismisses an open pause menu")
 	mouse_at_pixel(pause_button.get_global_rect().get_center())
 	await get_tree().process_frame
 	check(get_tree().paused and controls_fit(hud), "Pause menu fits viewport")
@@ -405,9 +454,14 @@ func verify_lobby_and_hud() -> void:
 	main._restart_match()
 	check(w.match_config.seed == 7331 and w.commanders.size() == 7 and w.elapsed_time == 0, "Restart uses loaded setup")
 	for b in w.buildings.duplicate():
-		if b.team != 2: b.take_damage(99999, "siege", 2 if b.team != 0 else 1)
+		if b.team != 0: b.take_damage(99999, "siege", 0)
 	w._check_win_loss()
-	check(w.match_ended and hud._end_title.text.contains("VICTORY"), "Living ally can win")
+	check(w.match_ended and hud._end_title.text.contains("VICTORY"), "Solo player wins when all coalition bases fall")
+	var aligned := true
+	for label in hud._ranking.get_children():
+		var commander: bool = label.get_index() % hud._ranking.columns == 1
+		aligned = aligned and label.horizontal_alignment == (HORIZONTAL_ALIGNMENT_LEFT if commander else HORIZONTAL_ALIGNMENT_CENTER)
+	check(aligned, "Only the commander column is left aligned, including its header")
 	main._show_lobby()
 
 func _check_large_map(id: String) -> void:
@@ -656,6 +710,7 @@ func verify_battlefield_cursor() -> void:
 	mouse_order(yard.position)
 	check(not yard.is_repairing, "A second repair click cancels repairs")
 	w.cancel_action()
+	w.place_building(0, "power_plant", yard.grid_origin + Vector2i(4, 0), true)
 	w._clear_selection()
 	w._add_to_selection(yard)
 	w.command(KEY_D)
@@ -763,6 +818,7 @@ func verify_deployment_motion() -> void:
 	motion._process(0.7)
 	var mid := motion.progress
 	check(mid > 0 and mid < 0.5 and not yard._sprite.visible, "MCV unfolds in stages while the yard accepts commands")
+	w.place_building(0, "power_plant", yard.grid_origin + Vector2i(0, 4), true)
 	w.command(KEY_D)
 	truck = w.selected_entities[0]
 	motion = truck.get_node("BaseTransition")
@@ -1115,8 +1171,10 @@ func verify_controls() -> void:
 			camera.jump_to(camera.world_bounds * 0.5)
 			var start := camera.position
 			var pixel := mid + dir * (mid - Vector2.ONE * 24)
-			for frame in 12: camera._pan(Vector2.ZERO, 1.0 / 60, camera.scroll_at(pixel))
-			valid = valid and ((camera.position - start) * camera.zoom).dot(dir) > 70
+			camera._pan(Vector2.ZERO, 1.0 / 60, camera.scroll_at(mid + dir * (mid - Vector2.ONE * 47)))
+			valid = valid and ((camera.position - start) * camera.zoom).dot(dir) > 12
+			for frame in 11: camera._pan(Vector2.ZERO, 1.0 / 60, camera.scroll_at(pixel))
+			valid = valid and ((camera.position - start) * camera.zoom).dot(dir) > 240
 			var stopped := camera.position
 			camera._pan(Vector2.ZERO, 0.05, camera.scroll_at(mid))
 			valid = valid and camera.position == stopped
@@ -1322,3 +1380,88 @@ func _check_audio_controls() -> void:
 	music_switch.button_pressed = true
 	check(player.playing and music.value == 0.25 and sfx.value == 0.5, "Re-enabling audio retains both levels")
 	hud._mute_btn.pressed.emit()
+
+func verify_group_badges() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
+	var center := w.battle_map.cell_to_world(Vector2i(35, 54))
+	w.camera.jump_to(center)
+	var tank := w.spawn_unit(0, "grizzly_tank", center)
+	var soldier := w.spawn_unit(0, "gi", center + Vector2.RIGHT * 70)
+	w._clear_selection()
+	w._add_to_selection(tank)
+	w._add_to_selection(soldier)
+	press_key(KEY_1, true)
+	w._clear_selection()
+	check(w.unit_layer.group_labels() == {tank:"1", soldier:"1"}, "Group 1 badges remain visible after deselection")
+	w._add_to_selection(tank)
+	press_key(KEY_3, true)
+	check(w.unit_layer.group_labels()[tank] == "1·3", "Multiple group numbers share one plate")
+	await get_tree().process_frame
+	press_key(KEY_1, true)
+	check(not w.unit_layer.group_labels().has(soldier), "Replacing the group removes the old badge")
+	check(w.save_match() and w.load_match() and w.unit_layer.group_labels().values() == ["1·3"], "Group badges follow the loaded members")
+
+func verify_maneuvers() -> void:
+	main._start_match({"map_id":"split_coast", "seed":2026, "fog_enabled":false})
+	var center := w.battle_map.cell_to_world(Vector2i(35, 54))
+	w.camera.jump_to(center)
+	var tank := w.spawn_unit(0, "grizzly_tank", center)
+	var partner := w.spawn_unit(0, "grizzly_tank", center + Vector2.DOWN * 48)
+	var enemy := w.spawn_unit(1, "rhino_tank", center + Vector2.RIGHT * 128)
+	var aa := w.spawn_unit(1, "flak_track", center + Vector2.RIGHT * 165)
+	w._clear_selection()
+	w._add_to_selection(tank)
+	w._add_to_selection(partner)
+	var before := w.camera.position
+	var right := InputEventMouseButton.new()
+	right.button_index = MOUSE_BUTTON_RIGHT
+	right.position = w.get_canvas_transform() * center
+	right.pressed = true
+	w.commands.handle_world_input(right)
+	var drag := InputEventMouseMotion.new()
+	drag.position = right.position + Vector2(110, 0)
+	w.commands.handle_world_input(drag)
+	check(w.commands.front != Vector2.ZERO, "Right drag previews a formation")
+	press_key(KEY_ESCAPE)
+	right.pressed = false
+	right.position = drag.position
+	w.commands.handle_world_input(right)
+	check(w.commands.front == Vector2.ZERO and w.selected_entities.size() == 2 and tank.maneuver.is_empty(), "Escape cancels deployment without issuing an order or deselecting")
+	press_key(KEY_V, true)
+	mouse_order(center + Vector2.DOWN * 90, MOUSE_BUTTON_RIGHT, Vector2(110, 0))
+	check(w.camera.position == before and tank.maneuver.get("heading", -1) == 0 and tank.target_pos.y < partner.target_pos.y, "Right drag faces a line without panning")
+	check(not w.formation_locked and tank.pace == 0, "Unlocked formation moves independently")
+	press_key(KEY_G, true)
+	check(tank.priority == 1 and w.find_best_target(center, 220, 0, false, tank._active_weapon, tank) == aa, "Anti-air priority overrides nearest armor")
+	press_key(Profile.bindings.get(KEY_A, KEY_A))
+	mouse_order(center + Vector2(105,-30), MOUSE_BUTTON_LEFT, w.camera.zoom * Vector2(42,60))
+	tank._acquire_enemy(tank._active_weapon)
+	check(tank.maneuver.has("area") and tank.target_entity == enemy, "Attack rectangle excludes preferred targets outside")
+	w._clear_selection()
+	w._add_to_selection(tank)
+	tank._hull_angle = 0.0
+	mouse_order(center + Vector2.LEFT * 125, MOUSE_BUTTON_RIGHT, Vector2.ZERO, false, true)
+	tank._physics_process(0.05)
+	check(tank.position.x < center.x and absf(tank._hull_angle) < 0.1 and tank.target_entity != null, "Reversing tank maintains fire toward enemy")
+	var fac := w.place_building(0, "war_factory", Vector2i(30,30), true)
+	w._clear_selection()
+	w._add_to_selection(fac)
+	press_key(KEY_4, true, true)
+	check(w.production.spawn_produced_unit(0, "grizzly_tank", fac) and w.unit_layer.group_labels().get(w.units.back()) == "4", "Factory reinforces its assigned group")
+	check(w.save_match() and w.load_match(), "Maneuvers can be saved and restored")
+	check(not w.formation_locked and w.find_first_building(0,"war_factory").reinforce_group == 4 and w.units.any(func(u): return u.priority == 1 and u.maneuver.has("reverse")), "Reinforcement, priority and reverse survive load")
+	for i in 6:
+		Profile.config.set_value("options", "weather", i)
+		w.fx._process(0.01)
+		check(w.fx._weather.visible == (i != 0), "Atmosphere layer %d" % i)
+		await get_tree().process_frame
+	Profile.config.set_value("options", "weather", 0)
+	main._start_match({"map_id":"twin_bridges", "seed":2026, "fog_enabled":false})
+	var slots := {}
+	for i in 8:
+		var u := w.spawn_unit(0, "grizzly_tank", w.battle_map.cell_to_world(Vector2i(13 + i, 17)))
+		slots[u] = w.battle_map.cell_to_world(Vector2i(65 + i, 67))
+	var lanes := w.commands.FormationPlanner.crossings(w.battle_map, slots)
+	check(lanes.values().count(w.battle_map.bridges[0].center) == 4 and lanes.values().count(w.battle_map.bridges[1].center) == 4, "Eight tanks split into two bridge columns")
+	w.battle_map.bridges[0].intact = false
+	check(w.commands.FormationPlanner.crossings(w.battle_map, slots).is_empty(), "Single intact bridge uses normal pathfinding")

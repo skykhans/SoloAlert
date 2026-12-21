@@ -71,7 +71,7 @@ static func country_description(country: String) -> String:
 	if country == "美国": return "盟军 · 空指部提供空降部队，MQ-9 无人机精确打击"
 	if country == "俄罗斯": return "俄军 · 磁暴坦克与猎人重型无人机，擅长压制密集目标"
 	if country == "韩国": return "盟军 · 黑鹰战机配备重型空地导弹"
-	if country == "中国": return "解放军 · 三人协同，99式行进射击，卫士五发齐射\n翼龙侦察，红旗-9 拦截，歼-20 隐身突袭，福建舰与海南舰支援登陆"
+	if country == "中国": return "解放军 · 三人协同，99式行进射击，卫士五发齐射\n翼龙无人机、红旗-9、歼-20、福建舰、海南舰和攻击型核潜艇\n联合作战中心解锁间谍卫星与核电厂"
 	for item in UNITS.values():
 		if item.get("country") == country: return side + " · " + item.name
 	for item in BUILDINGS.values():
@@ -81,8 +81,10 @@ static func country_description(country: String) -> String:
 static func country_allows(item: Dictionary, country: String) -> bool:
 	return not item.has("country") or item.country == country
 
+const CHINA_VARIANTS := ["spy", "carrier", "submarine", "spy_satellite", "nuclear_reactor"]
+
 static func producer_faction(item: Dictionary, country: String) -> String:
-	if country == "中国" and item.id in ["spy", "carrier"]: return "china"
+	if country == "中国" and item.id in CHINA_VARIANTS: return "china"
 	return item.faction
 
 static func faction_item(item: Dictionary, faction: String, country: String) -> Dictionary:
@@ -109,6 +111,14 @@ static func faction_item(item: Dictionary, faction: String, country: String) -> 
 		"service", "dock", "ferry":
 			d.name = FACTIONS[faction].short_name + item.name
 		"power_plant": d.name = "发电厂" if allied else ("综合能源站" if china else "磁能反应炉")
+		"nuclear_reactor":
+			if china: d.name = "核电厂"
+		"submarine":
+			if china:
+				d.name = "攻击型核潜艇"
+				d.speed = 104.0
+				d.sight = 10
+				d.desc = "核动力潜艇，视野 10 格，可用声呐搜潜，以鱼雷攻击舰艇和船厂。开火后短暂暴露。"
 		"carrier":
 			if china:
 				d.name = "福建舰"

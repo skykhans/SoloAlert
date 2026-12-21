@@ -38,7 +38,7 @@ static func rank_of(unit: Unit) -> int:
 	if unit._aw_range >= 280.0 or unit._aw_min_range > 0.0 or unit.can_harvest or not unit._aw_valid: return 2
 	return 1 if unit.is_infantry else 0
 
-static func formation_slots(world, squad: Array[Unit], center: Vector2, preview := false) -> Dictionary:
+static func formation_slots(world, squad: Array[Unit], center: Vector2, preview := false, front := Vector2.ZERO) -> Dictionary:
 	var n := squad.size()
 	if n == 0: return {}
 	var map: BattleMap = world.battle_map
@@ -55,9 +55,12 @@ static func formation_slots(world, squad: Array[Unit], center: Vector2, preview 
 		origin += u.position / n
 		pitch = maxf(pitch, u._visual_width * (0.92 if u._is_naval else 0.81) + 3.0)
 	var heading := (center - origin).angle()
+	if front != Vector2.ZERO:
+		heading = front.angle()
+		cols = clampi(1 + roundi(front.length() / pitch), 1, n)
 	var ranks := [[], [], []]
 	var rows := 0
-	if world.formation == 0:
+	if world.formation == 0 and front == Vector2.ZERO:
 		for u in squad: ranks[rank_of(u)].append(u)
 		squad = []
 		for group in ranks:
@@ -70,7 +73,10 @@ static func formation_slots(world, squad: Array[Unit], center: Vector2, preview 
 	for i in n:
 		var u := squad[i]
 		var off := Vector2(i % cols - (cols - 1) * 0.5, i / cols - ((n - 1) / cols) * 0.5) * pitch
-		if world.formation == 0:
+		if front != Vector2.ZERO:
+			var width := mini(cols, n - i / cols * cols)
+			off = Vector2(-i / cols, i % cols - (width - 1) * 0.5).rotated(heading) * pitch
+		elif world.formation == 0:
 			var count: int = ranks[rank_of(u)].size()
 			var index := i - rank_start
 			var width := mini(cols, count - index / cols * cols)
@@ -102,3 +108,53 @@ static func formation_slots(world, squad: Array[Unit], center: Vector2, preview 
 		elif not u.can_travel_to(dest): continue
 		destinations[u] = dest
 	return destinations
+
+# Split a crossing only when the two banks separate the start and destination.
+static func crossings(map: BattleMap, slots: Dictionary) -> Dictionary:
+	if slots.size() < 6 or map.bridges.size() < 2: return {}
+	var decks: Array[Vector2] = []
+	for br in map.bridges:
+		if br.intact and map.is_walkable_tile(map.world_to_cell(br.center)): decks.append(br.center)
+	if decks.size() < 2: return {}
+	var bank := decks[0].direction_to(decks[1])
+	var column: Array[Unit] = []
+	for u: Unit in slots:
+		if u._is_air_def or u.uses_water_paths(): continue
+		var start := bank.cross(u.position - decks[0])
+		var end := bank.cross(slots[u] - decks[0])
+		if start * end < 0 and minf(absf(start), absf(end)) > BattleMap.TS * 3: column.append(u)
+	if column.size() < 6: return {}
+	column.sort_custom(func(a, b): return bank.dot(a.position) < bank.dot(b.position))
+	var routes := {}
+	for i in column.size():
+		var u := column[i]
+		var deck := decks[i * decks.size() / column.size()]
+		var length := u.position.distance_to(deck) + deck.distance_to(slots[u])
+		if length > u.position.distance_to(slots[u]) * 1.8: continue
+		if map.can_walk_between(map.world_to_cell(u.position), map.world_to_cell(deck)): routes[u] = deck
+	return routes
+
+# Move through a shared opening beyond the last obstructing building, then fan out.
+static func regroup(map: BattleMap, slots: Dictionary, center: Vector2) -> Dictionary:
+	if slots.size() < 6: return {}
+	var origin := Vector2.ZERO
+	var ground: Array[Unit] = []
+	for u: Unit in slots:
+		if u._is_air_def or u.uses_water_paths(): continue
+		origin += u.position
+		ground.append(u)
+	if ground.size() < 6: return {}
+	origin /= ground.size()
+	var steps := ceili(origin.distance_to(center) / BattleMap.TS)
+	for i in range(5, steps - 2):
+		var cell := map.world_to_cell(center.lerp(origin, float(i) / steps))
+		if map.building_occ[cell.y * map.side + cell.x] == 0: continue
+		var route := map.find_path(origin, center)
+		if route.size() < 6: break
+		var exit := route[-mini(i - 2, route.size() - 1)]
+		var routes := {}
+		for u in ground:
+			var via: Vector2 = exit + (slots[u] - center).limit_length(90.0) * 0.65
+			if map.can_walk_between(map.world_to_cell(u.position), map.world_to_cell(via)): routes[u] = via
+		return routes
+	return {}

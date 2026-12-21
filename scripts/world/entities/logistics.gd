@@ -13,7 +13,8 @@ const PASSENGER_TIMERS := ["iron_curtain_timer", "chrono_slow_timer", "_blink_cd
 static func can_carry(host_id: String, rider: Dictionary) -> bool:
 	if host_id == "outpost": return rider.id in GameData.RIFLEMEN
 	if rider.get("is_air", false) or rider.get("capacity", 0) > 0: return false
-	return rider.tab == "infantry" or (host_id in ["ferry", "hainan"] and rider.id != "mcv" and rider.get("producer") != "dock")
+	if host_id == "transport_heli" and rider.id == "mcv": return true
+	return rider.tab == "infantry" or (host_id in ["ferry", "hainan"] and rider.get("producer") != "dock")
 
 static func accepts(host: EntityBase, unit: Unit) -> bool:
 	return host.passengers.size() < host.capacity and compatible(host, unit)
@@ -82,27 +83,38 @@ static func footprint_exits(origin: Vector2i, size: Vector2i) -> Array[Vector2i]
 		cells.append(origin + Vector2i(-1, y))
 	return cells
 
-static func launch_position(world: BattleWorld, origin: Vector2i, size: Vector2i, radius: float, preview := false) -> Vector2:
+static func launch_position(world: BattleWorld, origin: Vector2i, size: Vector2i, id: String, preview := false) -> Vector2:
 	var map := world.battle_map
 	var cells: Array[Vector2i] = []
 	for cell in footprint_exits(origin, size):
 		if map.water_passable(cell, false): cells.append(cell)
+	# Collision radii only cover the midship section. Reserve the visible hull at launch.
+	var width: float = SpriteAtlas.FLEET_WIDTH[id]
+	var extent := Unit.fleet_extent(width, 0, true)
+	var lift := 0.0 if GameData.UNITS[id].get("submerged", false) else width * Unit.UnitVisuals.SHIP_LIFT
+	var occupied: Array[Rect2] = []
+	const LAYERS := 9
+	var center := (Vector2(origin) + Vector2(size) * 0.5) * BattleMap.TS
+	for ship in world.nearby_units(center, (LAYERS + 1) * BattleMap.TS + 2 * SpriteAtlas.FLEET_WIDTH.carrier):
+		if not ship.is_naval() or (preview and not world.spotted(ship, 0)): continue
+		occupied.append(ship.get_selection_rect().grow(4.0))
 	var start := 0
-	for layer in 3:
+	for layer in LAYERS:
 		var end := cells.size()
 		for i in range(start, end):
 			var pos := map.cell_to_world(cells[i])
+			var hull := Rect2(pos - Vector2(0, lift) - extent, extent * 2)
 			var free := true
-			for ship in world.nearby_units(pos, radius + world.spatial.max_unit_radius):
-				if not ship.is_naval() or (preview and not world.spotted(ship, 0)): continue
-				if ship.position.distance_squared_to(pos) < (radius + ship.radius) * (radius + ship.radius):
+			for other in occupied:
+				if hull.intersects(other):
 					free = false
 					break
 			if free: return pos
-			if layer == 2: continue
+			if layer == LAYERS - 1: continue
 			for direction in BattleMap.CARDINALS:
 				var next: Vector2i = cells[i] + direction
 				if next not in cells and map.water_passable(next, false): cells.append(next)
+		if end == cells.size(): break
 		start = end
 	return Vector2.INF
 

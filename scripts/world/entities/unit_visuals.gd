@@ -2,6 +2,7 @@ extends RefCounted
 ## Stateless unit sprite construction, fleet wake/rotor animation, muzzle projection, and tactical _draw rendering.
 
 const EXIT_DURATION := 0.58
+const SHIP_LIFT := 0.145
 
 static func build_sprites(u: Unit, world: Node) -> void:
 	var black_eagle: bool = u.entity_id == "wing" and world.team_state[u.team].country == "韩国"
@@ -12,7 +13,7 @@ static func build_sprites(u: Unit, world: Node) -> void:
 		u._hull_sprite.hframes = 8
 		u._hull_sprite.vframes = 4
 		if u._is_naval:
-			if not u._is_submerged: lift = 0.145 * RTSCamera.DEPTH
+			if not u._is_submerged: lift = SHIP_LIFT * RTSCamera.DEPTH
 			u._wake = Polygon2D.new()
 			u._wake.polygon = PackedVector2Array([Vector2(-1.5,-0.56),Vector2(0.5,-0.56),Vector2(0.5,0.56),Vector2(-1.5,0.56)])
 			u._wake.scale = Vector2.ONE * u._visual_width
@@ -33,7 +34,7 @@ static func build_sprites(u: Unit, world: Node) -> void:
 		u._visual_width = SpriteAtlas.GROUND_WIDTH[u.entity_id]
 		lift = 0.085
 	elif u.is_infantry:
-		if not u.is_air:
+		if u.entity_id in SpriteAtlas.GROUND_CREW:
 			u._hull_sprite.hframes = SpriteAtlas.POSES
 			u._hull_sprite.vframes = 8
 		u._visual_width = SpriteAtlas.DOG_WIDTH if u.entity_id == "guard_dog" else SpriteAtlas.INFANTRY_WIDTH
@@ -42,6 +43,7 @@ static func build_sprites(u: Unit, world: Node) -> void:
 	var size := Vector2(u._visual_width, u._visual_width / RTSCamera.DEPTH)
 	u._sprite_lift = size.y * lift
 	u._hull_sprite.offset.y = -pixels * lift
+	u._hull_scale = u._visual_width / pixels
 	u._hull_sprite.scale = size / pixels
 	u._wheels = u.entity_id in ["harvester", "ifv", "flak_track", "demo_truck", "v3_launcher", "weishi", "hq9"]
 	if not u.is_infantry and not u._is_drone and not u._is_fleet:
@@ -107,6 +109,11 @@ static func deck_muzzle(u: Unit, origin: Vector2) -> Vector2:
 		return u.position + (bow * 3.12 + bow.orthogonal() * side * 0.73 + Vector2.UP * 3.9) * (SpriteAtlas.FLEET_WIDTH.missile_ship / 12.0)
 	return u.position + (bow * 2.54 + Vector2.UP * 2.45) * (SpriteAtlas.FLEET_WIDTH.aa_cruiser / 12.0)
 
+static func tilt_hull(u: Unit, angle: float) -> void:
+	if u._tilt == angle: return
+	u._tilt = angle
+	u._hull_sprite.transform = RTSCamera.sprite_transform(u._hull_sprite.position, angle).scaled_local(Vector2.ONE * u._hull_scale)
+
 static func update_fleet(u: Unit, delta: float, moved: bool) -> void:
 	var frame := SpriteAtlas.heading(u._hull_angle)
 	var heading := frame * TAU / SpriteAtlas.HEADINGS
@@ -122,10 +129,13 @@ static func update_fleet(u: Unit, delta: float, moved: bool) -> void:
 	var time: float = u.world_ref.elapsed_time + float(u.get_instance_id() % 17)
 	if u._wake != null:
 		var wave := sin(time * 1.65)
-		u._hull_sprite.rotation = lerpf(u._hull_sprite.rotation, wave * 0.012 - roll * 0.032, 1.0 - exp(-delta * 4.5))
-		u._hull_sprite.position.y = wave * 0.85
+		tilt_hull(u, lerpf(u._tilt, wave * 0.012 - roll * 0.032, 1.0 - exp(-delta * 4.5)))
+		u._hull_sprite.position = Vector2(0, wave * 0.85)
+		u._recoil = maxf(0, u._recoil - delta)
+		u._hull_sprite.position -= Vector2.from_angle(u._turret_angle) * (u._recoil * 5)
 		if u._is_cutter:
-			u._turret_sprite.position = u._hull_sprite.transform * (gun_mount(u, Vector2.from_angle(heading)) / u._hull_sprite.scale)
+			u._turret_sprite.position = u._hull_sprite.transform * (gun_mount(u, Vector2.from_angle(heading)) * Vector2(1, RTSCamera.DEPTH) / u._hull_scale)
+			u._turret_sprite.position -= Vector2.from_angle(u._turret_angle) * (u._recoil * 18)
 		if moved or u._wake.color.r > 0.0:
 			# Store recent yaw in blue so the foam astern lags behind a turn.
 			var flow := u._wake.color
@@ -143,11 +153,18 @@ static func update_fleet(u: Unit, delta: float, moved: bool) -> void:
 				u._last_sub_alpha = sub_state
 				u._hull_sprite.self_modulate = Color("c1e3f9da") if sub_state == 1 else Color.WHITE
 	else:
+		if u._is_wing:
+			var distance := u.position.distance_to(u.world_ref.camera.position)
+			if distance > 510 or not u.is_air: u._flyby = false
+			elif not u._flyby and moved and u.visible and distance < 250 and u.air_altitude > 22:
+				u._flyby = true
+				AudioSynth.play_at(u.world_ref, "flyby", u.position, -3)
+				AudioSynth.play_at(u.world_ref, "boom", u.position, -7)
 		var dive := 0.0
 		if u._is_wing and u.is_air and not u.returning and is_instance_valid(u.target_entity):
 			dive = 1.0 - smoothstep(u._aw_range, u._aw_range + 120.0, u.position.distance_to(u.target_entity.position))
 		var pitch := (dive * 0.12 - (0.10 if u.is_air and u.air_altitude < 22 and not u.returning else 0.0)) * cos(heading)
-		u._hull_sprite.rotation = lerpf(u._hull_sprite.rotation, pitch - roll * 0.095, 1.0 - exp(-delta * 6.0))
+		tilt_hull(u, lerpf(u._tilt, pitch - roll * 0.095, 1.0 - exp(-delta * 6.0)))
 		var altitude := u.air_altitude * (1.0 - dive * 0.46)
 		if u._hull_sprite.position.y != -altitude:
 			u._hull_sprite.position.y = move_toward(u._hull_sprite.position.y, -altitude, 66.0 * delta)
@@ -207,12 +224,17 @@ static func update_ground(u: Unit, delta: float, moved: bool) -> void:
 		var pitch := clampf((u._drive_load - speed) * 0.16, -0.054, 0.054)
 		u._drive_load = lerpf(u._drive_load, speed, 1.0 - exp(-delta * 7.0))
 		var bounce := speed * sin(u._stride * 2.0)
-		u._hull_sprite.rotation = (pitch + bounce * 0.009) * cos(u._hull_angle)
+		var lean := 0.0
+		if u.can_crush:
+			u._bank_heading = lerp_angle(u._bank_heading, u._hull_angle, 1.0 - exp(-delta * 5))
+			lean = clampf(angle_difference(u._bank_heading, u._hull_angle), -0.6, 0.6) * speed * 0.08
+		var tilt := (pitch + bounce * 0.009) * cos(u._hull_angle) - lean
 		u._hull_sprite.position.y = u._exit_offset.y + bounce * 0.55
 		if u.can_harvest and u._scoop_left > 0.0:
 			u._scoop_left = maxf(0, u._scoop_left - delta)
-			u._hull_sprite.rotation = sin(u._scoop_left * TAU / 0.32) * 0.09 * cos(u._hull_angle)
+			tilt = sin(u._scoop_left * TAU / 0.32) * 0.09 * cos(u._hull_angle)
 			u.queue_redraw()
+		tilt_hull(u, tilt)
 		if moved:
 			var radius := 6.8 if u._wheels else 3.9
 			u._stride = fposmod(u._stride + travel * 1.8 / radius, TAU)
@@ -263,7 +285,7 @@ static func draw_unit(u: Unit) -> void:
 			u._draw_contact(u._hull_sprite, Vector2(0.7, 1.6), Color("082b39a0"))
 	elif u._is_fleet:
 		var shadow := Vector2(u.air_altitude * 0.39 + 2.0, 2.0)
-		u.draw_set_transform(shadow, 0.0, u._hull_sprite.scale)
+		u.draw_set_transform_matrix(u._hull_sprite.transform.translated(shadow - u._hull_sprite.position))
 		var source := SpriteAtlas.fleet_frame(u._hull_sprite.frame, u._hull_sprite.texture.get_width() / 8)
 		u.draw_texture_rect_region(u._hull_sprite.texture, Rect2(-source.size * 0.5, source.size), source, Color(0.01, 0.02, 0.035, 0.38))
 		u.draw_set_transform(Vector2.ZERO)
@@ -299,7 +321,7 @@ static func draw_unit(u: Unit) -> void:
 
 	if u.entity_id == "ifv" and not u.passengers.is_empty():
 		var rider: Dictionary = u.passengers[0]
-		var badge := Rect2(u.radius, -u.radius - 9, 18, 18 / RTSCamera.DEPTH)
+		var badge := Rect2(u.radius, -u.radius - 9, 24, 24.0 * SpriteAtlas.CAMEO_H / SpriteAtlas.CAMEO_W / RTSCamera.DEPTH)
 		u.draw_rect(badge.grow(1), u.get_team_color())
 		u.draw_texture_rect(SpriteAtlas.get_icon(rider.id, rider.faction), badge, false)
 

@@ -5,8 +5,9 @@ const UnitTransport := preload("res://scripts/world/entities/unit_transport.gd")
 const UnitService := preload("res://scripts/world/entities/unit_service.gd")
 const UnitAircraft := preload("res://scripts/world/entities/unit_aircraft.gd")
 
-static func issue(u: Unit, mode: int, value: Variant, append := false, speed := 0.0) -> void:
+static func issue(u: Unit, mode: int, value: Variant, append := false, speed := 0.0, plan := {}) -> void:
 	var cmd := {"mode": mode, "value": value, "speed": speed}
+	if not plan.is_empty(): cmd.maneuver = plan
 	if u._is_wing and not u.ready_for_orders():
 		if not append: u.orders.clear()
 		u.orders.append(cmd)
@@ -26,8 +27,8 @@ static func execute(u: Unit, cmd: Dictionary) -> void:
 		Unit.OrderMode.GUARD:
 			u.stance = Unit.Stance.GUARD
 			u.order_attack_move(arg)
-		Unit.OrderMode.MOVE: u.order_move(arg)
-		Unit.OrderMode.ATTACK_MOVE: u.order_attack_move(arg)
+		Unit.OrderMode.MOVE: u.order_move(arg, cmd.get("maneuver", {}))
+		Unit.OrderMode.ATTACK_MOVE: u.order_attack_move(arg, cmd.get("maneuver", {}))
 		Unit.OrderMode.ATTACK_TARGET:
 			if is_instance_valid(arg): u.order_attack(arg)
 		Unit.OrderMode.ATTACK_GROUND: u.order_attack_ground(arg)

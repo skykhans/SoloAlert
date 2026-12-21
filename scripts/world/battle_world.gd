@@ -7,7 +7,6 @@ signal production_finished(id: String)
 signal match_finished(victory: bool, stats: Dictionary)
 signal status_message(text: String, color: Color)
 signal event_log_changed
-signal pause_requested
 
 enum CursorMode {
 	NORMAL,
@@ -80,6 +79,7 @@ var _max_unit_radius: float:
 var selected_entities: Array[EntityBase] = []
 var control_groups: Dictionary = {} # int (0..9) -> Array[EntityBase]
 
+var formation_locked := true
 var formation := 0
 var placement_track := "building"
 var selected_power := ""
@@ -342,7 +342,14 @@ func color_index(t: int) -> int:
 
 func _rebuild_team_sides() -> void:
 	_team_sides.fill(-1)
+	# Lobby matches reserve side zero even when restoring an older team selection.
+	var skirmish := match_config.has("seats") and match_config.has("rules")
 	for t: int in team_state:
+		if skirmish:
+			var side := 0 if t == 0 else (1 if match_config.rules.get("coalition", false) else int(team_state[t].side))
+			if t > 0 and side == 0: side = t
+			team_state[t].side = side
+			match_config.seats[t].side = side
 		if t >= 0 and t < 9:
 			_team_sides[t] = int(team_state[t].get("side", t))
 
@@ -392,6 +399,7 @@ func _clear_world() -> void:
 	report = MatchReport.new()
 	battle_log.clear()
 	event_log_changed.emit()
+	formation_locked = true
 	formation = 0
 	placement_track = "building"
 	spectating = false
@@ -555,6 +563,8 @@ func _unregister_unit_from(u: Unit, t: int) -> void:
 
 func _register_building(b: Building) -> void:
 	var t := b.team
+	if t != GameData.Team.NEUTRAL:
+		team_state[t].established = true
 	var arr: Array[Building]
 	if _buildings_by_team.has(t):
 		arr = _buildings_by_team[t]
@@ -614,6 +624,7 @@ func _on_entity_team_changed(ent: EntityBase, old_t: int, new_t: int) -> void:
 		return
 	if ent.is_building():
 		var b := ent as Building
+		b.reinforce_group = -1
 		_unregister_building_from(b, old_t)
 		_register_building(b)
 	else:
@@ -1094,7 +1105,9 @@ func _recent_attack_near(point: Vector2) -> bool:
 func _on_bridge_destroyed(_bridge_id: int, center: Vector2) -> void:
 	log_event(tr("LOG_BRIDGE_DOWN"), center, Color.ORANGE)
 	fx.spawn_explosion(center, 72.0, false)
-	AudioSynth.play_at(self, "explosion", center, 1.0, 0.05, true)
+	var axis := Vector2.from_angle(PI / 4.0 if battle_map.side == BattleMap.W else 0.0)
+	for i in [-2, -1, 1, 2]:
+		fx._spawn_burst(center + axis * (i * BattleMap.TS), 92, 0.82 + absf(i) * 0.18, true)
 	status_message.emit(tr("BATTLE_BRIDGE_DESTROYED"), Color(1.0, 0.62, 0.22))
 
 func _on_bridge_repaired(_bridge_id: int, center: Vector2) -> void:
@@ -1122,6 +1135,8 @@ func _on_entity_died(entity: EntityBase, killer_team: int) -> void:
 		record_losses(u.team, killer_team, 1)
 		_remove_entity(u)
 		hud_dirty.emit()
+	if entity.is_building() or entity.entity_id == "mcv" or entity.capacity > 0:
+		check_elimination(entity.team, entity.position)
 
 func record_losses(team: int, killer_team: int, count: int) -> void:
 	team_state[team].stats.units_lost += count
@@ -1312,11 +1327,30 @@ func incoming_orders(sensor: Building) -> Dictionary:
 	return warnings
 
 func remaining_bases(t: int) -> int:
-	var total := count_unit_type(t, "mcv")
-	for b in _team_buildings_ref(t):
-		if b.is_alive and b.def_data.tab != "neutral" and b.entity_id != "wall":
-			total += 1
-	return total
+	var count := _team_buildings_ref(t).size()
+	if count > 0 or team_state[t].get("established", false) or not match_config.get("mobile_start", false):
+		return count
+	# A mobile start has no buildings until the first deployment.
+	if count_unit_type(t, "mcv") > 0: return 1
+	for carrier in _team_units_ref(t):
+		for passenger in carrier.passengers:
+			if passenger.id == "mcv": return 1
+	return 0
+
+func check_elimination(t: int, point: Vector2) -> void:
+	if match_ended or t == GameData.Team.NEUTRAL or team_state[t].get("eliminated", false) or remaining_bases(t) > 0: return
+	team_state[t].eliminated = true
+	# Resolve temporary ownership before removing this commander's forces.
+	for unit in units:
+		if unit.parasite_team == t: Unit.UnitEffects.clear_parasite(unit)
+		if unit.controller != null and (unit.team == t or unit.original_team == t):
+			unit.controller.release_control()
+	for unit in get_team_units(t): _remove_entity(unit)
+	var message := tr("MATCH_DEFEAT") if t == 0 else tr("BATTLE_ELIMINATED") % [t, team_state[t].country]
+	status_message.emit(message, Color.ORANGE_RED)
+	log_event(message, point, Color.ORANGE_RED)
+	_update_fog()
+	_check_win_loss()
 
 static func score(stats: Dictionary) -> int:
 	return MatchOutcome.score(stats)

@@ -6,13 +6,30 @@ const TRACERS := [Color("ffce66"), Color("ff863c"), Color("71e6ff")]
 const FALLOUT_SECONDS := 12
 const BLAST_RADIUS := 210.0
 
+const SKY := [Color.TRANSPARENT, Color("ff792732"), Color("09174478"), Color("28415c45"), Color("c8e6fa29"), Color("ce904449")]
+
+static func draw_weather(layer: Node2D, kind: int, time: float) -> void:
+	if kind == 0: return
+	var size := layer.get_viewport_rect().size
+	layer.draw_set_transform_matrix(layer.get_global_transform_with_canvas().affine_inverse())
+	layer.draw_rect(Rect2(Vector2.ZERO, size), SKY[kind])
+	if kind < 3: return
+	var wind: Vector2 = [Vector2(-170, 640), Vector2(24, 55), Vector2(320, 21)][kind - 3]
+	for i in 240:
+		var depth := 0.55 + (i % 13) * 0.065
+		var p := (Vector2(137 * i, 307 * i) + wind * (time * depth)).posmodv(size)
+		match kind:
+			3: layer.draw_line(p, p + wind * (0.022 * depth), Color("b0dcff65"), depth)
+			4: layer.draw_circle(p + Vector2(sin(time + i) * 9, 0), depth * 1.7, Color("f6fbffbc"))
+			5: layer.draw_line(p, p + wind * 0.14, Color("ffe0a31c"), depth * 3)
+
 static func draw_frame(layer: Node2D, pos: Vector2, width: float, frame: int, alpha: float) -> void:
 	var size := Vector2(width, width / RTSCamera.DEPTH)
 	var source := Rect2(Vector2(frame % 8, frame / 8) * 160.0, Vector2(160, 160))
 	layer.draw_texture_rect_region(NAVAL_FX, Rect2(pos - size * Vector2(0.5, 0.65), size), source, Color(1, 1, 1, alpha))
 
 static func draw_ordnance(layer: Node2D, pos: Vector2, angle: float, width: float, bomb: bool) -> void:
-	layer.draw_set_transform(pos, angle)
+	layer.draw_set_transform_matrix(RTSCamera.sprite_transform(pos, (Vector2.from_angle(angle) * Vector2(1, RTSCamera.DEPTH)).angle()))
 	if not bomb:
 		var nozzle := Vector2.LEFT * width * 0.31
 		var plume := Vector2.LEFT * width * (0.50 + 0.09 * sin(pos.x + pos.y))
@@ -22,11 +39,28 @@ static func draw_ordnance(layer: Node2D, pos: Vector2, angle: float, width: floa
 	layer.draw_texture_rect_region(NAVAL_FX, Rect2(-Vector2.ONE * width * 0.5, Vector2.ONE * width), source)
 	layer.draw_set_transform(Vector2.ZERO)
 
+static func draw_fallen_tree(layer: Node2D, wreck: Dictionary) -> void:
+	var t := smoothstep(0.0, 0.65, 9.0 - wreck.life)
+	var tip: Vector2 = wreck.pos + Vector2.UP.lerp(Vector2.from_angle(wreck.branch), t) * 28
+	var fade := minf(1, wreck.life)
+	layer.draw_line(wreck.pos, tip, Color("402e23", fade), 5)
+	for i in 5:
+		var p := tip + Vector2.from_angle(i * 2.4) * 6
+		layer.draw_circle(p, 6, Color(Color("576a36").lerp(Color("342923"), t), fade))
+	if wreck.life > 5: draw_frame(layer, tip, 26, 25 + int(wreck.life * 13) % 9, minf(1, wreck.life - 5))
+
 static func draw_ruins(layer: Node2D, wreck: Dictionary) -> void:
 	var age: float = 12.0 - wreck.life
 	var size: Vector2 = wreck.size
 	var tex: Texture2D = wreck.texture
 	var fade := minf(1.0, wreck.life * 0.5)
+	var settled := smoothstep(0.32, 1.1, age)
+	for i in 18:
+		var stone := Vector2.from_angle(i * 2.4) * size * Vector2(0.47, 0.21) * sqrt(i / 18.0)
+		var p: Vector2 = wreck.pos + stone * settled - Vector2(0, size.y * 0.23)
+		var edge := Vector2(5 + i % 7, 2 + i % 3)
+		layer.draw_rect(Rect2(p, edge + Vector2(1, 3)), Color("29231f", fade * settled))
+		layer.draw_rect(Rect2(p, edge), Color("857568", fade * settled))
 	# The roof and facade fall in sections, each landing on the original footprint.
 	for i in 6:
 		var t := clampf((age - absf(i - 2.5) * 0.065) / 0.54, 0.0, 1.0)
@@ -34,21 +68,21 @@ static func draw_ruins(layer: Node2D, wreck: Dictionary) -> void:
 		var width := size.x / 6.0
 		var offset := Vector2((i - 2.5) * width * (1.0 + 0.12 * drop), -size.y * (i % 3) * 0.055 * drop)
 		var height := size.y * (1.0 - drop * (0.86 + (i % 2) * 0.06))
-		layer.draw_set_transform(wreck.pos + offset, drop * (i - 2.5) * 0.18)
-		var src := Rect2(tex.get_width() * i / 6.0, 0, tex.get_width() / 6.0, tex.get_height())
+		layer.draw_set_transform_matrix(RTSCamera.sprite_transform(wreck.pos + offset, drop * (i - 2.5) * 0.18))
+		var src := Rect2(tex.get_width() * i / 6.0, 0, tex.get_width() / 6.0, tex.get_height() * height / size.y)
 		var color := Color.WHITE.lerp(Color("655449"), t)
 		color.a = fade
-		layer.draw_texture_rect_region(tex, Rect2(-width * 0.5, -height, width, height), src, color)
+		layer.draw_texture_rect_region(tex, Rect2(-width * 0.5, -height * RTSCamera.DEPTH, width, height * RTSCamera.DEPTH), src, color)
 	layer.draw_set_transform(Vector2.ZERO)
 
 static func draw_fall(layer: Node2D, plane: Dictionary) -> void:
 	var t: float = 1.0 - plane.life / plane.duration
 	var pos: Vector2 = plane.pos.lerp(plane.end, t)
 	var center := pos + Vector2.UP * float(plane.height) * (1.0 - t * t)
-	var size := Vector2(1.0, 1.0 / RTSCamera.DEPTH) * float(plane.width)
+	var size := Vector2.ONE * float(plane.width)
 	var src := SpriteAtlas.fleet_frame(plane.heading, plane.texture.get_width() / 8)
 	var roll := t * t * (1.1 if plane.end.x >= plane.pos.x else -1.1)
-	layer.draw_set_transform(pos, roll)
+	layer.draw_set_transform_matrix(RTSCamera.sprite_transform(pos, roll))
 	layer.draw_texture_rect_region(plane.texture, Rect2(-size * 0.5, size), src, Color(0.03,0.02,0.01,0.25 + t * 0.3))
 	layer.draw_set_transform(Vector2.ZERO)
 	for j in 7:
@@ -57,22 +91,31 @@ static func draw_fall(layer: Node2D, plane: Dictionary) -> void:
 		if age < 0: break
 		var trail: Vector2 = plane.pos.lerp(plane.end, age) + Vector2.UP * lag * 29.0
 		trail.y -= plane.height * (1.0 - age * age)
-		var puff := Vector2.ONE * (17 + lag * 76)
+		var puff := Vector2(1, 1.0 / RTSCamera.DEPTH) * (17 + lag * 76)
 		layer.draw_texture_rect_region(NAVAL_FX, Rect2(trail - puff * 0.5, puff), Rect2(640,800,160,160), Color(0.29,0.25,0.23,0.93 - lag * 2))
-	layer.draw_set_transform(center, roll)
+	layer.draw_set_transform_matrix(RTSCamera.sprite_transform(center, roll))
 	layer.draw_texture_rect_region(plane.texture, Rect2(-size * 0.5, size), src, Color.WHITE.lerp(Color("885748"), t))
 	layer.draw_set_transform(Vector2.ZERO)
 	draw_frame(layer, center, plane.width * 0.5, 24 + int(t * 19) % 9, 0.82)
 
 static func draw_sinking(layer: Node2D, wreck: Dictionary) -> void:
-	var t: float = 1.0 - wreck.life / 2.6
+	var age: float = 12.6 - wreck.life
+	var t := minf(1, age / 2.6)
+	var opacity := t * minf(1, wreck.life / 3)
+	for i in 7:
+		var dir := Vector2.from_angle(i * 2.4)
+		var p: Vector2 = wreck.pos + dir * (i * 4 + age) + Vector2(age * 1.4, sin(age * 3 + i))
+		layer.draw_circle(p, (12 + i) * t, Color("182330", opacity * 0.34))
+		layer.draw_arc(p, (12 + i) * t, 2.9, 4.5, 8, Color("8684ab", opacity * 0.54), 1.0)
+		layer.draw_line(p, p + dir * 7, Color("594b3f", opacity), 3.0)
+	if t >= 1: return
 	var depth := smoothstep(0.08, 0.95, t)
-	var size := Vector2(1.0, 1.0 / RTSCamera.DEPTH) * float(wreck.width)
+	var size := Vector2.ONE * float(wreck.width)
 	var src := SpriteAtlas.fleet_frame(wreck.heading, wreck.texture.get_width() / 8)
-	var top: float = (-size.y * 0.5 - wreck.lift) * (1.0 - depth)
+	var top: float = (-size.y * 0.5 - wreck.lift * RTSCamera.DEPTH) * (1.0 - depth)
 	var fraction := minf(1.0, (size.y * 0.22 - top) / size.y) * (1.0 - smoothstep(0.7, 1.0, t))
 	var tilt := cos(wreck.heading * TAU / SpriteAtlas.HEADINGS) * depth * 0.42
-	layer.draw_set_transform(wreck.pos, tilt)
+	layer.draw_set_transform_matrix(RTSCamera.sprite_transform(wreck.pos, tilt))
 	src.size.y *= fraction
 	var color := Color.WHITE.lerp(Color("315462"), depth)
 	layer.draw_texture_rect_region(wreck.texture, Rect2(-size.x * 0.5, top, size.x, size.y * fraction), src, Color(color, 1.0 - depth * depth))
@@ -102,26 +145,26 @@ static func draw_surface(fx: Node2D) -> void:
 			var offset := Vector2.from_angle(i * 2.4) * radius * sqrt(i / 32.0)
 			var rise := fposmod(zone.left + i * 0.31, 1.0)
 			surface.draw_circle(zone.center + offset + Vector2.UP * 18 * (1 - rise), 2.5, Color(0.8, 1, 0.28, rise * strength))
-	for c in fx._craters:
-		if not vis.has_point(c.pos): continue
-		var alpha := smoothstep(0.0, 5.0, c.life)
-		var size := Vector2.ONE * float(c.radius) * 3.2
-		surface.draw_texture_rect(fx._crater_tex, Rect2(c.pos - size * 0.5, size), false, Color(Color.WHITE, alpha))
 	var treads := PackedVector2Array()
 	var colors := PackedColorArray()
 	for mark in fx._tracks:
 		if not vis.has_point(mark.pos): continue
-		var age: float = (3.0 if mark.heavy else 0.46) - mark.life
+		var age: float = mark.get("duration", 0.46) - mark.life
+		var snow: bool = mark.get("snow", false)
 		if age < 0.46:
 			var t := age / 0.46
-			var size := Vector2.ONE * (13 + 21 * t)
+			var size := Vector2(1, 1.0 / RTSCamera.DEPTH) * (13 + 21 * t)
 			var center: Vector2 = mark.pos + Vector2(2, -7) * t
 			if mark.has("dust"):
 				center += mark.dust * (1.0 - (1.0 - t) * (1.0 - t))
 				size *= 1.55
-			surface.draw_texture_rect_region(NAVAL_FX, Rect2(center - size * 0.5, size), Rect2(640,800,160,160), Color(dust, 0.58 * (1 - t)))
+			if snow:
+				for side in [-1.0, 1.0]:
+					var flake: Vector2 = center + mark.offset * side * (1.0 + t) + Vector2.UP * 36 * t * (1.0 - t)
+					surface.draw_circle(flake, 2.3, Color(Color.WHITE, 1 - t))
+			surface.draw_texture_rect_region(NAVAL_FX, Rect2(center - size * 0.5, size), Rect2(640,800,160,160), Color(Color.WHITE if snow else dust, 0.58 * (1 - t)))
 		if not mark.heavy: continue
-		var tint := Color(track, mark.life * 0.085)
+		var tint := Color(Color("496889") if snow else track, minf(0.38, mark.life * 0.16))
 		treads.append(mark.pos + mark.offset)
 		treads.append(mark.end + mark.offset)
 		treads.append(mark.pos - mark.offset)
@@ -131,6 +174,9 @@ static func draw_surface(fx: Node2D) -> void:
 	if not treads.is_empty(): surface.draw_multiline_colors(treads, colors, 4.0)
 	for wreck in fx._wrecks:
 		if not vis.has_point(wreck.pos): continue
+		if wreck.has("branch"):
+			draw_fallen_tree(surface, wreck)
+			continue
 		if wreck.has("heading"):
 			draw_sinking(surface, wreck)
 			continue
@@ -142,7 +188,7 @@ static func draw_surface(fx: Node2D) -> void:
 					draw_frame(surface, flame, 54, 25 + int(wreck.life * 13 + j * 5) % 9, minf(1, wreck.life - 2))
 			continue
 		var angle := smoothstep(0.0, 0.22, 2.0 - wreck.life) * 1.5 if wreck.infantry else 0.0
-		surface.draw_set_transform(wreck.pos, angle, wreck.scale)
+		surface.draw_set_transform_matrix(RTSCamera.sprite_transform(wreck.pos, angle).scaled_local(wreck.scale))
 		surface.draw_texture_rect_region(wreck.texture, wreck.dest, wreck.src, Color(0.38, 0.30, 0.25, minf(1, wreck.life)))
 		surface.draw_set_transform(Vector2.ZERO)
 		if not wreck.infantry and wreck.life > 2.0:
@@ -164,7 +210,8 @@ static func draw_surface(fx: Node2D) -> void:
 			if vis.has_point(ground):
 				surface.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(ground - Vector2(9, 5), Vector2(18, 10)), false, Color("0b172575"))
 		elif (p.type == "torpedo" or p.type == "depth_charge") and vis.has_point(p.pos):
-			surface.draw_set_transform(p.pos, (p.start as Vector2).angle_to_point(p.end))
+			var direction: Vector2 = (p.end - p.start) * Vector2(1, RTSCamera.DEPTH)
+			surface.draw_set_transform_matrix(RTSCamera.sprite_transform(p.pos, direction.angle()))
 			var width := 54.0 if p.type == "torpedo" else 35.0
 			surface.draw_texture_rect_region(NAVAL_FX, Rect2(-Vector2.ONE * width * 0.5, Vector2.ONE * width), Rect2(160, 800, 160, 160))
 			surface.draw_set_transform(Vector2.ZERO)
@@ -188,7 +235,7 @@ static func draw_overlay(fx: Node2D) -> void:
 		var spread := alpha if echo.arrival else 1.0 - alpha
 		fx.draw_arc(echo.pos, 6 + 24 * spread, 0, TAU, 28, Color(0.45,1,1,alpha), 1.6)
 		for i in 3:
-			fx.draw_set_transform(echo.pos + Vector2.UP * spread * (i + 1) * 7, 0, echo.scale)
+			fx.draw_set_transform(echo.pos + Vector2.UP * spread * (i + 1) * 7, 0, echo.scale / Vector2(1, RTSCamera.DEPTH))
 			fx.draw_texture_rect_region(echo.texture, echo.dest, echo.src, Color(0.31,1.65,2.2,alpha * 0.55))
 		fx.draw_set_transform(Vector2.ZERO)
 	for plane in fx._falling:
@@ -263,6 +310,15 @@ static func draw_overlay(fx: Node2D) -> void:
 			elif is_instance_valid(p.target) and p.target is Unit and (p.target.is_air or p.target.is_parachuting()):
 				tangent.y -= p.target.air_altitude
 			var width := 20.0 if pt == "rocket" else 34.0
+			var prev := pos
+			for j in range(1, 7):
+				var dt := minf(p.t, j * 0.022 / p.dur)
+				var trail := pos - tangent * dt
+				if pt != "rocket":
+					trail.y += 85 * (sin(PI * p.t) - sin(PI * (p.t - dt)) - dt * PI * cos(PI * p.t))
+				fx.draw_line(prev, trail, Color(0.84, 0.82, 0.75, 0.46 - j * 0.07), 2 + j)
+				prev = trail
+				if dt >= p.t: break
 			draw_ordnance(fx, pos, tangent.angle(), width, false)
 		elif pt == "bomb":
 			var tangent: Vector2 = p.end - p.start + Vector2.DOWN * 92.0 * p.t

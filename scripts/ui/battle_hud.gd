@@ -99,8 +99,6 @@ func bind_world(w: BattleWorld) -> void:
 	_refresh_log()
 	if not world_ref.match_finished.is_connected(_on_match_finished):
 		world_ref.match_finished.connect(_on_match_finished)
-	if not world_ref.pause_requested.is_connected(_on_pause_requested):
-		world_ref.pause_requested.connect(_on_pause_requested)
 	for tab in _tab_buttons:
 		var action: int = {"main":KEY_Q,"defense":KEY_W,"infantry":KEY_E,"vehicle":KEY_R}[tab]
 		_tab_buttons[tab].text = tr(Profile.COMMANDS[action]) + " " + Profile.key_name(action).replace("Space", tr("HUD_SPACE"))
@@ -204,7 +202,7 @@ func _build_header(top_row: HBoxContainer) -> void:
 	)
 
 	var menu_btn := BuildSidebar.header_button(top_row, BuildSidebar.draw_pause)
-	menu_btn.tooltip_text = tr("HUD_PAUSE") + "  Esc"
+	menu_btn.tooltip_text = tr("HUD_PAUSE")
 	menu_btn.pressed.connect(func() -> void:
 		_set_paused(not _pause_overlay.visible)
 		AudioSynth.play("click")
@@ -486,11 +484,6 @@ func _on_slot_right_click(item_id: String, shift_held: bool = false) -> void:
 
 func _on_hud_dirty() -> void:
 	_refresh_hud()
-
-func _on_pause_requested() -> void:
-	if _end_overlay.visible:
-		return
-	_set_paused(not _pause_overlay.visible)
 
 func _set_paused(paused: bool) -> void:
 	_pause_overlay.visible = paused

@@ -273,9 +273,9 @@ func _draw_contact(sprite: Sprite2D, shift: Vector2, tint: Color) -> void:
 	source.size.y -= cut
 	rect.position.y += cut
 	rect.size.y -= cut
-	var scale_factor := sprite.scale
-	if sprite.flip_h: scale_factor.x = -scale_factor.x
-	draw_set_transform(sprite.position + shift, sprite.rotation, scale_factor)
+	var pose := sprite.transform.translated(shift)
+	if sprite.flip_h: pose.x = -pose.x
+	draw_set_transform_matrix(pose)
 	draw_texture_rect_region(sprite.texture, rect, source, tint)
 	draw_set_transform(Vector2.ZERO)
 
@@ -283,6 +283,9 @@ func _draw_flag(half_height: float, color: Color) -> void:
 	var flag := Rect2(-3.5, -half_height - 11, 7, 2)
 	draw_rect(flag.grow(1), Color("11151c"))
 	draw_rect(flag, color)
+
+func needs_health_bar() -> bool:
+	return vet_rank > 0 or get_hp_ratio() < (0.75 if self is Unit and (self as Unit).is_air else 0.999)
 
 func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
 	if not demolition.is_empty():
@@ -298,9 +301,8 @@ func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
 		var arrow := PackedVector2Array([base - arm, tip, base + arm])
 		draw_polyline(arrow, Color("421914"), 4.0)
 		draw_polyline(arrow, Color("ff754a"), 2.0)
-	var ratio: float = get_hp_ratio()
 	var highlighted: bool = selected or world_ref.tactical_overlay.marked_enemies.has(self)
-	var show_hp: bool = highlighted or vet_rank > 0 or (ratio < 0.75 if (is_unit() and (self as Unit).is_air) else ratio < 0.999)
+	var show_hp: bool = highlighted or needs_health_bar()
 	if team != GameData.Team.NEUTRAL and not show_hp: _draw_flag(half_size.y, get_team_color())
 	if highlighted:
 		var col := Color(1.0, 0.30, 0.25)

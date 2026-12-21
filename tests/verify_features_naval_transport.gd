@@ -6,10 +6,41 @@ func run_suite() -> void:
 	verify_naval_weapons()
 	verify_fleet_screen()
 	verify_shipyard()
+	verify_carrier_clearance()
 	verify_boarding_slots()
 	verify_partial_unload()
 	verify_passengers()
+	verify_mcv_transport()
 	await verify_field()
+
+func verify_mcv_transport() -> void:
+	for id in ["ferry", "transport_heli", "hainan"]:
+		main._start_match({"map_id":"split_coast", "seed":2026, "troops":0, "mobile_start":true, "player_faction":"china" if id == "hainan" else "allied", "fog_enabled":false})
+		var map := w.battle_map
+		var pickup := Vector2i(35, 60)
+		var landing := Vector2i(30, 18)
+		for center in [pickup, landing]:
+			for y in range(-4, 5):
+				for x in range(-4, 5): map.set_tile(center + Vector2i(x, y), GameData.TileType.DIRT)
+			if id == "hainan": map.set_tile(center, GameData.TileType.WATER)
+		var truck := w.get_team_units(0)[0]
+		truck.position = map.cell_to_world(pickup + Vector2i.RIGHT)
+		truck.hp -= 75
+		var hp := truck.hp
+		var carrier := w.spawn_unit(0, id, map.cell_to_world(pickup))
+		w._clear_selection()
+		w._add_to_selection(truck)
+		w.handle_click(carrier.selection_position())
+		truck._physics_process(0.1)
+		check(carrier.passengers.size() == 1 and w.count_unit_type(0, "mcv") == 0 and w.remaining_bases(0) == 1, id + " carries the last MCV without losing the match")
+		carrier.position = map.cell_to_world(Vector2i(35, 42))
+		check(not carrier.trigger_deploy() and w.save_match() and w.load_match() and w.remaining_bases(0) == 1, id + " keeps the MCV aboard across a mid-sea save")
+		carrier = w.get_team_units(0)[0]
+		carrier.position = w.battle_map.cell_to_world(landing)
+		check(carrier.trigger_deploy() and w.remaining_bases(0) == 1, id + " unloads the sole MCV on land")
+		truck = w.units.back()
+		truck.position = w.battle_map.cell_to_world(landing + Vector2i.RIGHT * 3)
+		check(truck.entity_id == "mcv" and truck.hp == hp and truck.trigger_deploy() and w.has_building_type(0, "con_yard"), id + " preserves MCV health and deployment")
 
 func verify_swimmer() -> void:
 	main._start_match({"map_id":"split_coast", "seed":2026, "fog_enabled":false})
@@ -265,6 +296,19 @@ func verify_fleet_screen() -> void:
 	check(destroyer.order_mode == Unit.OrderMode.IDLE and ferry.passengers.size() == 1, "Blocked crossing releases the escort without unloading")
 	ai._coordinate_fleet(w.get_team_units(1))
 	check(cruiser.target_pos.distance_to(carrier.position) <= GameData.TILE_SIZE, "Cruiser resumes carrier defense after convoy cancellation")
+
+func verify_carrier_clearance() -> void:
+	main._start_match({"map_id":"tidal_bay", "seed":2026, "player_faction":"china", "fog_enabled":false})
+	var dock := w.place_building(0, "dock", Vector2i(12, 54), true)
+	var launched: Array[Unit] = []
+	for id in ["carrier", "cutter", "submarine", "ferry", "hainan", "carrier"]:
+		var ok := w.production.spawn_produced_unit(0, id, dock)
+		check(ok, "Dock finds open water for " + id)
+		if not ok: return
+		var ship := w.units.back() as Unit
+		for other in launched:
+			check(not ship.get_selection_rect().intersects(other.get_selection_rect()), "%s clears the visible hull of %s" % [id, other.entity_id])
+		launched.append(ship)
 
 func verify_shipyard() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})

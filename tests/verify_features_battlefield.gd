@@ -4,6 +4,7 @@ const FIELD := Vector2i(42, 42)
 
 func run_suite() -> void:
 	await verify_field_commands()
+	verify_force_clearance()
 	verify_targeting_and_recovery()
 	await verify_field_art()
 
@@ -77,6 +78,45 @@ func verify_field_commands() -> void:
 	w.get_queue(0, "infantry")[0].paused = true
 	check(w.production.completion_times(0, "infantry").is_empty(), "A paused queue does not promise an ETA")
 	await get_tree().process_frame
+
+func verify_force_clearance() -> void:
+	var center := field()
+	var map := w.battle_map
+	var tank := w.spawn_unit(0, "grizzly_tank", center - Vector2(120, 0))
+	w._clear_selection()
+	w._add_to_selection(tank)
+	map.set_tile(FIELD, GameData.TileType.TREE)
+	mouse_order(center - Vector2(0, 24), MOUSE_BUTTON_LEFT, Vector2.ZERO, false, true)
+	check(tank.target_pos == center, "A shot into the canopy targets the occupied tree cell")
+	for i in 12:
+		tank._physics_process(0.1)
+		w.fx._process(0.1)
+	check(map.get_tile(FIELD) == GameData.TileType.DIRT and map.is_walkable_tile(FIELD), "A forced tank round clears the tree and opens the path")
+	var grass := FIELD + Vector2i(5, 0)
+	map.set_tile(grass + Vector2i.RIGHT, GameData.TileType.ORE)
+	map.set_tile(grass + Vector2i.DOWN, GameData.TileType.ROAD)
+	w.apply_area_damage(map.cell_to_world(grass) + Vector2(15, 15), 4, 80, "cannon", 0, tank, false, true)
+	check(map.get_tile(grass) == GameData.TileType.DIRT and map.get_tile(grass + Vector2i.RIGHT) == GameData.TileType.ORE and map.get_tile(grass + Vector2i.DOWN) == GameData.TileType.ROAD, "A corner hit clears grass while leaving ore and roads alone")
+	var house := w.place_building(GameData.Team.NEUTRAL, "outpost", FIELD + Vector2i(0, 4), true)
+	var plant := w.place_building(0, "power_plant", FIELD + Vector2i(3, 4), true)
+	w.apply_area_damage(house.position, 160, 99999, "siege", 0, tank)
+	check(house.hp == house.max_hp and plant.hp == plant.max_hp, "Ordinary splash preserves civilian and friendly buildings")
+	w.command(KEY_C)
+	mouse_order(house.position)
+	check(tank.target_pos == house.position, "Force-fire mode picks the neutral building")
+	w.apply_area_damage(tank.target_pos, 160, 99999, "siege", 0, tank, false, true)
+	check(not house.is_alive and plant.hp == plant.max_hp and map.is_buildable_tile(house.grid_origin), "Only the directly targeted protected building is demolished")
+	Profile.put("repair_threshold", 50)
+	plant.hp = plant.max_hp * 0.51
+	w.apply_area_damage(plant.position, 20, 100, "siege", 0, tank, false, true)
+	check(plant.hp < plant.max_hp * 0.5 and not plant.is_repairing, "Deliberate demolition does not trigger automatic repairs")
+	plant.is_repairing = true
+	w.apply_area_damage(plant.position, 20, 10, "siege", 0, tank, false, true)
+	check(not plant.is_repairing, "A direct hit also stops active repairs")
+	Profile.put("repair_threshold", 0)
+	w.apply_area_damage(plant.position, 20, 99999, "siege", 0, tank, false, true)
+	check(not plant.is_alive and map.is_buildable_tile(plant.grid_origin) and tank.xp == 0 and w.team_state[0].stats.buildings_destroyed == 0, "Clearing own and neutral structures frees land without kill credit")
+	check(w.save_match() and w.load_match() and w.battle_map.get_tile(FIELD) == GameData.TileType.DIRT and w.battle_map.get_tile(grass) == GameData.TileType.DIRT, "Cleared terrain survives reload")
 
 func verify_targeting_and_recovery() -> void:
 	var center := field()
@@ -153,11 +193,10 @@ func verify_field_art() -> void:
 		for y in range(4,12): map.set_tile(FIELD + Vector2i(x,y), GameData.TileType.WATER)
 	var shore := FIELD + Vector2i(0, 2)
 	var dock := w.place_building(0, "dock", shore, true)
-	var radius: float = GameData.UNITS.cutter.radius
-	var first := EntityBase.Logistics.launch_position(w, shore, dock.grid_size, radius)
+	var first := EntityBase.Logistics.launch_position(w, shore, dock.grid_size, "cutter")
 	w.spawn_unit(0, "cutter", first)
-	var launch := EntityBase.Logistics.launch_position(w, shore, dock.grid_size, radius)
-	check(launch != first and launch.is_finite() and launch == EntityBase.Logistics.launch_position(w, shore, dock.grid_size, radius, true), "Dock preview and launch both route around a moored ship")
+	var launch := EntityBase.Logistics.launch_position(w, shore, dock.grid_size, "cutter")
+	check(launch != first and launch.is_finite() and launch == EntityBase.Logistics.launch_position(w, shore, dock.grid_size, "cutter", true), "Dock preview and launch both route around a moored ship")
 	var ship := w.spawn_unit(0, "carrier", center + Vector2(-160, 230))
 	var escort := w.spawn_unit(0, "cutter", center + Vector2(-160, 250))
 	var ships: Array[Unit] = [ship, escort]

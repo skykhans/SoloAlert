@@ -2,13 +2,13 @@ extends RefCounted
 ## Indices refer to the concatenated building and unit lists in this save only.
 const VERSION := 8
 const COMMON := ["passengers", "iron_curtain_timer", "chrono_slow_timer", "_fire_cd", "_turret_angle"]
-const STRUCTURE := COMMON + ["oil_timer", "_smoke_timer", "_build_flash", "_repair_credit"]
-const MOBILE := COMMON + ["stance", "offensive_start", "focus_armor", "_prone", "unsafe_ore", "avoid_until", "air_slot", "fuel", "landed", "returning", "is_air", "air_altitude", "z_index", "pace", "patrol_end", "target_ore_cell", "target_bridge_id", "_harvest_tick", "_unload_tick", "unload_since", "path", "path_idx",
+const STRUCTURE := COMMON + ["reinforce_group", "oil_timer", "_smoke_timer", "_build_flash", "_repair_credit"]
+const MOBILE := COMMON + ["priority", "maneuver", "stance", "offensive_start", "focus_armor", "_prone", "unsafe_ore", "avoid_until", "air_slot", "fuel", "landed", "returning", "is_air", "air_altitude", "z_index", "pace", "patrol_end", "target_ore_cell", "target_bridge_id", "_harvest_tick", "_unload_tick", "unload_since", "path", "path_idx",
 	"_path_goal", "_repath_timer", "_blink_cd", "_scan_timer", "_last_reload", "_cloak_idle_time", "cloaked", "_hull_angle", "_burst_delay",
 	"parasite_team", "parasite_faction", "parasite_hp", "parasite_rank", "parasite_xp", "_parasite_tick"]
-const WORLD := ["base_alerts", "rally_ping", "rally_seconds", "spectating", "formation", "last_alert_pos", "alert_ping_timer", "_alert_notify_cd", "_low_power_warned", "_victory_timer", "_fog_timer"]
+const WORLD := ["base_alerts", "rally_ping", "rally_seconds", "spectating", "formation_locked", "formation", "last_alert_pos", "alert_ping_timer", "_alert_notify_cd", "_low_power_warned", "_victory_timer", "_fog_timer"]
 const EVENTS := ["crates", "next_drop", "tick_left"]
-const AI := ["_offensive", "_sightings", "_known_bases", "_crossing", "_crossing_retry", "_dock_retry", "_last_seen", "_memory_time", "_scout_index", "_scout_cd", "_attack_cd", "_think_timer", "_expansion_target"]
+const AI := ["failed_waves", "_offensive", "_sightings", "_known_bases", "_crossing", "_crossing_retry", "_dock_retry", "_last_seen", "_memory_time", "_scout_index", "_scout_cd", "_attack_cd", "_think_timer", "_expansion_target"]
 
 static func fields(node: Node, keys: Array) -> Dictionary:
 	var values := {}
@@ -29,6 +29,8 @@ static func _mobile_state(u: Unit) -> Dictionary:
 		"_repath_timer": u._repath_timer, "_scan_timer": u._scan_timer, "pace": u.pace,
 		"patrol_end": u.patrol_end, "is_air": u.is_air, "air_altitude": u.air_altitude, "z_index": u.z_index,
 	}
+	if u.priority: state.priority = u.priority
+	if not u.maneuver.is_empty(): state.maneuver = u.maneuver.duplicate()
 	if u.stance != Unit.Stance.HOLD: state.stance = u.stance
 	if u.offensive_start >= 0.0: state.offensive_start = u.offensive_start
 	if not u.focus_armor.is_empty(): state.focus_armor = u.focus_armor
@@ -135,7 +137,8 @@ static func capture_entities(world: Node, all: Array) -> Dictionary:
 		if ids.has(ent): sel_ids.append(ids[ent])
 	return {"entities": entries, "groups": groups, "selected": sel_ids,
 		"report": world.report.capture(), "world": fields(world, WORLD).duplicate(true), "ai": world.commanders.values().map(func(ai): return fields(ai, AI).duplicate(true)), "regen": world.battle_map._ore_regen_timer,
-		"grid": world.battle_map.grid.duplicate(), "projectiles": projectiles, "storms": world.fx._storms.duplicate(true), "nukes": world.fx._nukes.duplicate(true), "fallout": world.fx._fallout.duplicate(true),
+		"grid": world.battle_map.grid.duplicate(), "cleared_plants": world.battle_map.cleared_plants.keys(),
+		"projectiles": projectiles, "storms": world.fx._storms.duplicate(true), "nukes": world.fx._nukes.duplicate(true), "fallout": world.fx._fallout.duplicate(true),
 		"events": fields(world.events, EVENTS).duplicate(true), "rng":world.events.rng.state,
 		"streams":[world.combat_rng.state, world.battle_map.ore_rng.state, world.ai_rng.state], "speed": Engine.time_scale}
 
@@ -212,6 +215,7 @@ static func restore(world: Node, data: Dictionary) -> void:
 		apply_fields(world.commanders[i + 1], AI, data.ai[i])
 	world.battle_map._ore_regen_timer = data.regen
 	world.battle_map.grid = data.grid
+	for c in data.get("cleared_plants", []): world.battle_map.cleared_plants[c] = true
 	world.battle_map._sync_all_tiles()
 	world.battle_map._rebuild_astar()
 	Engine.time_scale = data.speed

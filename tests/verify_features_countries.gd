@@ -9,6 +9,7 @@ func run_suite() -> void:
 	verify_pla_armor()
 	verify_pla_air()
 	verify_pla_spy_carrier()
+	verify_china_technology()
 	verify_hainan()
 	verify_uavs()
 	verify_national_support()
@@ -210,7 +211,7 @@ func verify_country_rosters() -> void:
 					shown.append(slot.id)
 			for d in all_items:
 				var allowed: bool = not d.get("requires_plan", false) and d.tab not in ["none", "neutral"] and d.faction in ["both", faction] and d.get("country", country) == country
-				if country == "中国" and d.id in ["spy", "carrier"]: allowed = true
+				if country == "中国" and d.id in ["spy", "carrier", "submarine", "spy_satellite", "nuclear_reactor"]: allowed = true
 				if allowed != (d.id in shown) or allowed != w.can_queue_item(0, d.id): errors.append("available " + d.id)
 				if not allowed and w.enqueue_item(0, d.id): errors.append("bypass " + d.id)
 			var ai := SkirmishAI.new()
@@ -315,6 +316,27 @@ func verify_pla_armor() -> void:
 	check(w.fx._projectiles.size() == 5 and w.fx._projectiles.all(func(p): return not p.force_fire and impacts.has(p.end)), "Directed attacks use the same five ballistic impact points")
 	w.fx._process(2.0)
 	check(defender.hp == before, "A vehicle can evade a salvo after launch")
+
+func verify_china_technology() -> void:
+	main._start_match({"map_id":"tidal_bay", "seed":2026, "player_faction":"china", "starting_credits":10000})
+	w.place_building(0, "dock", Vector2i(12, 54), true)
+	check(not w.can_queue_item(0, "spy_satellite") and not w.can_queue_item(0, "nuclear_reactor"), "Chinese strategic buildings require radar")
+	w.place_building(0, "joint_command", Vector2i(25, 61), true)
+	check(w.enqueue_item(0, "nuclear_reactor") and w.enqueue_item(0, "submarine"), "China can order nuclear power and an attack submarine")
+	w._process_queues(60)
+	check(w.save_match() and w.load_match(), "Chinese ready reactor and submarine survive save/load")
+	var sub := w.get_team_units(0).filter(func(u): return u.entity_id == "submarine")[0] as Unit
+	check(sub.display_name == "攻击型核潜艇" and sub._is_submerged and sub.sight_range == 10 and sub.move_speed > GameData.UNITS.submarine.speed, "China deploys a distinct nuclear attack submarine")
+	var yard := w.find_first_building(0, "con_yard")
+	var site := w.battle_map.nearest_buildable(yard.grid_origin + Vector2i(4, 0), Vector2i(3, 2), 4, {})
+	var reactor := w.place_building(0, "nuclear_reactor", site)
+	check(reactor != null and reactor.display_name == "核电厂" and reactor.power_delta == 260, "Chinese reactor supplies 260 power")
+	check(w.enqueue_item(0, "spy_satellite"), "China can order the satellite")
+	w._process_queues(60)
+	site = w.battle_map.nearest_buildable(yard.grid_origin + Vector2i(0, -4), Vector2i(2, 2), 4, {})
+	var satellite := w.place_building(0, "spy_satellite", site)
+	var enemy := w.find_first_building(1, "con_yard")
+	check(satellite != null and satellite.is_powered() and w.fog_of_war.is_world_visible(enemy.position), "Powered Chinese satellite reveals the enemy base")
 
 func verify_pla_spy_carrier() -> void:
 	var seats := [{"country":"中国", "faction":"china", "side":0, "spawn":0}, {"country":"俄罗斯", "faction":"soviet", "side":1, "spawn":1}]

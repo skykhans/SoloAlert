@@ -1,24 +1,25 @@
 extends Node2D
-## Moving parts use coordinates in the 100 × 100 building portrait.
+## Moving parts use coordinates in the source artwork, normalized to a height of 100.
 
 const MOUNTS := {
 	"guard_post": 0.345, "pillbox": 0.345, "sentry_gun": 0.48, "patriot": 0.49,
 	"flak_cannon": 0.49, "grand_cannon": 0.50, "radar": 0.44, "spy_satellite": 0.435,
 }
 const LIGHTS := {
-	"con_yard": Vector2(52,25), "barracks": Vector2(77,6), "tech_center": Vector2(50,4),
+	"con_yard": Vector2(52,25), "barracks": Vector2(77,6), "tech_center": Vector2(77,11),
 	"airfield": Vector2(38,4), "air_base": Vector2(38,4), "airstrip": Vector2(25,5), "outpost": Vector2(50,15),
 	"nuclear_silo": Vector2(27,10), "weather_controller": Vector2(74,11),
 	"shroud_generator": Vector2(50,12), "sensor": Vector2(50,18), "cloning_center": Vector2(45,37),
 	"chronosphere": Vector2(50,35), "iron_curtain": Vector2(50,6), "ore_purifier": Vector2(73,70),
 	"dock": Vector2(18,24), "hospital": Vector2(62,64), "depot": Vector2(69,56),
 }
-const FACTORY_DOOR := Rect2(52, 52, 32, 27)
+const FACTORY_DOOR := Rect2(94, 54, 40, 27)
 const BARRACKS_DOOR := Rect2(51, 76, 8, 9)
 const WELD := Color("aefaff")
 const BREACHES := [Vector2(39, 56), Vector2(65, 68)]
 var damage_stage := 0
 
+var width: float
 var site: Building
 var clock := 0.0
 var door_time := 0.0
@@ -31,7 +32,8 @@ var _scan_start := 0.0
 
 func _init(building: Building) -> void:
 	site = building
-	scale = site._visual_size / 100.0
+	width = 100.0 * Vector2(site.grid_size).aspect()
+	scale = site._visual_size / Vector2(width, 100)
 	position = Vector2(-site._visual_size.x * 0.5, site.get_pixel_half_size().y - site._visual_size.y)
 	clock = fposmod(site.position.x * 0.13 + site.position.y * 0.05, TAU)
 	match site.entity_id:
@@ -49,9 +51,16 @@ func open_door() -> Vector2:
 	queue_redraw()
 	return door_exit()
 
+# Atlas cells match the footprint. Compensate only for the camera projection.
+static func sprite_size(base: Vector2) -> Vector2:
+	return base / Vector2(1.0, RTSCamera.DEPTH)
+
+static func exit_offset(id: String, base: Vector2) -> Vector2:
+	var door := FACTORY_DOOR if id == "war_factory" else BARRACKS_DOOR
+	return Vector2.DOWN * base.y * 0.5 + sprite_size(base) * Vector2(door.get_center().x / (100.0 * base.aspect()) - 0.5, door.end.y / 100.0 - 1.0)
+
 func door_exit() -> Vector2:
-	var door := FACTORY_DOOR if site.entity_id == "war_factory" else BARRACKS_DOOR
-	return position + scale * Vector2(door.get_center().x, door.end.y)
+	return exit_offset(site.entity_id, site.get_pixel_half_size() * 2.0)
 
 func fire() -> void:
 	kick = 0.18
@@ -84,7 +93,7 @@ static func weld(layer: Node2D, p: Vector2, time: float) -> void:
 
 func _draw_damage() -> void:
 	for i in (2 if damage_stage > 1 else 1):
-		var p: Vector2 = BREACHES[i]
+		var p: Vector2 = BREACHES[i] * Vector2(width / 100.0, 1)
 		var dir := 1.0 if i == 0 else -1.0
 		var crack := PackedVector2Array([p + Vector2(-7 * dir, -16), p + Vector2(2 * dir, -5),
 			p, p + Vector2(7 * dir, 4), p + Vector2(4 * dir, 8), p + Vector2(10 * dir, 17)])
@@ -112,23 +121,27 @@ func _draw() -> void:
 	if site._build_flash > 0:
 		var t := 1.0 - site._build_flash / 0.6
 		var y := 90.0 * (1.0 - t)
-		var width := 44.0 * smoothstep(0, 0.32, t)
-		draw_line(Vector2(50 - width, 93), Vector2(50 + width, 93), Color("574f44"), 5)
-		for x in [12, 88]:
+		var span := (width * 0.5 - 6) * smoothstep(0, 0.32, t)
+		draw_line(Vector2(width * 0.5 - span, 93), Vector2(width * 0.5 + span, 93), Color("574f44"), 5)
+		for x in [12, width - 12]:
 			draw_line(Vector2(x, 92), Vector2(x, y), Color("e4ac47"), 1.4)
-		draw_dashed_line(Vector2(12, y), Vector2(88, y), Color("ffdb82"), 1.6, 5)
-		weld(self, Vector2(50 + 37 * sin(t * 13), y), t)
+		draw_dashed_line(Vector2(12, y), Vector2(width - 12, y), Color("ffdb82"), 1.6, 5)
+		weld(self, Vector2(width * (0.5 + 0.37 * sin(t * 13)), y), t)
 		return
 	if id == "radar" or id == "spy_satellite":
 		_dish()
 	elif id in MOUNTS:
 		_gun()
-	elif id == "war_factory" or id == "barracks":
-		_door(FACTORY_DOOR if id == "war_factory" else BARRACKS_DOOR)
+	elif id == "war_factory":
+		draw_set_transform_matrix(Transform2D(Vector2(1, -0.16), Vector2.DOWN, Vector2.DOWN * FACTORY_DOOR.get_center().x * 0.16))
+		_door(FACTORY_DOOR)
+		draw_set_transform(Vector2.ZERO)
+	elif id == "barracks":
+		_door(BARRACKS_DOOR)
 	if damage_stage > 0: _draw_damage()
 	if site.is_repairing:
 		var t: float = site.world_ref.elapsed_time
-		weld(self, Vector2(50 + 30 * sin(3.3 * t), 58 + 20 * sin(5.1 * t)), t)
+		weld(self, Vector2(width * (0.5 + 0.30 * sin(3.3 * t)), 58 + 20 * sin(5.1 * t)), t)
 	if not powered: return
 	if id in LIGHTS:
 		_glow(LIGHTS[id], Color("ff972b") if not id in ["sensor", "chronosphere", "weather_controller", "shroud_generator"] else WELD, 1.6 + sin(clock * 4.6))
@@ -136,7 +149,7 @@ func _draw() -> void:
 		"power_plant", "nuclear_reactor":
 			var nuclear := id == "nuclear_reactor"
 			for i in 2:
-				var vent := Vector2(27 + i * 46, 10) if nuclear else Vector2(35 + i * 30, 14 - i * 3)
+				var vent := Vector2(49 + i * 54, 12) if nuclear else Vector2(35 + i * 30, 14 - i * 3)
 				if not nuclear:
 					for blade in 3:
 						var axis := Vector2.from_angle(clock * 5.0 + blade * PI / 3.0) * Vector2(7, 2.7)
@@ -148,12 +161,12 @@ func _draw() -> void:
 					var center := vent + Vector2(13 * t * t, -31 * t)
 					draw_texture_rect_region(ProjectileFX.NAVAL_FX, Rect2(center - size * 0.5, size), Rect2(320 + j * 160, 800, 160, 160), Color(0.88, 0.93, 0.99, 0.64 * sin(t * PI)))
 		"refinery":
-			_glow(Vector2(52, 56), Color("ff8e19"), 5.0 + 1.4 * sin(15 * clock))
+			_glow(Vector2(104, 50), Color("ff8e19"), 5.0 + 1.4 * sin(15 * clock))
 			for i in 4:
 				var t := fposmod(clock * 0.48 + i * 0.25, 1.0)
-				var p := Vector2(80, 77).lerp(Vector2(60, 64), t)
+				var p := Vector2(128, 68).lerp(Vector2(117, 57), t)
 				draw_line(p, p + Vector2(3, -2), Color("e2ae54"), 1.6)
-			_glow(Vector2(72, 7), Color("ff6536"), 1.5 + 0.7 * sin(clock * 5.0))
+			for x in [113, 126]: _glow(Vector2(x, 7), Color("ff6536"), 1.5 + 0.7 * sin(clock * 5.0))
 		"prism_tower", "tesla_coil":
 			var charge := 1.0 - clampf(site._fire_cd / site.def_data.weapon.cooldown, 0, 1)
 			var p := Vector2(51, 14) if id == "prism_tower" else Vector2(50, 9)

@@ -33,6 +33,8 @@ var _fallout: Array[Dictionary] = []
 var _storms: Array[Dictionary] = []
 var _had_visuals: bool = false
 var _surface := Node2D.new()
+var _weather := Node2D.new()
+var _scars := Node2D.new()
 var _crater_tex: Texture2D
 var _shock_tex: Texture2D
 var _salvo_count: int = 0
@@ -47,6 +49,14 @@ const MAX_POOL := 128
 func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_build_impact_textures()
+	_weather.z_as_relative = false
+	_weather.z_index = 41
+	_weather.draw.connect(func(): FXRenderer.draw_weather(_weather, Profile.option("weather", 0), world_ref.elapsed_time))
+	add_child(_weather)
+	_scars.z_as_relative = false
+	_scars.z_index = world_ref.ground_entities.z_index - 2
+	_scars.draw.connect(_draw_scars)
+	add_child(_scars)
 	_surface.z_as_relative = false
 	_surface.z_index = world_ref.ground_entities.z_index - 1
 	_surface.draw.connect(_draw_surface)
@@ -136,6 +146,7 @@ func clear_all() -> void:
 	_entries.clear()
 	_falling.clear()
 	_craters.clear()
+	_scars.queue_redraw()
 	_smokes.clear()
 	_popups.clear()
 	_move_markers.clear()
@@ -188,7 +199,8 @@ func spawn_projectile(from_pos: Vector2, target: EntityBase, target_pos: Vector2
 		var muzzle: Vector2 = attacker_ref.deck_muzzle(from_pos)
 		shot.deck_offset = muzzle - from_pos
 		if attacker_ref.visible:
-			_spawn_burst(muzzle, 26.0, 0.32, false)
+			attacker_ref._recoil = 0.24
+			naval_blast(muzzle, muzzle.direction_to(target_pos))
 	elif attacker_ref is Unit and attacker_ref.is_air and proj_type != "bomb":
 		shot.deck_offset = Vector2.UP * attacker_ref.air_altitude
 	elif attacker_ref is Unit and not attacker_ref._is_naval and proj_type in ["shell", "dual_shell", "bullet", "rocket"]:
@@ -373,9 +385,26 @@ func brake_dust(pos: Vector2, axis: Vector2) -> void:
 		_tracks.append({"pos":pos + outward * 8, "dust":outward * 19.0 + axis * 12, "life":0.46, "heavy":false})
 
 func leave_tracks(start: Vector2, end: Vector2, heavy := true) -> void:
-	if _tracks.size() >= 320: return
+	if not _visible_rect().has_point(end): return
+	var tile := world_ref.battle_map.get_tile(world_ref.battle_map.world_to_cell(end))
+	var snow := tile == GameData.TileType.SNOW or world_ref.battle_map.map_id in ["frostfall", "polar_sound"] and tile == GameData.TileType.GRASS
+	var duration := 10.0 if snow else (7.0 if heavy and tile == GameData.TileType.GRASS else (3.0 if heavy else 0.46))
+	if _tracks.size() >= 512: _tracks.pop_front()
 	_tracks.append({"pos":start, "end":end, "offset":start.direction_to(end).orthogonal() * 8.0,
-		"heavy":heavy, "life":3.0 if heavy else 0.46})
+		"heavy":heavy or snow, "snow":snow, "life":duration, "duration":duration})
+
+func fallen_tree(pos: Vector2, blast: Vector2) -> void:
+	if _wrecks.size() >= 48: return
+	_wrecks.append({"pos":pos, "branch":blast.direction_to(pos).angle(), "life":9.0})
+	spawn_smoke(pos, true, true)
+
+func naval_blast(muzzle: Vector2, axis: Vector2) -> void:
+	if not _visible_rect().has_point(muzzle): return
+	_spawn_burst(muzzle, 42.0, 0.19, false)
+	_spawn_burst(muzzle + axis * 14.0, 54.0, 0.62, true)
+	for side in [-1.0, 1.0]:
+		spawn_smoke(muzzle, false, false, 7.0, 0.9)
+		_smokes.back().vel += axis.rotated(side * 0.36) * 44.0
 
 func transfer_ore(start: Vector2, end: Vector2, gem := false) -> void:
 	_transfers.append({"pos":start, "end":end, "gem":gem, "life":Unit.UNLOAD_SECONDS})
@@ -388,7 +417,7 @@ func phase_shift(u: Unit, departure: Vector2, arrival: Vector2) -> void:
 		if not world_ref.fog_of_war.is_world_visible(point): continue
 		_echoes.append({"pos":point, "arrival":point == arrival, "texture":sprite.texture,
 			"src":sprite.region_rect if sprite.region_enabled else Rect2(Vector2(sprite.frame_coords) * size, size), "dest":sprite.get_rect(),
-			"scale":sprite.scale * Vector2(-1 if sprite.flip_h else 1, 1), "life":0.42})
+			"scale":Vector2(-1 if sprite.flip_h else 1, 1) * u._hull_scale, "life":0.42})
 
 func armor_hit(unit: Unit, impact: Vector2) -> void:
 	if _sparks.size() >= MAX_POOL or not world_ref.animation_bounds.has_point(impact): return
@@ -417,7 +446,7 @@ func leave_wreck(u: Unit) -> void:
 	if _wrecks.size() >= 48: return
 	var sprite := u._hull_sprite
 	var size := sprite.texture.get_size() / Vector2(sprite.hframes, sprite.vframes)
-	var scale := sprite.scale * Vector2(-1 if sprite.flip_h else 1, 1)
+	var scale := Vector2(-1 if sprite.flip_h else 1, 1) * u._hull_scale
 	_wrecks.append({"pos":u.position, "texture":sprite.texture, "src":sprite.region_rect if sprite.region_enabled else Rect2(Vector2(sprite.frame_coords) * size, size),
 		"scale":scale, "dest":sprite.get_rect(), "infantry":u.is_infantry, "life":2.0 if u.is_infantry else 7.0})
 
@@ -429,7 +458,7 @@ func lose_hull(u: Unit) -> void:
 	elif _wrecks.size() < 48:
 		_spawn_burst(u.position, width * 1.33, 1.65, true)
 		_wrecks.append({"pos":u.position, "texture":sprite.texture, "width":width,
-			"heading":sprite.frame, "lift":u._sprite_lift, "life":2.6})
+			"heading":sprite.frame, "lift":u._sprite_lift, "life":12.6})
 
 func _fall(pos: Vector2, height: float, tex: Texture2D, heading: int, width: float, speed: float) -> void:
 	var duration := clampf(sqrt(height / 65.0), 0.55, 1.5)
@@ -447,8 +476,26 @@ func _update_falling(delta: float) -> void:
 		# Only the visual hull survives the kill. Impact never causes a second hit.
 		spawn_explosion(plane.end, clampf(plane.width * 0.55, 17, 53), true)
 
+func _impact(pos: Vector2, strength: float, global_event := false) -> void:
+	if not global_event and not world_ref.fog_of_war.is_world_visible(pos): return
+	var proximity := 1.0 - smoothstep(90.0, 1250.0, world_ref.camera.position.distance_to(pos))
+	if proximity <= 0: return
+	world_ref.camera.add_shake(strength * proximity)
+	AudioSynth.play_at(world_ref, "rumble", pos, linear_to_db(proximity) - 5, 0.04, global_event)
+
+func _scar(pos: Vector2, radius: float) -> void:
+	_craters.append({"pos":pos, "radius":radius})
+	if _craters.size() > 192: _craters.pop_front()
+	_scars.queue_redraw()
+
+func _draw_scars() -> void:
+	for mark in _craters:
+		var size := Vector2.ONE * float(mark.radius) * 3.2
+		_scars.draw_texture_rect(_crater_tex, Rect2(mark.pos - size * 0.5, size), false)
+
 func spawn_explosion(pos: Vector2, radius: float, leave_crater: bool = false, airborne: bool = false) -> void:
 	AudioSynth.play_at(world_ref, "explosion", pos, -4.0 if radius < 28.0 else 0.0)
+	if radius >= 46.0: _impact(pos, minf(6.0, radius * 0.048))
 	if airborne:
 		_spawn_burst(pos, radius * 2.6, 0.46, false)
 		return
@@ -457,13 +504,7 @@ func spawn_explosion(pos: Vector2, radius: float, leave_crater: bool = false, ai
 		return
 	_spawn_burst(pos, radius * 2.6, 0.48, false, radius >= 18)
 	if leave_crater:
-		_craters.append({
-			"pos": pos,
-			"radius": clampf(radius * 0.42, 6.0, 38.0),
-			"life": 18.0,
-		})
-		if _craters.size() > 90:
-			_craters.pop_front()
+		_scar(pos, clampf(radius * 0.42, 6.0, 38.0))
 
 func spawn_smoke(pos: Vector2, with_fire := false, building := false, radius := 0.0, lifetime := 0.85) -> void:
 	var d: Dictionary = _smoke_pool.pop_back() if not _smoke_pool.is_empty() else {}
@@ -513,14 +554,9 @@ func spawn_nuke_blast(pos: Vector2, rad: float) -> void:
 	var water := _over_water(pos)
 	_spawn_burst(pos, rad * 2.6, 1.25, water, true)
 	if not water:
-		_craters.append({
-			"pos": pos,
-			"radius": rad * 0.45,
-			"life": 45.0,
-		})
+		_scar(pos, rad * 0.45)
 	AudioSynth.play_at(world_ref, "nuke", pos, 1.5, 0.03, true)
-	if world_ref != null and world_ref.camera != null:
-		world_ref.camera.add_shake(18.0)
+	_impact(pos, 18.0, true)
 
 func launch_weather_storm(target_pos: Vector2, attacker_team: int) -> void:
 	world_ref.log_event(tr("WARNING_STORM"), target_pos, Color.SKY_BLUE)
@@ -535,6 +571,8 @@ func launch_weather_storm(target_pos: Vector2, attacker_team: int) -> void:
 	spawn_popup(target_pos, tr("WARNING_STORM"), Color(0.45, 0.85, 1.0))
 
 func _process(delta: float) -> void:
+	_weather.visible = Profile.option("weather", 0) != 0
+	if _weather.visible: _weather.queue_redraw()
 	if not _falling.is_empty(): _update_falling(delta)
 	if not planes.is_empty() or not _projectiles.is_empty():
 		_update_projectiles(delta)
@@ -549,7 +587,7 @@ func _process(delta: float) -> void:
 		not _projectiles.is_empty() or not _beams.is_empty() or not _explosions.is_empty()
 		or not _smokes.is_empty() or not _popups.is_empty() or not _tracks.is_empty() or not _wrecks.is_empty()
 		or not _move_markers.is_empty() or not _nukes.is_empty() or not _storms.is_empty() or not _fallout.is_empty()
-		or not _entries.is_empty() or not _sparks.is_empty() or not _transfers.is_empty() or not _echoes.is_empty() or not _falling.is_empty() or not _craters.is_empty()
+		or not _entries.is_empty() or not _sparks.is_empty() or not _transfers.is_empty() or not _echoes.is_empty() or not _falling.is_empty()
 	)
 	if has_active or _had_visuals:
 		_had_visuals = has_active
@@ -620,7 +658,7 @@ func _suppress_infantry(center: Vector2, team: int, reach: float) -> void:
 		u._prone = 1.45
 		if u.order_mode != Unit.OrderMode.IDLE or not u.orders.is_empty() or u.selected: continue
 		var here: Vector2i = u._map.world_to_cell(u.position)
-		for offset: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+		for offset: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN, Vector2i.ONE, -Vector2i.ONE, Vector2i(-1,1), Vector2i(1,-1)]:
 			var cell: Vector2i = here + offset
 			if not EntityBase.Logistics.has_space(world_ref, cell, u.radius): continue
 			var point: Vector2 = u._map.cell_to_world(cell)
@@ -742,7 +780,6 @@ static func _decay_simple(list: Array[Dictionary], delta: float, pool: Variant =
 func _update_decay_lists(delta: float) -> void:
 	if not _beams.is_empty(): _decay_simple(_beams, delta, _beam_pool, true)
 	if not _explosions.is_empty(): _decay_simple(_explosions, delta, _exp_pool)
-	if not _craters.is_empty(): _decay_simple(_craters, delta)
 	if not _tracks.is_empty(): _decay_simple(_tracks, delta)
 	if not _transfers.is_empty(): _decay_simple(_transfers, delta)
 	if not _echoes.is_empty(): _decay_simple(_echoes, delta)

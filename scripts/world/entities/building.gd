@@ -25,6 +25,7 @@ var is_repairing: bool = false:
 		queue_redraw()
 var _cover_tick := 0.0
 var _cutaway: ShaderMaterial
+var reinforce_group := -1
 var rally_point: Vector2 = Vector2.ZERO
 var def_data: Dictionary = {}
 
@@ -89,8 +90,7 @@ func setup(b_id: String, b_team: int, b_faction: String, origin: Vector2i, world
 	var urban: bool = entity_id == "outpost" and world.battle_map.map_id == "metro"
 	_sprite = _battle_sprite(SpriteAtlas.city_texture(origin) if urban else SpriteAtlas.get_building_texture(entity_id, faction))
 	var base := Vector2(grid_size) * ts
-	_visual_size = base if entity_id == "wall" else Vector2(base.x, base.y / RTSCamera.DEPTH)
-	if urban: _visual_size *= Vector2(1.16, 1.3)
+	_visual_size = Visuals.sprite_size(base)
 	_sprite.scale = _visual_size / _sprite.texture.get_size()
 	_sprite.position.y = (base.y - _visual_size.y) * 0.5
 	add_child(_sprite)
@@ -204,8 +204,9 @@ func activate() -> void:
 			world_ref._remove_entity(self)
 			world_ref._recompute_power(team)
 			world_ref._update_fog()
-			world_ref._add_to_selection(truck)
+			if team == GameData.Team.PLAYER: world_ref._add_to_selection(truck)
 			world_ref.hud_dirty.emit()
+			world_ref.check_elimination(team, position)
 		_:
 			Logistics.unload(self)
 			if entity_id == "outpost" and passengers.is_empty():
@@ -214,7 +215,11 @@ func activate() -> void:
 func take_damage(amount: float, damage_type: String, attacker_team: int, attacker_ref: EntityBase = null) -> void:
 	var previous := hp
 	super.take_damage(amount, damage_type, attacker_team, attacker_ref)
-	if not is_alive or team != GameData.Team.PLAYER or is_repairing: return
+	if not is_alive or team != GameData.Team.PLAYER or hp == previous: return
+	if attacker_team == team:
+		is_repairing = false
+		return
+	if is_repairing: return
 	var threshold := max_hp * int(Profile.option("repair_threshold", 0)) / 100.0
 	if previous > threshold and hp <= threshold:
 		is_repairing = true
@@ -438,8 +443,7 @@ func _draw() -> void:
 	if is_repairing:
 		var pivot := Vector2(_visual_size.x * 0.5 + 2, roof + 10)
 		var swing := sin(world_ref.elapsed_time * 8.0) * 0.55
-		var upright := Transform2D.IDENTITY.scaled(Vector2(1, 1.0 / RTSCamera.DEPTH))
-		draw_set_transform_matrix(Transform2D(0, pivot) * upright.rotated_local(swing))
+		draw_set_transform_matrix(RTSCamera.sprite_transform(pivot, swing))
 		draw_texture_rect(Cursors.wrench, Rect2(-6, -6, 19, 19), false)
 		draw_set_transform(Vector2.ZERO)
 

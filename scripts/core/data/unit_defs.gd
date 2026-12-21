@@ -77,7 +77,7 @@ const UNITS := {
 		"armor": "medium", "radius": 14.0, "is_air": true, "capacity": 5,
 		"requires": ["war_factory", "radar"],
 		"weapon": {"damage": 18, "cooldown": 0.42, "range": 145.0, "damage_type": "bullet", "proj_type": "bullet", "speed": 580.0},
-		"desc": "跨越水域搭载5名地面步兵，在空地上按部署键卸客。机枪仅能对地。",
+		"desc": "可搭载地面步兵和基地车，共5个位置。在陆地上按部署键卸载。机枪仅能对地。",
 	},
 	"aa_cruiser": {
 		"id": "aa_cruiser", "name": "神盾巡洋舰", "faction": "allied", "tab": "vehicle",
@@ -146,7 +146,7 @@ const UNITS := {
 		"armor": "medium",
 		"radius": 14,
 		"requires": ["dock"],
-		"desc": "可上下岸，搭载4名步兵或地面载具，部署键卸载。",
+		"desc": "可上下岸，搭载步兵、基地车等地面载具，共4个位置。按部署键卸载。",
 		"producer": "dock",
 		"capacity": 4,
 	},

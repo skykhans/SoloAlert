@@ -40,6 +40,7 @@ const WATER_EXIT_OFFSETS := [Vector2i(0,-1), Vector2i(1,-1), Vector2i(2,0), Vect
 
 var _terrain_mask: Image
 var _terrain_texture: ImageTexture
+var cleared_plants: Dictionary = {}
 var _ore_stock: Image
 var _stock_texture: ImageTexture
 var _stock_dirty := false
@@ -47,7 +48,7 @@ var _surface: Image
 var _ground: ImageTexture
 var tile_layer: TileMapLayer
 var _shore_overlay: Node2D
-var _streets := Node2D.new()
+var _streets: Node2D
 var grid: PackedInt32Array = PackedInt32Array()
 var building_occ: PackedInt32Array = PackedInt32Array()
 var ore_amounts: Dictionary = {} # Vector2i -> int
@@ -89,6 +90,7 @@ func _ready() -> void:
 	_shore_overlay.z_index = 1
 	_shore_overlay.draw.connect(_draw_shore_overlay)
 	add_child(_shore_overlay)
+	_streets = Node2D.new()
 	_streets.hide()
 	_streets.draw.connect(_draw_district)
 	add_child(_streets)
@@ -125,6 +127,7 @@ func setup_map(selected_map_id: String, seed_val: int = 1337, build_nav := true,
 	_land_regions.clear()
 	_walk_regions.clear()
 	ore_amounts.clear()
+	cleared_plants.clear()
 	ore_spawners.clear()
 	bridges.clear()
 
@@ -196,6 +199,7 @@ func set_tile(c: Vector2i, t: int) -> void:
 	if _path_cost(prev) != _path_cost(t):
 		_nav_version += 1
 	grid[idx] = t
+	cleared_plants.erase(c)
 	version += 1
 	if astar.region.size != Vector2i.ZERO:
 		_update_path_cell(c)
@@ -496,9 +500,21 @@ func harvest_cell(c: Vector2i) -> int:
 		set_tile(c, GameData.TileType.DIRT)
 	return val
 
-func destroy_tree(c: Vector2i) -> void:
-	if get_tile(c) == GameData.TileType.TREE:
+func clear_vegetation(c: Vector2i, tile: int) -> void:
+	if tile == GameData.TileType.TREE or tile == GameData.TileType.GRASS:
 		set_tile(c, GameData.TileType.DIRT)
+		tile = GameData.TileType.DIRT
+	# City lawns and marsh reeds are painted over existing terrain. Keep its path cost.
+	if tile != GameData.TileType.MARSH and not (map_id == "metro" and tile == GameData.TileType.DIRT): return
+	if cleared_plants.has(c): return
+	cleared_plants[c] = true
+	_paint_clearing(c)
+	queue_redraw()
+
+func _paint_clearing(c: Vector2i) -> void:
+	var detail := _terrain_mask.get_pixelv(c)
+	detail.r = 1.0
+	_terrain_mask.set_pixelv(c, detail)
 
 func damage_bridge_near(world_pos: Vector2, hit_rad: float, dmg: float) -> void:
 	if dmg <= 0.0 or bridges.is_empty():
@@ -710,6 +726,7 @@ func _sync_all_tiles() -> void:
 			if t >= GameData.TileType.MARSH:
 				_terrain_mask.set_pixel(x, y, TERRAIN_MASK[t - GameData.TileType.MARSH])
 			if TILE_TO_COL[t] >= 0: _paint_object(c, t)
+	for c: Vector2i in cleared_plants: _paint_clearing(c)
 	queue_redraw()
 
 func _draw() -> void:

@@ -17,7 +17,14 @@ func _ready() -> void:
 	for resolution in Profile.SIZES:
 		size_box.add_item(tr("SETTINGS_RESOLUTION") % [resolution.x, resolution.y])
 	size_box.select(Profile.option("size", 1))
-	box.add_child(size_box)
+	var display := HBoxContainer.new()
+	box.add_child(display)
+	display.add_child(size_box)
+	var weather := OptionButton.new()
+	for key in ["晴天", "黄昏", "夜战", "雨天", "雪天", "沙尘"]:
+		weather.add_item("战场氛围 · " + key)
+	weather.select(Profile.option("weather", 0))
+	display.add_child(weather)
 	var fullscreen := CheckButton.new()
 	fullscreen.text = tr("SETTINGS_FULLSCREEN")
 	fullscreen.button_pressed = Profile.option("fullscreen", false)
@@ -91,6 +98,7 @@ func _ready() -> void:
 		for key in scales: Profile.config.set_value("options", key, scales[key].value / 100.0)
 		Profile.bindings = draft
 		Profile.config.set_value("options", "keys", draft)
+		Profile.config.set_value("options", "weather", weather.selected)
 		Profile.config.set_value("options", "size", size_box.selected)
 		Profile.config.set_value("options", "fullscreen", fullscreen.button_pressed)
 		Profile.config.set_value("options", "smooth_camera", smooth_cam.button_pressed)

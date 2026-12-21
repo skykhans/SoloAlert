@@ -17,7 +17,7 @@ static func building_hint(w: BattleWorld, item_id: String) -> String:
 	if item_id == "dock" and not w.battle_map.has_water():
 		return w.tr("BUILD_NO_WATER")
 	var item: Dictionary = GameData.BUILDINGS[item_id]
-	var yard := w.find_primary_building(0, "con_yard", item.faction)
+	var yard := w.find_primary_building(0, "con_yard", GameData.producer_faction(item, w.team_state[0].country))
 	if yard == null: return w.tr("GAME_DEPLOY_HINT")
 	var missing := PackedStringArray()
 	for tag in item.requires:
@@ -159,7 +159,7 @@ static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) 
 	tex_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	tex_rect.texture = SpriteAtlas.get_icon(item_id, fac, hud.world_ref.team_state[0].country)
 	tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	tex_rect.stretch_mode = TextureRect.STRETCH_SCALE
+	tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	tex_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	btn.add_child(tex_rect)
 

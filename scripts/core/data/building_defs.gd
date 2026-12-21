@@ -84,7 +84,7 @@ const BUILDINGS := {
 		"size": Vector2i(2, 2), "cost": 800, "build_time": 7.0, "hp": 950, "power": -45,
 		"sight": 13, "armor": "building", "provides": "radar", "requires_power": true,
 		"requires": ["con_yard", "refinery", "barracks"],
-		"desc": "提供雷达，解锁间谍、翼龙、红旗-9、海南舰、空军基地和作战实验室。停电时雷达离线。",
+		"desc": "提供雷达，解锁间谍卫星、核电厂、间谍、翼龙无人机、红旗-9、海南舰、空军基地和作战实验室。停电时雷达离线。",
 	},
 	"guard_post": {
 		"id": "guard_post", "name": "机炮哨所", "faction": "china", "tab": "defense",
@@ -312,7 +312,7 @@ const BUILDINGS := {
 		"armor": "building",
 		"requires": ["con_yard", "radar"],
 		"requires_power": true,
-		"desc": "盟军全球卫星上行链路：供电正常时实时揭开全图所有战争迷雾！",
+		"desc": "供电正常时提供全图视野，敌方裂缝产生器可遮蔽局部区域。",
 	},
 	"ore_purifier": {
 		"id": "ore_purifier", "name": "矿石精炼器", "faction": "allied", "tab": "main",

@@ -5,6 +5,8 @@ const FormationPlanner := preload("res://scripts/world/systems/formation_planner
 
 var world: BattleWorld
 var _pressed_enemy: EntityBase
+var front_origin := Vector2.INF
+var front := Vector2.ZERO
 
 func _init(w: BattleWorld) -> void:
 	world = w
@@ -30,13 +32,30 @@ func handle_world_input(event: InputEvent) -> void:
 		return
 
 	if world.camera != null and (event is InputEventMouseButton or event is InputEventMouseMotion):
-		if world.camera.handle_camera_input(event):
+		var cam := world.camera
+		var forming := world.cursor_mode == BattleWorld.CursorMode.NORMAL and can_form_line()
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed and cam._right_down:
+			var point: Vector2 = world.get_canvas_transform().affine_inverse() * battle_pixel(event.position)
+			var deploy := forming and cam._right_dragging
+			var reverse: bool = event.ctrl_pressed and world.cursor_mode == BattleWorld.CursorMode.NORMAL and not get_selected_units().is_empty()
+			front = Vector2.ZERO
+			if deploy or reverse:
+				cam.handle_camera_input(event)
+				var center := front_origin if deploy else point
+				formation_order(get_selected_units(), center, Unit.OrderMode.MOVE, event.shift_pressed, point - center, reverse)
+				return
+		if world.camera.handle_camera_input(event, forming):
 			if Profile.option("right_click_orders", false) and world.cursor_mode == BattleWorld.CursorMode.NORMAL and not world.selected_entities.is_empty() and event is InputEventMouseButton:
 				var rb := event as InputEventMouseButton
 				var rpos := world.get_canvas_transform().affine_inverse() * rb.position
 				handle_click(rpos, rb.shift_pressed, true)
 			else:
 				cancel_action()
+		if forming and cam._right_down:
+			var inverse := world.get_canvas_transform().affine_inverse()
+			front_origin = inverse * cam._right_origin
+			front = inverse * battle_pixel(event.position) - front_origin if cam._right_dragging else Vector2.ZERO
+			world.tactical_overlay.queue_redraw()
 
 	if event is InputEventKey and event.pressed and not event.echo:
 		handle_hotkey(event as InputEventKey)
@@ -55,8 +74,29 @@ func handle_world_input(event: InputEvent) -> void:
 
 func handle_hotkey(ev: InputEventKey) -> void:
 	var kc: int = Profile.command(ev.keycode)
+	if ev.ctrl_pressed and kc == KEY_V:
+		world.formation_locked = not world.formation_locked
+		world.status_message.emit("阵型锁定 · 同速前进" if world.formation_locked else "解除锁定 · 各自全速", Color.SKY_BLUE)
+		return
+	if ev.ctrl_pressed and kc == KEY_G:
+		var squad := get_selected_units()
+		if squad.is_empty(): return
+		var priority := (squad[0].priority + 1) % Unit.PRIORITIES.size()
+		for u in squad:
+			u.priority = priority
+			if u.order_mode in [Unit.OrderMode.MOVE, Unit.OrderMode.ATTACK_MOVE, Unit.OrderMode.IDLE, Unit.OrderMode.GUARD, Unit.OrderMode.PATROL]:
+				u.target_entity = null
+				u._scan_timer = 0
+		world.status_message.emit("集火优先 · " + Unit.PRIORITIES[priority], Color.SKY_BLUE)
+		return
 	if kc >= KEY_0 and kc <= KEY_9:
 		var grp: int = kc - KEY_0
+		if ev.ctrl_pressed and ev.shift_pressed:
+			for e in world.selected_entities:
+				if e is Building and e.team == 0 and e.supports_rally():
+					e.reinforce_group = -1 if e.reinforce_group == grp else grp
+					world.status_message.emit("取消自动补员" if e.reinforce_group < 0 else "新单位加入编队 %d" % grp, Color.SKY_BLUE)
+			return
 		if ev.ctrl_pressed:
 			world._last_select_key = -1
 			var members := world.selected_entities.filter(func(e): return e.team == GameData.Team.PLAYER)
@@ -159,13 +199,7 @@ func command(kc: int) -> void:
 			if world.last_alert_pos != Vector2.ZERO:
 				_focus_camera(world.last_alert_pos)
 		KEY_ESCAPE:
-			if world.cursor_mode != BattleWorld.CursorMode.NORMAL:
-				set_cursor_mode(BattleWorld.CursorMode.NORMAL)
-			elif not world.selected_entities.is_empty():
-				clear_selection()
-				world.hud_dirty.emit()
-			else:
-				world.pause_requested.emit()
+			cancel_action()
 
 func _focus_camera(world_pos: Vector2) -> void:
 	if Profile.option("smooth_camera", false):
@@ -518,7 +552,7 @@ func on_left_press(mb: InputEventMouseButton) -> void:
 	if mb.alt_pressed and world.cursor_mode == BattleWorld.CursorMode.NORMAL:
 		world.request_support(world_pos)
 		return
-	if issue_map_target(world_pos, mb.shift_pressed): return
+	if world.cursor_mode != BattleWorld.CursorMode.ATTACK_MOVE and issue_map_target(world_pos, mb.shift_pressed): return
 	match world.cursor_mode:
 		BattleWorld.CursorMode.PLACE_BUILDING:
 			var built_id := world.get_ready_building(GameData.Team.PLAYER, world.placement_track)
@@ -613,7 +647,14 @@ func on_left_release(mb: InputEventMouseButton) -> void:
 	var dragged := drag_selecting()
 	world._box_selecting = false
 
-	if dragged:
+	if world.cursor_mode == BattleWorld.CursorMode.ATTACK_MOVE:
+		var inverse := world.get_canvas_transform().affine_inverse()
+		if dragged:
+			var area := Rect2(inverse * world._box_start_screen, Vector2.ZERO).expand(inverse * world._box_end_screen)
+			formation_order(get_selected_units(), area.get_center(), Unit.OrderMode.ATTACK_MOVE, mb.shift_pressed, Vector2.ZERO, false, area)
+			set_cursor_mode(BattleWorld.CursorMode.NORMAL)
+		else: issue_map_target(inverse * world._box_end_screen, mb.shift_pressed)
+	elif dragged:
 		world._last_clicked_entity = null
 		handle_box_select(mb.shift_pressed)
 	elif world._box_end_screen == mb.position:
@@ -718,7 +759,12 @@ func handle_box_select(shift_held: bool) -> void:
 
 func cancel_action() -> void:
 	world._last_clicked_entity = null
-	if world._box_selecting:
+	if world.camera._right_down:
+		world.camera._right_down = false
+		world.camera._right_dragging = false
+		front = Vector2.ZERO
+		world.tactical_overlay.queue_redraw()
+	elif world._box_selecting:
 		world._box_selecting = false
 		world.tactical_overlay.queue_redraw()
 	elif world.cursor_mode != BattleWorld.CursorMode.NORMAL:
@@ -727,12 +773,27 @@ func cancel_action() -> void:
 		clear_selection()
 	world.hud_dirty.emit()
 
+func _ground_impact(point: Vector2) -> Vector2:
+	var map := world.battle_map
+	var cell := map.world_to_cell(point)
+	# The canopy extends above and sideways beyond the occupied tile.
+	for dy in [1, 0]:
+		for dx in [0, -1, 1]:
+			var tree := cell + Vector2i(dx, dy)
+			if map.get_tile(tree) != GameData.TileType.TREE: continue
+			var center := map.cell_to_world(tree)
+			var pixel := Vector2i((point - center).floor()) + SpriteAtlas.REGION / 2 + Vector2i.DOWN * SpriteAtlas.TREE_LIFT
+			if not Rect2i(Vector2i.ZERO, SpriteAtlas.REGION).has_point(pixel): continue
+			var variant := map.tile_layer.get_cell_atlas_coords(tree).y
+			if SpriteAtlas.tree_masks[variant].get_bitv(pixel): return center
+	return map.cell_to_world(cell) if map.get_tile(cell) == GameData.TileType.TREE else point
+
 func issue_force_fire_order(world_pos: Vector2, append := false) -> void:
 	var sel_units := get_selected_units()
 	if sel_units.is_empty():
 		return
 	var clicked_ent: EntityBase = pick_entity_at(world_pos)
-	var fire_pos: Vector2 = clicked_ent.position if clicked_ent != null else world_pos
+	var fire_pos: Vector2 = clicked_ent.position if clicked_ent != null else _ground_impact(world_pos)
 	var issued := 0
 	for u in sel_units:
 		var weapon: Dictionary = u.def_data.weapon if u._is_wing else u.get_active_weapon()
@@ -867,17 +928,25 @@ func try_order(world_pos: Vector2, clicked: EntityBase, append: bool) -> bool:
 	formation_order(sel_units, world_pos, Unit.OrderMode.MOVE, append)
 	return true
 
-func formation_slots(squad: Array[Unit], center: Vector2, preview := false) -> Dictionary:
-	return FormationPlanner.formation_slots(world, squad, center, preview)
+func formation_slots(squad: Array[Unit], center: Vector2, preview := false, direction := Vector2.ZERO) -> Dictionary:
+	return FormationPlanner.formation_slots(world, squad, center, preview, direction)
 
-func formation_order(squad: Array[Unit], center: Vector2, mode: int, append: bool) -> void:
+func formation_order(squad: Array[Unit], center: Vector2, mode: int, append: bool, direction := Vector2.ZERO, reverse := false, area := Rect2()) -> void:
 	var n := squad.size()
 	if n == 0: return
-	var destinations := formation_slots(squad, center)
-	var speed := INF
+	var destinations := formation_slots(squad, center, false, direction)
+	var crossings := FormationPlanner.crossings(world.battle_map, destinations) if not append else {}
+	if crossings.is_empty() and not append and world.formation_locked: crossings = FormationPlanner.regroup(world.battle_map, destinations, center)
+	var speed := INF if world.formation_locked else 0.0
 	for u: Unit in destinations:
 		speed = minf(speed, u.move_speed * u.get_speed_mult())
-	for u: Unit in destinations: u.issue(mode, destinations[u], append, speed)
+	for u: Unit in destinations:
+		var maneuver := {}
+		if reverse and u.has_turret and not u._is_fleet: maneuver.reverse = true
+		if direction != Vector2.ZERO: maneuver.heading = direction.angle()
+		if area.has_area(): maneuver.area = area
+		if crossings.has(u): maneuver.via = crossings[u]
+		u.issue(mode, destinations[u], append, speed, maneuver)
 	order_feedback(center, n, destinations.size(), n - destinations.size(), 0, mode == Unit.OrderMode.ATTACK_MOVE, mode == Unit.OrderMode.PATROL)
 
 func pick_entity_at(world_pos: Vector2) -> EntityBase:
@@ -916,6 +985,14 @@ func add_to_selection(e: EntityBase) -> void:
 	if not e.selected:
 		world.selected_entities.append(e)
 		e.set_selected(true)
+
+func can_form_line() -> bool:
+	var count := 0
+	for entity in world.selected_entities:
+		if entity is Unit and entity.team == GameData.Team.PLAYER and entity.is_alive:
+			count += 1
+			if count == 2: return true
+	return false
 
 func get_selected_units() -> Array[Unit]:
 	var res: Array[Unit] = []

@@ -1,5 +1,8 @@
 extends Node
 
+const Balance := preload("res://tests/lib/balance.gd")
+const BalanceWorld := Balance.BalanceWorld
+
 class ObserverWorld extends BattleWorld:
 	func _check_win_loss() -> void:
 		match_ended = surviving_sides().size() <= 1 or elapsed_time >= MATCH_LIMIT
@@ -16,7 +19,10 @@ func run() -> void:
 		return
 	AudioSynth.set_muted(true)
 	var args := OS.get_cmdline_user_args()
-	world = ObserverWorld.new() if not args.is_empty() and args[0] in ["ffa", "tournament"] else BattleWorld.new()
+	match args[0] if not args.is_empty() else "bench":
+		"maps", "tournament", "duel": world = BalanceWorld.new()
+		"ffa": world = ObserverWorld.new()
+		_: world = BattleWorld.new()
 	add_child(world)
 	world.process_mode = Node.PROCESS_MODE_DISABLED
 	if args.is_empty() or args[0] == "bench":
@@ -33,7 +39,11 @@ func run() -> void:
 		for size in [500, 1000]:
 			stress(size)
 			await get_tree().process_frame
+	elif args[0] == "duel":
+		await verify_duels()
 	elif args[0] == "checks":
+		check(Balance.valid_schedule(), "Every map pairs five seeds and covers every country/style equally")
+		verify_results()
 		verify_routes()
 		verify_commanders()
 		verify_crossing()
@@ -96,8 +106,7 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 	var simulated := 0.0
 	var observed := {}
 	var countries := {}
-	var faction_stats := {}
-	var country_stats := {}
+	var balance := Balance.new()
 	var reloads := 0
 	var next_report := 60.0
 	var clock := 0.0
@@ -115,18 +124,27 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 			printerr("Unknown map ", args[-1])
 			return false
 	var last := games + 1 if start_map else maps.size()
+	var schedule := Balance.schedule(games, last, series, swapped, int(args[3]) if args.size() == 5 else 0) if tournament else []
+	if tournament:
+		games = 0
+		last = schedule.size()
 	while (games < last if per_map else clock < seconds):
-		var map_id: String = maps[games % maps.size()].id
-		for i in seats.size():
-			var nation: String = GameData.ALL_COUNTRIES[(i + games + series) % GameData.ALL_COUNTRIES.size()]
-			seats[i].faction = GameData.country_faction(nation)
-			seats[i].country = nation
-			countries[nation] = true
-			if tournament:
-				seats[i].spawn = (i + 3 * games + 4 * series + (4 if swapped else 0)) % seats.size()
-				seats[i].style = (i + games + series * (games + 2)) % 3
-		var match_seed := 3026 + games + series * maps.size()
-		if tournament and args.size() == 5: match_seed = int(args[3])
+		var map_index := games % maps.size()
+		var match_seed := 3026 + games
+		if tournament:
+			var fixture: Dictionary = schedule[games]
+			map_index = fixture.map
+			match_seed = fixture.seed
+			seats = fixture.seats
+			series = fixture.round
+			swapped = fixture.swap
+		else:
+			for i in seats.size():
+				var nation: String = GameData.ALL_COUNTRIES[(i + games) % GameData.ALL_COUNTRIES.size()]
+				seats[i].faction = GameData.country_faction(nation)
+				seats[i].country = nation
+		for seat in seats: countries[seat.country] = true
+		var map_id: String = maps[map_index].id
 		seed(match_seed)
 		world.start_match({"map_id":map_id, "seed":match_seed, "seats":seats, "mobile_start":free_for_all, "starting_credits":10000, "ai_difficulty":"normal"})
 		if free_for_all:
@@ -196,25 +214,7 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 					if b.def_data.tab != "neutral" and b.entity_id != "wall": sites[b.grid_origin] = b.entity_id
 				print("SURVIVOR seat=", t, " funds=", world.get_credits(t), " income=", world.team_state[t].stats.credits_earned, " intel=", ai._known_bases.size(), " crossing=", ai._crossing, " forces=", forces, " sites=", sites)
 		if per_map:
-			var win_side := world.leading_side(world.surviving_sides()) if world.match_ended else -1
-			var natural_end := world.match_ended and world.surviving_sides().size() <= 1
-			for t in 8:
-				var seat: Dictionary = world.team_state[t]
-				print("SEAT map=%s country=%s side=%d income=%d ore=%d kills=%d losses=%d bases=%d" % [map_id, seat.country, seat.side, seat.stats.credits_earned, seat.stats.get("ore_delivered", 0), seat.stats.units_killed, seat.stats.units_lost, world.remaining_bases(t)])
-				var fac: String = seat.faction
-				var ctry: String = seat.country
-				if not faction_stats.has(fac): faction_stats[fac] = {"seats": 0, "wins": 0, "natural": 0, "time": 0.0}
-				if not country_stats.has(ctry): country_stats[ctry] = {"seats": 0, "wins": 0, "natural": 0, "time": 0.0}
-				faction_stats[fac].seats += 1
-				country_stats[ctry].seats += 1
-				faction_stats[fac].time += world.elapsed_time
-				country_stats[ctry].time += world.elapsed_time
-				if win_side == seat.side:
-					faction_stats[fac].wins += 1
-					country_stats[ctry].wins += 1
-					if natural_end:
-						faction_stats[fac].natural += 1
-						country_stats[ctry].natural += 1
+			balance.record(world, series, swapped)
 			print("MAP id=%s seed=%d time=%.1f resumed=%s ended=%s" % [map_id, match_seed, world.elapsed_time, loaded, world.match_ended])
 			if world.elapsed_time >= 90 and not loaded: return false
 			if free_for_all and not world.match_ended: return false
@@ -229,12 +229,7 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 			print("RESULT map=%s time=%.1f winner=%d survivors=%s allies=%s enemies=%s" % [map_id,world.elapsed_time,world.leading_side(world.surviving_sides()),survivors,world._sum_alliance_stats(true),world._sum_alliance_stats(false)])
 	print("OBSERVED ", observed, " reloads=", reloads, " countries=", countries.keys())
 	if per_map:
-		for fac in faction_stats:
-			var fs: Dictionary = faction_stats[fac]
-			print("SUMMARY faction=%s seats=%d wins=%d natural=%d win_rate=%.1f%% avg_time=%.1f" % [fac, fs.seats, fs.wins, fs.natural, 100.0 * fs.wins / maxi(1, fs.seats), fs.time / maxi(1, fs.seats)])
-		for ctry in country_stats:
-			var cs: Dictionary = country_stats[ctry]
-			print("SUMMARY country=%s seats=%d wins=%d natural=%d win_rate=%.1f%% avg_time=%.1f" % [ctry, cs.seats, cs.wins, cs.natural, 100.0 * cs.wins / maxi(1, cs.seats), cs.time / maxi(1, cs.seats)])
+		balance.report()
 	if ((per_map and not start_map) or (realtime and seconds >= 3600)) and countries.size() != GameData.ALL_COUNTRIES.size(): return false
 	print("RUN mode=%s elapsed=%.1f simulated=%.1f rounds=%d resumed=%d peak_units=%d ticks=%d" % ["realtime" if realtime else "accelerated",clock,simulated,rounds,resumed,peak,ticks])
 	return ticks > 0 and peak >= 8 and (seconds < 100 or resumed > 0) and (seconds < 900 or rounds > 0)
@@ -510,6 +505,67 @@ func verify_commanders() -> void:
 	var spot := ai._find_build_spot("refinery")
 	var refinery := world.place_building(1, "refinery", spot)
 	check(refinery != null and expansion != null and refinery.position.distance_to(expansion.position) < 360 and world.count_unit_type(1, "harvester") == 2, "Outlying refinery includes a harvester")
+
+func verify_results() -> void:
+	var summary := Balance.new()
+	var sample := {"first_unit": 12.0, "combat": 36.0, "tech": -1.0, "expansion": -1.0, "destroyed": 700}
+	for result in [Balance.outcome(true, 1, 0), Balance.outcome(true, 2, 0),
+			Balance.outcome(true, 2, BattleWorld.DRAW), Balance.outcome(false, 2, BattleWorld.DRAW)]:
+		summary.add_seat("test", result, result in ["natural", "timeout"], 60, sample)
+	var row: Dictionary = summary.groups.test
+	check(row.seats == 3 and row.natural == 1 and row.timeout == 1 and row.draw == 1 and row.destroyed == 2100,
+		"Natural, score, draw and incomplete matches stay distinct")
+	check(row.first_unit.total == 36 and row.tech.count == 0, "Unreached milestones never lower averages")
+
+func verify_duels() -> void:
+	for roster in [["gi", "conscript", "pla"], ["grizzly_tank", "rhino_tank", "type99"], ["ifv", "flak_track"]]:
+		for i in roster.size():
+			for j in range(i + 1, roster.size()):
+				var a := int(GameData.UNITS[roster[i]].cost)
+				var b := int(GameData.UNITS[roster[j]].cost)
+				var budget := maxi(a, b)
+				while budget % mini(a, b) != 0: budget += maxi(a, b)
+				while budget < 1200: budget *= 2
+				for pair in [[roster[i], roster[j]], [roster[j], roster[i]]]:
+					_duel(pair, budget)
+					await get_tree().process_frame
+
+func _duel(pair: Array, budget: int) -> void:
+	var seats := []
+	for t in 2:
+		seats.append({"side": t, "spawn": t, "faction": GameData.UNITS[pair[t]].faction})
+	seed(3026)
+	world.start_match({"map_id":"ore_valley", "seed":3026, "seats":seats, "fog_enabled":false, "troops":0})
+	# Retain the inactive yards outside the arena so a transport loss cannot eliminate its side.
+	for b in world.get_team_buildings(GameData.Team.NEUTRAL): world._remove_entity(b)
+	var map := world.battle_map
+	for y in range(20, 64):
+		for x in range(20, 64): map.set_tile(Vector2i(x, y), GameData.TileType.GRASS)
+	# Only units and projectiles advance. No commander, base, crates or production.
+	var count := []
+	for t in 2:
+		var n := budget / int(GameData.UNITS[pair[t]].cost)
+		count.append(n)
+		var sign_x := 1 if t == 0 else -1
+		for i in n:
+			var offset := Vector2(-sign_x * (260 + 44 * (i / 8)), 44 * (i % 8 - (mini(8, n - i / 8 * 8) - 1) * 0.5))
+			var pos := map.get_world_size() * 0.5 + offset
+			world.spawn_unit(t, pair[t], pos).order_attack_move(pos + Vector2(560 * sign_x, 0))
+	var stats: Array = (world as BalanceWorld).metrics
+	for tick in 1800:
+		world.elapsed_time = (tick + 1) / 30.0
+		for u in world.units.duplicate():
+			u._physics_process(1.0 / 30.0)
+			u._process(1.0 / 30.0)
+		world.fx._process(1.0 / 30.0)
+		if world.fx._projectiles.is_empty() and (world._team_units_ref(0).is_empty() or world._team_units_ref(1).is_empty()): break
+	for t in 2:
+		var lost: int = count[1 - t] - world._team_units_ref(1 - t).size()
+		var value: int = stats[t].destroyed
+		check(count[t] * GameData.UNITS[pair[t]].cost == budget and stats[t].combat >= 0 and
+			value == lost * GameData.UNITS[pair[1 - t]].cost, "Equal spending and verified enemy losses for " + pair[t])
+		print("DUEL unit=%s enemy=%s side=%d count=%d budget=%d survivors=%d destroyed=%d ratio=%.3f time=%.2f" % [
+			pair[t], pair[1 - t], t, count[t], budget, world._team_units_ref(t).size(), value, float(value) / budget, world.elapsed_time])
 
 func verify_combat(size: int) -> void:
 	world.start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})

@@ -9,6 +9,8 @@ var preview_slots := PackedVector2Array()
 var _preview_left := 0.0
 
 func update_preview(target: Vector2, delta: float) -> void:
+	var front := world.commands.front if world.camera._right_down else Vector2.ZERO
+	if front != Vector2.ZERO: target = world.commands.front_origin
 	if target == Vector2.INF or world._box_selecting or world.selected_entities.size() < 2:
 		preview_slots.clear()
 		_preview_left = 0.0
@@ -20,7 +22,7 @@ func update_preview(target: Vector2, delta: float) -> void:
 	var squad := world._get_selected_units()
 	preview_slots.clear()
 	if squad.size() > 1:
-		preview_slots = PackedVector2Array(world.commands.formation_slots(squad, target, true).values())
+		preview_slots = PackedVector2Array(world.commands.formation_slots(squad, target, true, front).values())
 
 func _weapon_range(center: Vector2, weapon: Dictionary, placement := false) -> void:
 	var inner: float = weapon.get("min_range", 0.0)
@@ -68,8 +70,14 @@ func _draw() -> void:
 		var tl: Vector2 = xform_inv * rect_screen.position
 		var br: Vector2 = xform_inv * rect_screen.end
 		var wr := Rect2(tl, br - tl).abs()
-		draw_rect(wr, Color(0.20, 0.95, 0.35, 0.14), true)
-		draw_rect(wr, Color(0.25, 1.0, 0.40, 0.90), false, 1.8)
+		var tint := Color.ORANGE_RED if world.cursor_mode == BattleWorld.CursorMode.ATTACK_MOVE else Color("40ff66")
+		draw_rect(wr, Color(tint, 0.14))
+		draw_rect(wr, tint, false, 1.8)
+	if world.camera._right_down and world.commands.front != Vector2.ZERO:
+		var start := world.commands.front_origin
+		var tip := start + world.commands.front
+		draw_line(start, tip, Color.AQUAMARINE, 2)
+		for angle in [-0.55, 0.55]: draw_line(tip, tip + tip.direction_to(start).rotated(angle) * 16, Color.AQUAMARINE, 2)
 
 	# 1b. Selected unit active orders, queued waypoints, and range rings
 	if not world.selected_entities.is_empty():
@@ -188,14 +196,12 @@ func _draw_exit(id: String, origin: Vector2i, size: Vector2i, center: Vector2) -
 	var end := Vector2.INF
 	if id == "dock":
 		start = center
-		radius = GameData.UNITS.cutter.radius
-		outlet = EntityBase.Logistics.launch_position(world, origin, size, radius, true)
+		outlet = EntityBase.Logistics.launch_position(world, origin, size, "cutter", true)
 		if outlet != Vector2.INF and not world.fog_of_war.is_world_visible(outlet): return
 		end = outlet
 	else:
 		if id in ["war_factory", "barracks"]:
-			var door := Building.Visuals.FACTORY_DOOR if id == "war_factory" else Building.Visuals.BARRACKS_DOOR
-			start = center + extent * Vector2(door.get_center().x / 100.0 - 0.5, 0.5 + (door.end.y / 100.0 - 1.0) / RTSCamera.DEPTH)
+			start = center + Building.Visuals.exit_offset(id, extent)
 		outlet = world.production.footprint_exit(origin, size, radius, true)
 		if outlet != Vector2.INF: end = world.production.exit_lane(center, outlet, radius, true)
 	var color := Color("ff6651") if end == Vector2.INF else Color("80edff")
@@ -219,6 +225,7 @@ func _draw_placement_tile(cell: Vector2i, valid: bool) -> void:
 func _draw_unit_orders() -> void:
 	var bmap := world.battle_map
 	for u in world._get_selected_units():
+		if u.maneuver.has("area") and u == world.selected_entities[0]: draw_rect(u.maneuver.area, Color.ORANGE_RED, false, 1.6)
 		var prev_pt: Vector2 = u.position
 		var mode_col := Color(0.32, 0.90, 1.0, 0.72)
 		var dest: Variant = null
@@ -272,7 +279,9 @@ func _draw_unit_orders() -> void:
 			if u.order_mode == Unit.OrderMode.ATTACK_GROUND:
 				draw_arc(dpos, 10.0, 0.0, TAU, 16, mode_col, 1.5)
 			prev_pt = dpos
+		var index := 0
 		for cmd: Dictionary in u.orders:
+			index += 1
 			var val = cmd.get("value", null)
 			var q_pt: Variant = null
 			if val is Vector2:
@@ -294,4 +303,5 @@ func _draw_unit_orders() -> void:
 					Unit.OrderMode.GUARD, Unit.OrderMode.FOLLOW: q_col = Color("73e1ffba")
 				draw_dashed_line(prev_pt, qp, q_col, 1.3, 5.0)
 				draw_rect(Rect2(qp - Vector2(3, 3), Vector2(6, 6)), q_col)
+				if u == world.selected_entities[0]: draw_string(UITheme.FONT, qp + Vector2(5, -5), str(index), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, q_col)
 				prev_pt = qp

@@ -62,14 +62,25 @@ func _draw_air() -> void:
 			batch.set_instance_custom_data(i, Color(uv.x, uv.y, scale_uv.x, scale_uv.y))
 		_air.draw_multimesh(batch, texture)
 
-# Each row reserves horizontal spans, including the team stripe and rank pips.
-func reserve(point: Vector2, width: float, veteran: bool) -> Vector2:
+# Derive labels from the same membership used by recall, reinforcement and saves.
+func group_labels() -> Dictionary:
+	var labels := {}
+	for number in 10:
+		if not world.control_groups.has(number): continue
+		var digit := str(number)
+		for member in world.control_groups[number]:
+			if member is Unit and member.team == GameData.Team.PLAYER and member.is_alive:
+				labels[member] = labels[member] + "·" + digit if labels.has(member) else digit
+	return labels
+
+# Reserve the team stripe on the left and the group badge on the right.
+func reserve(point: Vector2, width: float, veteran: bool, badge := 0.0) -> Vector2:
 	var x0 := floori((point.x - width * 0.5 - 4.0) / 8.0)
-	var x1 := floori((point.x + width * 0.5 + 1.0) / 8.0)
+	var x1 := floori((point.x + width * 0.5 + 1.0 + badge) / 8.0)
 	var start := roundi(point.y / 8.0)
 	for step in 17:
 		var row := start + (step / 2 if step % 2 == 0 else -(step + 1) / 2)
-		var first := row - (2 if veteran else 0)
+		var first := row - (2 if veteran or badge > 0 else 0)
 		var free := true
 		for y in range(first, row + 1):
 			for x in range(x0, x1 + 1):
@@ -85,26 +96,39 @@ func reserve(point: Vector2, width: float, veteran: bool) -> Vector2:
 
 func _draw() -> void:
 	_occupied.clear()
+	var groups := group_labels()
 	var ordinary: Array[Unit] = []
 	for unit in _nearby:
 		if not is_instance_valid(unit) or not unit.visible or not unit.is_alive or not world.animation_bounds.has_point(unit.position): continue
 		var priority := unit.selected or world.tactical_overlay.marked_enemies.has(unit)
-		if not priority and unit.vet_rank == 0 and unit.hp >= unit.max_hp * (0.75 if unit.is_air else 0.999): continue
+		if not priority and not groups.has(unit) and not unit.needs_health_bar(): continue
 		if unit._side != unit._player_side and not world.spotted(unit, 0): continue
 		if unit.impact_mark != Vector2.INF and unit.hp < unit.max_hp and not unit.cloaked:
 			var dent := unit.position + unit._hull_sprite.position + unit.impact_mark.rotated(unit._hull_angle) - Vector2(0, unit._sprite_lift)
 			draw_circle(dent + Vector2.DOWN, 2.1, Color("fdc893ad"))
 			draw_circle(dent, 1.9, Color("100d0cde"))
-		if priority: _health(unit, true)
+		if priority: _health(unit, true, groups.get(unit, ""))
 		else: ordinary.append(unit)
-	for unit in ordinary: _health(unit, false)
+	for unit in ordinary: _health(unit, false, groups.get(unit, ""))
 
-func _health(unit: Unit, priority: bool) -> void:
+func _health(unit: Unit, priority: bool, group: String) -> void:
 	var bounds := unit.get_selection_rect()
 	var width := unit._visual_width * 0.72 if unit._is_fleet else bounds.size.x
 	width = maxf(20.0, width) if priority else clampf(width, 13.0, 18.0)
+	var show_bar := priority or unit.needs_health_bar()
+	if not show_bar: width = 7.0
 	var anchor := Vector2(bounds.get_center().x, bounds.position.y - 8.0)
-	var slot := reserve(anchor, width, unit.vet_rank > 0)
+	var badge := 0.0
+	if not group.is_empty(): badge = UITheme.FONT.get_string_size(group, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x + 9
+	var slot := reserve(anchor, width, unit.vet_rank > 0, (badge + 3) / world.camera.zoom.x if badge else 0.0)
 	if slot == Vector2.INF: return
 	if absf(slot.y - anchor.y) > 5.0: draw_line(anchor, slot, Color(unit.get_team_color(), 0.65))
-	unit.draw_health(self, slot, width, priority)
+	if show_bar: unit.draw_health(self, slot, width, priority)
+	if group.is_empty(): return
+	var corner := slot + Vector2(width * 0.5 + 2, 5)
+	draw_set_transform(corner, 0, Vector2.ONE / world.camera.zoom)
+	var plate := Rect2(0, -18, badge, 18)
+	draw_rect(plate, Color("101820f5"))
+	draw_rect(plate, Color("c5ac78"), false, 1.0)
+	draw_string(UITheme.FONT, Vector2(0, -4), group, HORIZONTAL_ALIGNMENT_CENTER, badge, 14, Color("ffdf94"))
+	draw_set_transform(Vector2.ZERO)

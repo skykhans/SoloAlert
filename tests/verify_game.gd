@@ -194,7 +194,7 @@ func _run_all() -> void:
 		world.fx._process(0.1)
 	_assert(enemy_hq.hp < enemy_hq.max_hp, "Weather Storm damages target enemy ConYard")
 
-	# Destroy all enemy buildings & MCVs -> verify Victory signal
+	# Listen for victory on destruction of the last enemy building
 	world.match_finished.connect(func(victory: bool, stats: Dictionary) -> void:
 		_match_result = {"victory": victory, "stats": stats}
 	)
@@ -283,12 +283,7 @@ func _run_all() -> void:
 	# 12. Victory detection
 	for b in world.get_team_buildings(GameData.Team.ENEMY).duplicate():
 		b.take_damage(99999.0, "siege", GameData.Team.PLAYER)
-	for u in world.get_team_units(GameData.Team.ENEMY).duplicate():
-		if u.entity_id == "mcv":
-			u.take_damage(99999.0, "siege", GameData.Team.PLAYER)
-	await get_tree().process_frame
-	world._check_win_loss()
-	_assert(bool(_match_result.get("victory", false)), "Victory triggers cleanly when enemy loses all structures & MCVs")
+	_assert(bool(_match_result.get("victory", false)), "Victory triggers immediately when the enemy loses its last structure")
 
 	# Verify Sidebar HUD UI tabs work without errors
 	hud._switch_tab("defense")

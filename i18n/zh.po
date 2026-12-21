@@ -408,8 +408,14 @@ msgstr "战术语音"
 msgid "MATCH_BUILDINGS"
 msgstr "建造建筑"
 
+msgid "BATTLE_ELIMINATED"
+msgstr "电脑 %d · %s 已灭亡"
+
+msgid "MATCH_ELIMINATED"
+msgstr "已灭亡"
+
 msgid "MATCH_DEFEAT"
-msgstr "对战失败 · DEFEAT"
+msgstr "我方已灭亡"
 
 msgid "MATCH_DEMOLISHED"
 msgstr "拆除"
@@ -535,10 +541,10 @@ msgid "MENU_GUIDE"
 msgstr "操作指南"
 
 msgid "MENU_GUIDE_BOARD"
-msgstr "• 左键上车或驻军。工程师占领敌方生产设施，可使用该设施的生产选项。\n"
+msgstr "• 左键登乘，D 卸载。基地车可搭乘两栖运输艇、海南舰和运输直升机。\n"
 
 msgid "MENU_GUIDE_CAMERA"
-msgstr "• 方向键、鼠标贴边、中键或右键拖动平移视角。选中部队靠近边缘时自动滚屏。\n"
+msgstr "• 方向键、鼠标贴边或中键拖动平移视角。多选后右拖布阵，Ctrl+右键倒车。\n"
 
 msgid "MENU_GUIDE_DEPLOY"
 msgstr "1. 选中基地车，再点车身或按 D 展开，然后建造发电设施。\n"
@@ -562,7 +568,7 @@ msgid "MENU_GUIDE_PRIMARY"
 msgstr "• 每多一座同阵营的同类生产设施，产速增加基础值的 25%。选中设施可查看倍率。\n• 再点选中的生产设施指定主厂，再点载人运输单位或驻军建筑卸载。\n"
 
 msgid "MENU_GUIDE_QUEUE"
-msgstr "• Shift 追加指令或批量生产，Ctrl+左键强制攻击，X 散开，Esc 取消或暂停。\n• Alt+左键请求盟友支援。Alt+Shift+左键移动最近的后续路径点，加 Ctrl 删除。\n"
+msgstr "• Shift 追加指令或批量生产，Ctrl+左键强制攻击，X 散开，Esc 取消，点击暂停打开菜单。\n• A 框选区域强攻。Alt+Shift+左键移动最近的后续路径点，加 Ctrl 删除。\n"
 
 msgid "MENU_GUIDE_RADAR"
 msgstr "• 雷达图左键拖动视角，右键快速下令。瞄准时左键指定位置，右键取消。\n"
@@ -621,9 +627,6 @@ msgstr "立即出击"
 msgid "MENU_SUPERWEAPONS"
 msgstr "超级武器"
 
-msgid "MENU_TEAMS_REQUIRED"
-msgstr "至少需要两个队伍"
-
 msgid "MENU_THREE"
 msgstr "3 人"
 
@@ -655,7 +658,7 @@ msgid "ORDER_FOLLOW"
 msgstr "护送 · 点击友军单位，或点击友方建筑和地面驻防"
 
 msgid "ORDER_FORCE_FIRE"
-msgstr "强行开火模式: 左键点击地面/桥梁/树木 (或按 Ctrl+左键)"
+msgstr "强制攻击 · 左键点击地面、桥梁、植被或建筑。己方建筑中弹会受损并停止维修。"
 
 msgid "ORDER_FORMATION"
 msgstr "队形 · "
@@ -904,7 +907,7 @@ msgid "SEAT_TEAM"
 msgstr "队伍"
 
 msgid "SEAT_TEAM_HINT"
-msgstr "同队共享视野和胜负"
+msgstr "玩家独占 1 队，电脑可在 2 至 8 队之间分组，同队共享视野和胜负"
 
 msgid "SEAT_WEST"
 msgstr "西侧"

@@ -14,6 +14,7 @@ const SHEET_PATHS := {
 	"crew_2": "res://art/crew_2.png",
 	"crew_3": "res://art/crew_3.png",
 	"industry": "res://art/industry.png",
+	"industry_wide": "res://art/industry_wide.png",
 	"city": "res://art/city.png",
 	"facilities": "res://art/facilities.png",
 	"field_units": "res://art/field_units.png",
@@ -43,6 +44,7 @@ const UNIT_SURFACE := preload("res://art/shaders/unit_surface.gdshader")
 var detail_material := ShaderMaterial.new()
 var drive_materials: Array[ShaderMaterial] = []
 var tileset: TileSet
+var tree_masks: Array[BitMap] = []
 var _terrain_grain: ImageTexture
 var _building_cache: Dictionary = {}
 var _unit_hull_cache: Dictionary = {}
@@ -284,8 +286,12 @@ func _build_terrain_tileset() -> void:
 			var tile := _terrain_object(field, kind, row, rng)
 			var offset := Vector2i(col, row) * REGION + (REGION - tile.get_size()) / 2
 			atlas.blit_rect(tile, Rect2i(Vector2i.ZERO, tile.get_size()), offset)
-			if kind == GameData.TileType.TREE and row == 0:
-				_misc_cache["mirage_tree"] = ImageTexture.create_from_image(tile)
+			if kind == GameData.TileType.TREE:
+				var mask := BitMap.new()
+				mask.create_from_image_alpha(tile, 0.2)
+				mask.grow_mask(3, Rect2i(Vector2i.ZERO, REGION))
+				tree_masks.append(mask)
+				if row == 0: _misc_cache["mirage_tree"] = ImageTexture.create_from_image(tile)
 
 	var source := TileSetAtlasSource.new()
 	source.texture = ImageTexture.create_from_image(atlas)
@@ -304,9 +310,9 @@ func _terrain_object(field: Image, kind: int, variant: int, rng: RandomNumberGen
 	var tree := kind == GameData.TileType.TREE
 	var index := 8 + variant % 4 if tree else (14 if kind == GameData.TileType.GEM else 12) + variant % 2
 	var width := rng.randi_range(35, 43) if tree else rng.randi_range(20, 32)
-	var height := roundi(width / RTSCamera.DEPTH) if tree else width
+	var height := roundi(width / RTSCamera.DEPTH)
 	var obj := _cell(field, index, "", width)
-	if tree: obj.resize(width, height)
+	obj.resize(width, height)
 	if variant >= 4: obj.flip_x()
 	var tile := Image.create(REGION.x, REGION.y, false, Image.FORMAT_RGBA8)
 	var offset: Vector2i
@@ -328,14 +334,15 @@ func _terrain_object(field: Image, kind: int, variant: int, rng: RandomNumberGen
 		for i in 1 + variant % 3:
 			var chip := obj.duplicate() as Image
 			var size := rng.randi_range(8, 15) if i == 0 else rng.randi_range(4, 8)
-			chip.resize(size, size, Image.INTERPOLATE_LANCZOS)
+			chip.resize(size, roundi(size / RTSCamera.DEPTH), Image.INTERPOLATE_LANCZOS)
 			var scatter := Vector2i(Vector2(offset).rotated(i * 0.92 - 0.35) * 2.0)
 			tile.blend_rect(chip, Rect2i(0, 0, size, size), center - scatter - chip.get_size() / 2)
 	return tile
 
 # Each atlas is a four-by-four sheet, ordered left to right.
-const INDUSTRY := ["con_yard", "power_plant", "barracks", "refinery",
-	"war_factory", "tech_center", "airfield", "radar", "dock", "service", "nuclear_reactor",
+const WIDE := ["war_factory", "tech_center", "refinery", "nuclear_reactor"]
+const INDUSTRY := ["con_yard", "power_plant", "barracks", null,
+	null, null, "airfield", "radar", "dock", "service", null,
 	"weather_controller", "nuclear_silo", "ore_purifier", "pillbox", "tesla_coil"]
 const FACILITIES := ["outpost", "oil", "hospital", "depot", "airstrip", "spy_satellite",
 	"shroud_generator", "sensor", "cloning_center", "sentry_gun", "patriot", "flak_cannon",
@@ -414,8 +421,9 @@ func _scaled_region(sheet: Image, region: Rect2i, faction: String, pixels: int) 
 	var img := sheet.get_region(region)
 	if img.get_format() != Image.FORMAT_RGBA8:
 		img.convert(Image.FORMAT_RGBA8)
-	if img.get_width() > pixels:
-		img.resize(pixels, pixels, Image.INTERPOLATE_LANCZOS)
+	if maxi(img.get_width(), img.get_height()) > pixels:
+		var size := (Vector2(img.get_size()) * pixels / maxi(img.get_width(), img.get_height())).round()
+		img.resize(int(size.x), int(size.y), Image.INTERPOLATE_LANCZOS)
 	return _paint_faction(img, faction)
 
 func _paint_faction(img: Image, faction: String) -> Image:
@@ -453,6 +461,11 @@ func _generate_building_texture(building_id: String, faction: String) -> Texture
 		img.resize(BUILDING_PX, BUILDING_PX, Image.INTERPOLATE_LANCZOS)
 	elif building_id == "wall":
 		img = _paint_faction(_get_sheet_image("ground").get_region(Rect2i(1024, 3840, 112, 112)), faction)
+	elif building_id in WIDE:
+		var sheet := _get_sheet_image("industry_wide")
+		var index := WIDE.find(building_id)
+		var cell := sheet.get_size() / 2
+		img = _scaled_region(sheet, Rect2i(Vector2i(index % 2, index / 2) * cell, cell), faction, BUILDING_PX)
 	elif building_id in INDUSTRY:
 		img = _cell(_get_sheet_image("industry"), INDUSTRY.find(building_id), faction, BUILDING_PX)
 	else:
@@ -471,7 +484,7 @@ func _direction_strip(sheet: Image, row: int, faction: String) -> ImageTexture:
 	var strip := Image.create(4 * TRUCK_PX, TRUCK_PX, false, Image.FORMAT_RGBA8)
 	for i in 4:
 		var img := _scaled_region(sheet, _truck_frame(row, i), faction, TRUCK_PX)
-		strip.blit_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), Vector2i(i * TRUCK_PX, 0))
+		strip.blit_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), Vector2i(i * TRUCK_PX, 0) + (Vector2i.ONE * TRUCK_PX - img.get_size()) / 2)
 	strip.generate_mipmaps()
 	return ImageTexture.create_from_image(strip)
 

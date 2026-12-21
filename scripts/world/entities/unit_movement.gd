@@ -17,7 +17,9 @@ static func step_along_path(u: Unit, delta: float) -> bool:
 		u.path_idx += 1
 	if u.path_idx >= psz: return false
 	# After leaving a bottleneck, fan directly back out to the assigned slot.
-	if u.pace > 0.0 and u.path_idx < psz - 1 and u._repath_timer <= 0 and u.path[-1] == u.target_pos and not u.is_air and not u.uses_water_paths():
+	if u.maneuver.has("via") and pos.distance_squared_to(u.maneuver.via) <= BattleMap.TS ** 2:
+		u.maneuver.erase("via")
+	if u.pace > 0.0 and not u.maneuver.has("via") and u.path_idx < psz - 1 and u._repath_timer <= 0 and u.path[-1] == u.target_pos and not u.is_air and not u.uses_water_paths():
 		u._repath_timer = u._repath_interval
 		if u._map.can_straighten_path(pos, u.path, u.path_idx): u.path_idx = psz - 1
 	var waypoint := u.path[u.path_idx]
@@ -130,8 +132,9 @@ static func move_direct(u: Unit, dir: Vector2, delta: float, remaining := INF, g
 			var outgoing := u.path[u.path_idx].direction_to(u.path[u.path_idx + 1])
 			move_dir = move_dir.lerp(outgoing, 0.45 * smoothstep(24.0, 10.0, remaining)).normalized()
 		var turn_rate := 18.0 if u.is_infantry else 6.5 / u.drive_weight
-		u._hull_angle = rotate_toward(u._hull_angle, move_dir.angle(), delta * turn_rate)
-		var facing := Vector2.from_angle(u._hull_angle)
+		var drive := -1.0 if u.maneuver.has("reverse") else 1.0
+		u._hull_angle = rotate_toward(u._hull_angle, (move_dir * drive).angle(), delta * turn_rate)
+		var facing := Vector2.from_angle(u._hull_angle) * drive
 		var alignment := facing.dot(move_dir)
 		# Pivot before driving away from a reversed order. The path is still valid.
 		if alignment <= 0.0: return true

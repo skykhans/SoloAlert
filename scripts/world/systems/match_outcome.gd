@@ -75,7 +75,8 @@ static func build_summary(world: BattleWorld, victory: bool) -> Dictionary:
 	var standings := []
 	for t in world.team_state:
 		var stats: Dictionary = world.team_state[t].stats
-		standings.append({"seat": t, "side": world.team_side(t), "country": world.team_state[t].country, "color": world.color_index(t), "points": score(stats), "stats": stats})
+		standings.append({"seat": t, "side": world.team_side(t), "country": world.team_state[t].country, "color": world.color_index(t),
+			"eliminated": world.team_state[t].get("eliminated", false), "points": score(stats), "stats": stats})
 	standings.sort_custom(func(a, b): return a.points > b.points if a.points != b.points else a.seat < b.seat)
 	return {
 		"standings": standings,

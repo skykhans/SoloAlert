@@ -42,10 +42,10 @@ try {
     $ReleaseTemplate = Join-Path $env:APPDATA "Godot\export_templates\4.7.2.stable\windows_release_x86_64.exe"
     if (Test-Path -LiteralPath $ReleaseTemplate) {
         Write-Host "检测到 Release 导出模板，使用 --export-release" -ForegroundColor Yellow
-        & $GodotExe --headless --audio-driver Dummy --path $ProjectRoot --export-release "Windows Desktop" $ExePath
+        & $GodotExe --headless --audio-driver Dummy --path $ProjectRoot --export-release "Windows Desktop" $ExePath | Out-Host
     } elseif ($AllowDebugExport) {
         Write-Host "警告: 缺少 Release 导出模板，已显式允许 --export-debug" -ForegroundColor Yellow
-        & $GodotExe --headless --audio-driver Dummy --path $ProjectRoot --export-debug "Windows Desktop" $ExePath
+        & $GodotExe --headless --audio-driver Dummy --path $ProjectRoot --export-debug "Windows Desktop" $ExePath | Out-Host
     } else {
         throw "未检测到 Godot 4.7.2 Release 导出模板 ($ReleaseTemplate)。请安装正式模板，或显式传入 -AllowDebugExport 导出调试版。"
     }

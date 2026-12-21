@@ -10,6 +10,7 @@ const FEATURES := {
 func run_suite() -> void:
 	verify_preview()
 	await verify_fields()
+	verify_vegetation()
 	verify_movement()
 	verify_highland()
 
@@ -68,6 +69,21 @@ func verify_fields() -> void:
 					var ore := map.ore_amounts.duplicate()
 					check(w.save_match() and w.load_match() and map.grid == before and map.ore_amounts == ore, "Terrain save round trip " + label)
 				await get_tree().process_frame
+
+func verify_vegetation() -> void:
+	main._start_match({"map_id":"metro", "seed":1337})
+	var map := w.battle_map
+	var court := Vector2i(24, 28)
+	check(map.get_tile(court) == T.TREE, "City courtyard starts with a tree")
+	w.apply_area_damage(map.cell_to_world(court), 18, 40, "cannon", 0, null, false, true)
+	check(map.get_tile(court) == T.DIRT and map._terrain_mask.get_pixelv(court).r == 1, "Courtyard loses both tree and decorative turf")
+	main._start_match({"map_id":"mangrove", "seed":1337})
+	check(map.cleared_plants.is_empty(), "Cleared plants do not carry over to another match")
+	var index := map.grid.find(T.MARSH)
+	var reeds := Vector2i(index % map.side, index / map.side)
+	w.apply_area_damage(map.cell_to_world(reeds), 18, 40, "cannon", 0, null, false, true)
+	check(w.save_match() and w.load_match() and map.get_tile(reeds) == T.MARSH and not map.is_buildable_tile(reeds)
+		and map._terrain_mask.get_pixelv(reeds) == Color(1,1,0,0), "Marsh keeps its terrain and cleared reeds on reload")
 
 func verify_movement() -> void:
 	main._start_match({"map_id":"mangrove", "seed":1337})

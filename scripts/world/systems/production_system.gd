@@ -167,10 +167,13 @@ func clear_ready_building(t: int, track: String) -> void:
 	if t == GameData.Team.PLAYER and world.placement_track == track and world.cursor_mode == BattleWorld.CursorMode.PLACE_BUILDING:
 		world.set_cursor_mode(BattleWorld.CursorMode.NORMAL)
 
+func manual_factory_control(t: int) -> bool:
+	return t == GameData.Team.PLAYER
+
 # The standard line accepts mixed orders from the sidebar. Selecting a factory
 # assigns its own line, identified by the building's stable map coordinates.
 func selected_factory(t: int) -> Building:
-	if t != GameData.Team.PLAYER or world.selected_entities.size() != 1: return null
+	if not manual_factory_control(t) or world.selected_entities.size() != 1: return null
 	var site := world.selected_entities[0]
 	if site is Building and site.entity_id == "war_factory" and site.team == t and site.is_alive: return site
 	return null
@@ -196,7 +199,7 @@ func _vehicle_line(t: int, factory: Building) -> String:
 func _order_factory(t: int, origin: String) -> Building:
 	var selected := selected_factory(t)
 	if selected != null and origin in ["both", selected.faction]: return selected
-	if t != GameData.Team.PLAYER:
+	if not manual_factory_control(t):
 		for site in _factories(t).values():
 			if origin not in ["both", site.faction]: continue
 			if world.team_state[t].queues.get(_vehicle_line(t, site), []).is_empty(): return site
@@ -243,11 +246,11 @@ func recheck_production(t: int) -> void:
 	if refund > 0: world.refund_credits(t, refund)
 
 func get_queue(t: int, track: String) -> Array:
-	if track == "vehicle" and t == GameData.Team.PLAYER: track = _vehicle_line(t, selected_factory(t))
+	if track == "vehicle" and manual_factory_control(t): track = _vehicle_line(t, selected_factory(t))
 	return world.team_state[t].queues.get(track, [])
 
 func get_queue_size(t: int, track: String) -> int:
-	if track == "vehicle" and t != GameData.Team.PLAYER:
+	if track == "vehicle" and not manual_factory_control(t):
 		var size := 0
 		for line in world.team_state[t].queues:
 			if line == track or line not in GameData.TRACKS: size += world.team_state[t].queues[line].size()
@@ -263,7 +266,7 @@ func get_item_queue_count(t: int, item_id: String) -> int:
 		return 0
 	var cnt: int = 0
 	var lines := [get_queue(t, track)]
-	if track == "vehicle" and t != GameData.Team.PLAYER:
+	if track == "vehicle" and not manual_factory_control(t):
 		for key in world.team_state[t].queues:
 			if key not in GameData.TRACKS: lines.append(world.team_state[t].queues[key])
 	for q in lines:
@@ -288,7 +291,7 @@ func enqueue_item(t: int, item_id: String, batch := false) -> bool:
 		factory = _order_factory(t, GameData.producer_faction(GameData.UNITS[item_id], world.team_state[t].country))
 		if factory == null: return false
 		line = _vehicle_line(t, factory)
-		if t == GameData.Team.PLAYER and selected_factory(t) == null and world.team_state[t].queues.get(line, []).is_empty():
+		if manual_factory_control(t) and selected_factory(t) == null and world.team_state[t].queues.get(line, []).is_empty():
 			line = track
 	var q: Array = world.team_state[t].queues.get(line, [])
 	if not q.is_empty() and q[0].id == item_id and q[0].paused:
@@ -488,7 +491,7 @@ func spawn_produced_unit(t: int, u_id: String, fac_b: Building) -> bool:
 	var prod_b_id := fac_b.entity_id
 	var spawn_world := fac_b.position
 	if prod_b_id == "dock":
-		spawn_world = EntityBase.Logistics.launch_position(world, fac_b.grid_origin, fac_b.grid_size, GameData.UNITS[u_id].radius)
+		spawn_world = EntityBase.Logistics.launch_position(world, fac_b.grid_origin, fac_b.grid_size, u_id)
 		if spawn_world == Vector2.INF: return false
 	elif not GameData.UNITS[u_id].get("is_air", false):
 		spawn_world = ground_exit(fac_b, GameData.UNITS[u_id].radius)
@@ -504,6 +507,7 @@ func spawn_produced_unit(t: int, u_id: String, fac_b: Building) -> bool:
 	if u._is_wing:
 		fac_b = u.airfield
 		u.position = u.parking_position()
+	_reinforce(fac_b, u)
 	if u.can_harvest: return true
 	if prod_b_id in ["war_factory", "barracks"] and not u.is_air and fac_b.rally_point == fac_b.default_rally_point():
 		var point := exit_lane(fac_b.position, spawn_world, u.radius)
@@ -518,6 +522,10 @@ func spawn_produced_unit(t: int, u_id: String, fac_b: Building) -> bool:
 	u.order_move(rally)
 	return true
 
+func _reinforce(site: Building, u: Unit) -> void:
+	if u.team == 0 and site.reinforce_group >= 0:
+		world.control_groups.get_or_add(site.reinforce_group, []).append(u)
+
 func clone_infantry(original: Unit) -> void:
 	if not world.has_building_type(original.team, "cloning_center"):
 		return
@@ -530,6 +538,7 @@ func clone_infantry(original: Unit) -> void:
 		for cell in EntityBase.Logistics.exit_cells(center):
 			if not EntityBase.Logistics.has_space(world, cell): continue
 			var copy := world.spawn_unit(original.team, original.entity_id, world.battle_map.cell_to_world(cell), original.faction)
+			_reinforce(center, copy)
 			if original.xp > 0: copy.gain_xp(original.xp)
 			world.team_state[original.team].stats.units_built += 1
 			if copy.can_travel_to(center.rally_point): copy.order_move(center.rally_point)
@@ -653,6 +662,7 @@ func sell_building(b: Building) -> void:
 	recompute_power(t)
 	world._update_fog()
 	world.hud_dirty.emit()
+	world.check_elimination(t, b.position)
 
 func ensure_primary(t: int, b_id: String, preferred_faction := "") -> void:
 	if t == GameData.Team.NEUTRAL or not BattleWorld.PRIMARY_BUILDINGS.has(b_id):
@@ -705,6 +715,7 @@ func capture_building(b: Building, new_team: int) -> void:
 		if not names.is_empty():
 			world.status_message.emit(world.tr("PRODUCTION_CAPTURED") % [b.display_name, "、".join(names)], Color(1.0, 0.85, 0.25))
 	world.hud_dirty.emit()
+	world.check_elimination(old_team, b.position)
 
 func launch_airdrop(site: Building, target: Vector2) -> bool:
 	if not is_instance_valid(site) or not site.is_alive or site.is_queued_for_deletion() or not site.drop_ready(): return false

@@ -126,7 +126,7 @@ static func create_theme() -> Theme:
 	theme.set_icon("close", "Window", _icon(Rect2(199, 51, 20, 20)))
 	theme.set_icon("close_pressed", "Window", _icon(Rect2(219, 51, 20, 20)))
 	theme.set_constant("arrow_margin", "OptionButton", 10)
-	theme.set_icon("arrow", "OptionButton", _icon(Rect2(150, 62, 13, 11)))
+	theme.set_icon("arrow", "OptionButton", _icon(Rect2(151, 62, 11, 11)))
 	theme.set_icon("checked", "CheckButton", _icon(Rect2(239, 28, 36, 22)))
 	theme.set_icon("unchecked", "CheckButton", _icon(Rect2(239, 50, 36, 22)))
 	# The slider itself indicates the state, leaving the switch caption on bare steel.

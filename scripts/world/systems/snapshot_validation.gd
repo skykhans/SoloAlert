@@ -15,8 +15,16 @@ static func _valid_disguise(id: String, mask: Variant, data: Dictionary) -> bool
 	if not GameData.COUNTRIES.has(mask.get("faction")) or model.faction not in ["both", mask.faction]: return false
 	return mask.get("team") is int and mask.team >= 0 and mask.team < data.team_state.size()
 
+static func _valid_maneuver(plan: Variant) -> bool:
+	if not plan is Dictionary: return false
+	if plan.has("reverse") and plan.reverse != true: return false
+	if plan.has("via") and (not plan.via is Vector2 or not plan.via.is_finite()): return false
+	if plan.has("heading") and not _finite_number(plan.heading): return false
+	return not plan.has("area") or (plan.area is Rect2 and plan.area.is_finite() and plan.area.has_area())
+
 static func _valid_order(cmd: Dictionary, buildings: Array, total: int) -> bool:
 	if not cmd.get("mode") is int or not _finite_number(cmd.get("speed")) or cmd.speed < 0: return false
+	if cmd.has("maneuver") and not _valid_maneuver(cmd.maneuver): return false
 	var value = cmd.get("value")
 	match cmd.mode:
 		Unit.OrderMode.MOVE, Unit.OrderMode.ATTACK_MOVE, Unit.OrderMode.ATTACK_GROUND, Unit.OrderMode.PATROL, Unit.OrderMode.GUARD:
@@ -44,6 +52,7 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 	for point in alerts:
 		var alert = alerts[point]
 		if not point is Vector2 or not point.is_finite() or not alert is Dictionary or not alert.get("direction") is Vector2 or not alert.direction.is_finite() or not _finite_number(alert.get("until")): return false
+	if not snapshot.world.get("formation_locked", true) is bool: return false
 	var formation = snapshot.world.get("formation", 0)
 	if not formation is int or formation < 0 or formation >= BattleWorld.FORMATIONS.size(): return false
 	if snapshot.has("report"):
@@ -70,10 +79,16 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 	var max_tile: int = GameData.TileType.size() - 1
 	for tile_val in snapshot.grid:
 		if tile_val < 0 or tile_val > max_tile: return false
+	var cleared = snapshot.get("cleared_plants", [])
+	if not cleared is Array or cleared.size() > side * side: return false
+	for cell in cleared:
+		if not cell is Vector2i or not Rect2i(0, 0, side, side).has_point(cell): return false
+		if snapshot.grid[cell.y * side + cell.x] not in [GameData.TileType.DIRT, GameData.TileType.MARSH]: return false
 	if not snapshot.ai is Array or snapshot.ai.size() != data.team_state.size() - 1: return false
 	for i in snapshot.ai.size():
 		var ai = snapshot.ai[i]
 		if not ai is Dictionary or not _finite_number(ai.get("_crossing_retry", 0.0)): return false
+		if not ai.get("failed_waves", 0) is int or ai.get("failed_waves", 0) < 0: return false
 		var wave = ai.get("_offensive", {})
 		if not wave is Dictionary: return false
 		if not wave.is_empty() and (not wave.get("point") is Vector2 or not wave.point.is_finite() or not _finite_number(wave.get("start")) or not wave.get("size_sent") is int): return false
@@ -120,6 +135,7 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 			if passenger.has("chrono_primed") and (passenger.chrono_primed != true or not _finite_number(passenger.get("chrono_slow_timer"))): return false
 			if passenger.has("disguise") and not _valid_disguise(passenger.id, passenger.disguise, data): return false
 		if i < count:
+			if not _reference(state.get("reinforce_group", -1), 10): return false
 			if data.buildings[i].id == "airstrip" and (not _finite_number(state.get("drop_left")) or state.drop_left < 0 or state.drop_left > GameData.SUPPORT_COOLDOWN): return false
 			continue
 		var unit: Dictionary = data.units[i - count]
@@ -136,6 +152,8 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 			if not _finite_number(state.get("air_altitude")) or state.air_altitude <= 0 or state.air_altitude > Unit.DROP_HEIGHT: return false
 		if not _finite_number(state.get("offensive_start", -1.0)): return false
 		if state.has("stance") and (not state.stance is int or state.stance not in Unit.Stance.values()): return false
+		if state.has("maneuver") and not _valid_maneuver(state.maneuver): return false
+		if state.has("priority") and (not state.priority is int or state.priority < 0 or state.priority >= Unit.PRIORITIES.size()): return false
 		if state.has("focus_armor") and not state.focus_armor is String: return false
 		if state.has("_prone") and not _finite_number(state._prone): return false
 		var mode = unit.get("order_mode", Unit.OrderMode.IDLE)

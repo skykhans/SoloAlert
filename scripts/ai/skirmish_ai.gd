@@ -5,12 +5,25 @@ extends Node
 const EconomyPlanner := preload("res://scripts/ai/economy_planner.gd")
 const TacticalAI := preload("res://scripts/ai/tactical_ai.gd")
 
+enum Style { BALANCED, RUSH, DEFEND, ECONOMY, ARMOR, AIR, NAVAL, RAID, TECH }
+const DIFFICULTIES := ["easy", "normal", "brutal", "fair"]
+const WAVE_SIZE := [0, -2, 2, 1, 2, -1, 0, -3, 1]
+const WAVE_DELAY := [1.0, 0.75, 1.25, 0.95, 1.1, 0.85, 1.0, 0.55, 1.15]
+
 static var _obs_stamp_counter: int = 0
 
 var world_ref: Node = null
 var team: int = GameData.Team.ENEMY
 var faction: String = "soviet"
-var difficulty: String = "normal" # "easy", "normal", "brutal"
+var difficulty := "normal"
+var coalition_enemy := false
+var hard: bool:
+	get: return difficulty in ["brutal", "fair"]
+var failed_waves := 0
+var refineries := {}
+var generators: Array[Building] = []
+var defenses: Array[Building] = []
+var ahead := false
 
 var style := 0
 var _contacts: Array[EntityBase] = []
@@ -44,6 +57,7 @@ func _init() -> void:
 func setup(world: Node, ai_team: int, ai_faction: String, ai_diff: String) -> void:
 	world_ref = world
 	team = ai_team
+	coalition_enemy = world.match_config.get("rules", {}).get("coalition", false) and not world.allied(team, GameData.Team.PLAYER)
 	faction = ai_faction
 	style = int(world.team_state[team].get("style", 0))
 	difficulty = ai_diff
@@ -52,12 +66,12 @@ func setup(world: Node, ai_team: int, ai_faction: String, ai_diff: String) -> vo
 			_wave_threshold = 5
 			_income_mult = 0.78
 			_think_timer = 1.8
-		"brutal":
-			_wave_threshold = 9
-			_income_mult = 1.35
+		"brutal", "fair":
+			_wave_threshold = 6
+			_income_mult = 1.35 if difficulty == "brutal" else 1.0
 			_think_timer = 0.45
 		_:
-			_wave_threshold = 7
+			_wave_threshold = 5
 			_income_mult = 1.0
 			_think_timer = 0.9
 
@@ -66,7 +80,7 @@ func setup(world: Node, ai_team: int, ai_faction: String, ai_diff: String) -> vo
 	if seats > 2:
 		var slot := posmod(team + int(world.match_config.seed), seats)
 		_think_timer -= minf(_think_timer, 0.8) * slot / seats
-	_wave_threshold += [0, -2, 2][style]
+	_wave_threshold = maxi(3, _wave_threshold + WAVE_SIZE[style])
 
 func get_income_multiplier() -> float:
 	return _income_mult
@@ -88,14 +102,14 @@ func has_contact(entity: EntityBase) -> bool:
 	return get_contact_set().has(entity)
 
 func _process(delta: float) -> void:
-	if world_ref == null or world_ref.match_ended:
+	if world_ref == null or world_ref.match_ended or world_ref.team_state[team].get("eliminated", false):
 		return
 	_attack_cd = maxf(0.0, _attack_cd - delta)
 	_scout_cd -= delta
 	_memory_time -= delta
 	_think_timer -= delta
 	if _think_timer <= 0.0:
-		_think_timer = 1.5 if difficulty == "easy" else (0.55 if difficulty == "brutal" else 0.95)
+		_think_timer = 1.5 if difficulty == "easy" else (0.35 if hard else 0.65)
 		_tick_ai()
 
 func _tick_ai() -> void:
@@ -105,10 +119,13 @@ func _tick_ai() -> void:
 	if not world_ref.has_building_type(team, "con_yard"):
 		for u: Unit in world_ref.get_team_units(team):
 			if u.entity_id == "mcv":
+				if _expansion_target != Vector2.ZERO:
+					if u.order_mode == Unit.OrderMode.MOVE and not u.path.is_empty() and u.position.distance_to(_expansion_target) > 16: break
+					_expansion_target = Vector2.ZERO
 				if world_ref.deploy_mcv(u): return
 				_economy.relocate_mcv(u)
 				break
-	else:
+	elif not _economy.evacuate_yard():
 		_economy.manage_expansion_mcv()
 
 	# Place finished refineries before deciding whether to replace a miner.
@@ -140,11 +157,21 @@ func _tick_ai() -> void:
 
 func _remember_composition() -> void:
 	var counts := {"air": 0, "armor": 0, "infantry": 0}
+	refineries.clear()
+	generators.clear()
+	defenses.clear()
 	for contact in _contacts:
+		if contact is Building:
+			if contact.entity_id == "refinery": refineries[contact.team] = refineries.get(contact.team, 0) + 1
+			if contact.entity_id in ["power_plant", "nuclear_reactor"]: generators.append(contact)
+			if contact._has_weapon and not contact._is_aa_intercept: defenses.append(contact)
+			continue
 		if not contact is Unit or contact._is_naval or contact.can_harvest: continue
 		if contact.is_air: counts.air += 1
 		elif contact.is_infantry: counts.infantry += 1
 		elif contact._aw_valid: counts.armor += 1
+	# Compare visible mining capacity with our operating mines and reserve.
+	ahead = not refineries.is_empty() and world_ref.get_credits(team) >= 2400 and world_ref.count_building_type(team, "refinery") > refineries.values().max() and world_ref.count_unit_type(team, "harvester") >= 2
 	for kind in counts:
 		if counts[kind] > 0: _sightings[kind] = {"count":counts[kind], "until":world_ref.elapsed_time + 18.0}
 		elif _sightings.has(kind) and _sightings[kind].until <= world_ref.elapsed_time: _sightings.erase(kind)
@@ -154,6 +181,11 @@ func remembered_count(kind: String, observed: int) -> int:
 	return _sightings[kind].count
 
 func forget_intel() -> void:
+	failed_waves = 0
+	refineries.clear()
+	generators.clear()
+	defenses.clear()
+	ahead = false
 	_sightings.clear()
 	_offensive.clear()
 	_known_bases.clear()

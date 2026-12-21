@@ -146,6 +146,14 @@ class TargetSearch:
 					if cx - ring >= lo_x and (sm[row + rx0] & enemy_mask) != 0: _scan_bucket(grid[row + rx0])
 					if cx + ring <= hi_x and (sm[row + rx1] & enemy_mask) != 0: _scan_bucket(grid[row + rx1])
 
+	func _preferred(target: EntityBase) -> bool:
+		match shooter.priority:
+			1: return target._is_aa_intercept if target is Building else target._aw_can_air or target._aa_range > 0
+			2: return target is Unit and target._aw_valid and (target._aw_min_range > 0 or target._aw_range >= 280) and not target.is_air
+			3: return target is Unit and not target.is_infantry and not target._is_fleet and not target.can_harvest
+			4: return target is Building
+		return false
+
 	func _scan_bucket(units: Array) -> void:
 		for u: Unit in units:
 			if u._side == my_side or not u.is_alive or u.incoming_damage >= u.hp:
@@ -191,6 +199,7 @@ class TargetSearch:
 							continue
 				if w_needs_water_line and shooter != null and not world.battle_map.clear_water_line(shooter.position, upos, u):
 					continue
+			if shooter != null and shooter.maneuver.has("area") and not shooter.maneuver.area.has_point(upos): continue
 			var sc: float = d2 * unit_weight
 			if shooter != null and shooter.focus_armor != "" and u.armor_type != shooter.focus_armor: sc += r2
 			if u.is_air and (w_can_air or multi_weapon):
@@ -204,6 +213,7 @@ class TargetSearch:
 				sc *= 0.25
 			if needs_chase:
 				sc += r2 * 2.0
+			if shooter != null and shooter.priority != 0 and not _preferred(u): sc += r2 * 4.0
 			if sc >= best_score:
 				continue
 			# Visibility & cloak check last (only for units that actually beat best_score!)
@@ -246,7 +256,9 @@ class TargetSearch:
 					var needs_chase: bool = shooter != null and dist > w_reach
 					if needs_chase and shooter_idle:
 						continue
+					if shooter != null and shooter.maneuver.has("area") and not shooter.maneuver.area.has_point(bpos): continue
 					var sc: float = dist * dist * b_weight
+					if shooter != null and shooter.priority != 0 and not _preferred(b): sc += r2 * 4.0
 					if b.incoming_damage >= b.hp: continue
 					if shooter != null and shooter.focus_armor != "" and b.armor_type != shooter.focus_armor: sc += r2
 					if needs_chase:
@@ -534,8 +546,7 @@ static func apply_area_damage(world: BattleWorld, center: Vector2, splash_rad: f
 		return
 
 	var hit_buildings: Array[Building] = []
-	var wall_reach := maxf(18.0, splash_rad * 0.5)
-	var b_search := maxf(splash_rad, wall_reach) + world.spatial.max_building_radius
+	var b_search := splash_rad + world.spatial.max_building_radius
 	var bx0: int = maxi(0, floori((center.x - b_search) * SpatialIndex.INV_BUCKET))
 	var by0: int = maxi(0, floori((center.y - b_search) * SpatialIndex.INV_BUCKET))
 	var bx1: int = mini(SpatialIndex.GRID_W - 1, floori((center.x + b_search) * SpatialIndex.INV_BUCKET))
@@ -547,20 +558,18 @@ static func apply_area_damage(world: BattleWorld, center: Vector2, splash_rad: f
 			var barr = b_grid[brow + bx]
 			if barr == null: continue
 			for b: Building in barr:
-				if not b.is_alive or b.team == GameData.Team.NEUTRAL:
-					continue
-				var same_side := b._side == atk_side
-				var dist := center.distance_to(b.position)
-				if same_side:
-					if force_fire and b.entity_id == "wall" and dist <= b.radius + wall_reach:
+				if not b.is_alive: continue
+				if b.team == GameData.Team.NEUTRAL or b._side == atk_side:
+					# Only a deliberate hit inside the footprint can damage a protected building.
+					if force_fire and b.team in [attacker_team, GameData.Team.NEUTRAL] and Rect2i(b.grid_origin, b.grid_size).has_point(world.battle_map.world_to_cell(center)):
 						hit_buildings.append(b)
-				elif dist - b.radius * 0.65 <= splash_rad:
+				elif center.distance_to(b.position) - b.radius * 0.65 <= splash_rad:
 					hit_buildings.append(b)
 	for b in hit_buildings:
 		if not is_instance_valid(b) or not b.is_alive: continue
 		var d: float = maxf(0.0, center.distance_to(b.position) - b.radius * 0.65)
 		var falloff: float = lerpf(1.0, 0.45, clampf(d * inv_splash, 0.0, 1.0))
-		var dmg_team: int = b.team if (force_fire and b._side == atk_side and b.entity_id == "wall") else attacker_team
+		var dmg_team: int = b.team if b.team == GameData.Team.NEUTRAL else attacker_team
 		b.take_damage(base_dmg * falloff, dmg_type, dmg_team, attacker_ref)
 
 	var bmap := world.battle_map
@@ -579,7 +588,10 @@ static func apply_area_damage(world: BattleWorld, center: Vector2, splash_rad: f
 				for x in range(-radius, radius + 1):
 					var cx := cell.x + x
 					if cx < 0 or cx >= bmap.side: continue
-					if bmap.grid[row + cx] == GameData.TileType.TREE:
-						var c := Vector2i(cx, cy)
-						if bmap.cell_to_world(c).distance_squared_to(center) <= splash2:
-							bmap.destroy_tree(c)
+					var tile := bmap.grid[row + cx]
+					if not force_fire and tile != GameData.TileType.TREE: continue
+					var c := Vector2i(cx, cy)
+					var pos := bmap.cell_to_world(c)
+					if not (force_fire and c == cell) and pos.distance_squared_to(center) > splash2: continue
+					if tile == GameData.TileType.TREE: world.fx.fallen_tree(pos, center)
+					bmap.clear_vegetation(c, tile)

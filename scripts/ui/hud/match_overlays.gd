@@ -314,14 +314,16 @@ static func show_match_finished(hud: BattleHUD, victory: bool, summary: Dictiona
 		previous = row.points
 		var st: Dictionary = row.stats
 		var name := hud.tr("SEAT_PLAYER") if row.seat == 0 else hud.tr("SEAT_AI") % row.seat
-		_rank_row(hud, [rank, name + " · " + row.country, row.side + 1, row.points, int(st.credits_earned), int(st.get("ore_delivered", 0)), int(st.units_killed), int(st.buildings_destroyed), int(st.units_lost)], GameData.COLORS[row.color])
+		var team := str(row.side + 1)
+		if row.eliminated: team += " · " + hud.tr("MATCH_ELIMINATED")
+		_rank_row(hud, [rank, name + " · " + row.country, team, row.points, int(st.credits_earned), int(st.get("ore_delivered", 0)), int(st.units_killed), int(st.buildings_destroyed), int(st.units_lost)], GameData.COLORS[row.color])
 	hud._end_overlay.visible = true
 	hud.get_tree().paused = true
 
 static func _rank_row(hud: BattleHUD, values: Array, color: Color) -> void:
-	for value in values:
+	for i in values.size():
 		var label := Label.new()
-		label.text = str(value)
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.text = str(values[i])
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if i == 1 else HORIZONTAL_ALIGNMENT_CENTER
 		label.add_theme_color_override("font_color", color)
 		hud._ranking.add_child(label)

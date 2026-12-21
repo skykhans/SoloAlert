@@ -8,7 +8,7 @@ const MIN_ZOOM := 1.2
 const MAX_ZOOM := 2.4
 const PAN_SPEED: float = 820.0
 const EDGE_MARGIN := 48.0
-const EDGE_SPEED := 1080.0
+const EDGE_SPEED := 1920.0
 const FOLLOW_FRACTION := 0.30
 const SIDEBAR_WIDTH: float = 304.0
 
@@ -20,7 +20,6 @@ var _right_dragging := false
 var _right_origin := Vector2.ZERO
 var _shake_strength: float = 0.0
 var _follow_offset := Vector2.ZERO
-var _edge_velocity := Vector2.ZERO
 var _zoom_goal := FIELD_ZOOM.x
 var _anchor := Vector2.ZERO
 var tracking: Array[Unit] = []
@@ -36,7 +35,6 @@ func configure_bounds(size: Vector2) -> void:
 	_zoom_goal = zoom.x
 	tracking.clear()
 	_follow_offset = Vector2.ZERO
-	_edge_velocity = Vector2.ZERO
 	_glide_target = Vector2.INF
 	_middle_dragging = false
 	_right_down = false
@@ -56,7 +54,6 @@ func jump_to(world_pos: Vector2) -> void:
 	tracking.clear()
 	_zoom_goal = zoom.x
 	_follow_offset = Vector2.ZERO
-	_edge_velocity = Vector2.ZERO
 	_glide_target = Vector2.INF
 	position = _bounded(world_pos)
 	force_update_scroll()
@@ -65,13 +62,12 @@ func glide_to(world_pos: Vector2) -> void:
 	tracking.clear()
 	_zoom_goal = zoom.x
 	_follow_offset = Vector2.ZERO
-	_edge_velocity = Vector2.ZERO
 	_glide_target = _bounded(world_pos)
 
 func add_shake(amount: float) -> void:
 	_shake_strength = minf(24.0, _shake_strength + amount * float(Profile.option("shake_scale", 1.0)))
 
-func handle_camera_input(event: InputEvent) -> bool:
+func handle_camera_input(event: InputEvent, forming := false) -> bool:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.pressed and mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
@@ -97,12 +93,11 @@ func handle_camera_input(event: InputEvent) -> bool:
 			movement = event.position - _right_origin
 			if movement.length_squared() < 25.0: return false
 			_right_dragging = true
-		jump_to(position - movement / zoom)
+		if not (forming and _right_down): jump_to(position - movement / zoom)
 	return false
 
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT]:
-		_edge_velocity = Vector2.ZERO
 		_follow_offset = Vector2.ZERO
 		_middle_dragging = false
 		_right_down = false
@@ -130,13 +125,17 @@ func track_movement(origin: Vector2, dest: Vector2) -> void:
 	if movement.y * outwards.y > 0 and absf(outwards.y) > absf(_follow_offset.y):
 		_follow_offset.y = outwards.y
 
+static func _edge_rate(distance: float) -> float:
+	if distance >= EDGE_MARGIN: return 0.0
+	return lerpf(1.0, 0.42, smoothstep(3.0, EDGE_MARGIN, distance))
+
 static func edge_direction(pixel: Vector2, size: Vector2) -> Vector2:
 	if pixel.x < 0 or pixel.y < 0 or pixel.x > size.x or pixel.y > size.y: return Vector2.ZERO
 	var direction := Vector2.ZERO
 	var field_right := size.x - SIDEBAR_WIDTH
 	var right := field_right if pixel.x <= field_right else size.x
-	direction.x = smoothstep(3.0, EDGE_MARGIN, pixel.x) - smoothstep(3.0, EDGE_MARGIN, right - pixel.x)
-	direction.y = smoothstep(3.0, EDGE_MARGIN, pixel.y) - smoothstep(3.0, EDGE_MARGIN, size.y - pixel.y)
+	direction.x = _edge_rate(right - pixel.x) - _edge_rate(pixel.x)
+	direction.y = _edge_rate(size.y - pixel.y) - _edge_rate(pixel.y)
 	return direction
 
 func scroll_at(pixel: Vector2) -> Vector2:
@@ -169,11 +168,8 @@ func _pan(direction: Vector2, seconds: float, edge := Vector2.ZERO) -> void:
 		force_update_scroll()
 	var speed := float(Profile.option("pan_speed", 1.0))
 	var pan := direction.limit_length() * PAN_SPEED * seconds * speed
-	if direction == Vector2.ZERO and edge != Vector2.ZERO:
-		_edge_velocity = _edge_velocity.lerp(edge.limit_length() * EDGE_SPEED * speed, 1.0 - exp(-seconds * 16.0))
-		pan = _edge_velocity * seconds
-	else:
-		_edge_velocity = Vector2.ZERO
+	if direction == Vector2.ZERO:
+		pan = edge.limit_length() * EDGE_SPEED * seconds * speed
 	if pan != Vector2.ZERO:
 		tracking.clear()
 	elif not tracking.is_empty():
@@ -213,3 +209,7 @@ func _bounded(point: Vector2) -> Vector2:
 	var extent := world_bounds + Vector2(SIDEBAR_WIDTH / zoom.x, 0)
 	var half := (get_viewport_rect().size / zoom).min(extent) * 0.5
 	return point.clamp(half, extent - half)
+
+# Rotate the artwork in screen space before undoing the camera's depth scale.
+static func sprite_transform(pos: Vector2, angle: float) -> Transform2D:
+	return Transform2D(angle, Vector2.ZERO).scaled(Vector2(1, 1.0 / DEPTH)).translated(pos)
