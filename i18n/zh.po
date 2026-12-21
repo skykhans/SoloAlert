@@ -132,6 +132,9 @@ msgstr " | 电力+%d"
 msgid "BUILD_POWER_LOW"
 msgstr "低电力"
 
+msgid "BUILD_RANGE"
+msgstr "主武器射程 %s 格"
+
 msgid "BUILD_READY"
 msgstr "就绪!"
 
@@ -244,7 +247,7 @@ msgid "ENTITY_BOMB"
 msgstr "%s被安放定时装置，%s"
 
 msgid "ENTITY_ELITE"
-msgstr "★★★ 晋升精英!"
+msgstr "★★★ 晋升精英 · 自动回血"
 
 msgid "ENTITY_REPAIR"
 msgstr "立即维修"
@@ -409,7 +412,7 @@ msgid "MATCH_BUILDINGS"
 msgstr "建造建筑"
 
 msgid "BATTLE_ELIMINATED"
-msgstr "电脑 %d · %s 已灭亡"
+msgstr "%s · %s 已灭亡"
 
 msgid "MATCH_ELIMINATED"
 msgstr "已灭亡"
@@ -453,9 +456,6 @@ msgstr "损失"
 msgid "MATCH_MINING"
 msgstr "交矿量"
 
-msgid "MATCH_MUSIC"
-msgstr "背景音乐"
-
 msgid "MATCH_PAUSED"
 msgstr "战局暂停"
 
@@ -489,6 +489,12 @@ msgstr "保存战局"
 msgid "MATCH_SAVE_ERROR"
 msgstr "存档操作失败"
 
+msgid "MATCH_SUMMARY"
+msgstr "战斗简报"
+
+msgid "MATCH_STANDINGS"
+msgstr "指挥官排名"
+
 msgid "MATCH_SCORE"
 msgstr "指挥评分"
 
@@ -505,7 +511,7 @@ msgid "MATCH_UNITS"
 msgstr "训练单位"
 
 msgid "MATCH_VICTORY"
-msgstr "对战胜利 · VICTORY!"
+msgstr "对战胜利"
 
 msgid "MENU_BACK"
 msgstr "返回主菜单"
@@ -541,7 +547,7 @@ msgid "MENU_GUIDE"
 msgstr "操作指南"
 
 msgid "MENU_GUIDE_BOARD"
-msgstr "• 左键登乘，D 卸载。基地车可搭乘两栖运输艇、海南舰和运输直升机。\n"
+msgstr "• 左键登乘，D 卸载。两栖运输艇和海南舰可混装步兵、战车和基地车。运输直升机也能运基地车。\n"
 
 msgid "MENU_GUIDE_CAMERA"
 msgstr "• 方向键、鼠标贴边或中键拖动平移视角。多选后右拖布阵，Ctrl+右键倒车。\n"
@@ -1499,9 +1505,6 @@ msgstr "定位伤兵"
 
 msgid "PAN_SPEED"
 msgstr "平移"
-
-msgid "ZOOM_SPEED"
-msgstr "缩放"
 
 msgid "SHAKE_SCALE"
 msgstr "震动"

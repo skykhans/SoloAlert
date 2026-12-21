@@ -237,6 +237,8 @@ func _run_all() -> void:
 	var br_center: Vector2 = br0["center"]
 	var br_cell: Vector2i = br0["cells"][0]
 	world.apply_area_damage(br_center, 60.0, 2600.0, "siege", GameData.Team.PLAYER)
+	_assert(br0.intact and is_equal_approx(br0.hp, 1500.0 - 2600.0 * 0.55 * 0.81), "Reinforced bridge survives the first blast")
+	world.apply_area_damage(br_center, 60.0, 1000.0, "siege", GameData.Team.PLAYER)
 	_assert(not bool(br0["intact"]) and not world.battle_map.is_walkable_tile(br_cell), "Siege blast destroys bridge and blocks ground pathing")
 	var br_eng: Unit = world.spawn_unit(GameData.Team.PLAYER, "engineer", br_center + Vector2(-85, 0))
 	br_eng.order_repair_bridge(0)
@@ -244,8 +246,7 @@ func _run_all() -> void:
 	await get_tree().process_frame
 	_assert(bool(br0["intact"]) and world.battle_map.is_walkable_tile(br_cell), "Engineer repairs broken bridge restoring ground crossing")
 
-	# 11. Test Industrial BGM Stream & Save/Load Match Round-Trip
-	_assert(AudioSynth._streams.has("bgm_march") and (AudioSynth._streams["bgm_march"] as AudioStreamWAV).loop_mode == AudioStreamWAV.LOOP_FORWARD, "Looping BGM WAV synthesized cleanly")
+	# 11. Test Save/Load Match Round-Trip
 	var save_path := "user://saves/test_quicksave.json"
 	var saved_cred: int = world.get_credits(GameData.Team.PLAYER)
 	_assert(world.save_match(save_path), "Save match writes JSON snapshot")

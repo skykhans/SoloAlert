@@ -1,103 +1,4 @@
 extends RefCounted
-## Stateless builders for BattleHUD end-game and tactical pause dialogs.
-
-static func build_all(hud: BattleHUD) -> void:
-	build_end_overlay(hud)
-	build_pause_overlay(hud)
-
-static func build_end_overlay(hud: BattleHUD) -> void:
-	hud._end_overlay = ColorRect.new()
-	hud._end_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	hud._end_overlay.color = Color(0.02, 0.03, 0.05, 0.80)
-	hud._end_overlay.visible = false
-	hud._end_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
-	hud.add_child(hud._end_overlay)
-
-	var end_center := CenterContainer.new()
-	end_center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	hud._end_overlay.add_child(end_center)
-
-	var end_panel := PanelContainer.new()
-	end_panel.custom_minimum_size = Vector2(510, 365)
-	end_panel.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.FRAME))
-	end_center.add_child(end_panel)
-
-	var end_pad := MarginContainer.new()
-	end_pad.add_theme_constant_override("margin_left", 26)
-	end_pad.add_theme_constant_override("margin_right", 26)
-	end_pad.add_theme_constant_override("margin_top", 22)
-	end_pad.add_theme_constant_override("margin_bottom", 22)
-	end_panel.add_child(end_pad)
-
-	var end_vbox := VBoxContainer.new()
-	end_vbox.add_theme_constant_override("separation", 16)
-	end_pad.add_child(end_vbox)
-
-	hud._end_title = Label.new()
-	hud._end_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hud._end_title.add_theme_font_size_override("font_size", 28)
-	end_vbox.add_child(hud._end_title)
-
-	var stats := GridContainer.new()
-	stats.columns = 3
-	stats.add_theme_constant_override("h_separation", 6)
-	stats.add_theme_constant_override("v_separation", 6)
-	stats.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	end_vbox.add_child(stats)
-	for caption in [hud.tr("MATCH_DURATION"), hud.tr("MATCH_SCORE"), hud.tr("MATCH_INCOME"), hud.tr("MATCH_BUILDINGS"), hud.tr("MATCH_UNITS"), hud.tr("MATCH_ENEMY_INCOME"), hud.tr("MATCH_DESTROYED"), hud.tr("MATCH_KILLS"), hud.tr("MATCH_LOSSES")]:
-		var cell := PanelContainer.new()
-		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		cell.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		cell.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.WELL))
-		stats.add_child(cell)
-		var pair := VBoxContainer.new()
-		pair.alignment = BoxContainer.ALIGNMENT_CENTER
-		cell.add_child(pair)
-		var label := Label.new()
-		label.text = caption
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		label.add_theme_color_override("font_color", Color("b5c4cb"))
-		pair.add_child(label)
-		var value := Label.new()
-		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		value.add_theme_font_size_override("font_size", 18)
-		value.add_theme_color_override("font_color", Color("ffda86"))
-		pair.add_child(value)
-		hud._end_stats.append(value)
-
-	hud._ranking.columns = 9
-	hud._ranking.add_theme_constant_override("h_separation", 20)
-	end_vbox.add_child(hud._ranking)
-	var end_btns := HBoxContainer.new()
-	end_btns.add_theme_constant_override("separation", 14)
-	end_vbox.add_child(end_btns)
-
-	var details := Button.new()
-	details.text = hud.tr("REPORT_TITLE")
-	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	details.pressed.connect(func(): preload("res://scripts/ui/dialogs/match_report.gd").open(hud))
-	end_btns.add_child(details)
-
-	var replay_btn := Button.new()
-	replay_btn.text = hud.tr("MATCH_REPLAY")
-	replay_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	replay_btn.custom_minimum_size = Vector2(0, 44)
-	UITheme.style_primary_cta(replay_btn)
-	replay_btn.pressed.connect(func() -> void:
-		hud._end_overlay.visible = false
-		hud.restart_match_requested.emit()
-	)
-	end_btns.add_child(replay_btn)
-
-	var lobby_btn := Button.new()
-	lobby_btn.text = hud.tr("MATCH_LOBBY")
-	lobby_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lobby_btn.custom_minimum_size = Vector2(0, 44)
-	lobby_btn.pressed.connect(func() -> void:
-		hud._end_overlay.visible = false
-		hud.return_to_lobby_requested.emit()
-	)
-	end_btns.add_child(lobby_btn)
 
 static func _add_audio_row(parent: Container, channel: String, caption: String) -> void:
 	var row := HBoxContainer.new()
@@ -190,7 +91,6 @@ static func build_pause_overlay(hud: BattleHUD) -> void:
 		spd_row.add_child(sb)
 		hud._pause_speed_btns[sp_val] = sb
 
-	_add_audio_row(pause_vbox, "music", hud.tr("MATCH_MUSIC"))
 	_add_audio_row(pause_vbox, "sfx", hud.tr("MATCH_SFX"))
 	_add_audio_row(pause_vbox, "eva", hud.tr("MATCH_EVA"))
 	hud._pause_edge_btn = CheckButton.new()
@@ -283,47 +183,3 @@ static func build_pause_overlay(hud: BattleHUD) -> void:
 		hud.return_to_lobby_requested.emit()
 	)
 	p_act_row.add_child(p_lobby)
-
-static func show_match_finished(hud: BattleHUD, victory: bool, summary: Dictionary) -> void:
-	var ps: Dictionary = summary.get("ally_stats", summary["player_stats"])
-	var es: Dictionary = summary.get("opponent_stats", summary.get("enemy_stats", {}))
-	var secs: int = int(summary["elapsed"])
-	var mins: int = secs / 60
-	var rem_s: int = secs % 60
-	var score := BattleWorld.score(ps)
-	var title := hud.tr("MATCH_VICTORY") if victory else hud.tr("MATCH_DEFEAT")
-	if summary.get("timed", false):
-		title = hud.tr("MATCH_POINTS_WIN") if victory else hud.tr("MATCH_POINTS_LOSS")
-	if summary.get("draw", false): title = hud.tr("MATCH_POINTS_DRAW")
-	hud._end_title.text = title
-	hud._end_title.add_theme_color_override("font_color", Color("81ebd4") if victory else Color("ff805b"))
-	var values := [
-		"%02d:%02d" % [mins, rem_s], score, "$%d" % ps.get("credits_earned", 0),
-		ps.get("buildings_built", 0), ps.get("units_built", 0), "$%d" % es.get("credits_earned", 0),
-		ps.get("buildings_destroyed", 0), ps.get("units_killed", 0), ps.get("units_lost", 0),
-	]
-	for i in values.size():
-		hud._end_stats[i].text = str(values[i])
-	for cell in hud._ranking.get_children(): cell.free()
-	_rank_row(hud, [hud.tr("MATCH_RANK"), hud.tr("SEAT_COMMANDER"), hud.tr("SEAT_TEAM"), hud.tr("MATCH_POINTS"), hud.tr("MATCH_TOTAL"), hud.tr("MATCH_MINING"), hud.tr("MATCH_KILLED"), hud.tr("MATCH_DEMOLISHED"), hud.tr("MATCH_LOST")], Color("ffe4ac"))
-	var rank := 0
-	var previous := -1
-	for i in summary.standings.size():
-		var row: Dictionary = summary.standings[i]
-		if row.points != previous: rank = i + 1
-		previous = row.points
-		var st: Dictionary = row.stats
-		var name := hud.tr("SEAT_PLAYER") if row.seat == 0 else hud.tr("SEAT_AI") % row.seat
-		var team := str(row.side + 1)
-		if row.eliminated: team += " · " + hud.tr("MATCH_ELIMINATED")
-		_rank_row(hud, [rank, name + " · " + row.country, team, row.points, int(st.credits_earned), int(st.get("ore_delivered", 0)), int(st.units_killed), int(st.buildings_destroyed), int(st.units_lost)], GameData.COLORS[row.color])
-	hud._end_overlay.visible = true
-	hud.get_tree().paused = true
-
-static func _rank_row(hud: BattleHUD, values: Array, color: Color) -> void:
-	for i in values.size():
-		var label := Label.new()
-		label.text = str(values[i])
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if i == 1 else HORIZONTAL_ALIGNMENT_CENTER
-		label.add_theme_color_override("font_color", color)
-		hud._ranking.add_child(label)

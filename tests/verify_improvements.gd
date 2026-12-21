@@ -180,19 +180,22 @@ func verify_balance_and_visual_fixes() -> void:
 	check(td_dps > griz_dps * 1.4 and float(td_def.weapon.range) > float(griz_def.weapon.range),
 		"Germany Tank Destroyer meaningfully outperforms Grizzly vs armor (DPS %.1f vs %.1f)" % [td_dps, griz_dps])
 
-	# Libya demo_truck destroys full-HP Power Plant (750 HP)
+	# A close detonation can still destroy a full-health power plant.
 	var pp := world.place_building(1, "power_plant", Vector2i(50, 50), true)
 	var truck := world.spawn_unit(0, "demo_truck", pp.position + Vector2(28, 0))
 	truck._destroy(0)
 	check(not pp.is_alive, "Libya Demo Truck blast destroys full-HP Power Plant")
 
-	# UK sniper one-shots medium-armor infantry (Tesla Trooper 220 HP)
+	# Medium armor survives one sniper hit.
 	var sniper := world.spawn_unit(0, "sniper", Vector2(1000, 1000))
 	var tesla := world.spawn_unit(1, "tesla_trooper", Vector2(1150, 1000))
 	world.fire_weapon(sniper, tesla, sniper.def_data.weapon, sniper.position)
 	for _i in 30:
 		world.fx._process(0.05)
-	check(not tesla.is_alive, "UK Sniper one-shots medium-armor infantry")
+	check(tesla.is_alive and is_equal_approx(tesla.hp, 275.0 - 220.0 * 1.2 * 0.81), "Tesla trooper survives a sniper hit")
+	world.fire_weapon(sniper, tesla, sniper.def_data.weapon, sniper.position)
+	world.fx._process(1.0)
+	check(not tesla.is_alive, "Second sniper hit finishes the wounded trooper")
 
 	# Chrono Legionnaire cannot target high-flying Kirov
 	var legion := world.spawn_unit(0, "chrono_legion", Vector2(1000, 1200))
@@ -222,8 +225,8 @@ func verify_building_spatial_index() -> void:
 
 func verify_audio_buses_and_eva() -> void:
 	check(AudioServer.get_bus_index("SFX") >= 0 and AudioServer.get_bus_index("UI") >= 0
-		and AudioServer.get_bus_index("BGM") >= 0 and AudioServer.get_bus_index("EVA") >= 0,
-		"AudioSynth sets up dedicated SFX/UI/BGM/EVA buses")
+		and AudioServer.get_bus_index("BGM") == -1 and AudioServer.get_bus_index("EVA") >= 0,
+		"Audio uses SFX, UI and EVA buses without background music")
 	var master_idx := AudioServer.get_bus_index("Master")
 	var has_limiter := false
 	for i in range(AudioServer.get_bus_effect_count(master_idx)):
@@ -231,9 +234,6 @@ func verify_audio_buses_and_eva() -> void:
 			has_limiter = true
 			break
 	check(has_limiter, "Master bus has AudioEffectLimiter preventing clipping")
-	for track in ["bgm_march", "bgm_allied", "bgm_soviet"]:
-		var wav := AudioSynth._ensure_stream(track)
-		check(wav != null and wav.loop_mode == AudioStreamWAV.LOOP_FORWARD, "BGM track '%s' synthesizes as looping WAV" % track)
 	for sfx in ["repair", "victory_stinger", "defeat_stinger"]:
 		check(AudioSynth._ensure_stream(sfx) != null, "SFX '%s' synthesizes cleanly" % sfx)
 	var eva_cues := [
@@ -247,8 +247,6 @@ func verify_audio_buses_and_eva() -> void:
 		if AudioSynth._ensure_eva_stream(cue) != null:
 			loaded_eva += 1
 	check(loaded_eva == eva_cues.size(), "All %d Chinese EVA voice cues load cleanly (%d/%d)" % [eva_cues.size(), loaded_eva, eva_cues.size()])
-	AudioSynth.stop_bgm()
-	check(AudioSynth._bgm_player.stream == null, "stop_bgm clears active stream reference")
 
 func verify_ai_anti_stalemate() -> void:
 	world.start_match({"map_id": "ore_valley", "seed": 2026, "fog_enabled": false, "ai_difficulty": "normal"})

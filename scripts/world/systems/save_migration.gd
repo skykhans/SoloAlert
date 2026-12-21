@@ -121,6 +121,24 @@ static func migrate(data: Dictionary, snapshot: Dictionary) -> int:
 	if data.version < 8: _migrate_countries(data, snapshot)
 	return returned
 
+static func upgrade_health(data: Dictionary, snapshot: Dictionary) -> void:
+	for site in data.buildings: _upgrade_health(site, GameData.BUILDINGS[site.id])
+	for unit in data.units: _upgrade_health(unit, GameData.UNITS[unit.id])
+	for state in snapshot.get("entities", []):
+		for rider in state.passengers: _upgrade_health(rider, GameData.UNITS[rider.id])
+		if state.has("parasite_hp"): state.parasite_hp *= GameData.HEALTH_SCALE
+	for shot in snapshot.get("projectiles", []):
+		if shot.has("plane_hp"): shot.plane_hp *= GameData.UNITS.carrier.plane_hp / 75.0
+	for bridge in data.get("bridges", []): bridge.hp *= GameData.HEALTH_SCALE
+
+static func _upgrade_health(record: Dictionary, item: Dictionary) -> void:
+	if record.get("max_hp", 0) <= 0: return
+	var rank := int(record.get("vet_rank", record.get("rank", 0)))
+	var base := roundi(item.hp * GameData.HEALTH_SCALE)
+	var maximum := roundi(base * (1.55 if rank >= 2 else 1.25 if rank == 1 else 1.0))
+	record.hp = maximum * float(record.get("hp", record.max_hp)) / record.max_hp
+	record.max_hp = maximum
+
 static func _migrate_plans(state: Dictionary) -> bool:
 	if not state.get("stolen_plans") is Array or state.get("faction") not in GameData.LAB_BLUEPRINTS: return false
 	if not state.get("queues") is Dictionary or not state.queues.get("infantry") is Array: return false

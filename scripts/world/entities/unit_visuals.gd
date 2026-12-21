@@ -34,7 +34,7 @@ static func build_sprites(u: Unit, world: Node) -> void:
 		u._visual_width = SpriteAtlas.GROUND_WIDTH[u.entity_id]
 		lift = 0.085
 	elif u.is_infantry:
-		if u.entity_id in SpriteAtlas.GROUND_CREW:
+		if SpriteAtlas.PLA_MODEL_SOURCES.get(u.entity_id, u.entity_id) in SpriteAtlas.GROUND_CREW:
 			u._hull_sprite.hframes = SpriteAtlas.POSES
 			u._hull_sprite.vframes = 8
 		u._visual_width = SpriteAtlas.DOG_WIDTH if u.entity_id == "guard_dog" else SpriteAtlas.INFANTRY_WIDTH
@@ -45,7 +45,7 @@ static func build_sprites(u: Unit, world: Node) -> void:
 	u._hull_sprite.offset.y = -pixels * lift
 	u._hull_scale = u._visual_width / pixels
 	u._hull_sprite.scale = size / pixels
-	u._wheels = u.entity_id in ["harvester", "ifv", "flak_track", "demo_truck", "v3_launcher", "weishi", "hq9"]
+	u._wheels = u.entity_id in ["harvester", "ifv", "flak_track", "demo_truck", "v3_launcher", "weishi", "hq9", "type08", "type11"]
 	if not u.is_infantry and not u._is_drone and not u._is_fleet:
 		u._hull_sprite.material = SpriteAtlas.drive_materials[SpriteAtlas.DRIVE_FRAMES if u._wheels else 0]
 	u.add_child(u._hull_sprite)
@@ -186,7 +186,7 @@ static func advance_exit(u: Unit, delta: float) -> void:
 static func update_ground(u: Unit, delta: float, moved: bool) -> void:
 	var travel := (u.move_speed if u._exit_time > 0 else u._ground_speed) * delta
 	if u.is_infantry:
-		if u._is_tanya and u.swimming():
+		if u.swimming():
 			u._stride = fposmod(u._stride + delta * 6.0, TAU)
 			u._hull_sprite.hframes = 1
 			u._hull_sprite.vframes = 1
@@ -198,7 +198,7 @@ static func update_ground(u: Unit, delta: float, moved: bool) -> void:
 			u._hull_sprite.region_rect = Rect2(Vector2(0, row * frame.y), frame * Vector2(1, 0.62))
 			u.queue_redraw()
 			return
-		if u._is_tanya and u._hull_sprite.region_enabled:
+		if u._can_swim and u._hull_sprite.region_enabled:
 			u._hull_sprite.region_enabled = false
 			u._hull_sprite.hframes = SpriteAtlas.POSES
 			u._hull_sprite.vframes = 8

@@ -196,7 +196,7 @@ func _load_saved_match(path: String) -> void:
 func _show_lobby() -> void:
 	get_tree().paused = false
 	Engine.time_scale = 1.0
-	AudioSynth.stop_bgm()
+	AudioSynth.stop_battle_audio()
 	_battle_world.visible = false
 	_battle_world.process_mode = Node.PROCESS_MODE_DISABLED
 	_battle_world._clear_world()

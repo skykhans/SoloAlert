@@ -347,14 +347,17 @@ func pick_infantry(troops: Array[Unit] = []) -> String:
 	var rifleman: String = GameData.FACTIONS[producer.faction].rifleman
 	if rifleman == "pla" and w.count_unit_type(t, rifleman) + w.get_item_queue_count(t, rifleman) < 3:
 		return rifleman
-	var specialist := counter_unit(["sniper", "desolator"], infantry, null, troops)
+	var specialist := counter_unit(["sniper", "desolator", "pla_marksman"], infantry, null, troops)
 	if not specialist.is_empty(): return specialist
 	var r: float = ai.world_ref.ai_rng.randf()
 	for id in ["sniper", "desolator", "terrorist"]:
 		if needs_unit(id): return id
 	for unlocked in w.team_state[t].stolen_plans:
 		if needs_unit(unlocked): return unlocked
-	if producer.faction == "china": return rifleman
+	if producer.faction == "china":
+		if r < 0.32 and w.can_queue_item(t, "pla_at"): return "pla_at"
+		if not ai._crossing.is_empty() and r < 0.60 and w.can_queue_item(t, "pla_marine"): return "pla_marine"
+		return rifleman
 	if producer.faction == "allied":
 		if ai.difficulty != "easy" and needs_unit("chrono_legion"): return "chrono_legion"
 		if w.can_queue_item(t, "sky_trooper") and r < 0.34:
@@ -436,15 +439,16 @@ func pick_vehicle(troops: Array[Unit] = []) -> String:
 		var sea_focus: bool = not ai._crossing.is_empty() or enemy_naval
 		var cap_ship_limit: int = 2 if (sea_focus and w.get_credits(t) >= 2200) else 1
 		if enemy_naval:
-			for id in ["submarine", "dolphin", "squid"]:
+			for id in ["type022", "submarine", "dolphin", "squid"]:
 				var cnt: int = w.count_unit_type(t, id) + w.get_item_queue_count(t, id)
 				if w.can_queue_item(t, id) and cnt < (2 if sea_focus and w.get_credits(t) >= 1800 else 1): return id
 		if w.has_building_type(t, "dock") and w.count_unit_type(t, "cutter") > 0:
 			if sea_focus and w.get_credits(t) >= GameData.UNITS.hainan.cost and needs_unit("hainan"): return "hainan"
-			for ship in ["carrier", "missile_ship"]:
+			for ship in ["type055", "carrier", "missile_ship"]:
 				var cnt: int = w.count_unit_type(t, ship) + w.get_item_queue_count(t, ship)
 				if w.can_queue_item(t, ship) and cnt < cap_ship_limit and w.get_credits(t) >= GameData.UNITS[ship].cost: return ship
-		if not ai._crossing.is_empty() and w.can_queue_item(t, "kirov") and w.count_unit_type(t, "kirov") < 2:
+		var send_bomber := not ai._crossing.is_empty() or (ai.faction == "china" and r < 0.16 and aircraft == 0)
+		if send_bomber and w.can_queue_item(t, "kirov") and w.count_unit_type(t, "kirov") + w.get_item_queue_count(t, "kirov") < 2:
 			return "kirov"
 		for id in ["j20", "wing", "cutter"]:
 			if not w.can_queue_item(t, id): continue
@@ -457,6 +461,8 @@ func pick_vehicle(troops: Array[Unit] = []) -> String:
 	if factory.faction == "china":
 		if r < 0.24 and w.can_queue_item(t, "hq9"): return "hq9"
 		if r < 0.48 and w.can_queue_item(t, "weishi"): return "weishi"
+		if r < 0.63 and w.can_queue_item(t, "type11"): return "type11"
+		if r >= 0.83 and w.can_queue_item(t, "type08"): return "type08"
 		return "type99"
 	if factory.faction == "allied":
 		if enemy_air and r < 0.42 and w.can_queue_item(t, "ifv"):

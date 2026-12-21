@@ -1,27 +1,25 @@
 class_name RTSCamera
 extends Camera2D
-## Keep the world point under the mouse stationary while zooming.
 
 const DEPTH := 0.72
-const FIELD_ZOOM := Vector2(1.0, DEPTH) * 1.8
-const MIN_ZOOM := 1.2
-const MAX_ZOOM := 2.4
+const FIELD_ZOOM := Vector2(1.0, DEPTH) * 1.2
 const PAN_SPEED: float = 820.0
 const EDGE_MARGIN := 48.0
-const EDGE_SPEED := 1920.0
+const EDGE_SPEED := 1120.0
+const SIDEBAR_DWELL := 0.14
 const FOLLOW_FRACTION := 0.30
 const SIDEBAR_WIDTH: float = 304.0
 
 var world_bounds: Vector2 = Vector2.ONE * GameData.MAP_WIDTH * GameData.TILE_SIZE
 var edge_scroll_enabled: bool = true
+var _edge_velocity := Vector2.ZERO
+var _sidebar_hover := 0.0
 var _middle_dragging: bool = false
 var _right_down := false
 var _right_dragging := false
 var _right_origin := Vector2.ZERO
 var _shake_strength: float = 0.0
 var _follow_offset := Vector2.ZERO
-var _zoom_goal := FIELD_ZOOM.x
-var _anchor := Vector2.ZERO
 var tracking: Array[Unit] = []
 var _glide_target := Vector2.INF
 
@@ -30,9 +28,9 @@ func _ready() -> void:
 	position_smoothing_enabled = false
 
 func configure_bounds(size: Vector2) -> void:
+	_reset_edge()
 	world_bounds = size
 	zoom = FIELD_ZOOM
-	_zoom_goal = zoom.x
 	tracking.clear()
 	_follow_offset = Vector2.ZERO
 	_glide_target = Vector2.INF
@@ -43,6 +41,7 @@ func configure_bounds(size: Vector2) -> void:
 	position = _bounded(position)
 
 func toggle_tracking(squad: Array[Unit]) -> void:
+	_reset_edge()
 	if tracking == squad:
 		tracking.clear()
 	else:
@@ -51,16 +50,16 @@ func toggle_tracking(squad: Array[Unit]) -> void:
 		_follow_offset = Vector2.ZERO
 
 func jump_to(world_pos: Vector2) -> void:
+	_reset_edge()
 	tracking.clear()
-	_zoom_goal = zoom.x
 	_follow_offset = Vector2.ZERO
 	_glide_target = Vector2.INF
 	position = _bounded(world_pos)
 	force_update_scroll()
 
 func glide_to(world_pos: Vector2) -> void:
+	_reset_edge()
 	tracking.clear()
-	_zoom_goal = zoom.x
 	_follow_offset = Vector2.ZERO
 	_glide_target = _bounded(world_pos)
 
@@ -70,16 +69,7 @@ func add_shake(amount: float) -> void:
 func handle_camera_input(event: InputEvent, forming := false) -> bool:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
-		if mb.pressed and mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-			var size := get_viewport_rect().size
-			if mb.position.x >= size.x - SIDEBAR_WIDTH: return false
-			tracking.clear()
-			_glide_target = Vector2.INF
-			_follow_offset = Vector2.ZERO
-			_anchor = mb.position - size * 0.5
-			var step := 0.15 * float(Profile.option("zoom_speed", 1.0)) * mb.factor
-			_zoom_goal = clampf(_zoom_goal + (step if mb.button_index == MOUSE_BUTTON_WHEEL_UP else -step), MIN_ZOOM, MAX_ZOOM)
-		elif mb.button_index == MOUSE_BUTTON_RIGHT:
+		if mb.button_index == MOUSE_BUTTON_RIGHT:
 			var click := _right_down and not mb.pressed and not _right_dragging
 			_right_down = mb.pressed
 			_right_dragging = false
@@ -98,6 +88,7 @@ func handle_camera_input(event: InputEvent, forming := false) -> bool:
 
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT]:
+		_reset_edge()
 		_follow_offset = Vector2.ZERO
 		_middle_dragging = false
 		_right_down = false
@@ -126,8 +117,7 @@ func track_movement(origin: Vector2, dest: Vector2) -> void:
 		_follow_offset.y = outwards.y
 
 static func _edge_rate(distance: float) -> float:
-	if distance >= EDGE_MARGIN: return 0.0
-	return lerpf(1.0, 0.42, smoothstep(3.0, EDGE_MARGIN, distance))
+	return 1.0 - smoothstep(2.0, EDGE_MARGIN, distance)
 
 static func edge_direction(pixel: Vector2, size: Vector2) -> Vector2:
 	if pixel.x < 0 or pixel.y < 0 or pixel.x > size.x or pixel.y > size.y: return Vector2.ZERO
@@ -147,10 +137,29 @@ func scroll_at(pixel: Vector2) -> Vector2:
 	if next.y == position.y: direction.y = 0
 	return direction
 
+func _reset_edge() -> void:
+	_edge_velocity = Vector2.ZERO
+	_sidebar_hover = 0.0
+
+func _edge_input(pixel: Vector2, seconds: float) -> Vector2:
+	var size := get_viewport_rect().size
+	if not edge_scroll_enabled or _middle_dragging or _right_down or pixel != pixel.clamp(Vector2.ZERO, size):
+		_reset_edge()
+		return Vector2.ZERO
+	var edge := scroll_at(pixel)
+	# Crossing into the build panel should not nudge the battlefield.
+	if edge.x > 0.0 and pixel.x <= size.x - SIDEBAR_WIDTH:
+		_sidebar_hover += seconds
+		if _sidebar_hover < SIDEBAR_DWELL: edge.x = 0.0
+	else:
+		_sidebar_hover = 0.0
+	return edge
+
 func _process(delta: float) -> void:
 	var move_vec := Input.get_vector("cam_left", "cam_right", "cam_up", "cam_down")
-	var edge := scroll_at(get_viewport().get_mouse_position()) if DisplayServer.window_is_focused() else Vector2.ZERO
-	_pan(move_vec, delta / Engine.time_scale, edge)
+	var seconds := delta / Engine.time_scale
+	var edge := _edge_input(get_viewport().get_mouse_position(), seconds) if DisplayServer.window_is_focused() else Vector2.ZERO
+	_pan(move_vec, seconds, edge)
 
 	if _shake_strength > 0.1:
 		offset = Vector2(randf_range(-_shake_strength, _shake_strength), randf_range(-_shake_strength, _shake_strength))
@@ -160,16 +169,19 @@ func _process(delta: float) -> void:
 		offset = Vector2.ZERO
 
 func _pan(direction: Vector2, seconds: float, edge := Vector2.ZERO) -> void:
-	if zoom.x != _zoom_goal:
-		var point := position + _anchor / zoom
-		var level := lerpf(zoom.x, _zoom_goal, 1.0 - exp(-seconds * 18.0))
-		zoom = Vector2(1.0, DEPTH) * (_zoom_goal if absf(level - _zoom_goal) < 0.001 else level)
-		position = _bounded(point - _anchor / zoom)
-		force_update_scroll()
 	var speed := float(Profile.option("pan_speed", 1.0))
 	var pan := direction.limit_length() * PAN_SPEED * seconds * speed
-	if direction == Vector2.ZERO:
-		pan = edge.limit_length() * EDGE_SPEED * seconds * speed
+	if direction != Vector2.ZERO:
+		_reset_edge()
+	elif edge != Vector2.ZERO or _edge_velocity != Vector2.ZERO:
+		var target := edge.limit_length() * EDGE_SPEED * speed
+		var response := 36.0 if target.length_squared() < _edge_velocity.length_squared() else 13.0
+		# Integrate the velocity curve over this frame for consistent travel at any FPS.
+		var change := (target - _edge_velocity) * (1.0 - exp(-response * seconds))
+		pan = target * seconds - change / response
+		_edge_velocity += change
+		if target == Vector2.ZERO and _edge_velocity.length_squared() < 1.0:
+			_edge_velocity = Vector2.ZERO
 	if pan != Vector2.ZERO:
 		tracking.clear()
 	elif not tracking.is_empty():
@@ -202,7 +214,10 @@ func _pan(direction: Vector2, seconds: float, edge := Vector2.ZERO) -> void:
 		_follow_offset = Vector2.ZERO
 	if pan != Vector2.ZERO:
 		_glide_target = Vector2.INF
-		position = _bounded(position + pan / zoom)
+		var next := position + pan / zoom
+		position = _bounded(next)
+		if position.x != next.x: _edge_velocity.x = 0.0
+		if position.y != next.y: _edge_velocity.y = 0.0
 		force_update_scroll()
 
 func _bounded(point: Vector2) -> Vector2:

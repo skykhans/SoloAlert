@@ -9,7 +9,7 @@ var destroyed := 0
 func sample(world: BattleWorld, last := false) -> void:
 	if not samples.is_empty() and not last and world.elapsed_time < samples[-1].x + 30.0: return
 	var count := world._team_units_ref(0).size()
-	for unit in world._team_units_ref(0): count += unit.passengers.size()
+	for unit in world._team_units_ref(0): count += EntityBase.Logistics.passenger_count(unit)
 	for site in world._team_buildings_ref(0): count += site.passengers.size()
 	var point := Vector3(world.elapsed_time, world.get_credits(0), count)
 	if not samples.is_empty() and is_equal_approx(samples[-1].x, point.x): samples[-1] = point

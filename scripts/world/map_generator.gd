@@ -311,7 +311,8 @@ static func _add_bridge(map: BattleMap, center: Vector2i, half: Vector2i) -> voi
 			if map.get_tile(c) == GameData.TileType.WATER:
 				_raw_set(map,c,GameData.TileType.BRIDGE)
 				cells.append(c)
-	map.bridges.append({"id":map.bridges.size(), "cells":cells, "hp":1200.0, "max_hp":1200.0,
+	var health := 1200.0 * GameData.HEALTH_SCALE
+	map.bridges.append({"id":map.bridges.size(), "cells":cells, "hp":health, "max_hp":health,
 		"intact":true, "center":map.cell_to_world(center)})
 
 static func _paint_organic_dirt(map: BattleMap, rng: RandomNumberGenerator) -> void:

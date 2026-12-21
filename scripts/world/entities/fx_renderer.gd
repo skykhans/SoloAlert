@@ -264,7 +264,6 @@ static func draw_overlay(fx: Node2D) -> void:
 			fx.draw_polyline(arrow, Color(0.06, 0.10, 0.14, alpha * 0.8), 4.0, true)
 			fx.draw_polyline(arrow, Color(col, alpha), 2.0, true)
 
-	var detail: bool = fx.world_ref.camera.zoom.x >= 1.55
 	for action in fx._entries:
 		var t: float = 1.0 - action.life / 0.84
 		var pos: Vector2 = action.pos.lerp(action.end, smoothstep(0.0, 1.0, t) * (0.25 if action.repair else 0.84))
@@ -275,13 +274,13 @@ static func draw_overlay(fx: Node2D) -> void:
 		if action.repair and pose == SpriteAtlas.WORK: fx.draw_circle(pos + pos.direction_to(action.end) * 9.0 - Vector2(0, 8), 2, Color("ffdf81"))
 	for spark in fx._sparks:
 		var age: float = 0.37 - spark.life
-		for j in (7 if detail else 3):
+		for j in 3:
 			var dir := Vector2.from_angle(spark.phase + j * 2.4)
 			var shard: Vector2 = spark.pos + dir * age * (52 + 12 * j) + Vector2.DOWN * age * (315 * age - 72)
 			var tint := Color("ffe18a" if j % 3 else "514739", spark.life / 0.37)
 			fx.draw_line(shard, shard + dir * (3 if j % 3 == 0 else 7), tint, 1.4 if j % 3 else 2.8)
 	for sm in fx._smokes:
-		if not detail and sm.frame % 2 == 0 and sm.r < 7.5: continue
+		if sm.frame % 2 == 0 and sm.r < 7.5: continue
 		var spos: Vector2 = sm["pos"]
 		if not vis.has_point(spos): continue
 		var a: float = clampf(float(sm["life"]) / float(sm["max_life"]), 0.0, 1.0)

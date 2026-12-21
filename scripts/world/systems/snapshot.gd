@@ -1,6 +1,6 @@
 extends RefCounted
 ## Indices refer to the concatenated building and unit lists in this save only.
-const VERSION := 8
+const VERSION := 9
 const COMMON := ["passengers", "iron_curtain_timer", "chrono_slow_timer", "_fire_cd", "_turret_angle"]
 const STRUCTURE := COMMON + ["reinforce_group", "oil_timer", "_smoke_timer", "_build_flash", "_repair_credit"]
 const MOBILE := COMMON + ["priority", "maneuver", "stance", "offensive_start", "focus_armor", "_prone", "unsafe_ore", "avoid_until", "air_slot", "fuel", "landed", "returning", "is_air", "air_altitude", "z_index", "pace", "patrol_end", "target_ore_cell", "target_bridge_id", "_harvest_tick", "_unload_tick", "unload_since", "path", "path_idx",

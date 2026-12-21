@@ -15,6 +15,15 @@ static func _valid_disguise(id: String, mask: Variant, data: Dictionary) -> bool
 	if not GameData.COUNTRIES.has(mask.get("faction")) or model.faction not in ["both", mask.faction]: return false
 	return mask.get("team") is int and mask.team >= 0 and mask.team < data.team_state.size()
 
+static func _valid_passengers(passengers: Array, data: Dictionary, aboard_vehicle := false) -> bool:
+	for passenger in passengers:
+		if not passenger is Dictionary or not passenger.get("id") is String: return false
+		if passenger.has("chrono_primed") and (passenger.chrono_primed != true or not _finite_number(passenger.get("chrono_slow_timer"))): return false
+		if passenger.has("disguise") and not _valid_disguise(passenger.id, passenger.disguise, data): return false
+		if passenger.has("passengers"):
+			if aboard_vehicle or not passenger.passengers is Array or not _valid_passengers(passenger.passengers, data, true): return false
+	return true
+
 static func _valid_maneuver(plan: Variant) -> bool:
 	if not plan is Dictionary: return false
 	if plan.has("reverse") and plan.reverse != true: return false
@@ -110,6 +119,7 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 	for i in total:
 		var state = snapshot.entities[i]
 		if not state is Dictionary or not state.get("passengers") is Array or not _reference(state.get("last"), total): return false
+		if not _valid_passengers(state.passengers, data): return false
 		if state.has("demolition"):
 			var charge = state.demolition
 			if not charge is Dictionary or not _reference(charge.get("attacker"), total, count): return false
@@ -130,10 +140,6 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 				if not host.passengers[0] is Dictionary or host.passengers[0].get("id") != "psion": return false
 			elif owner.id != "psion": return false
 			controllers[index] = true
-		for passenger in state.passengers:
-			if not passenger is Dictionary or not passenger.get("id") is String: return false
-			if passenger.has("chrono_primed") and (passenger.chrono_primed != true or not _finite_number(passenger.get("chrono_slow_timer"))): return false
-			if passenger.has("disguise") and not _valid_disguise(passenger.id, passenger.disguise, data): return false
 		if i < count:
 			if not _reference(state.get("reinforce_group", -1), 10): return false
 			if data.buildings[i].id == "airstrip" and (not _finite_number(state.get("drop_left")) or state.drop_left < 0 or state.drop_left > GameData.SUPPORT_COOLDOWN): return false

@@ -167,7 +167,7 @@ func verify_task06_stats() -> void:
 	w.fire_weapon(apoc, dummy, apoc.get_active_weapon(), apoc.global_position)
 	for _i in 20: w.fx._process(0.05)
 	var apoc_volley := 5000.0 - dummy.hp
-	check(is_equal_approx(apoc_volley, 148.0 * 1.10), "06 Apocalypse dual_shell deals 1.10x base damage (%.2f)" % apoc_volley)
+	check(is_equal_approx(apoc_volley, 148.0 * 1.10 * 0.81), "06 Apocalypse dual_shell deals 1.10x a single hit (%.2f)" % apoc_volley)
 
 	# 3) Tanya C4 effective damage = 1400 * 10.0 = 14000 vs building
 	var tanya := w.spawn_unit(0, "tanya", Vector2(1600, 1400))
@@ -177,7 +177,7 @@ func verify_task06_stats() -> void:
 	tanya.order_attack(b_tgt)
 	tanya._physics_process(0.05)
 	var c4_dealt := 20000.0 - b_tgt.hp
-	check(is_equal_approx(c4_dealt, 14000.0), "06 Tanya C4 deals 1400*10=14000 vs building (%.1f)" % c4_dealt)
+	check(is_equal_approx(c4_dealt, 14000.0 * 0.81), "06 Tanya C4 retains the building multiplier (%.1f)" % c4_dealt)
 
 # =============================================================================
 # TASK 07: Combat Targeting, Min Range, Deploy, Splash, Armor, Vet & Cadence
@@ -282,13 +282,13 @@ func verify_task07_combat() -> void:
 	# 7c. GI movement & deploy damage reduction + stays deployed in-range
 	var gi := w.spawn_unit(0, "gi", Vector2(1300, 1600))
 	var gi_raw_hp := gi.hp
-	gi.take_damage(40.0, "cannon", 1) # light armor: cannon mult = 0.55 -> 22.0
+	gi.take_damage(40.0, "cannon", 1)
 	var undep_dmg := gi_raw_hp - gi.hp
 	gi.hp = gi.max_hp
 	gi.trigger_deploy()
-	gi.take_damage(40.0, "cannon", 1) # deployed: *0.65 -> 26 * 0.55 = 14.3
+	gi.take_damage(40.0, "cannon", 1)
 	var dep_dmg := gi.max_hp - gi.hp
-	check(is_equal_approx(undep_dmg, 22.0) and is_equal_approx(dep_dmg, 14.3),
+	check(is_equal_approx(undep_dmg, 17.82) and is_equal_approx(dep_dmg, undep_dmg * 0.65),
 		"07 GI deploy cuts incoming damage by 35%% (%.2f -> %.2f)" % [undep_dmg, dep_dmg])
 	gi.order_attack_ground(gi.position + Vector2(150, 0))
 	check(gi.deployed, "07 Deployed GI stays deployed when force-firing within deployed range")
@@ -302,9 +302,9 @@ func verify_task07_combat() -> void:
 	# 7d. Splash falloff exact math (units 1.0->0.40 & buildings 1.0->0.45) + garrison multi-shot
 	_start_clean()
 	var c_pos := Vector2(1300, 1300)
-	var u0 := w.spawn_unit(1, "ifv", c_pos) # d=0 -> falloff 1.0 -> 100
-	var u30 := w.spawn_unit(1, "ifv", c_pos + Vector2(30, 0)) # d=30/60 -> falloff 0.70 -> 70
-	var u60 := w.spawn_unit(1, "ifv", c_pos + Vector2(60, 0)) # d=60/60 -> falloff 0.40 -> 40
+	var u0 := w.spawn_unit(1, "ifv", c_pos)
+	var u30 := w.spawn_unit(1, "ifv", c_pos + Vector2(30, 0))
+	var u60 := w.spawn_unit(1, "ifv", c_pos + Vector2(60, 0))
 	var u90 := w.spawn_unit(1, "ifv", c_pos + Vector2(90, 0)) # d=90 > 60+12 -> 0
 	for u in [u0, u30, u60, u90]: u.max_hp = 1000.0; u.hp = 1000.0
 	w.apply_area_damage(c_pos, 60.0, 100.0, "cannon", 0)
@@ -312,8 +312,8 @@ func verify_task07_combat() -> void:
 	b_sp.max_hp = 1000.0; b_sp.hp = 1000.0
 	var b_dist_center := b_sp.global_position + Vector2(30.0 + b_sp.radius * 0.65, 0) # effective d = 30 -> falloff lerpf(1.0, 0.45, 0.5) = 0.725
 	w.apply_area_damage(b_dist_center, 60.0, 100.0, "cannon", 0)
-	check(is_equal_approx(1000.0 - u0.hp, 100.0) and is_equal_approx(1000.0 - u30.hp, 70.0) and is_equal_approx(1000.0 - u60.hp, 40.0) and u90.hp == 1000.0 and is_equal_approx(1000.0 - b_sp.hp, 72.5),
-		"07 Area splash falloff matches linear formula for units (100/70/40/0) and buildings (72.5)")
+	check(is_equal_approx(1000.0 - u0.hp, 81.0) and is_equal_approx(1000.0 - u30.hp, 81.0 * 0.7) and is_equal_approx(1000.0 - u60.hp, 81.0 * 0.4) and u90.hp == 1000.0 and is_equal_approx(1000.0 - b_sp.hp, 81.0 * 0.725),
+		"07 Area splash applies attack and defense once before linear falloff")
 
 	# Garrison multi-passenger immediate fire (2 GIs fire 2 shots without 1s idle penalty)
 	_start_clean()
@@ -341,11 +341,12 @@ func verify_task07_combat() -> void:
 			tgt.max_hp = 10000.0; tgt.hp = 10000.0
 			tgt.take_damage(100.0, dtype, 0)
 			var expected_mult := float(GameData.ARMOR_MULTIPLIERS[dtype][atype])
+			if dtype != "iron": expected_mult *= 0.81
 			var expected_dmg := maxf(1.0, 100.0 * expected_mult) if expected_mult > 0.0 else 0.0
 			if not is_equal_approx(10000.0 - tgt.hp, expected_dmg):
 				armor_ok = false
 				printerr("Armor mismatch %s vs %s: got %.2f expected %.2f" % [dtype, atype, 10000.0 - tgt.hp, expected_dmg])
-	check(armor_ok, "07 Complete ARMOR_MULTIPLIERS matrix (8 damage types x 4 armor classes) verified")
+	check(armor_ok, "07 Complete damage matrix verified against all four armor classes")
 
 	# 7f. Veterancy multipliers & Elite self-heal
 	var vt := w.spawn_unit(0, "grizzly_tank", Vector2(1200, 1200))
@@ -357,7 +358,7 @@ func verify_task07_combat() -> void:
 	vt.hp -= 50.0
 	var hp_pre := vt.hp
 	vt._process(2.0)
-	check(r1_ok and r2_ok and is_equal_approx(vt.hp - hp_pre, 10.0), "07 Veterancy rank 1/2 stats and elite 5 HP/s self-heal verified")
+	check(r1_ok and r2_ok and is_equal_approx(vt.hp - hp_pre, vt.max_hp * 0.04), "07 Veterancy rank 1/2 stats and elite 2% HP/s self-heal verified")
 
 	# 7g. Fixed-position 10-shot cadence matrix (units, buildings, ranks, step sizes, speeds, mid-save/load)
 	var scenarios := [
@@ -393,7 +394,7 @@ func verify_task07_combat() -> void:
 		])
 		if sc.id in ["pillbox", "sentry_gun"]:
 			var factor := 1.25 if sc.tgt in ["gi", "conscript"] else 0.18
-			check(is_equal_approx(r.per_hit, GameData.BUILDINGS[sc.id].weapon.damage * factor), "07 %s armor effectiveness against %s" % [sc.id, sc.tgt])
+			check(is_equal_approx(r.per_hit, GameData.BUILDINGS[sc.id].weapon.damage * factor * 0.81), "07 %s armor effectiveness against %s" % [sc.id, sc.tgt])
 		if r.hits != 10 or absf(r.ten_span - r.expected_span) > 0.05:
 			cadence_ok = false
 			printerr("Cadence mismatch for %s: hits=%d span=%.4f exp=%.4f" % [sc.id, r.hits, r.ten_span, r.expected_span])
@@ -753,7 +754,7 @@ func verify_catalog_production() -> void:
 				if w.units.size() > unit_count: result = w.units[unit_count]
 				# Clear both the original and any clone before the next independent order.
 				while w.units.size() > unit_count: w._remove_entity(w.units.back())
-			ok = ok and result != null and result.entity_id == id and result.faction == faction and result.hp == d.hp
+			ok = ok and result != null and result.entity_id == id and result.faction == faction and result.hp == roundi(d.hp * 1.25)
 			check(ok, "09 Production ledger, completion and placement %s %s" % [faction, id])
 
 func verify_task09_production_power() -> void:
@@ -765,8 +766,8 @@ func verify_task09_production_power() -> void:
 	w.place_building(0, "radar", _find_spot(0, "radar"), true)
 	w.place_building(0, "nuclear_reactor", _find_spot(0, "nuclear_reactor"), true)
 	w.sell_building(sp)
-	check(w.can_queue_item(0, "refinery") and w.can_queue_item(0, "barracks") and w.get_power_produced(0) == 290,
-		"09 Nuclear Reactor satisfies power_plant prerequisite (+260 power)")
+	check(w.can_queue_item(0, "refinery") and w.can_queue_item(0, "barracks") and w.get_power_produced(0) == 1130,
+		"09 Nuclear Reactor satisfies power_plant prerequisite (+1100 power)")
 
 	# 9b. Low power speed (0.45x), defenses, radar, spy_satellite, superweapons, airfield refuel
 	_start_clean({"player_faction": "allied", "enemy_faction": "soviet", "fog_enabled": true})
@@ -1189,7 +1190,7 @@ func verify_task10_abilities() -> void:
 	check(w.get_nearby_prism_towers(spare_tower, 230.0).is_empty(), "A second shot cannot reuse the same relays")
 	# Far (>230px) helper excluded from Prism synergy
 	var pt_far := w.place_building(0, "prism_tower", Vector2i(32, 62), true) # 12 tiles = 384px > 230
-	check(is_equal_approx(dmg_solo, 145.0 * 1.05) and is_equal_approx(dmg_linked, 145.0 * 2.2 * 1.05) and not (pt_far in w.get_nearby_prism_towers(pt_main, 230.0)),
+	check(is_equal_approx(dmg_solo, 145.0 * 1.05 * 0.81) and is_equal_approx(dmg_linked, dmg_solo * 2.2) and not (pt_far in w.get_nearby_prism_towers(pt_main, 230.0)),
 		"10 Prism Tower synergy scales +40%%/tower up to 3 helpers and excludes far towers (%.2f -> %.2f)" % [dmg_solo, dmg_linked])
 
 	# Chronosphere invalid target (deep water for tank) preserves charge
@@ -1308,7 +1309,7 @@ func verify_task11_countries() -> void:
 			if p_wing.display_name != exp_wname or a_wing.display_name != exp_wname:
 				c_errors.append(country + ":wing_name")
 			var expected_damage := 75 if country == "韩国" else 55
-			if p_wing.max_hp != 330.0 or p_wing.move_speed != 195.0 or p_wing.def_data.weapon.damage != expected_damage or a_wing.def_data.weapon.damage != expected_damage or GameData.UNITS.wing.weapon.damage != 55:
+			if p_wing.max_hp != 413.0 or a_wing.max_hp != 413.0 or p_wing.move_speed != 195.0 or p_wing.def_data.weapon.damage != expected_damage or a_wing.def_data.weapon.damage != expected_damage or GameData.UNITS.wing.weapon.damage != 55:
 				c_errors.append(country + ":wing_stats")
 		print("COUNTRY|%s|%s|%s" % [country, fac, GameData.country_description(country)])
 	check(c_errors.is_empty(), "11 All countries verified for Player, AI, HUD and captured-factory gating %s" % [c_errors])

@@ -150,7 +150,7 @@ func verify_battle_presentation() -> void:
 		ambient.sample(map, map.cell_to_world(water))
 		var clip: AudioStreamWAV = ambient._voices[0].stream
 		check(ambient.current != previous and clip.loop_mode == AudioStreamWAV.LOOP_FORWARD and clip.loop_end * 2 == clip.data.size(), "Looping terrain audio · " + ambient.current)
-	AudioSynth.stop_bgm()
+	AudioSynth.stop_battle_audio()
 	check(ambient.current == "" and ambient._voices.all(func(p): return not p.playing), "Leaving battle stops both ambient voices")
 	main._restart_match()
 	check(w.battle_log.is_empty() and not log_list.visible and log_list.item_count == 0, "Restart clears battle reports")
@@ -456,10 +456,11 @@ func verify_lobby_and_hud() -> void:
 	for b in w.buildings.duplicate():
 		if b.team != 0: b.take_damage(99999, "siege", 0)
 	w._check_win_loss()
-	check(w.match_ended and hud._end_title.text.contains("VICTORY"), "Solo player wins when all coalition bases fall")
+	check(w.match_ended and hud._end_overlay.title.text == "对战胜利" and hud._end_overlay.subtitle.text == "VICTORY", "Solo player wins when all coalition bases fall")
+	check(hud._eliminations.get_child_count() == 7, "All seven defeated commanders keep separate banners on the victory screen")
 	var aligned := true
-	for label in hud._ranking.get_children():
-		var commander: bool = label.get_index() % hud._ranking.columns == 1
+	for label in hud._end_overlay.ranking.get_children():
+		var commander: bool = label.get_index() % hud._end_overlay.ranking.columns == 1
 		aligned = aligned and label.horizontal_alignment == (HORIZONTAL_ALIGNMENT_LEFT if commander else HORIZONTAL_ALIGNMENT_CENTER)
 	check(aligned, "Only the commander column is left aligned, including its header")
 	main._show_lobby()
@@ -985,10 +986,8 @@ func verify_controls() -> void:
 	var anchor := center + Vector2(-180, 80)
 	for wheel in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		mouse_order(anchor, wheel)
-		var pixel := (anchor - cam.position) * cam.zoom
 		cam._pan(Vector2.ZERO, 0.6)
-		check(((anchor - cam.position) * cam.zoom).distance_to(pixel) < 0.1, "Wheel preserves world anchor")
-		check(cam.zoom.x > RTSCamera.FIELD_ZOOM.x if wheel == MOUSE_BUTTON_WHEEL_UP else cam.zoom.is_equal_approx(RTSCamera.FIELD_ZOOM), "Wheel changes field magnification")
+		check(cam.position == center and cam.zoom == Vector2(1.0, RTSCamera.DEPTH) * 1.2, "Wheel leaves the battlefield fixed at 1.2x")
 	var a := w.spawn_unit(0, "gi", center)
 	var b := w.spawn_unit(0, "gi", center + Vector2(60, 0))
 	var remote := w.spawn_unit(0, "gi", Vector2(120, 120))
@@ -1171,13 +1170,25 @@ func verify_controls() -> void:
 			camera.jump_to(camera.world_bounds * 0.5)
 			var start := camera.position
 			var pixel := mid + dir * (mid - Vector2.ONE * 24)
-			camera._pan(Vector2.ZERO, 1.0 / 60, camera.scroll_at(mid + dir * (mid - Vector2.ONE * 47)))
-			valid = valid and ((camera.position - start) * camera.zoom).dot(dir) > 12
-			for frame in 11: camera._pan(Vector2.ZERO, 1.0 / 60, camera.scroll_at(pixel))
-			valid = valid and ((camera.position - start) * camera.zoom).dot(dir) > 240
-			var stopped := camera.position
-			camera._pan(Vector2.ZERO, 0.05, camera.scroll_at(mid))
-			valid = valid and camera.position == stopped
+			camera._pan(Vector2.ZERO, 1.0 / 60, camera._edge_input(pixel, 1.0 / 60))
+			var first := ((camera.position - start) * camera.zoom).dot(dir)
+			for frame in 11: camera._pan(Vector2.ZERO, 1.0 / 60, camera._edge_input(pixel, 1.0 / 60))
+			var distance := ((camera.position - start) * camera.zoom).dot(dir)
+			valid = valid and first > 0 and first < 2 and distance > 65 and distance < 90
+			var released := camera.position
+			camera._pan(Vector2.ZERO, 0.2, camera._edge_input(mid, 0.2))
+			var drift := ((camera.position - released) * camera.zoom).dot(dir)
+			valid = valid and drift > 0 and drift < 18 and camera._edge_velocity == Vector2.ZERO
+		camera.jump_to(camera.world_bounds * 0.5)
+		valid = valid and camera._edge_input(seam, 0.06) == Vector2.ZERO and camera._edge_input(seam + Vector2.RIGHT, 0.1) == Vector2.ZERO
+		valid = valid and camera._edge_input(seam, 0.15) == Vector2.RIGHT
+		var distances := []
+		for fps in [30, 60, 120]:
+			camera.jump_to(camera.world_bounds * 0.5)
+			var origin := camera.position
+			for step in fps / 5: camera._pan(Vector2.ZERO, 1.0 / fps, Vector2.ONE)
+			distances.append(((camera.position - origin) * camera.zoom).length())
+		valid = valid and distances.max() - distances.min() < 0.05 and distances.max() < RTSCamera.EDGE_SPEED * 0.2
 		camera.jump_to(Vector2.ZERO)
 		valid = valid and camera.scroll_at(Vector2.ZERO) == Vector2.ZERO
 		valid = valid and camera.position.is_equal_approx(mid / RTSCamera.FIELD_ZOOM)
@@ -1344,41 +1355,34 @@ func verify_timing() -> void:
 	check(not w.load_match() and w.find_first_building(0, "con_yard") == hq and not hq.is_queued_for_deletion(), "Incompatible roster leaves current match intact")
 
 func _check_audio_controls() -> void:
-	var music: HSlider = hud._pause_overlay.find_child("music_volume", true, false)
+	check(hud._pause_overlay.find_child("music_volume", true, false) == null, "Pause menu omits music controls")
 	var sfx: HSlider = hud._pause_overlay.find_child("sfx_volume", true, false)
 	var eva: HSlider = hud._pause_overlay.find_child("eva_volume", true, false)
 	var eva_switch: CheckButton = eva.get_parent().get_child(0)
 	var speech := AudioServer.get_bus_index("EVA")
-	var music_switch: CheckButton = music.get_parent().get_child(0)
 	var sfx_switch: CheckButton = sfx.get_parent().get_child(0)
-	var player := AudioSynth._bgm_player
-	music.value = 0.25
 	sfx.value = 0.5
 	eva.value = 0.65
-	check(AudioSynth.muted and not player.playing and hud._mute_btn.tooltip_text == "恢复声音", "Channel sliders respect master mute")
+	check(AudioSynth.muted and hud._mute_btn.tooltip_text == "恢复声音", "Channel sliders respect master mute")
 	hud._mute_btn.pressed.emit()
-	check(player.playing and player.stream == AudioSynth._ensure_stream("bgm_allied") and hud._mute_btn.tooltip_text == "静音", "Unmuting a match started muted plays its faction track")
+	check(not AudioSynth.muted and AudioServer.get_bus_index("BGM") == -1 and hud._mute_btn.tooltip_text == "静音", "Unmuting a match does not start music")
 	AudioSynth.update_ambience(w)
 	check(not AudioSynth.ambience.current.is_empty(), "Camera terrain plays after unmuting")
-	var bgm := AudioServer.get_bus_index("BGM")
 	var effects := AudioServer.get_bus_index("SFX")
-	check(is_equal_approx(AudioServer.get_bus_volume_db(bgm), linear_to_db(0.25) - 7.0) and is_equal_approx(AudioServer.get_bus_volume_db(effects), linear_to_db(0.5)), "Music and effects have independent levels")
+	check(is_equal_approx(AudioServer.get_bus_volume_db(effects), linear_to_db(0.5)), "Effects level matches the slider")
 	sfx_switch.button_pressed = false
 	AudioSynth.update_ambience(w)
 	check(AudioSynth.ambience.current.is_empty(), "Disabling effects stops terrain audio and prevents a restart")
 	AudioSynth.play_eva("base_under_attack", true)
-	check(player.playing and ["SFX", "UI"].all(func(bus): return AudioServer.is_bus_mute(AudioServer.get_bus_index(bus))) and AudioSynth._eva_player.playing and not AudioServer.is_bus_mute(speech), "Tactical speech still plays with effects off")
+	check(["SFX", "UI"].all(func(bus): return AudioServer.is_bus_mute(AudioServer.get_bus_index(bus))) and AudioSynth._eva_player.playing and not AudioServer.is_bus_mute(speech), "Tactical speech still plays with effects off")
 	check(is_equal_approx(AudioServer.get_bus_volume_db(speech), linear_to_db(0.65) + 1.0), "Speech volume is independently mixed")
 	var disk := ConfigFile.new()
-	check(disk.load(Profile.FILE) == OK and disk.get_value("options", "music_volume") == 0.25 and disk.get_value("options", "sfx_volume") == 0.5 and is_equal_approx(disk.get_value("options", "eva_volume"), 0.65) and not disk.get_value("options", "sfx"), "Three channel levels and switches persist independently")
+	check(disk.load(Profile.FILE) == OK and disk.get_value("options", "sfx_volume") == 0.5 and is_equal_approx(disk.get_value("options", "eva_volume"), 0.65) and not disk.get_value("options", "sfx"), "Both channel levels and switches persist independently")
 	sfx_switch.button_pressed = true
 	eva_switch.button_pressed = false
-	check(not AudioSynth._eva_player.playing and AudioServer.is_bus_mute(speech) and not AudioServer.is_bus_mute(effects) and player.playing, "Disabling speech stops its pending and playing cues only")
+	check(not AudioSynth._eva_player.playing and AudioServer.is_bus_mute(speech) and not AudioServer.is_bus_mute(effects), "Disabling speech stops its pending and playing cues only")
 	eva_switch.button_pressed = true
-	music_switch.button_pressed = false
-	check(not player.playing and not AudioServer.is_bus_mute(effects), "Disabling music leaves effects on")
-	music_switch.button_pressed = true
-	check(player.playing and music.value == 0.25 and sfx.value == 0.5, "Re-enabling audio retains both levels")
+	check(is_equal_approx(eva.value, 0.65) and sfx.value == 0.5, "Re-enabling audio retains both levels")
 	hud._mute_btn.pressed.emit()
 
 func verify_group_badges() -> void:

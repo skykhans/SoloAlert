@@ -131,7 +131,7 @@ static func _preview(data: Dictionary) -> String:
 static func valid_origin(record: Dictionary, item: Dictionary, state: Dictionary) -> bool:
 	if item.is_empty() or state.is_empty(): return false
 	var country: String = state.get("country", GameData.COUNTRIES[state.faction][0])
-	var faction := GameData.producer_faction(item, country)
+	var faction := GameData.producer_faction(item, country, record.get("faction", ""))
 	var origin: String = record.get("faction", state.faction if faction == "both" else faction)
 	if not GameData.COUNTRIES.has(origin) or faction not in ["both", origin]: return false
 	return GameData.country_allows(item, country)
@@ -251,12 +251,15 @@ static func known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
 		var item: Dictionary = catalog.get(entity.id, {})
 		if item.is_empty(): return false
 		if i >= data.buildings.size() and not valid_origin(entity, item, owner): return false
-		if snapshot.is_empty(): continue
-		var passengers: Array = snapshot.entities[i].passengers
-		if passengers.size() > item.get("capacity", 0): return false
-		for passenger in passengers:
-			var rider: Dictionary = GameData.UNITS.get(passenger.id, {})
-			if not valid_origin(passenger, rider, owner) or not EntityBase.Logistics.can_carry(entity.id, rider): return false
+		if not snapshot.is_empty() and not _valid_manifest(item, snapshot.entities[i].passengers, owner): return false
+	return true
+
+static func _valid_manifest(host: Dictionary, passengers: Array, owner: Dictionary) -> bool:
+	if passengers.size() > host.get("capacity", 0): return false
+	for passenger in passengers:
+		var rider: Dictionary = GameData.UNITS.get(passenger.id, {})
+		if not valid_origin(passenger, rider, owner) or not EntityBase.Logistics.can_carry(host.id, rider): return false
+		if passenger.has("passengers") and not _valid_manifest(rider, passenger.passengers, owner): return false
 	return true
 
 static func is_skirmish_save(data: Dictionary) -> bool:
@@ -281,7 +284,7 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return false
 	var data: Dictionary = parsed
-	if not data.has_all(["version", "map_id", "team_state", "units", "buildings", "seed"]) or int(data.version) not in [1, 2, 3, 4, 5, 6, 7, Snapshot.VERSION]:
+	if not data.has_all(["version", "map_id", "team_state", "units", "buildings", "seed"]) or int(data.version) not in range(1, Snapshot.VERSION + 1):
 		return false
 	if not is_skirmish_save(data):
 		world.load_error = world.tr("FILE_SKIRMISH")
@@ -301,6 +304,7 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 	if returned < 0 or not known_roster(data, snapshot):
 		world.load_error = world.tr("FILE_INCOMPATIBLE")
 		return false
+	if data.version < 9: Migration.upgrade_health(data, snapshot)
 	world.load_error = ""
 
 	world._clear_world()

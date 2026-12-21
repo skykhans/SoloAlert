@@ -251,6 +251,7 @@ func _process(delta: float) -> void:
 			oil_timer += 5.0
 			world_ref.add_credits(team, 100)
 	if not passengers.is_empty():
+		Logistics.heal_passengers(passengers, delta)
 		advance_cooldown(delta)
 		if _fire_cd <= 0.0:
 			var fired := false

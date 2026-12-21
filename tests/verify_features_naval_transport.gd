@@ -4,6 +4,7 @@ func run_suite() -> void:
 	verify_swimmer()
 	verify_patrol_plane()
 	verify_naval_weapons()
+	verify_carrier_reach()
 	verify_fleet_screen()
 	verify_shipyard()
 	verify_carrier_clearance()
@@ -33,12 +34,25 @@ func verify_mcv_transport() -> void:
 		w.handle_click(carrier.selection_position())
 		truck._physics_process(0.1)
 		check(carrier.passengers.size() == 1 and w.count_unit_type(0, "mcv") == 0 and w.remaining_bases(0) == 1, id + " carries the last MCV without losing the match")
+		var apc_id := "type08" if id == "hainan" else "ifv"
+		if id != "transport_heli":
+			var apc := w.spawn_unit(0, apc_id, carrier.position)
+			var engineer := w.spawn_unit(0, "engineer", carrier.position)
+			check(EntityBase.Logistics.board(engineer, apc) and EntityBase.Logistics.board(apc, carrier), id + " carries a loaded troop vehicle")
+			for cargo in (["pla", "type99"] if id == "hainan" else ["gi", "grizzly_tank"]):
+				check(EntityBase.Logistics.board(w.spawn_unit(0, cargo, carrier.position), carrier), id + " adds " + cargo)
+			check(carrier.passengers.size() == 4 and EntityBase.Logistics.passenger_count(carrier) == 5, id + " uses four slots and accounts for five riders")
 		carrier.position = map.cell_to_world(Vector2i(35, 42))
 		check(not carrier.trigger_deploy() and w.save_match() and w.load_match() and w.remaining_bases(0) == 1, id + " keeps the MCV aboard across a mid-sea save")
 		carrier = w.get_team_units(0)[0]
 		carrier.position = w.battle_map.cell_to_world(landing)
 		check(carrier.trigger_deploy() and w.remaining_bases(0) == 1, id + " unloads the sole MCV on land")
-		truck = w.units.back()
+		truck = w.get_team_units(0).filter(func(u): return u.entity_id == "mcv")[0]
+		if id != "transport_heli":
+			var landed: Unit = w.get_team_units(0).filter(func(u): return u.entity_id == apc_id)[0]
+			check(carrier.passengers.is_empty() and landed.passengers.size() == 1 and landed.passengers[0].id == "engineer", id + " restores the crew across a sea crossing and reload")
+			if apc_id == "ifv": check(landed.is_repair_vehicle(), "Disembarking restores the engineer's repair mount")
+			check(landed.trigger_deploy() and w.count_unit_type(0, "engineer") == 1, id + " releases the engineer ashore")
 		truck.position = w.battle_map.cell_to_world(landing + Vector2i.RIGHT * 3)
 		check(truck.entity_id == "mcv" and truck.hp == hp and truck.trigger_deploy() and w.has_building_type(0, "con_yard"), id + " preserves MCV health and deployment")
 
@@ -102,6 +116,30 @@ func verify_patrol_plane() -> void:
 		ship = w.get_team_units(0).filter(func(u): return u.entity_id == "cutter")[0]
 		check(w.fx.sortie_phase(ship) == phase, "Restored Chinese helicopter phase " + phase)
 		ship.order_stop()
+
+func verify_carrier_reach() -> void:
+	for faction in ["allied", "china"]:
+		main._start_match({"map_id":"split_coast", "seed":2026, "troops":0, "player_faction":faction, "fog_enabled":false})
+		var port := w.battle_map.cell_to_world(Vector2i(6, 42))
+		var carrier := w.spawn_unit(0, "carrier", port)
+		var weapon := carrier.get_active_weapon()
+		var reach := 1920.0 if faction == "china" else 1775.0
+		check(weapon.range == reach and reach >= 355.0 * 5 and weapon.min_range == 95.0, faction + " carrier has at least five times its original strike range and retains its blind zone")
+		var ship := w.spawn_unit(1, "missile_ship", port + Vector2.RIGHT * (reach + 1.0))
+		carrier.order_attack(ship)
+		carrier._physics_process(0.05)
+		check(w.fx.planes.is_empty(), faction + " carrier cannot launch beyond maximum range")
+		carrier.position = port
+		ship.position = port + Vector2.RIGHT * reach
+		carrier.order_attack(ship)
+		for tick in 10:
+			carrier._physics_process(0.05)
+			if w.fx.has_sortie(carrier): break
+		check(carrier.position == port and w.fx.planes.size() == carrier.def_data.squad_size, faction + " launches a full squadron from the range boundary without moving")
+		w.fx._update_projectiles(reach / weapon.speed + 1.0)
+		check(ship.hp < ship.max_hp and w.fx.sortie_phase(carrier) == "air_return", faction + " aircraft hit the distant ship and turn home")
+		w.fx._update_projectiles(reach / weapon.speed + 1.0)
+		check(not w.fx.has_sortie(carrier), faction + " recovers the long-range sortie")
 
 func verify_naval_weapons() -> void:
 	main._start_match({"map_id":"split_coast", "seed":2026, "fog_enabled":false})
@@ -194,12 +232,12 @@ func verify_naval_weapons() -> void:
 	check(ship.hp < ship.max_hp and w.fx.sortie_phase(carrier) == "air_return" and w.fx._projectiles.is_empty(), "Carrier strike changes to a recovery flight after one impact")
 	var plane := w.fx.planes[0]
 	w.apply_area_damage(plane.position, 30, 25, "rocket", 1, ship, true, false, true)
-	check(plane.hp == 50 and plane.returning, "Anti-air splash damages a returning aircraft")
+	check(plane.hp == 73.75 and plane.returning, "Anti-air splash damages a returning aircraft")
 	check(w.save_match() and w.load_match(), "Reload with a returning carrier sortie")
 	ship = w.get_team_units(1).filter(func(u): return u.entity_id == "missile_ship")[0]
 	carrier = w.get_team_units(0).filter(func(u): return u.entity_id == "carrier")[0]
 	health = ship.hp
-	check(w.fx.planes[0].hp == 50, "Reload preserves carrier aircraft damage")
+	check(w.fx.planes[0].hp == 73.75, "Reload preserves carrier aircraft damage")
 	carrier.position += Vector2(12, 0)
 	w.fx._update_projectiles(2.0)
 	check(not w.fx.has_sortie(carrier) and ship.hp == health, "Recovery is never a second strike")
@@ -221,10 +259,11 @@ func verify_naval_weapons() -> void:
 	check(w.fx.intercept(tank, aa) and w.fx.has_sortie(carrier) and w.fx._projectiles[0].end == sea + Vector2(120, 0), "Intercept the earliest impact before a returning aircraft or later missile")
 	check(w.fx.intercept(tank, aa) and w.fx.has_sortie(carrier), "Remaining missile takes priority over recovery")
 	for left in [2, 1, 0]:
-		check(w.fx.intercept(tank, aa) and w.fx.planes.size() == left, "Each interception removes only one returning aircraft")
+		check(w.fx.intercept(tank, aa) and w.fx.planes.size() == left + 1, "Returning aircraft survives one interception")
+		check(w.fx.intercept(tank, aa) and w.fx.planes.size() == left, "Second interception downs one returning aircraft")
 	w.fire_weapon(carrier, ship, carrier.get_active_weapon(), carrier.position)
 	tank._physics_process(0.05)
-	check(w.fx.planes.size() == 2 and tank._fire_cd > 0, "Secondary anti-air weapon intercepts one aircraft")
+	check(w.fx.planes.size() == 3 and w.fx.planes.any(func(p): return p.hp < GameData.UNITS.carrier.plane_hp) and tank._fire_cd > 0, "Secondary anti-air weapon damages an aircraft")
 	w.fx.remove_sortie(carrier)
 	w.fire_weapon(carrier, ship, carrier.get_active_weapon(), carrier.position)
 	w.fx._update_projectiles(0.25)

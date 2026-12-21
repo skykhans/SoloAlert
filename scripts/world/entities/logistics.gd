@@ -12,9 +12,9 @@ const PASSENGER_TIMERS := ["iron_curtain_timer", "chrono_slow_timer", "_blink_cd
 
 static func can_carry(host_id: String, rider: Dictionary) -> bool:
 	if host_id == "outpost": return rider.id in GameData.RIFLEMEN
-	if rider.get("is_air", false) or rider.get("capacity", 0) > 0: return false
-	if host_id == "transport_heli" and rider.id == "mcv": return true
-	return rider.tab == "infantry" or (host_id in ["ferry", "hainan"] and rider.get("producer") != "dock")
+	if rider.get("is_air", false) or rider.get("producer") == "dock": return false
+	if host_id in ["ferry", "hainan"]: return rider.tab in ["infantry", "vehicle"]
+	return rider.tab == "infantry" or (host_id == "transport_heli" and rider.id == "mcv")
 
 static func accepts(host: EntityBase, unit: Unit) -> bool:
 	return host.passengers.size() < host.capacity and compatible(host, unit)
@@ -47,6 +47,7 @@ static func board(unit: Unit, host: EntityBase) -> bool:
 	if host.team == GameData.Team.NEUTRAL:
 		unit.world_ref.capture_building(host, unit.team)
 	var record := {"id":unit.entity_id, "faction":unit.faction, "hp":unit.hp, "max_hp":unit.max_hp, "xp":unit.xp, "rank":unit.vet_rank, "cargo":unit.cargo}
+	if not unit.passengers.is_empty(): record.passengers = unit.passengers
 	if not unit.disguise.is_empty(): record.disguise = unit.disguise
 	if unit.chrono_primed: record.chrono_primed = true
 	for timer in PASSENGER_TIMERS:
@@ -182,6 +183,9 @@ static func unload(host: EntityBase, destination := Vector2.ZERO) -> void:
 				unit.vet_rank = record.rank
 				unit.xp = record.xp
 				unit.cargo = record.cargo
+				if record.has("passengers"):
+					unit.passengers = record.passengers
+					if unit.entity_id == "ifv": unit.refresh_ifv_mount()
 				if record.has("disguise"): unit.disguise = record.disguise
 				for timer in PASSENGER_TIMERS:
 					if record.has(timer): unit.set(timer, maxf(0.0, record[timer] - world.elapsed_time))
@@ -198,9 +202,22 @@ static func unload(host: EntityBase, destination := Vector2.ZERO) -> void:
 		var reason := world.tr("UNLOAD_OCCUPIED") if land else world.tr("UNLOAD_NO_SPACE")
 		world.status_message.emit(world.tr("UNLOAD_PARTIAL") % [reason, aboard - host.passengers.size(), host.passengers.size()], Color.ORANGE)
 
+static func heal_passengers(passengers: Array, delta: float) -> void:
+	for rider in passengers:
+		if rider.rank >= 2 and rider.hp < rider.max_hp:
+			rider.hp = minf(rider.max_hp, rider.hp + EntityBase.elite_healing(rider.max_hp, delta))
+		if rider.has("passengers"):
+			heal_passengers(rider.passengers, delta)
+
+static func passenger_count(host: EntityBase) -> int:
+	var count := host.passengers.size()
+	for rider in host.passengers:
+		if rider.has("passengers"): count += rider.passengers.size()
+	return count
+
 static func lose_passengers(host: EntityBase, attacker_team: int) -> void:
 	if host.passengers.is_empty(): return
-	host.world_ref.record_losses(host.team, attacker_team, host.passengers.size())
+	host.world_ref.record_losses(host.team, attacker_team, passenger_count(host))
 	host.passengers.clear()
 
 static func needs_service(unit: Unit) -> bool:

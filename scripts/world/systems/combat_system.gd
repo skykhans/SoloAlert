@@ -576,7 +576,7 @@ static func apply_area_damage(world: BattleWorld, center: Vector2, splash_rad: f
 	if bmap != null:
 		var is_heavy_dmg := AREA_BRIDGE_TYPES.has(dmg_type)
 		if not bmap.bridges.is_empty() and (is_heavy_dmg or (force_fire and FORCE_BRIDGE_TYPES.has(dmg_type))):
-			bmap.damage_bridge_near(center, splash_rad, base_dmg * 0.55)
+			bmap.damage_bridge_near(center, splash_rad, base_dmg * 0.55 * GameData.COMBAT_DAMAGE_SCALE)
 		if force_fire or is_heavy_dmg:
 			var cell := bmap.world_to_cell(center)
 			var radius := ceili(splash_rad * BattleMap.INV_TS)

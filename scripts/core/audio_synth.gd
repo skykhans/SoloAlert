@@ -1,5 +1,5 @@
 extends Node
-## Procedural 16-bit PCM retro RTS sound synthesizer, bus-managed mixer, spatial SFX, multi-track BGM, and Chinese EVA voice announcer.
+## Procedural 16-bit PCM retro RTS sound synthesizer, bus-managed mixer, spatial SFX, and Chinese EVA voice announcer.
 
 const MIX_RATE: int = 22050
 const INV_MIX_RATE: float = 1.0 / 22050.0
@@ -38,7 +38,6 @@ var _streams: Dictionary = {}
 var _eva_streams: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
 var _ui_players: Array[AudioStreamPlayer] = []
-var _bgm_player: AudioStreamPlayer
 var _eva_player: AudioStreamPlayer
 var ambience := preload("res://scripts/core/terrain_ambience.gd").new()
 var _sfx_cursor: int = 0
@@ -49,8 +48,6 @@ var _last_eva_msec: Dictionary = {}
 
 var muted: bool = false
 var eva_enabled: bool = true
-var _active_bgm_id := ""
-var _bgm_enabled := true
 var _sfx_enabled := true
 
 func _ready() -> void:
@@ -67,15 +64,10 @@ func _ready() -> void:
 		up.bus = "UI"
 		add_child(up)
 		_ui_players.append(up)
-	_bgm_player = AudioStreamPlayer.new()
-	_bgm_player.bus = "BGM"
-	add_child(_bgm_player)
 	_eva_player = AudioStreamPlayer.new()
 	_eva_player.bus = "EVA"
 	_eva_player.finished.connect(_on_eva_finished)
 	add_child(_eva_player)
-	# Synthesize core march BGM upfront (expected immediately by audio tests) and build other tracks/SFX lazily.
-	_streams["bgm_march"] = _synth_march_bgm()
 
 func _setup_buses() -> void:
 	var master_idx := AudioServer.get_bus_index("Master")
@@ -91,18 +83,17 @@ func _setup_buses() -> void:
 			limiter.ceiling_db = -0.5
 			limiter.threshold_db = -2.5
 			AudioServer.add_bus_effect(master_idx, limiter)
-	for bus_name in ["SFX", "UI", "BGM", "EVA"]:
+	for bus_name in ["SFX", "UI", "EVA"]:
 		if AudioServer.get_bus_index(bus_name) < 0:
 			var idx := AudioServer.bus_count
 			AudioServer.add_bus(idx)
 			AudioServer.set_bus_name(idx, bus_name)
 			AudioServer.set_bus_send(idx, "Master")
 
-func set_channel_volumes(sfx: float, music: float, eva: float) -> void:
+func set_channel_volumes(sfx: float, eva: float) -> void:
 	if _sfx_enabled and sfx == 0.0:
 		_stop_effects()
 	_sfx_enabled = sfx > 0.0
-	_bgm_enabled = music > 0.0
 	eva_enabled = eva > 0.0
 	if not eva_enabled: _stop_speech()
 	for bus in ["SFX", "UI", "EVA"]:
@@ -111,14 +102,8 @@ func set_channel_volumes(sfx: float, music: float, eva: float) -> void:
 		AudioServer.set_bus_mute(idx, level == 0.0)
 		if level > 0.0:
 			AudioServer.set_bus_volume_db(idx, linear_to_db(level) + (1.0 if bus == "EVA" else 0.0))
-	if _bgm_enabled:
-		AudioServer.set_bus_volume_db(AudioServer.get_bus_index("BGM"), linear_to_db(music) - 7.0)
-	_sync_bgm()
 
 func _exit_tree() -> void:
-	if is_instance_valid(_bgm_player):
-		_bgm_player.stop()
-		_bgm_player.stream = null
 	if is_instance_valid(_eva_player):
 		_eva_player.stop()
 		_eva_player.stream = null
@@ -138,7 +123,6 @@ func _exit_tree() -> void:
 func set_muted(value: bool) -> void:
 	muted = value
 	AudioServer.set_bus_mute(AudioServer.get_bus_index("Master"), muted)
-	_sync_bgm()
 	if muted:
 		_stop_effects()
 		_stop_speech()
@@ -154,32 +138,9 @@ func _stop_effects() -> void:
 	for up in _ui_players:
 		up.stop()
 
-func start_battle_bgm(faction: String = "") -> void:
-	if faction == "allied":
-		_active_bgm_id = "bgm_allied"
-	elif faction == "soviet":
-		_active_bgm_id = "bgm_soviet"
-	else:
-		_active_bgm_id = "bgm_march"
-	_sync_bgm()
-
-func _sync_bgm() -> void:
-	if muted or not _bgm_enabled or _active_bgm_id.is_empty():
-		_bgm_player.stop()
-		return
-	var track := _ensure_stream(_active_bgm_id)
-	if _bgm_player.stream != track:
-		_bgm_player.stream = track
-	if not _bgm_player.playing:
-		_bgm_player.play()
-
-func stop_bgm() -> void:
-	_active_bgm_id = ""
+func stop_battle_audio() -> void:
 	ambience.stop()
 	_stop_speech()
-	if is_instance_valid(_bgm_player):
-		_bgm_player.stop()
-		_bgm_player.stream = null
 
 func update_ambience(world: BattleWorld) -> void:
 	if muted or not _sfx_enabled: return
@@ -328,9 +289,6 @@ func _ensure_stream(sfx_id: String) -> AudioStreamWAV:
 		"nuke": wav = _synth_nuke(1.15)
 		"victory_stinger": wav = _synth_tone_seq([392.0, 523.25, 659.25, 783.99, 1046.5], [0.10, 0.10, 0.10, 0.14, 0.32], 2, 0.52)
 		"defeat_stinger": wav = _synth_tone_seq([392.0, 349.23, 311.13, 261.63], [0.16, 0.16, 0.18, 0.38], 1, 0.44)
-		"bgm_march": wav = _synth_march_bgm()
-		"bgm_allied": wav = _synth_allied_bgm()
-		"bgm_soviet": wav = _synth_soviet_bgm()
 		_: return null
 	_streams[sfx_id] = wav
 	return wav
@@ -462,173 +420,3 @@ func _synth_nuke(dur: float) -> AudioStreamWAV:
 		bytes.encode_s16(i * 2, clampi(int(mixed * 28800.0), -32767, 32767))
 		phase += f * INV_MIX_RATE
 	return _wrap_wav(bytes)
-
-func _synth_sequenced_bgm(bass_notes: PackedFloat32Array, lead_notes: PackedFloat32Array, pad_notes: PackedFloat32Array, step_sec: float, seed_val: int, lead_wave: int) -> AudioStreamWAV:
-	var steps: int = bass_notes.size()
-	var step_samples: int = int(step_sec * MIX_RATE)
-	var count: int = steps * step_samples
-	var inv_step: float = 1.0 / float(step_samples)
-	var bytes := PackedByteArray()
-	bytes.resize(count * 2)
-
-	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_val
-	var bass_ph: float = 0.0
-	var lead_ph: float = 0.0
-	var pad_ph: float = 0.0
-	var kick_ph: float = 0.0
-	var sample_idx: int = 0
-
-	for s_idx in range(steps):
-		var bass_step: float = bass_notes[s_idx] * INV_MIX_RATE
-		var lf: float = lead_notes[s_idx]
-		var has_lead: bool = lf > 1.0
-		var lead_step: float = lf * INV_MIX_RATE
-		if not has_lead:
-			lead_ph = 0.0
-		var pf: float = pad_notes[s_idx] if s_idx < pad_notes.size() else 0.0
-		var has_pad: bool = pf > 1.0
-		var pad_step: float = pf * INV_MIX_RATE
-		var is_kick: bool = (s_idx & 1) == 0
-		if not is_kick:
-			kick_ph = 0.0
-		var is_snare: bool = (s_idx & 3) == 2 or (s_idx == steps - 1)
-		var is_hat: bool = (s_idx & 1) == 1
-
-		for j in range(step_samples):
-			var local_t: float = float(j) * inv_step
-			var rem_t: float = 1.0 - local_t
-			var b_frac: float = bass_ph - floorf(bass_ph)
-			var val: float = ((2.0 * b_frac - 1.0) * 0.45 + sin(TAU * b_frac) * 0.55) * pow(rem_t, 0.55) * 0.24
-			bass_ph += bass_step
-
-			if has_lead:
-				var l_frac: float = lead_ph - floorf(lead_ph)
-				var l_osc: float = (1.0 if l_frac < 0.5 else -1.0) if lead_wave == 0 else (2.0 * l_frac - 1.0)
-				val += l_osc * minf(1.0, local_t * 14.0) * pow(rem_t, 0.45) * 0.12
-				lead_ph += lead_step
-
-			if has_pad:
-				var p_frac: float = pad_ph - floorf(pad_ph)
-				val += (sin(TAU * p_frac) * 0.65 + (1.0 - 4.0 * absf(p_frac - 0.5)) * 0.35) * 0.09
-				pad_ph += pad_step
-
-			if is_kick:
-				var kf: float = lerpf(130.0, 42.0, minf(1.0, local_t * 2.5))
-				val += sin(TAU * kick_ph) * pow(rem_t, 1.8) * 0.28
-				kick_ph += kf * INV_MIX_RATE
-			if is_snare:
-				val += rng.randf_range(-1.0, 1.0) * pow(rem_t, 2.2) * 0.16
-			elif is_hat:
-				val += rng.randf_range(-1.0, 1.0) * (rem_t * rem_t * rem_t * rem_t) * 0.07
-
-			bytes.encode_s16(sample_idx * 2, clampi(int(clampf(val, -0.88, 0.88) * 32767.0), -32767, 32767))
-			sample_idx += 1
-
-	var wav := _wrap_wav(bytes)
-	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	wav.loop_begin = 0
-	wav.loop_end = count
-	return wav
-
-func _synth_march_bgm() -> AudioStreamWAV:
-	# 64-step (16s @ 120 BPM) tactical industrial march loop
-	var bass := PackedFloat32Array([
-		82.41, 82.41, 98.00, 82.41, 110.00, 98.00, 82.41, 73.42,
-		82.41, 82.41, 98.00, 82.41, 123.47, 110.00, 98.00, 92.50,
-		82.41, 82.41, 98.00, 82.41, 110.00, 98.00, 82.41, 73.42,
-		98.00, 98.00, 110.00, 123.47, 110.00, 98.00, 92.50, 82.41,
-		73.42, 73.42, 82.41, 98.00, 110.00, 110.00, 98.00, 82.41,
-		65.41, 65.41, 73.42, 82.41, 98.00, 92.50, 82.41, 73.42,
-		82.41, 82.41, 110.00, 98.00, 123.47, 110.00, 98.00, 82.41,
-		98.00, 110.00, 123.47, 130.81, 123.47, 110.00, 98.00, 82.41,
-	])
-	var lead := PackedFloat32Array([
-		0.0, 0.0, 0.0, 0.0, 329.63, 0.0, 392.00, 329.63,
-		440.00, 0.0, 392.00, 329.63, 293.66, 0.0, 0.0, 0.0,
-		0.0, 0.0, 0.0, 0.0, 329.63, 0.0, 392.00, 440.00,
-		493.88, 0.0, 440.00, 392.00, 329.63, 0.0, 293.66, 0.0,
-		293.66, 0.0, 329.63, 392.00, 440.00, 0.0, 392.00, 0.0,
-		261.63, 0.0, 293.66, 329.63, 392.00, 369.99, 329.63, 0.0,
-		329.63, 392.00, 440.00, 0.0, 493.88, 440.00, 392.00, 329.63,
-		392.00, 440.00, 493.88, 523.25, 493.88, 440.00, 392.00, 0.0,
-	])
-	var pad := PackedFloat32Array([
-		164.81, 164.81, 164.81, 164.81, 164.81, 164.81, 164.81, 164.81,
-		196.00, 196.00, 196.00, 196.00, 185.00, 185.00, 185.00, 185.00,
-		164.81, 164.81, 164.81, 164.81, 164.81, 164.81, 164.81, 164.81,
-		196.00, 196.00, 220.00, 220.00, 185.00, 185.00, 164.81, 164.81,
-		146.83, 146.83, 146.83, 146.83, 220.00, 220.00, 196.00, 196.00,
-		130.81, 130.81, 146.83, 146.83, 196.00, 185.00, 164.81, 146.83,
-		164.81, 164.81, 220.00, 220.00, 246.94, 246.94, 196.00, 196.00,
-		196.00, 220.00, 246.94, 261.63, 246.94, 220.00, 196.00, 164.81,
-	])
-	return _synth_sequenced_bgm(bass, lead, pad, 0.25, 1995, 0)
-
-func _synth_allied_bgm() -> AudioStreamWAV:
-	# 64-step (~15.2s @ 126 BPM) brisk Allied synth-rock tactical theme
-	var bass := PackedFloat32Array([
-		110.00, 110.00, 130.81, 110.00, 146.83, 130.81, 110.00, 98.00,
-		110.00, 110.00, 130.81, 146.83, 164.81, 146.83, 130.81, 110.00,
-		87.31, 87.31, 110.00, 130.81, 146.83, 130.81, 110.00, 87.31,
-		98.00, 98.00, 123.47, 146.83, 164.81, 146.83, 123.47, 98.00,
-		110.00, 110.00, 146.83, 130.81, 164.81, 146.83, 130.81, 110.00,
-		130.81, 130.81, 146.83, 164.81, 196.00, 164.81, 146.83, 130.81,
-		87.31, 98.00, 110.00, 130.81, 146.83, 164.81, 146.83, 130.81,
-		98.00, 110.00, 123.47, 146.83, 164.81, 146.83, 130.81, 110.00,
-	])
-	var lead := PackedFloat32Array([
-		440.00, 0.0, 523.25, 440.00, 587.33, 0.0, 523.25, 440.00,
-		659.25, 0.0, 587.33, 523.25, 440.00, 0.0, 392.00, 0.0,
-		349.23, 0.0, 440.00, 523.25, 587.33, 0.0, 523.25, 440.00,
-		392.00, 493.88, 587.33, 0.0, 659.25, 587.33, 493.88, 0.0,
-		440.00, 523.25, 587.33, 0.0, 659.25, 0.0, 587.33, 523.25,
-		523.25, 587.33, 659.25, 0.0, 783.99, 659.25, 587.33, 0.0,
-		698.46, 659.25, 587.33, 523.25, 587.33, 0.0, 523.25, 440.00,
-		493.88, 587.33, 659.25, 0.0, 587.33, 523.25, 440.00, 0.0,
-	])
-	var pad := PackedFloat32Array([
-		220.00, 220.00, 220.00, 220.00, 220.00, 220.00, 220.00, 220.00,
-		261.63, 261.63, 261.63, 261.63, 220.00, 220.00, 196.00, 196.00,
-		174.61, 174.61, 174.61, 174.61, 174.61, 174.61, 174.61, 174.61,
-		196.00, 196.00, 196.00, 196.00, 246.94, 246.94, 196.00, 196.00,
-		220.00, 220.00, 220.00, 220.00, 261.63, 261.63, 261.63, 261.63,
-		261.63, 261.63, 293.66, 293.66, 329.63, 329.63, 293.66, 261.63,
-		174.61, 174.61, 220.00, 220.00, 293.66, 293.66, 261.63, 261.63,
-		196.00, 196.00, 246.94, 246.94, 220.00, 220.00, 220.00, 220.00,
-	])
-	return _synth_sequenced_bgm(bass, lead, pad, 0.238, 2001, 0)
-
-func _synth_soviet_bgm() -> AudioStreamWAV:
-	# 64-step (~16.8s @ 114 BPM) heavy Soviet minor iron-march theme
-	var bass := PackedFloat32Array([
-		73.42, 73.42, 73.42, 87.31, 82.41, 73.42, 65.41, 73.42,
-		73.42, 73.42, 98.00, 87.31, 82.41, 73.42, 69.30, 73.42,
-		65.41, 65.41, 73.42, 82.41, 87.31, 82.41, 73.42, 65.41,
-		55.00, 55.00, 65.41, 73.42, 82.41, 73.42, 69.30, 55.00,
-		73.42, 73.42, 87.31, 98.00, 110.00, 98.00, 87.31, 82.41,
-		73.42, 73.42, 82.41, 87.31, 98.00, 87.31, 82.41, 73.42,
-		65.41, 73.42, 82.41, 87.31, 98.00, 110.00, 98.00, 87.31,
-		82.41, 82.41, 73.42, 69.30, 73.42, 82.41, 87.31, 73.42,
-	])
-	var lead := PackedFloat32Array([
-		0.0, 0.0, 293.66, 0.0, 349.23, 329.63, 293.66, 0.0,
-		293.66, 0.0, 392.00, 349.23, 329.63, 0.0, 277.18, 0.0,
-		261.63, 0.0, 293.66, 329.63, 349.23, 329.63, 293.66, 0.0,
-		220.00, 0.0, 261.63, 293.66, 329.63, 0.0, 277.18, 0.0,
-		293.66, 349.23, 440.00, 0.0, 392.00, 349.23, 329.63, 0.0,
-		293.66, 329.63, 349.23, 0.0, 392.00, 349.23, 329.63, 293.66,
-		261.63, 293.66, 329.63, 349.23, 392.00, 440.00, 392.00, 349.23,
-		329.63, 0.0, 293.66, 277.18, 293.66, 0.0, 0.0, 0.0,
-	])
-	var pad := PackedFloat32Array([
-		146.83, 146.83, 146.83, 146.83, 146.83, 146.83, 146.83, 146.83,
-		174.61, 174.61, 174.61, 174.61, 164.81, 164.81, 138.59, 138.59,
-		130.81, 130.81, 130.81, 130.81, 174.61, 174.61, 146.83, 146.83,
-		110.00, 110.00, 130.81, 130.81, 164.81, 164.81, 138.59, 138.59,
-		146.83, 146.83, 174.61, 174.61, 220.00, 220.00, 196.00, 196.00,
-		146.83, 146.83, 164.81, 164.81, 196.00, 196.00, 164.81, 146.83,
-		130.81, 130.81, 164.81, 164.81, 196.00, 196.00, 220.00, 174.61,
-		164.81, 164.81, 146.83, 138.59, 146.83, 146.83, 146.83, 146.83,
-	])
-	return _synth_sequenced_bgm(bass, lead, pad, 0.263, 1996, 1)

@@ -264,7 +264,7 @@ func _remove_plane(plane: DeckPlane) -> void:
 	planes.erase(plane)
 
 func hit_plane(plane: DeckPlane, damage: float) -> void:
-	plane.hp -= damage
+	plane.hp -= damage * GameData.COMBAT_DAMAGE_SCALE
 	if plane.hp <= 0.0:
 		if plane.carrier._is_cutter: plane.carrier._fire_cd = maxf(plane.carrier._fire_cd, 4.0)
 		spawn_explosion(plane.air_position(), 12.0, false, true)

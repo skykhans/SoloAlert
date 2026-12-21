@@ -42,7 +42,7 @@ func _ready() -> void:
 	var tuning := HBoxContainer.new()
 	box.add_child(tuning)
 	var scales := {}
-	for key in ["pan_speed", "zoom_speed", "shake_scale", "retreat_hp"]:
+	for key in ["pan_speed", "shake_scale", "retreat_hp"]:
 		var label := Label.new()
 		label.text = tr(key.to_upper())
 		tuning.add_child(label)

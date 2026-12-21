@@ -26,7 +26,7 @@ static func step_along_path(u: Unit, delta: float) -> bool:
 	var offset_to_next := waypoint - pos
 	var rem := offset_to_next.length()
 	var forward := offset_to_next.normalized()
-	var ground_route := not u.is_air and not u._is_naval and not u._is_tanya
+	var ground_route := not u.is_air and not u.uses_water_paths()
 	# A waypoint's tile and corridor only change on a turn or a navigation edit.
 	if u._lane_waypoint != waypoint or u._lane_version != u._map._nav_version:
 		if not passable(u, waypoint):
@@ -122,7 +122,7 @@ static func move_direct(u: Unit, dir: Vector2, delta: float, remaining := INF, g
 	var cur_speed: float = u.move_speed * spd_mult * (0.45 if u.chrono_slow_timer > 0.0 else 1.0)
 	if u.pace > 0.0:
 		cur_speed = minf(cur_speed, u.pace)
-	if u._is_tanya and u.swimming():
+	if u.swimming():
 		cur_speed *= 0.7
 	elif not u.is_air and not u._is_naval:
 		cur_speed *= BattleMap.SPEED[u.terrain_tile()]

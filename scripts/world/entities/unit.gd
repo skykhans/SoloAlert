@@ -186,7 +186,7 @@ var _is_cutter: bool = false
 var _is_ferry: bool = false
 var _is_desolator: bool = false
 var _is_para_type: bool = false
-var _is_tanya: bool = false
+var _can_swim: bool = false
 var _is_spy: bool = false
 var _is_guard_dog: bool = false
 var _is_terror_drone: bool = false
@@ -237,16 +237,16 @@ func is_naval() -> bool:
 	return _is_naval
 
 func uses_water_paths() -> bool:
-	return _is_naval or _is_tanya
+	return _is_naval or _can_swim
 
 func amphibious() -> bool:
-	return _is_ferry or _is_tanya
+	return _is_ferry or _can_swim
 
 func swimming() -> bool:
-	return _is_tanya and _map.get_tile(_map.world_to_cell(position)) == GameData.TileType.WATER
+	return _can_swim and _map.get_tile(_map.world_to_cell(position)) == GameData.TileType.WATER
 
 func uses_c4(enemy: EntityBase) -> bool:
-	return _is_tanya and (enemy.is_building() or (enemy is Unit and enemy._is_naval and not enemy._is_submerged
+	return def_data.has("c4_damage") and (enemy.is_building() or (enemy is Unit and enemy._is_naval and not enemy._is_submerged
 		and _map.get_tile(_map.world_to_cell(enemy.position)) == GameData.TileType.WATER))
 
 func can_be_hit_by(weapon: Dictionary) -> bool:
@@ -313,7 +313,7 @@ func setup(u_id: String, u_team: int, u_faction: String, spawn_pos: Vector2, wor
 	_is_ferry = u_id == "ferry"
 	_is_desolator = u_id == "desolator"
 	_is_para_type = u_id in GameData.RIFLEMEN
-	_is_tanya = u_id == "tanya"
+	_can_swim = u_id in ["tanya", "pla_marine"]
 	_is_spy = u_id == "spy"
 	_is_guard_dog = u_id == "guard_dog"
 	_is_terror_drone = u_id == "terror_drone"
@@ -326,7 +326,7 @@ func setup(u_id: String, u_team: int, u_faction: String, spawn_pos: Vector2, wor
 	if is_air:
 		z_index = 25
 	has_turret = bool(def_data.get("has_turret", false))
-	drive_weight = clampf(max_hp / 460.0, 0.75, 1.55)
+	drive_weight = clampf(GameData.UNITS[u_id].hp / 460.0, 0.75, 1.55)
 	can_crush = bool(def_data.get("can_crush", false))
 	crushable = bool(def_data.get("crushable", false))
 	can_harvest = bool(def_data.get("can_harvest", false))
@@ -750,8 +750,9 @@ func _advance_status(delta: float) -> float:
 			if grip_left == 0.0: gripped_by = null
 		queue_redraw()
 
-	# Self-healing (Tanya / Apocalypse Tank)
-	if _self_heal > 0.0 and hp < max_hp:
+	if not passengers.is_empty():
+		Logistics.heal_passengers(passengers, delta)
+	if _self_heal > 0.0 and vet_rank < 2 and hp < max_hp:
 		heal(_self_heal * delta)
 
 	# Terror Drone parasitic internal damage

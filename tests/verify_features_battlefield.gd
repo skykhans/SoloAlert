@@ -35,16 +35,14 @@ func verify_field_commands() -> void:
 	cam.toggle_tracking(w._get_selected_units())
 	cam._pan(Vector2.ZERO, 0.2)
 	check(cam.tracking == [tank] and cam.position.x < center.x, "Camera tracks the group center with sidebar clearance")
-	cam._pan(Vector2.DOWN, 0.05)
-	check(cam.tracking.is_empty(), "Manual panning releases camera lock")
 	var wheel := InputEventMouseButton.new()
 	wheel.pressed = true
 	wheel.position = cam.get_viewport_rect().size * 0.4
-	for level in [RTSCamera.MAX_ZOOM, RTSCamera.MIN_ZOOM]:
-		wheel.button_index = MOUSE_BUTTON_WHEEL_UP if level == RTSCamera.MAX_ZOOM else MOUSE_BUTTON_WHEEL_DOWN
-		for i in 15: cam.handle_camera_input(wheel)
-		cam._pan(Vector2.ZERO, 1.0)
-		check(is_equal_approx(cam.zoom.x, level), "Zoom stops at %.1f" % level)
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	cam.handle_camera_input(wheel)
+	check(cam.tracking == [tank], "Mouse wheel preserves camera lock")
+	cam._pan(Vector2.DOWN, 0.05)
+	check(cam.tracking.is_empty(), "Manual panning releases camera lock")
 	cam.jump_to(center)
 	var bay := w.place_building(0, "war_factory", FIELD + Vector2i(1, -4), true)
 	var exit := w.ground_exit(bay, tank.radius)

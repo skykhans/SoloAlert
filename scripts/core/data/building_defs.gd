@@ -84,7 +84,7 @@ const BUILDINGS := {
 		"size": Vector2i(2, 2), "cost": 800, "build_time": 7.0, "hp": 950, "power": -45,
 		"sight": 13, "armor": "building", "provides": "radar", "requires_power": true,
 		"requires": ["con_yard", "refinery", "barracks"],
-		"desc": "提供雷达，解锁间谍卫星、核电厂、间谍、翼龙无人机、红旗-9、海南舰、空军基地和作战实验室。停电时雷达离线。",
+		"desc": "提供雷达，解锁间谍卫星、核电厂、间谍、精确射手、11式突击车、翼龙无人机、红旗-9、海南舰、空军基地和作战实验室。停电时雷达离线。",
 	},
 	"guard_post": {
 		"id": "guard_post", "name": "机炮哨所", "faction": "china", "tab": "defense",
@@ -97,7 +97,7 @@ const BUILDINGS := {
 		"id": "missile_battery", "name": "反装甲导弹阵地", "faction": "china", "tab": "defense",
 		"size": Vector2i(2, 2), "cost": 1150, "build_time": 9.0, "hp": 950, "power": -45,
 		"sight": 10, "armor": "building", "requires": ["con_yard", "tech_center"], "requires_power": true,
-		"weapon": {"damage": 155, "cooldown": 1.65, "range": 310.0, "min_range": 64.0, "damage_type": "rocket", "proj_type": "rocket", "speed": 510.0, "splash": 27.0, "prefer_vehicles": true},
+		"weapon": {"damage": 155, "cooldown": 1.65, "range": 336.0, "min_range": 64.0, "damage_type": "rocket", "proj_type": "rocket", "speed": 510.0, "splash": 27.0, "prefer_vehicles": true},
 		"desc": "优先打击地面装甲集群，近距离由机炮哨所掩护。需要供电。",
 	},
 	"air_base": {
@@ -209,13 +209,13 @@ const BUILDINGS := {
 		"cost": 850,
 		"build_time": 8.0,
 		"hp": 1100,
-		"power": 260,
+		"power": 1100,
 		"sight": 6,
 		"armor": "building",
 		"provides": "power_plant",
 		"requires": ["con_yard", "radar"],
 		"explode_on_death": true,
-		"desc": "提供 +260 电力！注意：被摧毁时会引发小型核爆波及周围单位。",
+		"desc": "提供 1100 电力，相当于 10 座普通电厂。被摧毁时会引发小型核爆，波及周围单位。",
 	},
 	"refinery": {
 		"id": "refinery",
@@ -382,7 +382,7 @@ const BUILDINGS := {
 		"weapon": {
 			"damage": 32,
 			"cooldown": 0.34,
-			"range": 225.0,
+			"range": 240.0,
 			"damage_type": "bullet",
 			"proj_type": "bullet",
 			"speed": 640.0,

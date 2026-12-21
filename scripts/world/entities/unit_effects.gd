@@ -107,6 +107,9 @@ static func tick_parasite(u: Unit, delta: float) -> bool:
 	if u.iron_curtain_timer > 0.0:
 		purge_parasite(u)
 		return true
+	if u.parasite_rank >= 2:
+		var maximum := roundf(roundi(GameData.UNITS.terror_drone.hp * GameData.HEALTH_SCALE) * 1.55)
+		u.parasite_hp = minf(maximum, u.parasite_hp + EntityBase.elite_healing(maximum, delta))
 	u._parasite_tick -= delta
 	if u._parasite_tick <= 0.0:
 		u._parasite_tick += 0.65

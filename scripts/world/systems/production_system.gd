@@ -56,7 +56,7 @@ func production_roster(t: int, tab: String) -> Dictionary:
 	return roster
 
 func has_production_access(t: int, item: Dictionary, origin: String) -> bool:
-	if GameData.producer_faction(item, world.team_state[t].country) not in ["both", origin] or not roster_allows(t, item): return false
+	if GameData.producer_faction(item, world.team_state[t].country, origin) not in ["both", origin] or not roster_allows(t, item): return false
 	if item.id in world.team_state[t].stolen_plans: return world.has_building_type(t, "barracks")
 	if world.find_primary_building(t, GameData.producer_for(item), origin) == null: return false
 	return has_tech_requirements(t, item.requires)

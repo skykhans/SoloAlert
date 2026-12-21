@@ -52,17 +52,15 @@ var _cmd_deploy_btn: Button
 
 # Top status alert
 var _alert_label: Label
+var _eliminations := VBoxContainer.new()
 var _log_toggle := Button.new()
 var _log_list := ItemList.new()
 var _threats := Label.new()
-var _ranking := GridContainer.new()
 var _alert_timer: float = 0.0
 var _country_label: Label
 
 # End-game & Pause modals
-var _end_overlay: ColorRect
-var _end_title: Label
-var _end_stats: Array[Label] = []
+var _end_overlay := preload("res://scripts/ui/hud/match_results.gd").new()
 var _pause_overlay: ColorRect
 var _pause_speed_btns: Dictionary = {}
 var _pause_edge_btn: Button
@@ -99,6 +97,9 @@ func bind_world(w: BattleWorld) -> void:
 	_refresh_log()
 	if not world_ref.match_finished.is_connected(_on_match_finished):
 		world_ref.match_finished.connect(_on_match_finished)
+		world_ref.commander_eliminated.connect(_on_commander_eliminated)
+	_eliminations.anchor_right = 1.0
+	_eliminations.offset_right = -RTSCamera.SIDEBAR_WIDTH
 	for tab in _tab_buttons:
 		var action: int = {"main":KEY_Q,"defense":KEY_W,"infantry":KEY_E,"vehicle":KEY_R}[tab]
 		_tab_buttons[tab].text = tr(Profile.COMMANDS[action]) + " " + Profile.key_name(action).replace("Space", tr("HUD_SPACE"))
@@ -114,7 +115,6 @@ func bind_world(w: BattleWorld) -> void:
 	_set_paused(false)
 	_set_game_speed(Engine.time_scale)
 	var fac: String = world_ref.get_team_faction(GameData.Team.PLAYER)
-	AudioSynth.start_battle_bgm(fac)
 	_crest_rect.texture = SpriteAtlas.get_faction_crest(fac)
 	BuildSidebar.apply_livery(self, fac)
 	_pow_prod = -1
@@ -168,7 +168,12 @@ func _build_ui() -> void:
 	_build_production(%Tabs, %Production)
 	_build_support()
 	_build_readouts(%Readouts)
-	MatchOverlays.build_all(self)
+	add_child(_end_overlay)
+	_eliminations.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_eliminations.offset_top = 68
+	_eliminations.add_theme_constant_override("separation", 6)
+	add_child(_eliminations)
+	MatchOverlays.build_pause_overlay(self)
 
 func _build_header(top_row: HBoxContainer) -> void:
 	_crest_rect = TextureRect.new()
@@ -510,7 +515,9 @@ func _on_production_finished(id: String) -> void:
 func _refresh_log() -> void:
 	_log_toggle.text = tr("LOG_TITLE") % world_ref.battle_log.size()
 	UITheme.set_button_disabled(_log_toggle, world_ref.battle_log.is_empty())
-	if _log_toggle.disabled: _log_toggle.button_pressed = false
+	if _log_toggle.disabled:
+		_log_toggle.button_pressed = false
+		for notice in _eliminations.get_children(): notice.free()
 	_log_list.clear()
 	if not _log_list.visible: return
 	for event in world_ref.battle_log:
@@ -525,8 +532,34 @@ func _on_status_message(text: String, color: Color) -> void:
 	UITheme.reveal_panel(_alert_label)
 	_alert_timer = 4.2
 
+func _on_commander_eliminated(text: String, color: Color) -> void:
+	var notice := Label.new()
+	notice.text = text
+	notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	notice.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	notice.add_theme_font_override("font", UITheme.get_bold_font())
+	notice.add_theme_font_size_override("font_size", 24)
+	notice.add_theme_color_override("font_color", color.lightened(0.4))
+	var panel := StyleBoxFlat.new()
+	panel.bg_color = Color("08111bf2")
+	panel.border_color = color
+	panel.border_width_left = 5
+	panel.border_width_right = 5
+	panel.content_margin_left = 32
+	panel.content_margin_right = 32
+	panel.content_margin_top = 10
+	panel.content_margin_bottom = 10
+	notice.add_theme_stylebox_override("normal", panel)
+	_eliminations.add_child(notice)
+	var tween := notice.create_tween().set_ignore_time_scale(true)
+	tween.tween_interval(5.0)
+	tween.tween_property(notice, "modulate:a", 0.0, 0.35)
+	tween.tween_callback(notice.queue_free)
+
 func _on_match_finished(victory: bool, summary: Dictionary) -> void:
-	MatchOverlays.show_match_finished(self, victory, summary)
+	_eliminations.anchor_right = _end_overlay.BANNER_WIDTH
+	_eliminations.offset_right = 0
+	_end_overlay.present(victory, summary)
 
 func _refresh_hud() -> void:
 	if world_ref == null or world_ref.team_state.is_empty():

@@ -39,6 +39,10 @@ const VETERAN_XP: float = WorldDefs.VETERAN_XP
 
 const FACTIONS: Dictionary = WorldDefs.FACTIONS
 const ARMOR_MULTIPLIERS: Dictionary = WorldDefs.ARMOR_MULTIPLIERS
+const HEALTH_SCALE := 1.25
+const WEAPON_DAMAGE_SCALE := 0.90
+const ARMOR_DAMAGE_TAKEN := 0.90
+const COMBAT_DAMAGE_SCALE := WEAPON_DAMAGE_SCALE * ARMOR_DAMAGE_TAKEN
 const BUILDINGS: Dictionary = BuildingDefs.BUILDINGS
 const UNITS: Dictionary = UnitDefs.UNITS
 const MAPS: Array = WorldDefs.MAPS
@@ -71,7 +75,7 @@ static func country_description(country: String) -> String:
 	if country == "美国": return "盟军 · 空指部提供空降部队，MQ-9 无人机精确打击"
 	if country == "俄罗斯": return "俄军 · 磁暴坦克与猎人重型无人机，擅长压制密集目标"
 	if country == "韩国": return "盟军 · 黑鹰战机配备重型空地导弹"
-	if country == "中国": return "解放军 · 三人协同，99式行进射击，卫士五发齐射\n翼龙无人机、红旗-9、歼-20、福建舰、海南舰和攻击型核潜艇\n联合作战中心解锁间谍卫星与核电厂"
+	if country == "中国": return "解放军 · 三人协同，99式行进射击，卫士五发齐射\n翼龙无人机、红旗-9、歼-20、基洛夫空艇、福建舰、海南舰和攻击型核潜艇\n联合作战中心解锁间谍卫星与核电厂"
 	for item in UNITS.values():
 		if item.get("country") == country: return side + " · " + item.name
 	for item in BUILDINGS.values():
@@ -81,9 +85,11 @@ static func country_description(country: String) -> String:
 static func country_allows(item: Dictionary, country: String) -> bool:
 	return not item.has("country") or item.country == country
 
-const CHINA_VARIANTS := ["spy", "carrier", "submarine", "spy_satellite", "nuclear_reactor"]
+const CHINA_VARIANTS := ["spy", "carrier", "submarine", "kirov", "spy_satellite", "nuclear_reactor"]
 
-static func producer_faction(item: Dictionary, country: String) -> String:
+static func producer_faction(item: Dictionary, country: String, origin := "") -> String:
+	# Preserve airships and orders from captured Soviet factories in existing matches.
+	if item.id == "kirov" and origin == "soviet": return origin
 	if country == "中国" and item.id in CHINA_VARIANTS: return "china"
 	return item.faction
 
@@ -97,15 +103,18 @@ static func faction_item(item: Dictionary, faction: String, country: String) -> 
 	var allied := faction == "allied"
 	var china := faction == "china"
 	var d := item.duplicate()
+	d.hp = roundi(item.hp * HEALTH_SCALE)
 	match item_id:
 		"tech_center":
-			if china: d.desc = "解锁卫士火箭炮、歼-20、福建舰和远程反装甲导弹阵地。"
+			if china: d.desc = "解锁卫士火箭炮、歼-20、基洛夫空艇、055型驱逐舰、福建舰和远程反装甲导弹阵地。"
 		"harvester":
 			d.name = "超时空采矿车" if allied else ("护卫采矿车" if china else "武装采矿车")
 			d.desc = "采满后传送回精炼厂卸矿。" if allied else "运矿时自动防卫，沿地面路线返回精炼厂。"
 			if not allied:
 				d.has_turret = true
-				d.weapon = UNITS[FACTIONS[faction].rifleman].weapon.duplicate()
+				d.weapon = UNITS.conscript.weapon.duplicate()
+				d.weapon.range = 120.0 if china else 112.0
+				if china: d.weapon.cooldown = 0.48
 				d.weapon.erase("can_hit_air")
 		"mcv": d.name = FACTIONS[faction].short_name + "基地车"
 		"service", "dock", "ferry":
@@ -118,12 +127,13 @@ static func faction_item(item: Dictionary, faction: String, country: String) -> 
 				d.name = "攻击型核潜艇"
 				d.speed = 104.0
 				d.sight = 10
+				d.weapon = item.weapon.merged({"range":320.0}, true)
 				d.desc = "核动力潜艇，视野 10 格，可用声呐搜潜，以鱼雷攻击舰艇和船厂。开火后短暂暴露。"
 		"carrier":
 			if china:
 				d.name = "福建舰"
 				d.squad_size = 4
-				d.weapon = item.weapon.merged({"speed":235.0, "cooldown":3.0, "splash":20.0, "damage":180}, true)
+				d.weapon = item.weapon.merged({"range":1920.0, "speed":235.0, "cooldown":3.0, "splash":20.0, "damage":180}, true)
 				d.desc = "平直甲板航母，电磁弹射 4 架歼-35 隐身舰载机。出击时近距可被发现，投弹或召回后显形。"
 		"cutter":
 			if china:
@@ -134,7 +144,7 @@ static func faction_item(item: Dictionary, faction: String, country: String) -> 
 				d.name = "海蝎"
 				d.erase("sonar")
 				d.erase("depth_charge")
-				d.weapon = UNITS.flak_track.weapon
+				d.weapon = UNITS.flak_track.weapon.merged({"range":288.0}, true)
 				d.desc = "沿水域巡逻，兼顾防空。"
 		"wing":
 			if country == "韩国":
@@ -179,6 +189,6 @@ static func can_control(item: Dictionary) -> bool:
 	return item.has("weapon") and not item.get("is_air", false) and not item.has("capacity") and producer_for(item) != "dock" and not NON_CONTROL_UNITS.has(item.id)
 
 static func get_damage_multiplier(damage_type: String, armor_type: String) -> float:
-	if ARMOR_MULTIPLIERS.has(damage_type):
-		return float(ARMOR_MULTIPLIERS[damage_type].get(armor_type, 1.0))
-	return 1.0
+	var matchup := float(ARMOR_MULTIPLIERS.get(damage_type, {}).get(armor_type, 1.0))
+	# The Iron Curtain eliminates exposed infantry regardless of their health.
+	return matchup if damage_type == "iron" else matchup * COMBAT_DAMAGE_SCALE

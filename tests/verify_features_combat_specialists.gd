@@ -12,12 +12,48 @@ func run_suite() -> void:
 	verify_strike_effects()
 	verify_prism_targets()
 	verify_elite_weapons()
+	verify_elite_healing()
 	verify_specialist_weapons()
 	verify_specialist_transfers()
 	verify_specialist_unload()
 	verify_cannon_range()
 	verify_backup_power()
 	await verify_detonation_after_attacker_loss()
+
+func verify_elite_healing() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "troops":0, "fog_enabled":false})
+	var pos := w.battle_map.cell_to_world(Vector2i(30, 30))
+	for id in ["guard_dog", "gi", "tanya", "apocalypse_tank", "kirov", "carrier"]:
+		var u := w.spawn_unit(0, id, pos)
+		u.gain_xp(1000)
+		u.take_damage(100, "siege", 1)
+		var before := u.hp
+		u._advance_status(1.0)
+		if u.is_processing(): u._process(1.0)
+		check(is_equal_approx(u.hp - before, maxf(5, u.max_hp * 0.02)), "%s heals once per second at elite rate" % id)
+		u._process(60)
+		check(u.hp == u.max_hp and not u.is_processing(), "%s stops regenerating at full health" % id)
+	var tower := w.place_building(0, "patriot", Vector2i(24, 30), true)
+	tower.gain_xp(1000)
+	tower.hp *= 0.5
+	tower._process(1)
+	check(is_equal_approx(tower.hp, tower.max_hp * 0.52), "Elite defenses regenerate without repair orders")
+	var soldier := w.spawn_unit(0, "gi", pos)
+	soldier.gain_xp(1000)
+	soldier.hp = 10
+	var ifv := w.spawn_unit(0, "ifv", pos)
+	var ferry := w.spawn_unit(0, "ferry", pos)
+	EntityBase.Logistics.board(soldier, ifv)
+	EntityBase.Logistics.board(ifv, ferry)
+	ferry._advance_status(1)
+	check(is_equal_approx(ferry.passengers[0].passengers[0].hp, 10 + soldier.max_hp * 0.02), "Elite infantry regenerate inside a transported IFV")
+	var drone := w.spawn_unit(0, "terror_drone", pos)
+	drone.gain_xp(1000)
+	drone.hp = 10
+	var host := w.spawn_unit(1, "rhino_tank", pos)
+	host.infest_with(drone)
+	host._advance_status(0.5)
+	check(is_equal_approx(host.parasite_hp, 10 + drone.max_hp * 0.01), "Elite terror drones regenerate while attached")
 
 func verify_stances() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "troops":0, "fog_enabled":false})
@@ -277,7 +313,11 @@ func verify_infiltration() -> void:
 	check(spy in w.ai_commander._contacts and dog.can_target(spy) and not dog.can_target(heli) and not dog.can_target(w.buildings[0]), "Guard dog sees the spy and only attacks ground infantry")
 	dog.order_attack(spy)
 	dog._physics_process(0.05)
-	check(not spy.is_alive and w.fx._projectiles.is_empty(), "Bite is a direct melee hit")
+	check(spy.is_alive and is_equal_approx(spy.max_hp - spy.hp, 90.0 * 1.25 * 0.81) and w.fx._projectiles.is_empty(), "Bite immediately damages the spy without firing a projectile")
+	for tick in 12:
+		dog._physics_process(0.05)
+		if not spy.is_alive: break
+	check(not spy.is_alive and w.fx._projectiles.is_empty(), "The second bite kills the spy after the attack cooldown")
 	var mine := w.place_building(1, "refinery", Vector2i(47, 22), true)
 	var thief := w.spawn_unit(0, "spy", mine.position + Vector2(60, 0))
 	var cash := w.get_credits(0)
@@ -731,4 +771,4 @@ func verify_backup_power() -> void:
 	tower._fire_cd = 0.0
 	tower._process(0.05)
 	var boosted: float = tower.def_data.weapon.damage + helper.def_data.weapon.damage
-	check(tower.charging_trooper() == helper and is_equal_approx(vehicle.max_hp - vehicle.hp, boosted * GameData.ARMOR_MULTIPLIERS.tesla.heavy), "A powered coil relays the assigned soldier's attack")
+	check(tower.charging_trooper() == helper and is_equal_approx(vehicle.max_hp - vehicle.hp, boosted * GameData.get_damage_multiplier("tesla", "heavy")), "A powered coil relays the assigned soldier's attack")

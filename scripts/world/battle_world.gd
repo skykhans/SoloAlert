@@ -5,6 +5,7 @@ extends Node2D
 signal hud_dirty
 signal production_finished(id: String)
 signal match_finished(victory: bool, stats: Dictionary)
+signal commander_eliminated(text: String, color: Color)
 signal status_message(text: String, color: Color)
 signal event_log_changed
 
@@ -822,7 +823,7 @@ func capture_building(b: Building, new_team: int) -> void:
 
 func spawn_unit(t: int, u_id: String, pos: Vector2, origin_faction := "") -> Unit:
 	var u := Unit.new()
-	var faction := GameData.producer_faction(GameData.UNITS[u_id], team_state[t].country)
+	var faction := GameData.producer_faction(GameData.UNITS[u_id], team_state[t].country, origin_faction)
 	if faction == "both": faction = get_team_faction(t) if origin_faction.is_empty() else origin_faction
 	u.setup(u_id, t, faction, pos, self)
 	u.died.connect(_on_entity_died)
@@ -1346,9 +1347,11 @@ func check_elimination(t: int, point: Vector2) -> void:
 		if unit.controller != null and (unit.team == t or unit.original_team == t):
 			unit.controller.release_control()
 	for unit in get_team_units(t): _remove_entity(unit)
-	var message := tr("MATCH_DEFEAT") if t == 0 else tr("BATTLE_ELIMINATED") % [t, team_state[t].country]
-	status_message.emit(message, Color.ORANGE_RED)
-	log_event(message, point, Color.ORANGE_RED)
+	var commander := tr("SEAT_PLAYER") if t == 0 else tr("SEAT_AI") % t
+	var message := tr("BATTLE_ELIMINATED") % [commander, team_state[t].country]
+	var color: Color = GameData.COLORS[color_index(t)]
+	commander_eliminated.emit(message, color)
+	log_event(message, point, color)
 	_update_fog()
 	_check_win_loss()
 

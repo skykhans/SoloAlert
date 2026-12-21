@@ -254,6 +254,11 @@ static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) 
 		elif p_delta < 0:
 			p_str = hud.tr("BUILD_DEMAND") % (-p_delta)
 		hud._tooltip_label.text = "%s   $%d%s\n%s" % [str(item_def["name"]), int(item_def["cost"]), p_str, str(item_def["desc"])]
+		if item_def.has("weapon"):
+			var reach := float(item_def.weapon.range) / GameData.TILE_SIZE
+			var minimum := float(item_def.weapon.get("min_range", 0.0)) / GameData.TILE_SIZE
+			var span := "%.2f–%.2f" % [minimum, reach] if minimum > 0 else "%.2f" % reach
+			hud._tooltip_label.text += "\n" + hud.tr("BUILD_RANGE") % span
 		if btn.disabled and item_id in GameData.BUILDINGS:
 			hud._tooltip_label.text += "\n" + building_hint(hud.world_ref, item_id)
 		if item_def.tab == "vehicle":

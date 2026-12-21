@@ -215,6 +215,9 @@ func _destroy(attacker_team: int) -> void:
 	_on_destroyed(attacker_team)
 	died.emit(self, attacker_team)
 
+static func elite_healing(maximum: float, delta: float) -> float:
+	return maxf(5.0, maximum * 0.02) * delta
+
 func heal(amount: float) -> void:
 	if not is_alive:
 		return
@@ -248,8 +251,8 @@ func _process(delta: float) -> void:
 		else:
 			active = true
 	if is_alive and vet_rank >= 2 and hp < max_hp:
-		heal(5.0 * delta)
-		active = true
+		heal(elite_healing(max_hp, delta))
+		active = active or hp < max_hp
 	if _hit_flash > 0.0:
 		_hit_flash = maxf(0.0, _hit_flash - delta)
 		modulate = Color(1.45, 1.25, 1.25) if _hit_flash > 0.0 else Color.WHITE

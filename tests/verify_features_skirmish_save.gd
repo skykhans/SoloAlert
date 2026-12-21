@@ -8,7 +8,22 @@ func run_suite() -> void:
 	await verify_rules_and_allies()
 	verify_deployment_rules()
 	verify_country_migration()
+	verify_health_migration()
 	verify_autosave_history()
+
+func verify_health_migration() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":411, "troops":0, "player_faction":"china"})
+	var pos := w.battle_map.cell_to_world(Vector2i(20, 61))
+	w.spawn_unit(0, "pla", pos)
+	var old := MatchPersistence.capture(w)
+	old.version = 8
+	old.units.back().hp = 65
+	old.units.back().max_hp = 130
+	check(MatchPersistence.write_file(old, w.SAVE_PATH) and w.load_match(), "Load a version 8 match with a wounded PLA soldier")
+	for cycle in 2:
+		if cycle == 1: check(w.save_match() and w.load_match(), "Reload the upgraded save")
+		var soldier: Unit = w.units.back()
+		check(soldier.max_hp == 975 and soldier.hp == 487.5, "Preserve the half-health ratio without stacking upgrades, cycle %d" % cycle)
 
 func verify_autosave_history() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":411, "troops":0})
@@ -180,17 +195,17 @@ func verify_time_limit() -> void:
 	check(not w.match_ended and w.save_match() and w.load_match(), "Save and resume before match limit")
 	w.elapsed_time += 1
 	w._check_win_loss()
-	check(w.match_ended and hud._end_title.text == "积分胜利", "Score combines allies and ranks each opposing side separately")
+	check(w.match_ended and hud._end_overlay.title.text == "积分胜利", "Score combines allies and ranks each opposing side separately")
 	main._start_match({"map_id":"ring_road", "seed":3029})
 	check(w.leading_side({0:1, 1:2}) == 1, "More remaining bases break equal scores")
 	w.elapsed_time = BattleWorld.MATCH_LIMIT
 	w._check_win_loss()
-	check(w.match_ended and hud._end_title.text == "积分平局", "Equal score and bases end in a draw")
+	check(w.match_ended and hud._end_overlay.title.text == "积分平局", "Equal score and bases end in a draw")
 	main._restart_match()
 	w.team_state[1].stats.units_killed = 1
 	w.elapsed_time = BattleWorld.MATCH_LIMIT
 	w._check_win_loss()
-	check(w.match_ended and hud._end_title.text == "积分落败", "Opponent wins on points at time limit")
+	check(w.match_ended and hud._end_overlay.title.text == "积分落败", "Opponent wins on points at time limit")
 
 func verify_skirmish() -> void:
 	main._show_lobby()
@@ -239,10 +254,10 @@ func verify_skirmish() -> void:
 		if b.entity_id != "wall": b.take_damage(99999, "siege", 0)
 	check(not w.match_ended and w.remaining_bases(1) == 1, "A standing wall is still a building")
 	w.find_first_building(1, "wall").take_damage(99999, "siege", 0)
-	check(w.match_ended and hud._end_title.text.contains("VICTORY"), "Last structure immediately triggers victory")
+	check(w.match_ended and hud._end_overlay.title.text == "对战胜利" and hud._end_overlay.subtitle.text == "VICTORY", "Last structure immediately triggers victory")
 	main._restart_match()
 	for b in w.get_team_buildings(0): b.take_damage(99999, "siege", 1)
-	check(w.match_ended and hud._end_title.text == "我方已灭亡", "Losing all buildings immediately shows elimination")
+	check(w.match_ended and hud._end_overlay.title.text == "我方已灭亡", "Losing all buildings immediately shows elimination")
 
 func verify_elimination() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "mobile_start":true, "troops":0,
@@ -259,8 +274,11 @@ func verify_elimination() -> void:
 	check(tank.team == 0, "Enemy armor is temporarily under player control")
 	yard.take_damage(99999, "siege", 0)
 	check(not tank.is_alive and psion.controlled_unit == null, "Controlled armor cannot return to an eliminated seat")
-	check(not w.match_ended and w.get_team_units(1).is_empty() and hud._alert_label.text.contains("电脑 1") and hud._alert_label.text.contains("已灭亡"), "An eliminated coalition member is named immediately and cannot rebuild")
+	w.status_message.emit("Unit ready", Color.WHITE)
+	var message := "电脑 1 · %s 已灭亡" % w.team_state[1].country
+	check(not w.match_ended and w.get_team_units(1).is_empty() and hud._eliminations.get_child(0).text == message and w.battle_log[0].text == message, "Elimination names the commander and country independently of ordinary alerts")
 	check(w.save_match() and w.load_match() and w.team_state[1].eliminated, "Elimination persists while another opponent survives")
+	check(hud._eliminations.get_child_count() == 0, "Reload does not replay old elimination banners")
 	var oil := w.find_first_building(8, "oil")
 	w.capture_building(oil, 0)
 	w.sell_building(w.find_first_building(0, "con_yard"))
@@ -269,8 +287,9 @@ func verify_elimination() -> void:
 	var heli := w.spawn_unit(0, "transport_heli", start)
 	check(EntityBase.Logistics.board(w.spawn_unit(0, "mcv", start), heli), "Load the spare MCV")
 	w.capture_building(oil, 2)
-	check(w.match_ended and hud._end_title.text == "我方已灭亡", "Losing the last site ends play even with an embarked MCV")
-	check(hud._ranking.get_children().filter(func(label): return label.text.contains("已灭亡")).size() == 2, "Results retain both fallen commanders after reloading")
+	check(w.match_ended and hud._end_overlay.title.text == "我方已灭亡", "Losing the last site ends play even with an embarked MCV")
+	check(hud._eliminations.get_child(0).text == "玩家 · 中国 已灭亡" and hud._eliminations.get_index() > hud._end_overlay.get_index(), "Final elimination remains visible above the results")
+	check(hud._end_overlay.ranking.get_children().filter(func(label): return label.text.contains("已灭亡")).size() == 2, "Results retain both fallen commanders after reloading")
 	main._restart_match()
 	w.get_team_units(0)[0].take_damage(99999, "siege", 1)
 	check(w.match_ended, "Losing the initial MCV before deployment ends play")
