@@ -41,6 +41,7 @@ func _init(building: Building) -> void:
 		"patriot": _gun_sheet = SpriteAtlas.get_unit_turret("ifv", "allied")
 		"flak_cannon": _gun_sheet = SpriteAtlas.get_unit_turret("flak_track", "soviet")
 	if _gun_sheet:
+		material = SpriteAtlas.detail_material
 		_gun_scale = 1.85 if site.entity_id in ["patriot", "grand_cannon", "sentry_gun"] else 1.48
 
 func open_door() -> Vector2:
@@ -228,7 +229,7 @@ func _gun() -> void:
 	draw_set_transform(Vector2.ZERO)
 	var size := Vector2.ONE * 80 * _gun_scale
 	var center := base + Vector2.UP * 8 - _gun_axis() * kick * 30
-	var frame := SpriteAtlas.fleet_frame(_gun_heading(), 80)
+	var frame := SpriteAtlas.fleet_frame(_gun_heading(), _gun_sheet.get_width() / 8)
 	draw_texture_rect_region(_gun_sheet, Rect2(center - size * 0.5, size), frame)
 	if kick > 0.08: _glow(muzzle(), Color("ffb03c"), kick * 42)
 

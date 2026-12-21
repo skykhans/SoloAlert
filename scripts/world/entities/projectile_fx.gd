@@ -17,6 +17,9 @@ var _explosions: Array[Dictionary] = []
 var _tracks: Array[Dictionary] = []
 var _transfers: Array[Dictionary] = []
 var _echoes: Array[Dictionary] = []
+var _sparks: Array[Dictionary] = []
+var _spark_pool: Array[Dictionary] = []
+var _entries: Array[Dictionary] = []
 var _wrecks: Array[Dictionary] = []
 var _falling: Array[Dictionary] = []
 var _craters: Array[Dictionary] = []
@@ -128,6 +131,9 @@ func clear_all() -> void:
 	_transfers.clear()
 	_echoes.clear()
 	_wrecks.clear()
+	_sparks.clear()
+	_spark_pool.clear()
+	_entries.clear()
 	_falling.clear()
 	_craters.clear()
 	_smokes.clear()
@@ -251,7 +257,7 @@ func hit_plane(plane: DeckPlane, damage: float) -> void:
 		if plane.carrier._is_cutter: plane.carrier._fire_cd = maxf(plane.carrier._fire_cd, 4.0)
 		spawn_explosion(plane.air_position(), 12.0, false, true)
 		if plane.visible:
-			_fall(plane.position, plane.altitude, plane.jet, plane.heading, 32, 96.0)
+			_fall(plane.position, plane.altitude, plane.jet, plane.heading, SpriteAtlas.DECK_PLANE_WIDTH, 96.0)
 		_remove_plane(plane)
 	else:
 		plane.queue_redraw()
@@ -353,6 +359,8 @@ func _over_water(pos: Vector2) -> bool:
 func cannon_blast(muzzle: Vector2, direction: Vector2, height: float, heavy: bool) -> void:
 	if not _visible_rect().has_point(muzzle) or _tracks.size() >= 318: return
 	_spawn_burst(muzzle + Vector2.UP * height, 28 if heavy else 19, 0.14, false)
+	spawn_smoke(muzzle + Vector2.UP * height + direction * 6.0, false, false, 6.0 if heavy else 4.0, 0.56)
+	_smokes.back().vel += direction * 28.0
 	for side in [-1, 1]:
 		var spread: Vector2 = (direction.orthogonal() * side - direction * 0.4) * (32 if heavy else 22)
 		_tracks.append({"pos":muzzle, "dust":spread, "life":0.46, "heavy":false})
@@ -381,11 +389,28 @@ func phase_shift(u: Unit, departure: Vector2, arrival: Vector2) -> void:
 			"src":Rect2(Vector2(sprite.frame_coords) * size, size), "dest":sprite.get_rect(),
 			"scale":sprite.scale * Vector2(-1 if sprite.flip_h else 1, 1), "life":0.42})
 
+func armor_hit(unit: Unit, impact: Vector2) -> void:
+	if _sparks.size() >= MAX_POOL or not world_ref.animation_bounds.has_point(impact): return
+	var spark: Dictionary = _spark_pool.pop_back() if not _spark_pool.is_empty() else {}
+	spark.pos = impact
+	spark.life = 0.37
+	spark.phase = unit.hp * 0.35
+	_sparks.append(spark)
+
+func finish_work(unit: Unit, point: Vector2, repair: bool) -> void:
+	if not unit.visible or unit.hidden_from(0): return
+	var dir := posmod(roundi(unit.position.angle_to_point(point) * 8.0 / TAU), 8)
+	_entries.append({"pos":unit.position, "end":point, "texture":unit._hull_sprite.texture,
+		"row":dir, "repair":repair, "life":0.84, "spy":unit._is_spy})
+
 func collapse(site: Building) -> void:
 	if _wrecks.size() >= 48: return
 	var size := site._visual_size
+	if site.power_delta > 0:
+		for i in 4:
+			spawn_tesla_arc(site.position - Vector2(0, size.y * 0.38), site.position + Vector2.from_angle(1.52 * i) * size * 0.62)
 	_wrecks.append({"pos": site.position + Vector2.DOWN * site.get_pixel_half_size().y,
-		"texture":site._sprite.texture, "size":size, "life":12.0})
+		"texture":site._sprite.texture, "size":size, "fuel":site.entity_id in ["refinery", "oil"], "life":12.0})
 
 func leave_wreck(u: Unit) -> void:
 	if _wrecks.size() >= 48: return
@@ -397,10 +422,11 @@ func leave_wreck(u: Unit) -> void:
 
 func lose_hull(u: Unit) -> void:
 	var sprite := u._hull_sprite
-	var width: float = SpriteAtlas.FLEET_WIDTH[u.entity_id]
+	var width := u._visual_width
 	if u.is_air:
 		_fall(u.position, u.air_altitude, sprite.texture, sprite.frame, width, u.move_speed)
 	elif _wrecks.size() < 48:
+		_spawn_burst(u.position, width * 1.33, 1.65, true)
 		_wrecks.append({"pos":u.position, "texture":sprite.texture, "width":width,
 			"heading":sprite.frame, "lift":u._sprite_lift, "life":2.6})
 
@@ -522,7 +548,7 @@ func _process(delta: float) -> void:
 		not _projectiles.is_empty() or not _beams.is_empty() or not _explosions.is_empty()
 		or not _smokes.is_empty() or not _popups.is_empty() or not _tracks.is_empty() or not _wrecks.is_empty()
 		or not _move_markers.is_empty() or not _nukes.is_empty() or not _storms.is_empty() or not _fallout.is_empty()
-		or not _transfers.is_empty() or not _echoes.is_empty() or not _falling.is_empty() or not _craters.is_empty()
+		or not _entries.is_empty() or not _sparks.is_empty() or not _transfers.is_empty() or not _echoes.is_empty() or not _falling.is_empty() or not _craters.is_empty()
 	)
 	if has_active or _had_visuals:
 		_had_visuals = has_active
@@ -624,7 +650,7 @@ func _detonate_projectile(p: Dictionary) -> void:
 		elif is_instance_valid(target) and target.is_alive and not world_ref.allied(atk_team, target.team) and target.can_be_hit_by(p):
 			target.take_damage(dmg, dmg_type, atk_team, atk_ref)
 
-	var size_mult := 1.0 + rank * 0.18
+	var size_mult := (1.0 + rank * 0.18) * clampf(0.82 + sqrt(maxf(0, dmg)) * 0.024, 0.9, 1.35)
 	if proj_type == "v3_missile" or proj_type == "bomb" or proj_type == "salvo":
 		spawn_explosion(hit_pos, (52.0 if proj_type == "bomb" else 48.0) * size_mult, true)
 	elif proj_type == "rocket" or proj_type == "torpedo" or proj_type == "depth_charge" or proj_type == "flak":
@@ -720,6 +746,8 @@ func _update_decay_lists(delta: float) -> void:
 	if not _transfers.is_empty(): _decay_simple(_transfers, delta)
 	if not _echoes.is_empty(): _decay_simple(_echoes, delta)
 	if not _wrecks.is_empty(): _decay_simple(_wrecks, delta)
+	if not _entries.is_empty(): _decay_simple(_entries, delta)
+	if not _sparks.is_empty(): _decay_simple(_sparks, delta, _spark_pool)
 	if not _move_markers.is_empty(): _decay_simple(_move_markers, delta / Engine.time_scale)
 	if not _smokes.is_empty():
 		var i := _smokes.size() - 1

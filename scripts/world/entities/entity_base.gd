@@ -81,6 +81,16 @@ var _hit_direction := Vector2.ZERO
 var _direction_left := 0.0
 var _fire_cd := 0.0
 
+func _init() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+
+func _battle_sprite(texture: Texture2D) -> Sprite2D:
+	var sprite := Sprite2D.new()
+	sprite.texture = texture
+	sprite.modulate = world_ref.battle_map.ambient
+	sprite.material = SpriteAtlas.detail_material
+	return sprite
+
 func _wake_process() -> void:
 	if not is_processing():
 		set_process(true)

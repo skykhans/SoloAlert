@@ -100,6 +100,7 @@ static func process_engineer(u: Unit, delta: float) -> bool:
 			return false
 		if u.position.distance_to(b.position) > b.radius + 26.0:
 			return u._approach_work_site(b.position, b.radius + 26.0, delta)
+		u._fx.finish_work(u, b.position, false)
 		u.world_ref.infiltrate(u, b)
 		return false
 	if u.world_ref.allied(b.team, u.team) and b.hp >= b.max_hp and b.demolition.is_empty():
@@ -108,6 +109,7 @@ static func process_engineer(u: Unit, delta: float) -> bool:
 		return false
 	var dist: float = u.global_position.distance_to(b.global_position)
 	if dist <= b.radius + 26.0:
+		u._fx.finish_work(u, b.position, u.world_ref.allied(b.team, u.team))
 		if u.world_ref.allied(b.team, u.team):
 			if not b.demolition.is_empty(): b.disarm()
 			b.heal(b.max_hp)
@@ -135,6 +137,7 @@ static func process_engineer_bridge(u: Unit, delta: float) -> bool:
 	var dist: float = u.global_position.distance_to(br_center)
 	if dist <= Unit.BRIDGE_REPAIR_RANGE:
 		if u.world_ref.battle_map.repair_bridge(u.target_bridge_id):
+			u._fx.finish_work(u, br_center, true)
 			u.world_ref.fx.spawn_popup(br_center, u.tr("SERVICE_BRIDGE"), Color(0.35, 1.0, 0.45))
 			AudioSynth.play("ready")
 			u.is_alive = false

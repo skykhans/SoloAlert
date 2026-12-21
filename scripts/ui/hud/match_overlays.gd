@@ -237,6 +237,18 @@ static func build_pause_overlay(hud: BattleHUD) -> void:
 		)
 		sl_row.add_child(button)
 
+	var settings_btn := Button.new()
+	settings_btn.text = hud.tr("MENU_SETTINGS")
+	settings_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	settings_btn.custom_minimum_size = Vector2(0, 34)
+	settings_btn.pressed.connect(func():
+		var dialog := preload("res://scripts/ui/dialogs/settings.gd").new()
+		dialog.confirmed.connect(hud._refresh_hud)
+		UITheme.attach_dialog(hud, dialog)
+		AudioSynth.play("click")
+	)
+	sl_row.add_child(settings_btn)
+
 	var resume_btn := Button.new()
 	resume_btn.text = hud.tr("MATCH_RESUME")
 	resume_btn.custom_minimum_size = Vector2(0, 40)

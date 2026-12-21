@@ -33,6 +33,11 @@ static func _ground_formation_slot(world, u: Unit, dest: Vector2, reserved: Dict
 		if best != Vector2.INF: return best
 	return Vector2.INF
 
+# Front ranks face the destination. A retained formation keeps its exact offsets.
+static func rank_of(unit: Unit) -> int:
+	if unit._aw_min_range > 0.0 or unit.can_harvest or not unit._aw_valid: return 2
+	return 1 if unit.is_infantry else 0
+
 static func formation_slots(world, squad: Array[Unit], center: Vector2, preview := false) -> Dictionary:
 	var n := squad.size()
 	if n == 0: return {}
@@ -45,7 +50,16 @@ static func formation_slots(world, squad: Array[Unit], center: Vector2, preview 
 	if world.formation == 1: cols = n
 	if world.formation == 2: cols = 1
 	var origin := Vector2.ZERO
-	for u in squad: origin += u.position / n
+	var pitch := 30.0
+	for u in squad:
+		origin += u.position / n
+		pitch = maxf(pitch, u._visual_width * (0.92 if u._is_naval else 0.81) + 3.0)
+	var heading := (center - origin).angle()
+	if world.formation == 0 and n > 1:
+		var ranks := [[], [], []]
+		for u in squad: ranks[rank_of(u)].append(u)
+		squad = []
+		for group in ranks: squad.append_array(group)
 	var destinations := {}
 	var reserved := {}
 	for i in n:
@@ -55,12 +69,15 @@ static func formation_slots(world, squad: Array[Unit], center: Vector2, preview 
 				if not map.water_passable(center_cell, u.amphibious()): continue
 			elif not ground_allowed or (n > 1 and map.is_walkable_tile(center_cell) and not u.can_travel_to(center)):
 				continue
-		var off := Vector2(i % cols - (cols - 1) * 0.5, i / cols - ((n - 1) / cols) * 0.5) * 34.0
-		if world.formation == 3: off = u.position - origin
+		var off := Vector2(i % cols - (cols - 1) * 0.5, i / cols - ((n - 1) / cols) * 0.5) * pitch
+		if world.formation == 0:
+			if i / cols == (n - 1) / cols: off.x += ((cols - n % cols) % cols) * 0.5 * pitch
+			off = Vector2(-off.y, off.x).rotated(heading)
+		elif world.formation == 3: off = u.position - origin
 		elif world.formation == 4:
 			var row := (i + 1) / 2
 			var wing := -1 if i % 2 else 1
-			off = Vector2(n / 4.0 - row, wing * row).rotated((center - origin).angle()) * 30.0
+			off = Vector2(n / 4.0 - row, wing * row).rotated(heading) * pitch
 		var dest := (center + off).clamp(Vector2.ONE * 16, map.get_world_size() - Vector2.ONE * 16)
 		if preview and not world.fog_of_war.is_world_visible(dest):
 			destinations[u] = dest

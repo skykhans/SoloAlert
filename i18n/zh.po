@@ -652,7 +652,7 @@ msgid "ORDER_DOCK_HINT"
 msgstr "请移到岸边，船厂需要紧贴水面的 2×2 陆地"
 
 msgid "ORDER_FOLLOW"
-msgstr "跟随 · 点击己方或盟友单位"
+msgstr "护送 · 点击友军单位，或点击友方建筑和地面驻防"
 
 msgid "ORDER_FORCE_FIRE"
 msgstr "强行开火模式: 左键点击地面/桥梁/树木 (或按 Ctrl+左键)"
@@ -1335,8 +1335,20 @@ msgstr "请按新键 · "
 msgid "SETTINGS_RESOLUTION"
 msgstr "窗口分辨率    %d × %d"
 
+msgid "SETTINGS_RESET_HINT"
+msgstr "已恢复默认快捷键，点击应用设置以保存"
+
+msgid "SETTINGS_RESET_KEYS"
+msgstr "恢复默认快捷键"
+
+msgid "SETTINGS_RIGHT_CLICK_ORDERS"
+msgstr "右键下令（现代 RTS）"
+
 msgid "SETTINGS_SAVE_HINT"
 msgstr "点击应用设置以保存"
+
+msgid "SETTINGS_SMOOTH_CAMERA"
+msgstr "平滑镜头跳转"
 
 msgid "SETTINGS_TITLE"
 msgstr "画面与指令设置"
@@ -1469,3 +1481,30 @@ msgstr "部队数量  %d    峰值  %d"
 
 msgid "REPORT_CLOSE"
 msgstr "关闭战报"
+
+msgid "CMD_TRACK"
+msgstr "镜头跟随"
+
+msgid "TRACK_OFF"
+msgstr "解除跟随"
+
+msgid "CMD_FACTORY"
+msgstr "空闲工厂"
+
+msgid "CMD_DAMAGE"
+msgstr "定位伤兵"
+
+msgid "PAN_SPEED"
+msgstr "平移"
+
+msgid "ZOOM_SPEED"
+msgstr "缩放"
+
+msgid "SHAKE_SCALE"
+msgstr "震动"
+
+msgid "RETREAT_HP"
+msgstr "自动撤修血量"
+
+msgid "NO_ATTENTION"
+msgstr "没有符合条件的目标"

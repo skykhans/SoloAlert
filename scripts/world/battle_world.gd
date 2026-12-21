@@ -57,6 +57,7 @@ var ai_commander: SkirmishAI:
 var spawn_points: Array[Vector2i] = []
 
 var ground_entities: Node2D
+var animation_bounds := Rect2()
 var tactical_overlay: TacticalOverlay
 var _sensor_warnings := {}
 
@@ -1175,6 +1176,7 @@ func _process(delta: float) -> void:
 	if match_ended or team_state.is_empty():
 		return
 	elapsed_time += delta
+	animation_bounds = fx._visible_rect(105.0)
 	_ai_obs_cache.clear()
 	report.sample(self)
 	battle_map.advance_water_and_wind(elapsed_time)

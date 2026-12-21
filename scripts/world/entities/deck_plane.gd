@@ -15,6 +15,10 @@ var stealth := false
 var rotor: Texture2D
 var rotor_angle := 0.0
 
+func _init() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	material = SpriteAtlas.detail_material
+
 func hidden_from(observer: int) -> bool:
 	return stealth and not returning and not carrier.world_ref.allied(carrier.team, observer) and not carrier.world_ref.has_nearby_detector(position, observer, 105.0)
 
@@ -91,14 +95,15 @@ func advance(delta: float) -> bool:
 
 func _draw() -> void:
 	var frame := SpriteAtlas.fleet_frame(heading, jet.get_width() / 8)
-	var size := Vector2(32.0, 32.0 / RTSCamera.DEPTH)
+	var size := Vector2(1.0, 1.0 / RTSCamera.DEPTH) * SpriteAtlas.DECK_PLANE_WIDTH
 	if altitude > 25.0:
 		draw_texture_rect_region(jet, Rect2(Vector2(6, 2) - size * 0.5, size), frame, Color(0.01, 0.02, 0.035, 0.36))
 	draw_set_transform(Vector2.UP * altitude)
 	draw_texture_rect_region(jet, Rect2(-size * 0.5, size), frame)
 	if rotor:
-		draw_set_transform(Vector2.UP * (altitude + 5.0), rotor_angle)
-		draw_texture_rect(rotor, Rect2(-13, -13, 26, 26), false)
+		var radius := size.x * 0.4
+		draw_set_transform(Vector2.UP * (altitude + size.y * 0.105), rotor_angle)
+		draw_texture_rect(rotor, Rect2(-radius, -radius, radius * 2, radius * 2), false)
 		draw_set_transform(Vector2.UP * altitude)
 	if hp < GameData.UNITS.carrier.plane_hp:
 		draw_rect(Rect2(-9,-14,18,2), Color("273338"))

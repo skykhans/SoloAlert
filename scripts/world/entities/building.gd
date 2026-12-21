@@ -84,11 +84,8 @@ func setup(b_id: String, b_team: int, b_faction: String, origin: Vector2i, world
 	position = Vector2(origin.x * ts + grid_size.x * ts * 0.5, origin.y * ts + grid_size.y * ts * 0.5)
 	_reset_rally_point()
 
-	_sprite = Sprite2D.new()
-	_sprite.modulate = world.battle_map.ambient
 	var urban: bool = entity_id == "outpost" and world.battle_map.map_id == "metro"
-	_sprite.texture = SpriteAtlas.city_texture(origin) if urban else SpriteAtlas.get_building_texture(entity_id, faction)
-	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_sprite = _battle_sprite(SpriteAtlas.city_texture(origin) if urban else SpriteAtlas.get_building_texture(entity_id, faction))
 	var base := Vector2(grid_size) * ts
 	_visual_size = base if entity_id == "wall" else Vector2(base.x, base.y / RTSCamera.DEPTH)
 	if urban: _visual_size *= Vector2(1.16, 1.3)

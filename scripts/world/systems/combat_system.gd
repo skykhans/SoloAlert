@@ -193,6 +193,11 @@ class TargetSearch:
 					continue
 			var sc: float = d2 * unit_weight
 			if shooter != null and shooter.focus_armor != "" and u.armor_type != shooter.focus_armor: sc += r2
+			if u.is_air and (w_can_air or multi_weapon):
+				# Positive penalties preserve the distance lower bound used to prune rings.
+				var threat := u._aw_damage / maxf(0.2, u._aw_cooldown) if u._aw_valid else 0.0
+				sc += r2 * (0.6 / (1.0 + threat / 22.0) + (0.35 if u.returning else 0.0))
+			if u.incoming_damage > 0.0: sc += r2 * 0.55 * u.incoming_damage / u.hp
 			if not u._aw_valid: sc *= 1.35
 			if u.iron_curtain_timer > 0.0: sc += r2 * 3.0
 			if pref_veh and u.can_be_infested_by(my_team):

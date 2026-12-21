@@ -1,6 +1,9 @@
 extends RefCounted
 ## Stateless transport, IFV weapon mount, boarding, travel check, and escort follow behaviour.
 
+const MOUNT_TINTS := {"pla":Color("56a572"), "pathfinder":Color("ffca58"), "phase_ranger":Color("54ecff"),
+	"pulse_scout":Color("cf89ff"), "sky_lancer":Color("ffb346"), "arc_guard":Color("79eade")}
+
 static func refresh_ifv_mount(u: Unit) -> void:
 	u._rider_arms = {}
 	var rider_id: String = "" if u.passengers.is_empty() else u.passengers[0].id
@@ -15,7 +18,7 @@ static func refresh_ifv_mount(u: Unit) -> void:
 		mount = rider_id
 	if rider_id == "phase_ranger": mount = "sniper"
 	if rider_id == "pulse_scout": mount = "radiation"
-	u._turret_sprite.self_modulate = SpriteAtlas.TINTED_MODELS[rider_id][1] if rider_id in SpriteAtlas.TINTED_MODELS else Color.WHITE
+	u._turret_sprite.self_modulate = MOUNT_TINTS.get(rider_id, Color.WHITE)
 	u._turret_sprite.texture = SpriteAtlas.get_unit_turret(u.entity_id, u.faction, "" if mount == "rocket" else mount)
 	if not _mount_supports(u, u.order_mode, u.target_entity): u._clear_current_order()
 	for i in range(u.orders.size() - 1, -1, -1):

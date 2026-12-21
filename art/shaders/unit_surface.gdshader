@@ -11,8 +11,9 @@ void vertex() {
 
 // Use the same orthographic projection as the 32-heading vehicle renders.
 void fragment() {
-	vec4 base = texture(TEXTURE, UV, -0.18);
-	float footprint = length(dFdx(UV) / TEXTURE_PIXEL_SIZE);
+	// Measure both axes so rectangular buildings and upright sprites retain the same detail.
+	vec4 base = texture(TEXTURE, UV, -0.48);
+	float footprint = max(length(dFdx(UV) / TEXTURE_PIXEL_SIZE), length(dFdy(UV) / TEXTURE_PIXEL_SIZE));
 	vec4 broad = textureLod(TEXTURE, UV, 1.1 + log2(max(1.0, footprint)));
 	vec3 paint = base.rgb;
 	if (chassis && base.a > 0.3) {

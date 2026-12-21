@@ -404,9 +404,9 @@ func find_path(from_world: Vector2, to_world: Vector2) -> PackedVector2Array:
 
 # Straighten open stretches only. Keep the planned route on roads, slow terrain
 # and at corners where a diagonal would cut through an occupied cell.
-func can_straighten_path(start: Vector2, route: PackedVector2Array) -> bool:
-	for point in route:
-		if _path_cost(get_tile(world_to_cell(point))) != 1.0: return false
+func can_straighten_path(start: Vector2, route: PackedVector2Array, first := 0) -> bool:
+	for idx in range(first, route.size()):
+		if _path_cost(get_tile(world_to_cell(route[idx]))) != 1.0: return false
 	var end := route[-1]
 	var previous := world_to_cell(start)
 	var steps := ceili(start.distance_to(end) * INV_TS * 2.0)

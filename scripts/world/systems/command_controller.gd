@@ -108,6 +108,11 @@ func command(kc: int) -> void:
 			scatter_selected_units()
 		KEY_B:
 			select_combat_army()
+		KEY_M:
+			world.camera.toggle_tracking(get_selected_units())
+			world.status_message.emit(world.tr("TRACK_OFF" if world.camera.tracking.is_empty() else "CMD_TRACK"), Color.SKY_BLUE)
+		KEY_F4, KEY_Y:
+			cycle_attention(kc == KEY_F4)
 		KEY_I:
 			cycle_idle()
 		KEY_F1, KEY_F2, KEY_F3:
@@ -214,6 +219,28 @@ func select_combat_army() -> int:
 	world.status_message.emit(world.tr("ORDER_ARMY") % combat.size(), Color(0.55, 0.88, 1.0))
 	world.hud_dirty.emit()
 	return combat.size()
+
+func cycle_attention(factory: bool) -> void:
+	var choices: Array[EntityBase] = []
+	if factory:
+		var busy := {}
+		for queue in world.team_state[0].queues.values():
+			for entry in queue:
+				if entry.has("factory"): busy[entry.factory] = true
+		for site in world._team_buildings_ref(0):
+			if site.is_alive and site.entity_id == "war_factory" and not busy.has(site.production_line()): choices.append(site)
+	else:
+		for unit in world._team_units_ref(0):
+			if unit.is_alive and unit.visible and unit.hp < unit.max_hp: choices.append(unit)
+	if choices.is_empty():
+		world.status_message.emit(world.tr("NO_ATTENTION"), Color.SKY_BLUE)
+		return
+	var index := choices.find(world.selected_entities[0]) + 1 if world.selected_entities.size() == 1 else 0
+	var next := choices[index % choices.size()]
+	clear_selection()
+	add_to_selection(next)
+	_focus_camera(next.position)
+	world.hud_dirty.emit()
 
 func cycle_idle() -> void:
 	var idle: Array[Unit] = []
@@ -374,8 +401,10 @@ func battlefield_cursor(world_pos: Vector2) -> Control.CursorShape:
 		var zone := EntityBase.Logistics.drop_zone(world, world.battle_map.world_to_cell(world_pos))
 		return Control.CURSOR_CROSS if not zone.is_empty() else Control.CURSOR_FORBIDDEN
 	if mode == BattleWorld.CursorMode.FOLLOW:
-		var leader := pick_entity_at(world_pos) as Unit
-		if leader != null:
+		var leader := pick_entity_at(world_pos)
+		if leader == null: return movement_cursor(world_pos, get_selected_units(), Control.CURSOR_DRAG)
+		if leader is Building and world.allied(leader.team, 0): return Control.CURSOR_DRAG
+		if leader is Unit:
 			for unit in get_selected_units():
 				if unit.can_follow(leader): return Control.CURSOR_DRAG
 		return Control.CURSOR_FORBIDDEN
@@ -502,7 +531,17 @@ func on_left_press(mb: InputEventMouseButton) -> void:
 				world.status_message.emit(hint, Color.ORANGE)
 			return
 		BattleWorld.CursorMode.FOLLOW:
-			follow_order(pick_entity_at(world_pos) as Unit, mb.shift_pressed)
+			var post := pick_entity_at(world_pos)
+			if post == null or (post is Building and world.allied(post.team, 0)):
+				var center := world_pos if post == null else post.position
+				var squad := get_selected_units()
+				var slots := formation_slots(squad, center)
+				for unit: Unit in slots:
+					unit.stance = Unit.Stance.GUARD
+					unit.issue(Unit.OrderMode.ATTACK_MOVE, slots[unit], mb.shift_pressed)
+				order_feedback(center, squad.size(), slots.size(), squad.size() - slots.size())
+			else:
+				follow_order(post as Unit, mb.shift_pressed)
 			set_cursor_mode(BattleWorld.CursorMode.NORMAL)
 			return
 		BattleWorld.CursorMode.REPAIR:
@@ -660,7 +699,7 @@ func handle_box_select(shift_held: bool) -> void:
 	var combat_units: Array[EntityBase] = []
 	var support_units: Array[EntityBase] = []
 	for u in world.get_team_units(GameData.Team.PLAYER):
-		if u.visible and world_rect.has_point(u.selection_position()):
+		if u.visible and world_rect.intersects(u.get_selection_rect()):
 			if u._aw_valid and not u.can_harvest:
 				combat_units.append(u)
 			else:

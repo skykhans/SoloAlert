@@ -19,7 +19,7 @@ static func step_along_path(u: Unit, delta: float) -> bool:
 	# After leaving a bottleneck, fan directly back out to the assigned slot.
 	if u.pace > 0.0 and u.path_idx < psz - 1 and u._repath_timer <= 0 and u.path[-1] == u.target_pos and not u.is_air and not u.uses_water_paths():
 		u._repath_timer = u._repath_interval
-		if u._map.can_straighten_path(pos, u.path.slice(u.path_idx)): u.path_idx = psz - 1
+		if u._map.can_straighten_path(pos, u.path, u.path_idx): u.path_idx = psz - 1
 	var waypoint := u.path[u.path_idx]
 	var dx := waypoint.x - pos.x
 	var dy := waypoint.y - pos.y

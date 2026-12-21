@@ -80,6 +80,10 @@ var stance := Stance.HOLD
 var offensive_start := -1.0
 var focus_armor := ""
 var drive_weight := 1.0
+var _drive_load := 0.0
+var _bank_heading := 0.0
+var _pose_time := 0.0
+var impact_mark := Vector2.INF
 var yield_until := 0.0
 var order_mode: int = OrderMode.IDLE
 var service_since := -1.0
@@ -124,6 +128,7 @@ var _vis_cd: float = 0.0
 var _last_fog_vis: int = -1
 
 var _hull_sprite: Sprite2D
+var _visual_width: float
 var _sprite_lift := 0.0
 var _wake: Polygon2D
 var _rotor: Node2D
@@ -402,7 +407,18 @@ func take_damage(amount: float, damage_type: String, attacker_team: int, attacke
 		dmg *= 0.65
 	var before := hp
 	super.take_damage(dmg, damage_type, attacker_team, attacker_ref)
+	if hp < before and is_alive and visible and not is_infantry and not is_air and not cloaked and not _is_submerged:
+		var normal := position.direction_to(attacker_ref.position) if is_instance_valid(attacker_ref) else Vector2.UP
+		impact_mark = normal.rotated(-_hull_angle) * radius * 0.63
+		_fx.armor_hit(self, position + normal * radius * 0.63 - Vector2(0, _sprite_lift))
 	if is_infantry and not is_air and hp < before and entity_id != "guard_dog": _prone = maxf(_prone, 0.75)
+	if team == 0 and is_alive and hp < before and order_mode != OrderMode.SEEK_SERVICE and not can_harvest:
+		var threshold := float(Profile.option("retreat_hp", 0.0)) * max_hp
+		if hp <= threshold and before > threshold and Logistics.needs_service(self):
+			var bay := Logistics.nearest_service(self, world_ref._team_buildings_ref(team))
+			if bay != null:
+				deployed = false
+				issue(OrderMode.SEEK_SERVICE, bay)
 	if can_harvest and is_alive and hp < before and order_mode == OrderMode.HARVEST and orders.is_empty():
 		if cargo > 0 or get_hp_ratio() < 0.65:
 			unsafe_ore = _map.world_to_cell(position)
@@ -583,9 +599,6 @@ func _arrived() -> bool:
 func is_parachuting() -> bool:
 	return is_air and _is_para_type
 
-func _set_upright_sprite(width: float, lift := 0.18) -> void:
-	UnitVisuals.set_upright_sprite(self, width, lift)
-
 func _face_sprite(sprite: Sprite2D, angle: float) -> void:
 	UnitVisuals.face_sprite(sprite, angle)
 
@@ -599,7 +612,6 @@ func _update_fleet(delta: float, moved: bool) -> void:
 	UnitVisuals.update_fleet(self, delta, moved)
 
 func hits_hull(world_pos: Vector2) -> bool:
-	if not _is_fleet and is_infantry: return false
 	for sprite: Sprite2D in [_hull_sprite, _turret_sprite]:
 		if sprite == null or not sprite.visible: continue
 		var point := sprite.to_local(world_pos)
@@ -607,7 +619,21 @@ func hits_hull(world_pos: Vector2) -> bool:
 	return false
 
 func selection_position() -> Vector2:
-	return position + _hull_sprite.position - Vector2(0, _sprite_lift)
+	# Keep the ground contact point inside the pick circle as artwork grows taller.
+	return position + _hull_sprite.position - Vector2(0, minf(_sprite_lift, radius))
+
+func get_selection_rect() -> Rect2:
+	var center := position + _hull_sprite.position - Vector2(0, _sprite_lift)
+	var half_size: Vector2
+	if _is_fleet:
+		var length := _visual_width * 0.45
+		var beam := length * (0.74 if _is_naval else 0.63)
+		var axis := Vector2.from_angle(_hull_sprite.frame * TAU / SpriteAtlas.HEADINGS).abs()
+		half_size = (axis * length + Vector2(axis.y, axis.x) * beam).max(Vector2.ONE * radius)
+	else:
+		half_size = Vector2(0.34, 0.45) if is_infantry else Vector2(0.44, 0.42)
+		half_size *= Vector2(_visual_width, _visual_width / RTSCamera.DEPTH)
+	return Rect2(center - half_size, half_size * 2.0)
 
 func leave_factory(factory: Building) -> void:
 	_exit_origin = factory.position + factory.machinery.open_door()
@@ -652,8 +678,11 @@ func _physics_process(delta: float) -> void:
 	if not moved: _ground_speed = 0.0
 	if pending: _burst_delay = maxf(0.0, _burst_delay - delta)
 	_apply_movement_effects(delta, moved)
-	_update_facing(delta, moved)
 	_update_visibility(delta)
+	_pose_time += delta
+	if selected or _exit_time > 0 or _pose_time >= 0.24 or (visible and world_ref.animation_bounds.has_point(position)):
+		_update_facing(_pose_time, moved)
+		_pose_time = 0.0
 
 func _advance_status(delta: float) -> float:
 	_prone = maxf(0.0, _prone - delta)
@@ -724,7 +753,7 @@ func _run_order(delta: float) -> bool:
 	elif order_mode == OrderMode.BOARD:
 		return UnitTransport.process_board(self, delta)
 	elif order_mode == OrderMode.FOLLOW:
-		if stance != Stance.SILENT and (_has_aa_intercept or _aw_can_air):
+		if stance != Stance.SILENT and _aw_valid and not returning and not landed:
 			_cover_leader(delta)
 		return UnitTransport.process_follow(self, delta)
 	elif can_harvest and (order_mode == OrderMode.IDLE or order_mode == OrderMode.HARVEST or order_mode == OrderMode.RETURN_ORE):
@@ -874,17 +903,14 @@ func _cover_leader(delta: float) -> void:
 	if _has_aa_intercept and _fx.has_interceptables() and _fx.intercept(self, weapon):
 		_fire_cd += float(weapon.cooldown) * _vet_cd_mult
 		return
-	var reach := field_range(weapon.range)
-	if is_instance_valid(target_entity) and target_entity is Unit and target_entity.is_air and can_target(target_entity) and position.distance_squared_to(target_entity.position) <= reach * reach and world_ref.spotted(target_entity, team):
-		_aim_and_fire(target_entity, weapon, delta)
+	_acquire_enemy(_active_weapon)
+	if target_entity == null: return
+	weapon = get_active_weapon(target_entity)
+	var distance := position.distance_to(target_entity.position)
+	if distance > field_range(weapon.range) or distance < float(weapon.get("min_range", 0)) or not has_firing_line(target_entity, weapon):
+		target_entity = null
 		return
-	target_entity = null
-	if _scan_timer > 0.0: return
-	_scan_timer = _scan_interval
-	for enemy in _spatial.nearby_units(position, reach):
-		if enemy.is_air and can_target(enemy) and position.distance_squared_to(enemy.position) <= reach * reach and world_ref.spotted(enemy, team):
-			target_entity = enemy
-			break
+	_aim_and_fire(target_entity, weapon, delta)
 
 func _process_combat_and_move(delta: float) -> bool:
 	var can_fire_now := not (is_air and _is_para_type) and not landed and not returning
@@ -1000,7 +1026,7 @@ func _acquire_enemy(w: Dictionary) -> void:
 			target_entity = null
 			_scan_timer = 0.0
 	if target_entity == null and _scan_timer <= 0.0:
-		_scan_timer = _scan_interval
+		_scan_timer = _scan_interval * (1.4 if order_mode == OrderMode.IDLE and not selected else 1.0)
 		var scan_r := field_range(maxf(_aw_range, _aa_range))
 		if order_mode not in [OrderMode.IDLE, OrderMode.MOVE]: scan_r = guard_radius()
 		target_entity = world_ref.find_best_target(position, scan_r, team, false, w, self)
@@ -1019,6 +1045,9 @@ func _engage_enemy(w: Dictionary, delta: float) -> bool:
 	if _is_terror_drone and _try_terror_infest(target_entity, sqrt(d2), w_range):
 		return false
 	var eff_r: float = field_range(w_range) + (target_entity.radius if target_entity.is_building() else 0.0)
+	if _aw_min_range > 0 and not _is_naval and order_mode in [OrderMode.ATTACK_MOVE, OrderMode.PATROL, OrderMode.GUARD] and d2 < (min_range + 36.0) ** 2:
+		if order_mode != OrderMode.GUARD or position.distance_squared_to(target_pos) < 160.0 ** 2:
+			if _back_away(tpos, delta): return true
 	if (min_range > 0.0 and d2 < min_range * min_range) or ((_aw_needs_water_line or _has_alt_weapon) and not has_firing_line(target_entity, w)):
 		target_entity = null
 	elif d2 <= eff_r * eff_r:

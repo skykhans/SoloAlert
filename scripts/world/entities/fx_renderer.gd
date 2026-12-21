@@ -81,6 +81,11 @@ static func draw_sinking(layer: Node2D, wreck: Dictionary) -> void:
 		var ripple := fposmod(t * 2.0 + i / 3.0, 1.0)
 		layer.draw_arc(wreck.pos, size.x * (0.15 + ripple * 0.6), 0, TAU, 36, Color(0.7,0.95,1,(1.0 - ripple) * (1.0 - t) * 0.85), 2.3)
 
+	for i in 7:
+		var dir := Vector2.from_angle(i * 2.4)
+		var pos: Vector2 = wreck.pos + dir * size.x * (0.10 + t * 0.38) + Vector2(0, 1.8 * sin(i + t * 12))
+		layer.draw_line(pos, pos + dir.orthogonal() * (3 + i), Color(Color("513e32"), sin(t * PI)), 3.0)
+
 static func draw_surface(fx: Node2D) -> void:
 	var surface: Node2D = fx._surface
 	var vis: Rect2 = fx._visible_rect(220.0)
@@ -124,6 +129,10 @@ static func draw_surface(fx: Node2D) -> void:
 			continue
 		if wreck.has("size"):
 			draw_ruins(surface, wreck)
+			if wreck.fuel and wreck.life > 2.0:
+				for j in 3:
+					var flame: Vector2 = wreck.pos + Vector2((j - 1) * 16, -28 - j % 2 * 12)
+					draw_frame(surface, flame, 54, 25 + int(wreck.life * 13 + j * 5) % 9, minf(1, wreck.life - 2))
 			continue
 		var angle := smoothstep(0.0, 0.22, 2.0 - wreck.life) * 1.5 if wreck.infantry else 0.0
 		surface.draw_set_transform(wreck.pos, angle, wreck.scale)
@@ -201,7 +210,24 @@ static func draw_overlay(fx: Node2D) -> void:
 			fx.draw_polyline(arrow, Color(0.06, 0.10, 0.14, alpha * 0.8), 4.0, true)
 			fx.draw_polyline(arrow, Color(col, alpha), 2.0, true)
 
+	var detail: bool = fx.world_ref.camera.zoom.x >= 1.55
+	for action in fx._entries:
+		var t: float = 1.0 - action.life / 0.84
+		var pos: Vector2 = action.pos.lerp(action.end, smoothstep(0.0, 1.0, t) * (0.25 if action.repair else 0.84))
+		var pose := SpriteAtlas.WORK + int(t * 7.0) % 2 if action.repair or action.spy else 1 + int(t * 12) % 8
+		var src := Rect2(Vector2(pose, action.row) * SpriteAtlas.CREW_PX, Vector2.ONE * SpriteAtlas.CREW_PX)
+		var size := Vector2(1, 1.0 / RTSCamera.DEPTH) * SpriteAtlas.INFANTRY_WIDTH
+		fx.draw_texture_rect_region(action.texture, Rect2(pos - size * Vector2(0.5,0.8), size), src, Color(Color.WHITE, 1.0 - smoothstep(0.55, 1, t)))
+		if action.repair and pose == SpriteAtlas.WORK: fx.draw_circle(pos + pos.direction_to(action.end) * 9.0 - Vector2(0, 8), 2, Color("ffdf81"))
+	for spark in fx._sparks:
+		var age: float = 0.37 - spark.life
+		for j in (7 if detail else 3):
+			var dir := Vector2.from_angle(spark.phase + j * 2.4)
+			var shard: Vector2 = spark.pos + dir * age * (52 + 12 * j) + Vector2.DOWN * age * (315 * age - 72)
+			var tint := Color("ffe18a" if j % 3 else "514739", spark.life / 0.37)
+			fx.draw_line(shard, shard + dir * (3 if j % 3 == 0 else 7), tint, 1.4 if j % 3 else 2.8)
 	for sm in fx._smokes:
+		if not detail and sm.frame % 2 == 0 and sm.r < 7.5: continue
 		var spos: Vector2 = sm["pos"]
 		if not vis.has_point(spos): continue
 		var a: float = clampf(float(sm["life"]) / float(sm["max_life"]), 0.0, 1.0)
@@ -260,6 +286,9 @@ static func draw_overlay(fx: Node2D) -> void:
 		var epos: Vector2 = e["pos"]
 		if not vis.has_point(epos) and float(e["size"]) <= 200.0: continue
 		var frac: float = 1.0 - float(e["life"]) / float(e["max_life"])
+		if not e.water and frac < 0.32 and e.size > 24:
+			var extent := Vector2(1.32, 1.15) * float(e.size)
+			fx.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(epos - extent, extent * 2.0), false, Color(1.7, 1.08, 0.39, (0.32 - frac) * 1.35))
 		if e.shock and frac < 0.8:
 			var wave := frac / 0.8
 			var radius: float = e.size * (0.15 + 0.66 * (1.0 - pow(1.0 - wave, 2)))
