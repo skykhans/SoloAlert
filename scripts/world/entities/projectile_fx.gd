@@ -4,6 +4,7 @@ extends Node2D
 
 const NAVAL_FX := preload("res://art/naval_fx.png")
 const TRACERS := [Color("ffce66"), Color("ff863c"), Color("71e6ff")]
+const FXRenderer := preload("res://scripts/world/entities/fx_renderer.gd")
 
 var world_ref: Node = null
 
@@ -32,6 +33,7 @@ var _surface := Node2D.new()
 var _crater_tex: Texture2D
 var _shock_tex: Texture2D
 var _salvo_count: int = 0
+var _interceptables: Array[Dictionary] = []
 var _proj_pool: Array[Dictionary] = []
 var _exp_pool: Array[Dictionary] = []
 var _smoke_pool: Array[Dictionary] = []
@@ -79,16 +81,30 @@ func has_interceptables() -> bool:
 	return _salvo_count > 0 or not planes.is_empty()
 
 func sync_interceptables() -> void:
-	var c := 0
+	_interceptables.clear()
 	for p in _projectiles:
 		if _is_interceptable_type(str(p["type"])):
-			c += 1
-	_salvo_count = c
+			p.ground_pos = p.start.lerp(p.end, p.t)
+			_interceptables.append(p)
+	_salvo_count = _interceptables.size()
+
+func _reserve_damage(p: Dictionary, sign_value: float) -> void:
+	var victim: EntityBase = p.target if is_instance_valid(p.target) else null
+	if victim == null or p.force_fire: return
+	var estimate: float = p.damage * GameData.get_damage_multiplier(p.damage_type, victim.armor_type)
+	victim.incoming_damage = maxf(0.0, victim.incoming_damage + sign_value * estimate)
 
 func _remove_projectile_at(idx: int) -> void:
 	var p := _projectiles[idx]
+	_reserve_damage(p, -1.0)
 	if _is_interceptable_type(str(p["type"])):
-		_salvo_count = maxi(0, _salvo_count - 1)
+		var ii := _interceptables.find(p)
+		if ii >= 0:
+			var ilast := _interceptables.size() - 1
+			if ii != ilast:
+				_interceptables[ii] = _interceptables[ilast]
+			_interceptables.pop_back()
+		_salvo_count = _interceptables.size()
 	var last := _projectiles.size() - 1
 	if idx != last:
 		_projectiles[idx] = _projectiles[last]
@@ -97,12 +113,15 @@ func _remove_projectile_at(idx: int) -> void:
 		p["target"] = null
 		p["attacker"] = null
 		p.erase("deck_offset")
+		p.erase("ground_pos")
 		_proj_pool.append(p)
 
 func clear_all() -> void:
 	for plane in planes: plane.queue_free()
 	planes.clear()
+	for shot in _projectiles: _reserve_damage(shot, -1.0)
 	_projectiles.clear()
+	_interceptables.clear()
 	_beams.clear()
 	_explosions.clear()
 	_tracks.clear()
@@ -172,9 +191,12 @@ func spawn_projectile(from_pos: Vector2, target: EntityBase, target_pos: Vector2
 	elif attacker_ref is Building and attacker_ref._has_weapon and attacker_ref.entity_id in Building.Visuals.MOUNTS:
 		shot.pos = attacker_ref.visual_muzzle()
 		shot.deck_offset = shot.pos - from_pos
+	_reserve_damage(shot, 1.0)
 	_projectiles.append(shot)
 	if _is_interceptable_type(proj_type):
-		_salvo_count += 1
+		shot.ground_pos = from_pos
+		_interceptables.append(shot)
+		_salvo_count = _interceptables.size()
 
 func launch_sortie(carrier: Unit, start: Vector2, target: EntityBase, goal: Vector2, damage: float, forced: bool) -> DeckPlane:
 	var plane := DeckPlane.new()
@@ -206,7 +228,9 @@ func sortie_phase(carrier: Unit) -> String:
 	return phase
 
 func has_sortie(carrier: Unit) -> bool:
-	return planes.any(func(plane): return plane.carrier == carrier)
+	for plane in planes:
+		if plane.carrier == carrier: return true
+	return false
 
 func recall_sortie(carrier: Unit) -> void:
 	for plane in planes:
@@ -242,33 +266,29 @@ func _intercept_one(defender: EntityBase, weapon: Dictionary) -> bool:
 	var w_range: float = float(weapon.range)
 	var w_range2 := w_range * w_range
 	var dpos := defender.position
-	var best := -1
+	var best_shot: Dictionary = {}
 	var best_eta := INF
-	for i in _projectiles.size():
-		var p := _projectiles[i]
-		var pt: String = p["type"]
-		if (pt != "salvo" and pt != "v3_missile") or world_ref.allied(p.team, defender.team): continue
-		var ground_pos: Vector2 = p.start.lerp(p.end, p.t)
-		if dpos.distance_squared_to(ground_pos) > w_range2: continue
+	for p in _interceptables:
+		if dpos.distance_squared_to(p.ground_pos) > w_range2 or world_ref.allied(p.team, defender.team): continue
 		var eta: float = maxf(0.02, p.dur) * (1.0 - p.t)
 		if eta < best_eta:
-			best = i
+			best_shot = p
 			best_eta = eta
 	var aircraft: DeckPlane
 	for plane in planes:
-		if world_ref.allied(plane.carrier.team, defender.team) or dpos.distance_squared_to(plane.position) > w_range2: continue
+		if dpos.distance_squared_to(plane.position) > w_range2 or plane.carrier._side == defender._side: continue
 		plane.track()
 		if plane.hidden_from(defender.team): continue
 		var eta: float = plane.position.distance_to(plane.destination) / plane.weapon_data().speed
 		var recovery := aircraft != null and aircraft.returning
-		if plane.returning and (best >= 0 or (aircraft != null and not recovery)): continue
+		if plane.returning and (not best_shot.is_empty() or (aircraft != null and not recovery)): continue
 		if eta >= best_eta and not (recovery and not plane.returning): continue
 		aircraft = plane
 		best_eta = eta
-	if aircraft == null and best < 0: return false
+	if aircraft == null and best_shot.is_empty(): return false
 	var launch := dpos
 	if defender is Building:
-		defender.aim_defense(aircraft.air_position() if aircraft != null else _projectiles[best].pos)
+		defender.aim_defense(aircraft.air_position() if aircraft != null else best_shot.pos)
 		launch = defender.visual_muzzle()
 	elif defender is Unit and defender.entity_id == "aa_cruiser":
 		launch = defender.deck_muzzle(dpos)
@@ -277,20 +297,22 @@ func _intercept_one(defender: EntityBase, weapon: Dictionary) -> bool:
 		spawn_beam(launch, aircraft.air_position(), Color("ffd48a"), 2.0)
 		hit_plane(aircraft, weapon.damage * defender.get_damage_mult())
 		return true
-	var hit: Vector2 = _projectiles[best].pos
-	_remove_projectile_at(best)
+	var hit: Vector2 = best_shot.pos
+	var proj_idx := _projectiles.find(best_shot)
+	if proj_idx >= 0:
+		_remove_projectile_at(proj_idx)
 	spawn_beam(launch, hit, Color("ffd48a"), 2.0)
 	spawn_explosion(hit, 12.0, false, true)
 	return true
 
-func spawn_beam(from_pos: Vector2, to_pos: Vector2, color: Color, width: float = 3.0) -> void:
+func spawn_beam(from_pos: Vector2, to_pos: Vector2, color: Color, width: float = 3.0, duration := 0.22) -> void:
 	var d: Dictionary = _beam_pool.pop_back() if not _beam_pool.is_empty() else {}
 	d["from"] = from_pos
 	d["to"] = to_pos
 	d["color"] = color
 	d["width"] = width
-	d["life"] = 0.22
-	d["max_life"] = 0.22
+	d["life"] = duration
+	d["max_life"] = duration
 	d["is_tesla"] = false
 	d["pts"] = _empty_pts
 	_beams.append(d)
@@ -335,6 +357,12 @@ func cannon_blast(muzzle: Vector2, direction: Vector2, height: float, heavy: boo
 		var spread: Vector2 = (direction.orthogonal() * side - direction * 0.4) * (32 if heavy else 22)
 		_tracks.append({"pos":muzzle, "dust":spread, "life":0.46, "heavy":false})
 
+func brake_dust(pos: Vector2, axis: Vector2) -> void:
+	if _tracks.size() >= 318 or not _visible_rect().has_point(pos) or _over_water(pos): return
+	for side in [-1, 1]:
+		var outward := axis.orthogonal() * float(side)
+		_tracks.append({"pos":pos + outward * 8, "dust":outward * 19.0 + axis * 12, "life":0.46, "heavy":false})
+
 func leave_tracks(start: Vector2, end: Vector2, heavy := true) -> void:
 	if _tracks.size() >= 320: return
 	_tracks.append({"pos":start, "end":end, "offset":start.direction_to(end).orthogonal() * 8.0,
@@ -358,25 +386,6 @@ func collapse(site: Building) -> void:
 	var size := site._visual_size
 	_wrecks.append({"pos": site.position + Vector2.DOWN * site.get_pixel_half_size().y,
 		"texture":site._sprite.texture, "size":size, "life":12.0})
-
-func _draw_ruins(wreck: Dictionary) -> void:
-	var age: float = 12.0 - wreck.life
-	var size: Vector2 = wreck.size
-	var tex: Texture2D = wreck.texture
-	var fade := minf(1.0, wreck.life * 0.5)
-	# The roof and facade fall in sections, each landing on the original footprint.
-	for i in 6:
-		var t := clampf((age - absf(i - 2.5) * 0.065) / 0.54, 0.0, 1.0)
-		var drop := t * t
-		var width := size.x / 6.0
-		var offset := Vector2((i - 2.5) * width * (1.0 + 0.12 * drop), -size.y * (i % 3) * 0.055 * drop)
-		var height := size.y * (1.0 - drop * (0.86 + (i % 2) * 0.06))
-		_surface.draw_set_transform(wreck.pos + offset, drop * (i - 2.5) * 0.18)
-		var src := Rect2(tex.get_width() * i / 6.0, 0, tex.get_width() / 6.0, tex.get_height())
-		var color := Color.WHITE.lerp(Color("655449"), t)
-		color.a = fade
-		_surface.draw_texture_rect_region(tex, Rect2(-width * 0.5, -height, width, height), src, color)
-	_surface.draw_set_transform(Vector2.ZERO)
 
 func leave_wreck(u: Unit) -> void:
 	if _wrecks.size() >= 48: return
@@ -411,46 +420,6 @@ func _update_falling(delta: float) -> void:
 		# Only the visual hull survives the kill. Impact never causes a second hit.
 		spawn_explosion(plane.end, clampf(plane.width * 0.55, 17, 53), true)
 
-func _draw_fall(plane: Dictionary) -> void:
-	var t: float = 1.0 - plane.life / plane.duration
-	var pos: Vector2 = plane.pos.lerp(plane.end, t)
-	var center := pos + Vector2.UP * float(plane.height) * (1.0 - t * t)
-	var size := Vector2(1.0, 1.0 / RTSCamera.DEPTH) * float(plane.width)
-	var src := SpriteAtlas.fleet_frame(plane.heading, plane.texture.get_width() / 8)
-	var roll := t * t * (1.1 if plane.end.x >= plane.pos.x else -1.1)
-	draw_set_transform(pos, roll)
-	draw_texture_rect_region(plane.texture, Rect2(-size * 0.5, size), src, Color(0.03,0.02,0.01,0.25 + t * 0.3))
-	draw_set_transform(Vector2.ZERO)
-	for j in 7:
-		var lag := j * 0.055
-		var age := t - lag
-		if age < 0: break
-		var trail: Vector2 = plane.pos.lerp(plane.end, age) + Vector2.UP * lag * 29.0
-		trail.y -= plane.height * (1.0 - age * age)
-		var puff := Vector2.ONE * (17 + lag * 76)
-		draw_texture_rect_region(NAVAL_FX, Rect2(trail - puff * 0.5, puff), Rect2(640,800,160,160), Color(0.29,0.25,0.23,0.93 - lag * 2))
-	draw_set_transform(center, roll)
-	draw_texture_rect_region(plane.texture, Rect2(-size * 0.5, size), src, Color.WHITE.lerp(Color("885748"), t))
-	draw_set_transform(Vector2.ZERO)
-	_draw_frame(self, center, plane.width * 0.5, 24 + int(t * 19) % 9, 0.82)
-
-func _draw_sinking(wreck: Dictionary) -> void:
-	var t: float = 1.0 - wreck.life / 2.6
-	var depth := smoothstep(0.08, 0.95, t)
-	var size := Vector2(1.0, 1.0 / RTSCamera.DEPTH) * float(wreck.width)
-	var src := SpriteAtlas.fleet_frame(wreck.heading, wreck.texture.get_width() / 8)
-	var top: float = (-size.y * 0.5 - wreck.lift) * (1.0 - depth)
-	var fraction := minf(1.0, (size.y * 0.22 - top) / size.y) * (1.0 - smoothstep(0.7, 1.0, t))
-	var tilt := cos(wreck.heading * TAU / SpriteAtlas.HEADINGS) * depth * 0.42
-	_surface.draw_set_transform(wreck.pos, tilt)
-	src.size.y *= fraction
-	var color := Color.WHITE.lerp(Color("315462"), depth)
-	_surface.draw_texture_rect_region(wreck.texture, Rect2(-size.x * 0.5, top, size.x, size.y * fraction), src, Color(color, 1.0 - depth * depth))
-	_surface.draw_set_transform(Vector2.ZERO)
-	for i in 3:
-		var ripple := fposmod(t * 2.0 + i / 3.0, 1.0)
-		_surface.draw_arc(wreck.pos, size.x * (0.15 + ripple * 0.6), 0, TAU, 36, Color(0.7,0.95,1,(1.0 - ripple) * (1.0 - t) * 0.85), 2.3)
-
 func spawn_explosion(pos: Vector2, radius: float, leave_crater: bool = false, airborne: bool = false) -> void:
 	AudioSynth.play_at(world_ref, "explosion", pos, -4.0 if radius < 28.0 else 0.0)
 	if airborne:
@@ -469,14 +438,14 @@ func spawn_explosion(pos: Vector2, radius: float, leave_crater: bool = false, ai
 		if _craters.size() > 90:
 			_craters.pop_front()
 
-func spawn_smoke(pos: Vector2, with_fire := false, building := false) -> void:
+func spawn_smoke(pos: Vector2, with_fire := false, building := false, radius := 0.0, lifetime := 0.85) -> void:
 	var d: Dictionary = _smoke_pool.pop_back() if not _smoke_pool.is_empty() else {}
 	d["pos"] = pos
 	d["vel"] = Vector2(randf_range(-8.0, 8.0), randf_range(-24.0, -12.0))
 	if building: d["vel"] += Vector2(9, -25)
-	d["r"] = randf_range(4.0, 8.0)
+	d["r"] = radius if radius > 0.0 else randf_range(4.0, 8.0)
 	d["frame"] = 2 + posmod(int(pos.x + pos.y), 5)
-	d["life"] = 1.6 if building else 0.85
+	d["life"] = 1.6 if building else lifetime
 	d["max_life"] = d["life"]
 	if building:
 		d["tint"] = Color(0.18, 0.16, 0.14, 0.96) if with_fire else Color(0.52, 0.51, 0.49, 0.9)
@@ -493,12 +462,13 @@ func spawn_popup(pos: Vector2, text: String, color: Color = Color(1.0, 0.90, 0.3
 		"max_life": 1.15,
 	})
 
-func spawn_move_marker(pos: Vector2, is_attack: bool = false) -> void:
+func spawn_move_marker(pos: Vector2, is_attack := false, patrol := false) -> void:
 	_move_markers.append({
 		"pos": pos,
 		"attack": is_attack,
-		"life": 0.45,
-		"max_life": 0.45,
+		"patrol": patrol,
+		"life": 0.8 if patrol else 0.45,
+		"max_life": 0.8 if patrol else 0.45,
 	})
 
 func launch_nuke(target_pos: Vector2, attacker_team: int) -> void:
@@ -560,6 +530,7 @@ func _process(delta: float) -> void:
 		queue_redraw()
 
 func _update_projectiles(delta: float) -> void:
+	var vis := _visible_rect()
 	if not planes.is_empty():
 		for plane in planes.duplicate():
 			if not plane.is_queued_for_deletion() and plane.advance(delta): _remove_plane(plane)
@@ -584,34 +555,52 @@ func _update_projectiles(delta: float) -> void:
 				_detonate_projectile(p)
 				_remove_projectile_at(i)
 			continue
-		var is_ballistic := pt == "v3_missile" or pt == "salvo"
+		var is_ballistic := _is_interceptable_type(pt)
 		if is_instance_valid(target_ref) and target_ref.is_alive and not is_ballistic:
 			p["end"] = target_ref.position
 		var next_t: float = float(p["t"]) + delta / maxf(0.02, float(p["dur"]))
 		p["t"] = next_t
 		var frac: float = clampf(next_t, 0.0, 1.0)
 		var base_pos: Vector2 = (p["start"] as Vector2).lerp(p["end"] as Vector2, frac)
+		if is_ballistic: p.ground_pos = base_pos
 		if p.has("deck_offset"):
 			base_pos += p.deck_offset * (1.0 - frac)
 			if pt == "shell" or pt == "dual_shell": base_pos.y -= sin(frac * PI) * 9.0
 		if is_ballistic:
 			p["pos"] = base_pos - Vector2(0.0, sin(frac * PI) * 85.0)
-			var tt: float = float(p["trail_timer"]) + delta
-			if tt >= 0.04:
-				p["trail_timer"] = 0.0
-				spawn_smoke(p["pos"], false)
-			else:
-				p["trail_timer"] = tt
 		elif pt == "bomb":
 			p["pos"] = base_pos - Vector2(0.0, (1.0 - frac * frac) * 46.0)
 		else:
 			if is_instance_valid(target_ref) and target_ref is Unit and (target_ref.is_parachuting() or target_ref.is_air):
 				base_pos.y -= target_ref.air_altitude * frac
 			p["pos"] = base_pos
+		if is_ballistic or pt == "rocket":
+			var interval := 0.045 if is_ballistic else 0.075
+			p.trail_timer += delta
+			if p.trail_timer >= interval:
+				p.trail_timer = fmod(p.trail_timer, interval)
+				if vis.has_point(p.pos):
+					spawn_smoke(p.pos, false, false, 4.0 if is_ballistic else 2.2, 0.64 if is_ballistic else 0.32)
 
 		if frac >= 1.0:
 			_detonate_projectile(p)
 			_remove_projectile_at(i)
+
+func _suppress_infantry(center: Vector2, team: int, reach: float) -> void:
+	for u: Unit in world_ref.nearby_units(center, reach):
+		if not u.is_alive or not u.is_infantry or u.is_air or u.deployed or u.entity_id == "guard_dog" or world_ref.allied(team, u.team): continue
+		if u.position.distance_squared_to(center) > reach * reach: continue
+		u._prone = 1.45
+		if u.order_mode != Unit.OrderMode.IDLE or not u.orders.is_empty() or u.selected: continue
+		var here: Vector2i = u._map.world_to_cell(u.position)
+		for offset: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+			var cell: Vector2i = here + offset
+			if not EntityBase.Logistics.has_space(world_ref, cell, u.radius): continue
+			var point: Vector2 = u._map.cell_to_world(cell)
+			if point.distance_squared_to(center) < u.position.distance_squared_to(center): continue
+			if u._map.in_bounds(cell + offset) and not u._map.is_walkable_tile(cell + offset) and u._map.get_tile(cell + offset) != GameData.TileType.WATER:
+				u.order_move(point)
+				break
 
 func _detonate_projectile(p: Dictionary) -> void:
 	var hit_pos: Vector2 = p["end"]
@@ -627,6 +616,8 @@ func _detonate_projectile(p: Dictionary) -> void:
 		var atk_ref: EntityBase = (atk_raw as EntityBase) if is_instance_valid(atk_raw) else null
 		var target = p.target
 		var forced: bool = p.get("force_fire", false)
+		if proj_type in ["v3_missile", "bomb", "salvo", "dual_shell", "shell"]:
+			_suppress_infantry(hit_pos, atk_team, splash + 38.0)
 		if splash > 1.0 or forced:
 			var radius := splash if splash > 1.0 else 18.0
 			world_ref.apply_area_damage(hit_pos, radius, dmg, dmg_type, atk_team, atk_ref, p.can_hit_air, forced, p.get("air_only", false))
@@ -762,17 +753,6 @@ func _update_decay_lists(delta: float) -> void:
 			i -= 1
 
 # The waterline sits at y=104 in each 160-pixel frame. Compensate for camera foreshortening.
-func _draw_frame(layer: Node2D, pos: Vector2, width: float, frame: int, alpha: float) -> void:
-	var size := Vector2(width, width / RTSCamera.DEPTH)
-	var source := Rect2(Vector2(frame % 8, frame / 8) * 160.0, Vector2(160, 160))
-	layer.draw_texture_rect_region(NAVAL_FX, Rect2(pos - size * Vector2(0.5, 0.65), size), source, Color(1, 1, 1, alpha))
-
-func _draw_ordnance(pos: Vector2, angle: float, width: float, bomb: bool) -> void:
-	draw_set_transform(pos, angle)
-	var source := Rect2(1120 if bomb else 0, 800, 160, 160)
-	draw_texture_rect_region(NAVAL_FX, Rect2(-Vector2.ONE * width * 0.5, Vector2.ONE * width), source)
-	draw_set_transform(Vector2.ZERO)
-
 func _visible_rect(margin: float = 220.0) -> Rect2:
 	if world_ref == null or world_ref.camera == null:
 		return Rect2(Vector2(-margin, -margin), Vector2.ONE * BattleMap.LARGE * BattleMap.TS + Vector2(margin * 2.0, margin * 2.0))
@@ -781,205 +761,7 @@ func _visible_rect(margin: float = 220.0) -> Rect2:
 	return Rect2(cam.position + cam.offset - half, half * 2.0)
 
 func _draw_surface() -> void:
-	var vis := _visible_rect(220.0)
-	var soil: Color = GameData.WorldDefs.LANDSCAPES[world_ref.battle_map.map_id][1]
-	var dust := soil.lerp(Color("f9e4c1"), 0.44)
-	var track := soil.darkened(0.68)
-	for zone in _fallout:
-		if not vis.has_point(zone.center): continue
-		var strength: float = zone.left / FALLOUT_SECONDS
-		var radius := BLAST_RADIUS * sqrt(strength)
-		_surface.draw_circle(zone.center, radius, Color(0.57, 0.94, 0.14, 0.24 * strength))
-		_surface.draw_arc(zone.center, radius, 0, TAU, 64, Color(0.76, 1, 0.2, 0.75 * sqrt(strength)), 2.0)
-		for i in 32:
-			var offset := Vector2.from_angle(i * 2.4) * radius * sqrt(i / 32.0)
-			var rise := fposmod(zone.left + i * 0.31, 1.0)
-			_surface.draw_circle(zone.center + offset + Vector2.UP * 18 * (1 - rise), 2.5, Color(0.8, 1, 0.28, rise * strength))
-	for c in _craters:
-		if not vis.has_point(c.pos): continue
-		var alpha := smoothstep(0.0, 5.0, c.life)
-		var size := Vector2.ONE * float(c.radius) * 3.2
-		_surface.draw_texture_rect(_crater_tex, Rect2(c.pos - size * 0.5, size), false, Color(Color.WHITE, alpha))
-	for mark in _tracks:
-		if not vis.has_point(mark.pos): continue
-		var age: float = (3.0 if mark.heavy else 0.46) - mark.life
-		if age < 0.46:
-			var t := age / 0.46
-			var size := Vector2.ONE * (13 + 21 * t)
-			var center: Vector2 = mark.pos + Vector2(2, -7) * t
-			if mark.has("dust"):
-				center += mark.dust * (1.0 - (1.0 - t) * (1.0 - t))
-				size *= 1.55
-			_surface.draw_texture_rect_region(NAVAL_FX, Rect2(center - size * 0.5, size), Rect2(640,800,160,160), Color(dust, 0.58 * (1 - t)))
-		if not mark.heavy: continue
-		var tint := Color(track, mark.life * 0.085)
-		_surface.draw_line(mark.pos + mark.offset, mark.end + mark.offset, tint, 4.0)
-		_surface.draw_line(mark.pos - mark.offset, mark.end - mark.offset, tint, 4.0)
-	for wreck in _wrecks:
-		if not vis.has_point(wreck.pos): continue
-		if wreck.has("heading"):
-			_draw_sinking(wreck)
-			continue
-		if wreck.has("size"):
-			_draw_ruins(wreck)
-			continue
-		var angle := smoothstep(0.0, 0.22, 2.0 - wreck.life) * 1.5 if wreck.infantry else 0.0
-		_surface.draw_set_transform(wreck.pos, angle, wreck.scale)
-		_surface.draw_texture_rect_region(wreck.texture, wreck.dest, wreck.src, Color(0.38, 0.30, 0.25, minf(1, wreck.life)))
-		_surface.draw_set_transform(Vector2.ZERO)
-	for e in _explosions:
-		if not vis.has_point(e.pos): continue
-		var frac: float = 1.0 - e.life / e.max_life
-		if not e.water and frac < 0.38:
-			var extent := Vector2(1.22, 1.05) * float(e.size)
-			_surface.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(e.pos - extent, extent * 2.0), false, Color(1, 0.58, 0.17, 0.52 * (1.0 - frac / 0.38)))
-		if e.water:
-			_draw_frame(_surface, e.pos, e.size, int(frac * 24), 1.0 - smoothstep(0.46, 1.0, frac))
-	for p in _projectiles:
-		if p.type == "v3_missile" or p.type == "salvo" or p.type == "bomb":
-			var ground: Vector2 = p.start.lerp(p.end, p.t)
-			ground.x += (ground.y - p.pos.y) * 0.39
-			if vis.has_point(ground):
-				_surface.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(ground - Vector2(9, 5), Vector2(18, 10)), false, Color("0b172575"))
-		elif (p.type == "torpedo" or p.type == "depth_charge") and vis.has_point(p.pos):
-			_surface.draw_set_transform(p.pos, (p.start as Vector2).angle_to_point(p.end))
-			var width := 54.0 if p.type == "torpedo" else 35.0
-			_surface.draw_texture_rect_region(NAVAL_FX, Rect2(-Vector2.ONE * width * 0.5, Vector2.ONE * width), Rect2(160, 800, 160, 160))
-			_surface.draw_set_transform(Vector2.ZERO)
+	FXRenderer.draw_surface(self)
 
 func _draw() -> void:
-	var vis := _visible_rect(220.0)
-	for packet in _transfers:
-		if not vis.has_point(packet.pos): continue
-		var color := Color("dc88ff") if packet.gem else Color("ffc340")
-		for i in 7:
-			var t: float = (1.0 - packet.life / Unit.UNLOAD_SECONDS) * 1.5 - i * 0.08
-			if t < 0 or t > 1: continue
-			var spray := Vector2(sin(i * 5.0) * 10, -12 - i * 1.7)
-			var p: Vector2 = packet.pos.lerp(packet.end, t) + spray * (4 * t * (1 - t))
-			draw_circle(p, 2.4, color.darkened(0.48))
-			draw_circle(p - Vector2(0.5,0.7), 1.6, color)
-			draw_circle(p - Vector2(1,1), 0.8, Color.WHITE)
-	for echo in _echoes:
-		if not vis.has_point(echo.pos): continue
-		var alpha: float = echo.life / 0.42
-		var spread := alpha if echo.arrival else 1.0 - alpha
-		draw_arc(echo.pos, 6 + 24 * spread, 0, TAU, 28, Color(0.45,1,1,alpha), 1.6)
-		for i in 3:
-			draw_set_transform(echo.pos + Vector2.UP * spread * (i + 1) * 7, 0, echo.scale)
-			draw_texture_rect_region(echo.texture, echo.dest, echo.src, Color(0.31,1.65,2.2,alpha * 0.55))
-		draw_set_transform(Vector2.ZERO)
-	for plane in _falling:
-		if vis.has_point(plane.pos): _draw_fall(plane)
-
-	for m in _move_markers:
-		var mpos: Vector2 = m["pos"]
-		if not vis.has_point(mpos): continue
-		var t: float = 1.0 - float(m["life"]) / float(m["max_life"])
-		var alpha := 1.0 - smoothstep(0.42, 1.0, t)
-		var col := Color("ff5843") if m.attack else Color("65ff91")
-		var r := 5.0 + 15.0 * (1.0 - t) ** 3
-		for i in 4:
-			var dir := Vector2.from_angle(i * PI * 0.5 + (PI * 0.25 if m.attack else 0.0))
-			var tip := mpos + dir * r
-			var arrow := PackedVector2Array([tip + dir.rotated(-0.75) * 7, tip, tip + dir.rotated(0.75) * 7])
-			draw_polyline(arrow, Color(0.06, 0.10, 0.14, alpha * 0.8), 4.0, true)
-			draw_polyline(arrow, Color(col, alpha), 2.0, true)
-
-	for sm in _smokes:
-		var spos: Vector2 = sm["pos"]
-		if not vis.has_point(spos): continue
-		var a: float = clampf(float(sm["life"]) / float(sm["max_life"]), 0.0, 1.0)
-		var tint: Color = sm.tint
-		tint.a *= a
-		var source := Rect2(Vector2(sm.frame, 5) * 160, Vector2(160, 160))
-		var size := Vector2(3.5, 3.5 / RTSCamera.DEPTH) * float(sm.r)
-		draw_texture_rect_region(NAVAL_FX, Rect2(spos - size * 0.5, size), source, tint)
-
-	for p in _projectiles:
-		var pt: String = str(p["type"])
-		if pt == "torpedo" or pt == "depth_charge": continue
-		var pos: Vector2 = p["pos"]
-		if not vis.has_point(pos): continue
-		var dir: Vector2 = ((p["end"] as Vector2) - (p["start"] as Vector2)).normalized()
-		var rank: int = p.get("rank", 0)
-		if rank > 0:
-			draw_line(pos - dir * (8 + 5 * rank), pos, TRACERS[rank], 1.5 + rank)
-		if pt == "flak":
-			draw_line(pos - dir * 8.0, pos, Color("ffc465"), 2.0)
-			draw_circle(pos, 2.0, Color("fffad4"))
-		elif pt == "v3_missile" or pt == "salvo" or pt == "rocket":
-			var tangent: Vector2 = p.end - p.start - p.get("deck_offset", Vector2.ZERO)
-			if pt != "rocket":
-				tangent.y -= 85.0 * PI * cos(PI * p.t)
-			elif is_instance_valid(p.target) and p.target is Unit and (p.target.is_air or p.target.is_parachuting()):
-				tangent.y -= p.target.air_altitude
-			var width := 17.0 if pt == "rocket" else 31.0
-			_draw_ordnance(pos, tangent.angle(), width, false)
-		elif pt == "bomb":
-			var tangent: Vector2 = p.end - p.start + Vector2.DOWN * 92.0 * p.t
-			_draw_ordnance(pos, tangent.angle(), 23.0, true)
-		elif pt == "shell" or pt == "dual_shell":
-			draw_line(pos - dir * 6.0, pos + dir * 1.5, Color("ffd784ed"), 2.0, true)
-		else:
-			draw_line(pos - dir * 5.0, pos, Color("ffe8adcf"), 1.3, true)
-
-	for b in _beams:
-		var from_p: Vector2 = b["from"]
-		var to_p: Vector2 = b["to"]
-		if not vis.has_point(from_p) and not vis.has_point(to_p) and not vis.intersects(Rect2(from_p, to_p - from_p).abs()):
-			continue
-		var a: float = clampf(float(b["life"]) / float(b["max_life"]), 0.0, 1.0)
-		var col: Color = b["color"]
-		col.a = a
-		if bool(b["is_tesla"]):
-			var pts: PackedVector2Array = b["pts"]
-			if pts.size() >= 2:
-				draw_polyline(pts, Color(0.25, 0.65, 1.0, a * 0.65), float(b["width"]) * 2.2)
-				draw_polyline(pts, Color(0.85, 0.98, 1.0, a), float(b["width"]))
-		else:
-			draw_line(from_p, to_p, Color(col.r, col.g, col.b, a * 0.5), float(b["width"]) * 2.2)
-			draw_line(from_p, to_p, Color(1.0, 1.0, 1.0, a), float(b["width"]) * 0.8)
-
-	for e in _explosions:
-		var epos: Vector2 = e["pos"]
-		if not vis.has_point(epos) and float(e["size"]) <= 200.0: continue
-		var frac: float = 1.0 - float(e["life"]) / float(e["max_life"])
-		if e.shock and frac < 0.8:
-			var wave := frac / 0.8
-			var radius: float = e.size * (0.15 + 0.66 * (1.0 - pow(1.0 - wave, 2)))
-			var size := Vector2.ONE * radius * (128.0 / 58.0)
-			draw_texture_rect(_shock_tex, Rect2(epos - size * 0.5, size), false, Color(Color.WHITE, 1.0 - wave))
-		if e.water:
-			frac *= 1.85
-		if frac < 1.0:
-			var center: Vector2 = epos + Vector2.UP * 8.0 if e.water else epos
-			var width: float = e.size * 0.85 if e.water else e.size
-			_draw_frame(self, center, width, 24 + int(frac * 16), 1.0 - smoothstep(0.32, 1.0, frac))
-
-	for n in _nukes:
-		var t: Vector2 = n["target"]
-		var rem: float = float(n["timer"])
-		var pulse: float = 0.55 + 0.45 * sin(Time.get_ticks_msec() * 0.025)
-		draw_arc(t, BLAST_RADIUS, 0.0, TAU, 36, Color(1.0, 0.2, 0.15, pulse * 0.8), 2.5)
-		draw_arc(t, 28.0, 0.0, TAU, 18, Color(1.0, 0.85, 0.2, pulse), 2.0)
-		var drop_y: float = -rem * 320.0
-		_draw_ordnance(t + Vector2(0, drop_y - 14), PI * 0.5, 53.0, false)
-
-	for s in _storms:
-		var c := _storm_center(s)
-		draw_circle(c, 120.0, Color(0.06, 0.09, 0.18, 0.32))
-		draw_set_transform(c + Vector2.UP * 145, 0, Vector2(1.0, 0.54))
-		for i in 9:
-			var puff := Vector2((i - 4) * 26.0, sin(i * 2.5 + s.duration * 2) * 19)
-			draw_circle(puff, 48.0 + 8 * cos(i), Color(0.09, 0.13, 0.22, 0.46))
-			if s.has("repeat_at"): draw_circle(puff + Vector2.DOWN * 18, 34, Color(0.43, 0.74, 1.0, 0.22))
-		draw_set_transform(Vector2.ZERO)
-
-	for pop in _popups:
-		var ppos: Vector2 = pop["pos"]
-		if not vis.has_point(ppos): continue
-		var a: float = clampf(float(pop["life"]) / float(pop["max_life"]), 0.0, 1.0)
-		var col: Color = pop["color"]
-		col.a = a
-		draw_string(UITheme.FONT, ppos + Vector2(-28, 0), str(pop["text"]), HORIZONTAL_ALIGNMENT_CENTER, -1, 13, col)
+	FXRenderer.draw_overlay(self)

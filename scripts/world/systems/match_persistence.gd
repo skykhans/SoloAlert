@@ -8,10 +8,12 @@ const Validation := preload("res://scripts/world/systems/snapshot_validation.gd"
 const Migration := preload("res://scripts/world/systems/save_migration.gd")
 
 static func capture(world: BattleWorld) -> Dictionary:
+	var all: Array = []
 	var b_list: Array = []
 	for b in world.buildings:
 		if not is_instance_valid(b) or not b.is_alive:
 			continue
+		all.append(b)
 		b_list.append({
 			"id": b.entity_id,
 			"team": b.team,
@@ -32,12 +34,13 @@ static func capture(world: BattleWorld) -> Dictionary:
 	for u in world.units:
 		if not is_instance_valid(u) or not u.is_alive:
 			continue
+		all.append(u)
 		u_list.append({
 			"id": u.entity_id,
 			"team": u.team,
 			"faction": u.faction,
-			"x": u.global_position.x,
-			"y": u.global_position.y,
+			"x": u.position.x,
+			"y": u.position.y,
 			"hp": u.hp,
 			"max_hp": u.max_hp,
 			"vet_rank": u.vet_rank,
@@ -60,7 +63,7 @@ static func capture(world: BattleWorld) -> Dictionary:
 	return {
 		"version": Snapshot.VERSION,
 		"config": world.match_config.duplicate(true),
-		"snapshot": Snapshot.capture(world),
+		"snapshot": Snapshot.capture_entities(world, all),
 		"map_id": world.battle_map.map_id,
 		"seed": world.match_config.seed,
 		"elapsed": world.elapsed_time,
@@ -196,28 +199,37 @@ static func known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
 			if not Validation._finite_number(spawn) or spawn < 0 or spawn >= GameData.Team.NEUTRAL or spawn != int(spawn): return false
 			if used_spawns.has(int(spawn)): return false
 			used_spawns[int(spawn)] = true
-		if not state.get("queues") is Dictionary: return false
+		if not state.get("queues") is Dictionary or not state.queues.has_all(GameData.TRACKS): return false
+		var factories := {}
+		for site in data.buildings:
+			if site is Dictionary and site.get("id") == "war_factory" and site.get("team") == int(key):
+				if not Validation._finite_number(site.get("gx")) or not Validation._finite_number(site.get("gy")): return false
+				factories["factory_%d_%d" % [site.gx, site.gy]] = site.get("faction")
 		var cursor = state.get("funding_cursor", 0)
-		if not Validation._finite_number(cursor) or cursor != int(cursor) or cursor < 0 or cursor >= GameData.TRACKS.size(): return false
-		for track in GameData.TRACKS:
-			if not state.queues.get(track) is Array: return false
+		if not Validation._finite_number(cursor) or cursor != int(cursor) or cursor < 0 or cursor >= state.queues.size(): return false
+		for line in state.queues:
+			if line not in GameData.TRACKS and not factories.has(line): return false
+			var track: String = line if line in GameData.TRACKS else "vehicle"
+			if not state.queues[line] is Array: return false
 			var structure: bool = track in GameData.STRUCTURE_TRACKS
 			var catalog: Dictionary = GameData.BUILDINGS if structure else GameData.UNITS
-			if state.queues[track].size() > (1 if structure else 12): return false
+			if state.queues[line].size() > (1 if structure else 12): return false
 			if structure:
 				var id = state.get("ready_" + track)
 				if not id is String: return false
 				if id != "":
 					var ready: Dictionary = catalog.get(id, {})
 					if ready.get("tab") not in ["main", "defense"] or GameData.production_track(id) != track: return false
-					if not state.queues[track].is_empty(): return false
+					if not state.queues[line].is_empty(): return false
 					var source: String = GameData.READY_ORIGIN[track]
 					if ready.has("country") and ready.country != state.get("country"): return false
 					if state.has(source) and (not GameData.COUNTRIES.has(state[source]) or ready.faction not in ["both", state[source]]): return false
-			for entry in state.queues[track]:
+			for entry in state.queues[line]:
 				if not entry is Dictionary or not entry.has_all(["id", "cost", "duration", "paid", "progress"]): return false
 				var item: Dictionary = catalog.get(entry.id, {})
 				if not valid_origin(entry, item, state): return false
+				if line != track and entry.get("factory") != line: return false
+				if entry.has("factory") and (track != "vehicle" or not factories.has(entry.factory) or factories[entry.factory] != entry.get("faction")): return false
 				if item.get("requires_plan", false) and entry.id not in state.stolen_plans: return false
 				if GameData.production_track(entry.id) != track or (structure and item.tab not in ["main", "defense"]): return false
 				if entry.cost != item.cost or not is_equal_approx(entry.duration, item.build_time): return false
@@ -379,6 +391,7 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 		u.xp = float(ud.get("xp", 0.0))
 		u.cargo = int(ud.get("cargo", 0))
 		u.deployed = bool(ud.get("deployed", false))
+		u._deploy_progress = float(u.deployed)
 		u.order_mode = int(ud.get("order_mode", Unit.OrderMode.IDLE))
 		u.target_pos = Vector2(float(ud.get("tx", u.position.x)), float(ud.get("ty", u.position.y)))
 		if not has_snapshot and u.order_mode in [Unit.OrderMode.MOVE, Unit.OrderMode.ATTACK_MOVE]:

@@ -4,12 +4,14 @@ extends RefCounted
 
 const BUCKET_SIZE: float = 64.0
 const INV_BUCKET: float = 1.0 / 64.0
+const UnitMovement := preload("res://scripts/world/entities/unit_movement.gd")
 const GRID_W: int = int(BattleMap.LARGE * BattleMap.TS / BUCKET_SIZE)
 const GRID_H: int = GRID_W
 
-var buckets: Dictionary = {} # Vector2i -> Array (shared array references with `grid` for in-bounds cells)
+var buckets: Dictionary = {} # Vector2i -> Array (out-of-bounds cells only; in-bounds live in `grid`)
 var grid: Array = [] # size GRID_W * GRID_H; entries are Array or null
 var side_mask: Array = [] # bit (1 << side) per bucket (Array = pass-by-ref, zero copy on read)
+var _bucket_radius := PackedFloat64Array()
 var building_rows := PackedInt32Array()
 var b_grid: Array = [] # size GRID_W * GRID_H; entries are Array[Building] or null
 var max_unit_radius: float = 0.0
@@ -19,6 +21,7 @@ var _oob_count: int = 0
 func _init() -> void:
 	grid.resize(GRID_W * GRID_H)
 	side_mask.resize(GRID_W * GRID_H)
+	_bucket_radius.resize(GRID_W * GRID_H)
 	side_mask.fill(0)
 	b_grid.resize(GRID_W * GRID_H)
 	building_rows.resize(GRID_H)
@@ -75,12 +78,15 @@ func remove_building(b: Building) -> void:
 static func _side_bit(side: int) -> int:
 	return (1 << side) if (side >= 0 and side < 30) else (1 << 30)
 
-func _recompute_mask(gi: int, arr: Array) -> void:
+func _refresh_bucket(gi: int, arr: Array) -> void:
 	var m: int = 0
+	var largest := 0.0
 	for o: Unit in arr:
+		largest = maxf(largest, o.radius)
 		var s: int = o._side
 		m |= (1 << s) if (s >= 0 and s < 30) else (1 << 30)
 	side_mask[gi] = m
+	_bucket_radius[gi] = largest
 
 func refresh_unit_side(u: Unit) -> void:
 	if u._bucket_idx < 0:
@@ -90,7 +96,7 @@ func refresh_unit_side(u: Unit) -> void:
 		var gi := bk.y * GRID_W + bk.x
 		var arr = grid[gi]
 		if arr != null:
-			_recompute_mask(gi, arr)
+			_refresh_bucket(gi, arr)
 
 func index_unit(u: Unit) -> void:
 	var upos: Vector2 = u.position
@@ -117,12 +123,13 @@ func index_unit(u: Unit) -> void:
 			else:
 				old_arr.erase(u)
 			if old_arr.is_empty():
-				buckets.erase(old_b)
 				if old_in_bounds:
 					grid[old_gi] = null
 					side_mask[old_gi] = 0
+				else:
+					buckets.erase(old_b)
 			elif old_in_bounds:
-				_recompute_mask(old_gi, old_arr)
+				_refresh_bucket(old_gi, old_arr)
 			if not old_in_bounds:
 				_oob_count -= 1
 
@@ -135,7 +142,9 @@ func index_unit(u: Unit) -> void:
 		if arr == null:
 			arr = []
 			grid[gi] = arr
-			buckets[new_key] = arr
+			_bucket_radius[gi] = u.radius
+		else:
+			_bucket_radius[gi] = maxf(_bucket_radius[gi], u.radius)
 		u._bucket_idx = arr.size()
 		arr.append(u)
 		var s: int = u._side
@@ -168,12 +177,13 @@ func remove_unit(u: Unit) -> void:
 		else:
 			old_arr.erase(u)
 		if old_arr.is_empty():
-			buckets.erase(old_b)
 			if old_in_bounds:
 				grid[old_gi] = null
 				side_mask[old_gi] = 0
+			else:
+				buckets.erase(old_b)
 		elif old_in_bounds:
-			_recompute_mask(old_gi, old_arr)
+			_refresh_bucket(old_gi, old_arr)
 	if not old_in_bounds:
 		_oob_count -= 1
 	u.bucket = Vector2i.MIN
@@ -206,7 +216,7 @@ func nearby_units(pos: Vector2, radius: float) -> Array[Unit]:
 					nearby.append_array(buckets[key])
 	return nearby
 
-func compute_separation_force(u: Unit) -> Vector2:
+func compute_separation_force(u: Unit, forward := Vector2.ZERO) -> Vector2:
 	var upos: Vector2 = u.position
 	var ux: float = upos.x
 	var uy: float = upos.y
@@ -220,25 +230,38 @@ func compute_separation_force(u: Unit) -> Vector2:
 	var px: float = 0.0
 	var py: float = 0.0
 
+	var ur_pad: float = ur * 1.1
 	for y in range(y0, y1 + 1):
 		var row := y * GRID_W
+		var by0: float = y * BUCKET_SIZE
+		var dy := uy - clampf(uy, by0, by0 + BUCKET_SIZE)
+		var dy2 := dy * dy
 		for x in range(x0, x1 + 1):
-			var arr = grid[row + x]
-			if arr == null:
-				continue
+			var gi := row + x
+			var arr = grid[gi]
+			if arr == null: continue
+			# A distant carrier must not expand every infantry encounter to ship size.
+			var bx0: float = x * BUCKET_SIZE
+			var dx := ux - clampf(ux, bx0, bx0 + BUCKET_SIZE)
+			var reach: float = ur_pad + _bucket_radius[gi] * 1.1
+			if dx * dx + dy2 >= reach * reach: continue
 			for other: Unit in arr:
 				if other == u or other.is_air != uair or not other.is_alive:
 					continue
-				var offset := upos - other.position
-				var check_r: float = (ur + other.radius) * 1.1
-				var d2 := offset.length_squared()
+				var op: Vector2 = other.position
+				var ox: float = ux - op.x
+				var oy: float = uy - op.y
+				var check_r: float = ur_pad + other.radius * 1.1
+				var d2: float = ox * ox + oy * oy
 				if d2 >= check_r * check_r:
 					continue
+				if forward != Vector2.ZERO and other.team == u.team and other.order_mode == Unit.OrderMode.IDLE:
+					UnitMovement.yield_lane(other, forward, op - upos)
 				if d2 <= 0.01:
 					px += 1.0 if u.get_instance_id() < other.get_instance_id() else -1.0
 				else:
 					var d: float = sqrt(d2)
 					var inv: float = (check_r - d) / (check_r * d)
-					px += offset.x * inv
-					py += offset.y * inv
+					px += ox * inv
+					py += oy * inv
 	return Vector2(px, py)

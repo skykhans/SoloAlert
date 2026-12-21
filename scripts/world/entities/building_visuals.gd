@@ -94,6 +94,11 @@ func _draw_damage() -> void:
 		draw_circle(p, 9, Color("21171366"))
 		draw_circle(p, 5, Color("150f0d99"))
 		if damage_stage < 3: continue
+		# Fractured masonry falls into the dark opening below the breach.
+		draw_colored_polygon([p + Vector2(-9, -6), p + Vector2(4, -9), p + Vector2(10, 1), p + Vector2(6, 11), p + Vector2(-8, 7)], Color("241c1b"))
+		for j in 4:
+			var rubble := p + Vector2(j * 5 - 9, 9 + j % 2 * 4)
+			draw_colored_polygon([rubble, rubble + Vector2(3, -4), rubble + Vector2(7, 1), rubble + Vector2(1, 2)], Color("826750") if j % 2 else Color("50423b"))
 		var time := float(site.world_ref.elapsed_time) * 12 + i * 3.6 + site.position.x * 0.1
 		var size := Vector2(27 + 3 * sin(time), 44 + 7 * sin(time * 0.73))
 		var frame := 4 + int(time) % 3
@@ -131,6 +136,11 @@ func _draw() -> void:
 			var nuclear := id == "nuclear_reactor"
 			for i in 2:
 				var vent := Vector2(27 + i * 46, 10) if nuclear else Vector2(35 + i * 30, 14 - i * 3)
+				if not nuclear:
+					for blade in 3:
+						var axis := Vector2.from_angle(clock * 5.0 + blade * PI / 3.0) * Vector2(7, 2.7)
+						draw_line(vent - axis, vent + axis, Color("9da8b5"), 1.4)
+					draw_circle(vent, 1.8, Color("333c46"))
 				for j in 3:
 					var t := fposmod(clock * 0.81 + i * 0.48 + j / 3.0, 1.0)
 					var size := Vector2.ONE * (19 + 30 * t) * (1.4 if nuclear else 1.0)
@@ -138,6 +148,11 @@ func _draw() -> void:
 					draw_texture_rect_region(ProjectileFX.NAVAL_FX, Rect2(center - size * 0.5, size), Rect2(320 + j * 160, 800, 160, 160), Color(0.88, 0.93, 0.99, 0.64 * sin(t * PI)))
 		"refinery":
 			_glow(Vector2(52, 56), Color("ff8e19"), 5.0 + 1.4 * sin(15 * clock))
+			for i in 4:
+				var t := fposmod(clock * 0.48 + i * 0.25, 1.0)
+				var p := Vector2(80, 77).lerp(Vector2(60, 64), t)
+				draw_line(p, p + Vector2(3, -2), Color("e2ae54"), 1.6)
+			_glow(Vector2(72, 7), Color("ff6536"), 1.5 + 0.7 * sin(clock * 5.0))
 		"prism_tower", "tesla_coil":
 			var charge := 1.0 - clampf(site._fire_cd / site.def_data.weapon.cooldown, 0, 1)
 			var p := Vector2(51, 14) if id == "prism_tower" else Vector2(50, 9)
@@ -165,6 +180,11 @@ func _door(rect: Rect2) -> void:
 		draw_line(Vector2(rect.position.x, shutter.end.y), shutter.end, Color("e3b655"), 1.4)
 		for i in range(1, int(rect.size.x), 4):
 			draw_line(Vector2(rect.position.x+i, shutter.end.y+0.6), Vector2(rect.position.x+i+1, shutter.end.y-0.6), Color("161821"), 1.7)
+	if site.producing and powered and open <= 0.0:
+		var joint := rect.position + Vector2(5.0 + (rect.size.x - 10.0) * (0.5 + 0.5 * sin(clock * 3.0)), -4)
+		draw_line(rect.position - Vector2(0, 5), joint, Color("efb24c"), 2.5)
+		draw_rect(Rect2(joint - Vector2(3, 3), Vector2(6, 6)), Color("374054"))
+		if sin(clock * 12.0) > -0.45: weld(self, joint + Vector2.DOWN * 3, clock)
 	if powered: _glow(rect.position - Vector2(0, 2), Color("65ff99") if door_time > 0 else Color("ff9c39"), 1.6)
 
 func _dish() -> void:

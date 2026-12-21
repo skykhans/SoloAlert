@@ -3,12 +3,12 @@ extends RefCounted
 const VERSION := 8
 const COMMON := ["passengers", "iron_curtain_timer", "chrono_slow_timer", "_fire_cd", "_turret_angle"]
 const STRUCTURE := COMMON + ["oil_timer", "_smoke_timer", "_build_flash", "_repair_credit"]
-const MOBILE := COMMON + ["unsafe_ore", "avoid_until", "air_slot", "fuel", "landed", "returning", "is_air", "air_altitude", "z_index", "pace", "patrol_end", "target_ore_cell", "target_bridge_id", "_harvest_tick", "_unload_tick", "unload_since", "path", "path_idx",
+const MOBILE := COMMON + ["stance", "focus_armor", "_prone", "unsafe_ore", "avoid_until", "air_slot", "fuel", "landed", "returning", "is_air", "air_altitude", "z_index", "pace", "patrol_end", "target_ore_cell", "target_bridge_id", "_harvest_tick", "_unload_tick", "unload_since", "path", "path_idx",
 	"_path_goal", "_repath_timer", "_blink_cd", "_scan_timer", "_cloak_idle_time", "cloaked", "_hull_angle", "_burst_delay",
 	"parasite_team", "parasite_faction", "parasite_hp", "parasite_rank", "parasite_xp", "_parasite_tick"]
-const WORLD := ["rally_ping", "rally_seconds", "spectating", "formation", "last_alert_pos", "alert_ping_timer", "_alert_notify_cd", "_low_power_warned", "_victory_timer", "_fog_timer"]
+const WORLD := ["base_alerts", "rally_ping", "rally_seconds", "spectating", "formation", "last_alert_pos", "alert_ping_timer", "_alert_notify_cd", "_low_power_warned", "_victory_timer", "_fog_timer"]
 const EVENTS := ["crates", "next_drop", "tick_left"]
-const AI := ["_known_bases", "_crossing", "_crossing_retry", "_dock_retry", "_last_seen", "_memory_time", "_scout_index", "_scout_cd", "_attack_cd", "_think_timer", "_expansion_target"]
+const AI := ["_offensive", "_sightings", "_known_bases", "_crossing", "_crossing_retry", "_dock_retry", "_last_seen", "_memory_time", "_scout_index", "_scout_cd", "_attack_cd", "_think_timer", "_expansion_target"]
 
 static func fields(node: Node, keys: Array) -> Dictionary:
 	var values := {}
@@ -21,26 +21,68 @@ static func apply_fields(node: Node, keys: Array, values: Dictionary) -> void:
 		if values.has(key):
 			node.set(key, values[key])
 
+# Keep the v8 field names. Optional subsystems restore their spawn defaults when absent.
+static func _mobile_state(u: Unit) -> Dictionary:
+	var state := {
+		"_fire_cd": u._fire_cd, "_turret_angle": u._turret_angle, "_hull_angle": u._hull_angle,
+		"path": u.path.duplicate(), "path_idx": u.path_idx, "_path_goal": u._path_goal,
+		"_repath_timer": u._repath_timer, "_scan_timer": u._scan_timer, "pace": u.pace,
+		"patrol_end": u.patrol_end, "is_air": u.is_air, "air_altitude": u.air_altitude, "z_index": u.z_index,
+	}
+	if u.stance != Unit.Stance.HOLD: state.stance = u.stance
+	if not u.focus_armor.is_empty(): state.focus_armor = u.focus_armor
+	if u._prone > 0: state._prone = u._prone
+	if u.iron_curtain_timer > 0.0: state.iron_curtain_timer = u.iron_curtain_timer
+	if u.chrono_slow_timer > 0.0: state.chrono_slow_timer = u.chrono_slow_timer
+	if u._burst_delay > 0.0: state._burst_delay = u._burst_delay
+	if u._blink_cd > 0.0: state._blink_cd = u._blink_cd
+	if u.target_bridge_id >= 0: state.target_bridge_id = u.target_bridge_id
+	if u.can_cloak or u.cloaked:
+		state._cloak_idle_time = u._cloak_idle_time
+		state.cloaked = u.cloaked
+	if u._is_wing:
+		state.air_slot = u.air_slot
+		state.fuel = u.fuel
+		state.landed = u.landed
+		state.returning = u.returning
+	if u.can_harvest:
+		state.unsafe_ore = u.unsafe_ore
+		state.avoid_until = u.avoid_until
+		state.target_ore_cell = u.target_ore_cell
+		state._harvest_tick = u._harvest_tick
+		state._unload_tick = u._unload_tick
+		state.unload_since = u.unload_since
+	if u.parasite_team >= 0:
+		state.parasite_team = u.parasite_team
+		state.parasite_faction = u.parasite_faction
+		state.parasite_hp = u.parasite_hp
+		state.parasite_rank = u.parasite_rank
+		state.parasite_xp = u.parasite_xp
+		state._parasite_tick = u._parasite_tick
+	return state
+
 static func capture(world: Node) -> Dictionary:
-	var entries := []
-	var ids := {}
 	var all: Array = []
 	for b in world.buildings:
 		if is_instance_valid(b) and b.is_alive: all.append(b)
 	for u in world.units:
 		if is_instance_valid(u) and u.is_alive: all.append(u)
+	return capture_entities(world, all)
+
+static func capture_entities(world: Node, all: Array) -> Dictionary:
+	var entries := []
+	var ids := {}
 	for i in all.size():
 		ids[all[i]] = i
-	for e in all:
-		var state := fields(e, MOBILE if e.is_unit() else STRUCTURE)
-		state.passengers = e.passengers.duplicate(true)
+	for e: EntityBase in all:
+		var state := _mobile_state(e) if e is Unit else fields(e, STRUCTURE)
+		state.passengers = [] if e.passengers.is_empty() else e.passengers.duplicate(true)
 		state.last = ids.get(e.last_attacker, -1)
 		if not e.demolition.is_empty():
 			state.demolition = e.demolition.duplicate()
 			state.demolition.attacker = ids.get(e.demolition.attacker, -1)
-		if e.entity_id == "airstrip": state.drop_left = e.drop_left
-		if e.is_unit():
-			state.path = e.path.duplicate()
+		if e is Building and e.entity_id == "airstrip": state.drop_left = e.drop_left
+		if e is Unit:
 			if e.boarding_since >= 0.0: state.boarding_since = e.boarding_since
 			if e.order_mode == Unit.OrderMode.SEEK_SERVICE and e.service_since >= 0.0: state.service_since = e.service_since
 			if e.controller != null and ids.has(e.controller):
@@ -59,7 +101,7 @@ static func capture(world: Node) -> Dictionary:
 				if state.airfield == -1: state.air_slot = -1
 			state.target = ids.get(e.target_entity, -1)
 			state.leader = ids.get(e.leader, -1)
-			state.orders = e.orders.duplicate(true)
+			state.orders = [] if e.orders.is_empty() else e.orders.duplicate(true)
 			for cmd in state.orders:
 				if typeof(cmd.value) == TYPE_OBJECT or cmd.value == null:
 					cmd.ref = ids.get(cmd.value, -1)
@@ -75,6 +117,7 @@ static func capture(world: Node) -> Dictionary:
 	var projectiles := []
 	for shot in world.fx._projectiles:
 		var p: Dictionary = shot.duplicate()
+		p.erase("ground_pos")
 		projectiles.append(p)
 		p.target = ids.get(p.target, -1)
 		p.attacker = ids.get(p.attacker, -1)
@@ -89,7 +132,7 @@ static func capture(world: Node) -> Dictionary:
 	for ent in world.selected_entities:
 		if ids.has(ent): sel_ids.append(ids[ent])
 	return {"entities": entries, "groups": groups, "selected": sel_ids,
-		"report": world.report.capture(), "world": fields(world, WORLD), "ai": world.commanders.values().map(func(ai): return fields(ai, AI).duplicate(true)), "regen": world.battle_map._ore_regen_timer,
+		"report": world.report.capture(), "world": fields(world, WORLD).duplicate(true), "ai": world.commanders.values().map(func(ai): return fields(ai, AI).duplicate(true)), "regen": world.battle_map._ore_regen_timer,
 		"grid": world.battle_map.grid.duplicate(), "projectiles": projectiles, "storms": world.fx._storms.duplicate(true), "nukes": world.fx._nukes.duplicate(true), "fallout": world.fx._fallout.duplicate(true),
 		"events": fields(world.events, EVENTS).duplicate(true), "rng":world.events.rng.state,
 		"streams":[world.combat_rng.state, world.battle_map.ore_rng.state, world.ai_rng.state], "speed": Engine.time_scale}
@@ -148,6 +191,7 @@ static func restore(world: Node, data: Dictionary) -> void:
 			plane.patrol_time = p.get("patrol_time", 0.0)
 			if p.type == "air_return": plane.recall()
 		else:
+			world.fx._reserve_damage(p, 1.0)
 			world.fx._projectiles.append(p)
 	world.fx.sync_interceptables()
 	world.fx._storms.assign(data.storms)

@@ -3,6 +3,48 @@ extends Node2D
 ## Renders selection box, active/queued unit order paths, sensor alerts, and placement/targeting reticles.
 
 var world: BattleWorld
+var hover_enemy: EntityBase
+var marked_enemies := {}
+var preview_slots := PackedVector2Array()
+var _preview_left := 0.0
+
+func update_preview(target: Vector2, delta: float) -> void:
+	if target == Vector2.INF or world._box_selecting or world.selected_entities.size() < 2:
+		preview_slots.clear()
+		_preview_left = 0.0
+		return
+	# Reuse the order planner, but do not run path searches on every pointer event.
+	_preview_left -= delta
+	if _preview_left > 0.0: return
+	_preview_left = 0.10
+	var squad := world._get_selected_units()
+	preview_slots.clear()
+	if squad.size() > 1:
+		preview_slots = PackedVector2Array(world.commands.formation_slots(squad, target, true).values())
+
+func _weapon_range(center: Vector2, weapon: Dictionary, placement := false) -> void:
+	var inner: float = weapon.get("min_range", 0.0)
+	if placement:
+		var radius: float = (weapon.range + inner) * 0.5
+		draw_arc(center, radius, 0.0, TAU, 96, Color("50e4a11a"), weapon.range - inner)
+	draw_arc(center, weapon.range, 0.0, TAU, 96, Color("61f28cbf"), 1.5)
+	if inner > 0.0: draw_arc(center, inner, 0.0, TAU, 48, Color.ORANGE_RED, 1.5)
+
+func _process(_delta: float) -> void:
+	if world.selected_entities.is_empty() and marked_enemies.is_empty(): return
+	var targets := {}
+	for u in world.selected_entities:
+		if u is Unit and u.team == 0 and u.order_mode == Unit.OrderMode.ATTACK_TARGET:
+			var enemy: EntityBase = u.target_entity
+			if is_instance_valid(enemy) and enemy.is_alive and enemy.visible and world.spotted(enemy, 0):
+				targets[enemy] = true
+	if not world.selected_entities.is_empty() and is_instance_valid(hover_enemy) and hover_enemy.is_alive and hover_enemy.visible and world.spotted(hover_enemy, 0):
+		targets[hover_enemy] = true
+	for enemy in marked_enemies:
+		if is_instance_valid(enemy) and not targets.has(enemy): enemy.queue_redraw()
+	for enemy in targets:
+		if not marked_enemies.has(enemy): enemy.queue_redraw()
+	marked_enemies = targets
 
 func _draw() -> void:
 	if world.rally_seconds > 0:
@@ -32,6 +74,10 @@ func _draw() -> void:
 	# 1b. Selected unit active orders, queued waypoints, and range rings
 	if not world.selected_entities.is_empty():
 		_draw_unit_orders()
+		for slot in preview_slots:
+			var color := Color("ff946d") if world.cursor_mode == BattleWorld.CursorMode.ATTACK_MOVE else Color("83ffca")
+			draw_circle(slot, 4.5, Color("0b2428c4"))
+			draw_circle(slot, 3.3, color, false, 1.4)
 		if world.selected_entities.size() == 1:
 			var source := world.selected_entities[0]
 			if source is Unit and source.team == GameData.Team.PLAYER and source.entity_id == "mcv":
@@ -39,15 +85,14 @@ func _draw() -> void:
 				var footprint := Rect2(Vector2(base_cell - Vector2i.ONE) * GameData.TILE_SIZE, Vector2(GameData.BUILDINGS.con_yard.size) * GameData.TILE_SIZE)
 				var possible: bool = source.deployment_available() and world.can_deploy_at(base_cell, source)
 				draw_rect(footprint, Color("74e49d") if possible else Color("ff725e"), false, 2.0)
-			if source is Unit and source.team == GameData.Team.PLAYER and source.on_highland():
-				var reach: float = source.get_active_weapon().get("range", 0.0)
-				if source.field_range(reach) > reach:
-					draw_arc(source.position, source.field_range(reach), 0.0, TAU, 80, Color("f7d071bf"), 1.5)
+			if source is Unit and source.team == GameData.Team.PLAYER and source._aw_valid:
+				var reach: float = source.field_range(source._aw_range)
+				draw_arc(source.position, reach, 0, TAU, 96, Color("f7d071ac") if reach > source._aw_range else Color("76f6ae88"), 1.3)
+				if source._aw_min_range > 0: draw_arc(source.position, source._aw_min_range, 0, TAU, 64, Color("ff89649c"), 1.2)
+				if source.order_mode == Unit.OrderMode.GUARD:
+					for i in 48: draw_arc(source.target_pos, source.guard_radius(), i * TAU / 48, (i + 0.56) * TAU / 48, 3, Color("72dcffb8"), 1.5)
 			if source is Building and source.team == GameData.Team.PLAYER and source.def_data.has("weapon"):
-				var weapon: Dictionary = source.def_data.weapon
-				draw_arc(source.position, weapon.range, 0.0, TAU, 80, Color(0.38, 0.95, 0.55, 0.65), 1.5)
-				if weapon.has("min_range"):
-					draw_arc(source.position, weapon.min_range, 0.0, TAU, 48, Color.ORANGE_RED, 1.5)
+				_weapon_range(source.position, source.def_data.weapon)
 			if source.team == GameData.Team.PLAYER and (source.entity_id == "sensor" or source.entity_id == "shroud_generator"):
 				draw_arc(source.position, source.sight_range * GameData.TILE_SIZE, 0.0, TAU, 60, Color.SKY_BLUE, 1.5)
 			if source.team == GameData.Team.PLAYER and (source.entity_id in EntityBase.Logistics.FACILITIES or (source is Unit and source.is_repair_vehicle())):
@@ -82,26 +127,26 @@ func _draw() -> void:
 			return
 		var reason := world.production.placement_error(0, pending_build_id, origin)
 		var overall_ok := reason.is_empty()
+		var center := (Vector2(origin) + Vector2(sz) * 0.5) * GameData.TILE_SIZE
+		if def.has("weapon"):
+			_weapon_range(center, def.weapon, true)
+		elif pending_build_id in ["sensor", "shroud_generator"]:
+			draw_arc(center, def.sight * GameData.TILE_SIZE, 0.0, TAU, 64, Color.SKY_BLUE, 1.5)
+		if pending_build_id == "prism_tower":
+			var link_r := float(def.get("link_range", 280.0))
+			var link_r2 := link_r * link_r
+			for b in world._team_buildings_ref(GameData.Team.PLAYER):
+				if b.is_alive and b.entity_id == "prism_tower" and b.position.distance_squared_to(center) <= link_r2:
+					draw_dashed_line(center, b.position, Color(0.55, 0.94, 1.0, 0.85), 2.0, 6.0)
+		elif pending_build_id == "refinery":
+			var ore := bmap.find_nearest_ore_cell(center, 25)
+			if ore.x >= 0:
+				draw_dashed_line(center, bmap.cell_to_world(ore), Color(1.0, 0.85, 0.28, 0.8), 2.0, 8.0)
 		if not overall_ok:
 			draw_string(UITheme.FONT, mouse_world + Vector2(18,-28), reason, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color.ORANGE_RED)
 		for dy in range(sz.y):
 			for dx in range(sz.x):
 				_draw_placement_tile(origin + Vector2i(dx, dy), overall_ok)
-	elif cm == BattleWorld.CursorMode.SELL:
-		var anchor := mouse_world + Vector2(14, -10)
-		draw_string_outline(UITheme.FONT, anchor, "$", HORIZONTAL_ALIGNMENT_LEFT, -1, 23, 4, Color.BLACK)
-		draw_string(UITheme.FONT, anchor, "$", HORIZONTAL_ALIGNMENT_LEFT, -1, 23, Color.GOLD)
-	elif cm == BattleWorld.CursorMode.ATTACK_MOVE or cm == BattleWorld.CursorMode.PATROL or cm == BattleWorld.CursorMode.FOLLOW or cm == BattleWorld.CursorMode.FORCE_FIRE:
-		var reticle_col := Color(1.0, 0.25, 0.20)
-		match cm:
-			BattleWorld.CursorMode.FORCE_FIRE: reticle_col = Color(1.0, 0.58, 0.14)
-			BattleWorld.CursorMode.FOLLOW: reticle_col = Color.SKY_BLUE
-			BattleWorld.CursorMode.PATROL: reticle_col = Color.AQUAMARINE
-		draw_arc(mouse_world, 16.0, 0.0, TAU, 20, Color(reticle_col.r, reticle_col.g, reticle_col.b, 0.85), 2.0)
-		draw_line(mouse_world - Vector2(22, 0), mouse_world + Vector2(22, 0), reticle_col, 1.8)
-		draw_line(mouse_world - Vector2(0, 22), mouse_world + Vector2(0, 22), reticle_col, 1.8)
-		if cm == BattleWorld.CursorMode.FORCE_FIRE:
-			draw_circle(mouse_world, 4.0, Color(1.0, 0.72, 0.18, 0.90))
 	elif cm == BattleWorld.CursorMode.SUPERWEAPON:
 		var nuke := world.selected_power == "nuclear_silo"
 		var col := Color(1.0, 0.30, 0.15) if nuke else Color(0.35, 0.85, 1.0)

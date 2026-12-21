@@ -1,6 +1,7 @@
 extends "res://tests/lib/feature_test_base.gd"
 
 func run_suite() -> void:
+	verify_joint_operations()
 	verify_airfields()
 	verify_sortie_orders()
 	verify_aircraft_reload()
@@ -12,6 +13,33 @@ func run_suite() -> void:
 	verify_ai_beachhead()
 	verify_landing_ship()
 	verify_air_cover()
+
+func verify_joint_operations() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "troops":0, "fog_enabled":false, "seats":[
+		{"side":0,"spawn":0,"faction":"allied"}, {"side":1,"spawn":1,"faction":"soviet"}, {"side":1,"spawn":2,"faction":"allied"}]})
+	var ai: SkirmishAI = w.commanders[1]
+	var ally: SkirmishAI = w.commanders[2]
+	var home := w.find_first_building(1, "con_yard").position
+	var point := w.battle_map.cell_to_world(w.battle_map.find_nearest_walkable(Vector2i(38, 38)))
+	for i in 4:
+		var enemy := w.spawn_unit(0, "grizzly_tank", point + Vector2.RIGHT * 12 * i)
+		ai._contacts.append(enemy)
+		w.spawn_unit(2, "grizzly_tank", point + Vector2.DOWN * (180 + 20 * i))
+	ai._remember_composition()
+	check(ai.remembered_count("armor", 0) == 4, "Scouts retain armor counts through a short loss of vision")
+	ai._offensive = {"point":point, "start":0.0, "size_sent":6}
+	ally._coordinate_army()
+	check(w.get_team_units(2).filter(func(u): return u.order_mode == Unit.OrderMode.ATTACK_MOVE and u.target_pos == point).size() == 2, "Ally sends half its reserve to join an offensive")
+	var lone := w.spawn_unit(1, "rhino_tank", point + Vector2.UP * 90)
+	lone.order_attack_move(point)
+	w.elapsed_time = 5.0
+	ai._tactical._regroup_survivors(w.get_team_units(1), home)
+	check(lone.order_mode == Unit.OrderMode.MOVE and lone.target_pos.distance_to(home) < 150 and ai._attack_cd > 0, "Outnumbered survivors regroup before another push")
+	w.elapsed_time = 20.0
+	check(ai.remembered_count("armor", 0) == 0, "Stale mobile counts expire")
+	var silo := w.place_building(1, "nuclear_silo", Vector2i(36, 36), true)
+	var intel := ai._tactical._assess_threats_and_targets(w.get_team_buildings(1), w.get_team_units(1))
+	check(intel.protected_site == silo.position, "An isolated superweapon is covered by base defense")
 
 func verify_landing_ship() -> void:
 	main._start_match({"map_id":"split_coast", "enemy_faction":"china", "seed":2026, "troops":0, "fog_enabled":false})

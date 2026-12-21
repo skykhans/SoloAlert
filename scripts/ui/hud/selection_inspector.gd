@@ -26,14 +26,20 @@ static func refresh(world_ref: BattleWorld, title_lbl: Label, detail_lbl: Label,
 		_refresh_multi(world_ref, sel, title_lbl, detail_lbl, deploy_btn)
 	return true
 
-static func _refresh_single(world_ref: BattleWorld, e: EntityBase, title_lbl: Label, detail_lbl: Label, deploy_btn: Button) -> void:
+static func summary(world_ref: BattleWorld, e: EntityBase, hover := false) -> String:
 	var team_tag: String = world_ref.tr("SELECTION_NEUTRAL") if e.team == GameData.Team.NEUTRAL else world_ref.tr("SELECTION_OWN") if e.team == 0 else (world_ref.tr("SELECTION_ALLY") if world_ref.allied(e.team, 0) else world_ref.tr("SELECTION_ENEMY"))
 	var vet_tag: String = ""
 	if e.vet_rank == 1:
 		vet_tag = world_ref.tr("SELECTION_VETERAN")
 	elif e.vet_rank >= 2:
 		vet_tag = world_ref.tr("SELECTION_ELITE")
-	title_lbl.text = "[%s] %s%s  %d/%d" % [team_tag, e.display_name, vet_tag, int(ceil(e.hp)), int(e.max_hp)]
+	if hover:
+		if e.faction in GameData.FACTIONS: team_tag += " · " + GameData.FACTIONS[e.faction].short_name
+		if vet_tag.is_empty(): vet_tag = " · " + world_ref.tr("HUD_ROOKIE")
+	return "[%s] %s%s  %d/%d" % [team_tag, e.display_name, vet_tag, int(ceil(e.hp)), int(e.max_hp)]
+
+static func _refresh_single(world_ref: BattleWorld, e: EntityBase, title_lbl: Label, detail_lbl: Label, deploy_btn: Button) -> void:
+	title_lbl.text = summary(world_ref, e)
 	if not e.demolition.is_empty():
 		var action := world_ref.tr("SELECTION_DEFUSE_ENGINEER") if e.is_building() else world_ref.tr("SELECTION_DEFUSE_REPAIR")
 		detail_lbl.text = world_ref.tr("SELECTION_BOMB_TIMER") % [e.demolition.left, action]

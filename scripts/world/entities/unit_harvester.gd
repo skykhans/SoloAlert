@@ -20,6 +20,7 @@ static func order_return_refinery(u: Unit, ref: Building = null) -> void:
 	if is_instance_valid(ref) and ref.is_alive and not ref.is_queued_for_deletion() and ref.team == u.team and ref.entity_id == "refinery":
 		dock = u.world_ref.battle_map.approach_point(u.position, ref.position, ref.radius + 32.0, teleport)
 	if dock == Vector2.INF:
+		u.target_refinery = null
 		ref = u.world_ref.find_nearest_refinery(u.team, u.position, teleport, u.move_speed * u.get_speed_mult())
 		if ref != null: dock = u.world_ref.battle_map.approach_point(u.position, ref.position, ref.radius + 32.0, teleport)
 	u.target_refinery = ref
@@ -45,7 +46,7 @@ static func harvest_status(u: Unit) -> String:
 
 static func process_harvester(u: Unit, delta: float) -> bool:
 	var bmap: BattleMap = u.world_ref.battle_map
-	if u.has_turret:
+	if u.has_turret and u.stance != Unit.Stance.SILENT:
 		var w := u.get_active_weapon()
 		var reach := u.field_range(w.range)
 		if u._scan_timer <= 0.0:
@@ -99,6 +100,7 @@ static func process_harvester(u: Unit, delta: float) -> bool:
 				u.queue_redraw()
 			u.order_mode = Unit.OrderMode.HARVEST if u.orders.is_empty() else Unit.OrderMode.IDLE
 			u.target_ore_cell = Vector2i(-1, -1)
+			u._repath_timer = 0.0
 		return false
 
 	# HARVEST mode

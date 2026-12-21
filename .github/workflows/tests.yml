@@ -62,3 +62,46 @@ jobs:
           ./tests/verify_scale.ps1 -Mode checks
           ./tests/verify_scale.ps1 -Mode bench
           ./tests/verify_scale.ps1 -Mode stress
+
+  balance:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Godot
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\godot
+          key: godot-${{ env.GODOT_VERSION }}-win64
+
+      - name: Download Godot
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'godot'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $zip = Join-Path $dir 'godot.zip'
+          $url = "https://github.com/godotengine/godot/releases/download/$env:GODOT_VERSION-stable/Godot_v$env:GODOT_VERSION-stable_win64.exe.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          Remove-Item $zip
+
+      - name: Locate Godot
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP "godot\Godot_v$env:GODOT_VERSION-stable_win64.exe"
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Missing Godot executable: $exe" }
+          "GODOT_EXE=$exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Import project
+        shell: pwsh
+        run: |
+          & $env:GODOT_EXE --headless --path . --import 2>&1 | Out-Host
+          exit $LASTEXITCODE
+
+      - name: Multi-map tournament balance run
+        shell: pwsh
+        run: ./tests/verify_scale.ps1 -Mode tournament -Seconds 2701

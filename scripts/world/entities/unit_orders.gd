@@ -19,6 +19,7 @@ static func issue(u: Unit, mode: int, value: Variant, append := false, speed := 
 
 static func execute(u: Unit, cmd: Dictionary) -> void:
 	u.pace = cmd.speed
+	u.focus_armor = ""
 	u.leader = null
 	var arg = cmd.value
 	match cmd.mode:
@@ -74,6 +75,7 @@ static func order_attack(u: Unit, enemy: EntityBase) -> void:
 			u.deployed = false
 			u.queue_redraw()
 	u.target_entity = enemy
+	u.focus_armor = enemy.armor_type
 	u.order_mode = Unit.OrderMode.ATTACK_TARGET
 	var weapon := u.get_active_weapon(enemy)
 	var reach := u.field_range(weapon.get("range", 0.0))

@@ -3,7 +3,7 @@ extends Node
 ## Source sprite sheets are loaded on demand and released once sliced to keep RAM low.
 
 const VARIANTS := 8
-const TERRAIN_OBJECTS := [GameData.TileType.BRIDGE, GameData.TileType.ORE, GameData.TileType.GEM, GameData.TileType.TREE]
+const TERRAIN_OBJECTS := [GameData.TileType.ORE, GameData.TileType.GEM, GameData.TileType.TREE]
 const TILE_PX: int = GameData.TILE_SIZE
 
 const SHEET_PATHS := {
@@ -277,27 +277,20 @@ func _build_terrain_tileset() -> void:
 	tileset.add_source(source, 0)
 
 func _terrain_object(field: Image, kind: int, variant: int, rng: RandomNumberGenerator) -> Image:
-	if kind == GameData.TileType.BRIDGE:
-		var deck := Image.create(TILE_PX, TILE_PX, false, Image.FORMAT_RGBA8)
-		for y in TILE_PX:
-			for x in TILE_PX:
-				var grain := (hash(Vector3i(x, y, variant)) & 31) / 255.0
-				var seam := 0.10 if x == 0 or y == 0 else 0.0
-				deck.set_pixel(x, y, Color("74756e").darkened(grain + seam))
-		for x in [3, TILE_PX - 5]:
-			for y in [3, TILE_PX - 5]:
-				deck.fill_rect(Rect2i(x, y, 2, 2), Color("4c4b46").lightened(rng.randf_range(0.0, 0.06)))
-		return deck
-
 	var tree := kind == GameData.TileType.TREE
 	var index := 8 + variant % 4 if tree else (14 if kind == GameData.TileType.GEM else 12) + variant % 2
-	var width := rng.randi_range(35, 43) if tree else rng.randi_range(22, 34)
+	var width := rng.randi_range(35, 43) if tree else rng.randi_range(20, 32)
 	var height := roundi(width / RTSCamera.DEPTH) if tree else width
 	var obj := _cell(field, index, "", width)
 	if tree: obj.resize(width, height)
 	if variant >= 4: obj.flip_x()
 	var tile := Image.create(REGION.x, REGION.y, false, Image.FORMAT_RGBA8)
-	var center := Vector2i(32 + rng.randi_range(-3, 3), 32 + rng.randi_range(-3, 3))
+	var offset: Vector2i
+	if tree:
+		offset = Vector2i(rng.randi_range(-3, 3), rng.randi_range(-3, 3))
+	else:
+		offset = Vector2i((Vector2.from_angle(variant * TAU / VARIANTS) * 7.0).round())
+	var center := REGION / 2 + offset
 	var foot := center + Vector2i(1, roundi(height * (0.43 if tree else 0.26)))
 	var radius := roundi(width * (0.32 if tree else 0.52))
 	for y in range(-5, mini(6, REGION.y - foot.y)):
@@ -306,6 +299,14 @@ func _terrain_object(field: Image, kind: int, variant: int, rng: RandomNumberGen
 			var density := 1.0 - smoothstep(0.15, 1.0, distance)
 			tile.set_pixel(foot.x + x, foot.y + y, Color(0.03, 0.05, 0.06, density * 0.68))
 	tile.blend_rect(obj, Rect2i(Vector2i.ZERO, obj.get_size()), center - obj.get_size() / 2)
+	if not tree:
+		# Scatter smaller fragments toward the opposite side of the cell.
+		for i in 1 + variant % 3:
+			var chip := obj.duplicate() as Image
+			var size := rng.randi_range(8, 15) if i == 0 else rng.randi_range(4, 8)
+			chip.resize(size, size, Image.INTERPOLATE_LANCZOS)
+			var scatter := Vector2i(Vector2(offset).rotated(i * 0.92 - 0.35) * 2.0)
+			tile.blend_rect(chip, Rect2i(0, 0, size, size), center - scatter - chip.get_size() / 2)
 	return tile
 
 # Each atlas is a four-by-four sheet, ordered left to right.
@@ -495,7 +496,7 @@ func _generate_unit_hull(unit_id: String, faction: String, black_eagle: bool) ->
 	elif unit_id in SUPPORT:
 		img = _cell(_get_sheet_image("specialists"), SUPPORT.find(unit_id), faction, 64)
 	if not GameData.UNITS[unit_id].get("is_air", false):
-		img = _infantry_poses(img, unit_id == "guard_dog")
+		img = _infantry_poses(img, unit_id == "guard_dog", faction)
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
@@ -504,7 +505,18 @@ func _generate_unit_hull(unit_id: String, faction: String, black_eagle: bool) ->
 const WALK_FRAMES := 8
 const FIRING_FRAME := WALK_FRAMES + 1
 
-func _infantry_poses(src: Image, dog: bool) -> Image:
+func _infantry_poses(src: Image, dog: bool, faction: String) -> Image:
+	# Bake upper-left light into the silhouette once, before building the pose strip.
+	var uniform := Color("49b77c") if faction == "china" else (Color("d95343") if faction == "soviet" else Color("539ee8"))
+	for y in src.get_height():
+		for x in src.get_width():
+			var pixel := src.get_pixel(x, y)
+			if pixel.a < 0.1: continue
+			var light := 1.0 - src.get_pixel(maxi(0, x - 2), maxi(0, y - 3)).a
+			var shade := 1.0 - src.get_pixel(mini(63, x + 2), mini(63, y + 2)).a
+			if not dog and y >= 16 and y < 34 and x >= 15 and x < 39 and pixel.v > 0.18:
+				pixel = pixel.lerp(Color(uniform * (pixel.v + 0.22), pixel.a), 0.38)
+			src.set_pixel(x, y, Color(pixel.darkened(shade * 0.32).lightened(0.06 + 0.42 * light), pixel.a))
 	var strip := Image.create(64 * (FIRING_FRAME + 1), 64, false, Image.FORMAT_RGBA8)
 	strip.blit_rect(src, Rect2i(0, 0, 64, 64), Vector2i.ZERO)
 	var hip := 42 if dog else 36

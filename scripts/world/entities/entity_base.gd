@@ -27,6 +27,7 @@ var faction: String = "allied"
 var base_max_hp: float = 100.0
 var max_hp: float = 100.0
 var hp: float = 100.0
+var incoming_damage := 0.0
 var armor_type: String = "light"
 var sight_range: int = 6
 var selected: bool = false
@@ -76,6 +77,8 @@ var chrono_primed := false
 var demolition: Dictionary = {}
 
 var _hit_flash: float = 0.0
+var _hit_direction := Vector2.ZERO
+var _direction_left := 0.0
 var _fire_cd := 0.0
 
 func _wake_process() -> void:
@@ -188,6 +191,9 @@ func take_damage(amount: float, damage_type: String, attacker_team: int, attacke
 	_hit_flash = 0.12
 	_wake_process()
 	if team == GameData.Team.PLAYER and world_ref != null and not world_ref.allied(team, attacker_team):
+		if is_unit() and is_instance_valid(attacker_ref) and position != attacker_ref.position:
+			_hit_direction = Vector2.from_angle(snappedf(position.angle_to_point(attacker_ref.position), PI / 4.0))
+			_direction_left = 0.55
 		world_ref.notify_under_attack(self)
 	queue_redraw()
 	if hp <= 0.0:
@@ -238,6 +244,10 @@ func _process(delta: float) -> void:
 		_hit_flash = maxf(0.0, _hit_flash - delta)
 		modulate = Color(1.45, 1.25, 1.25) if _hit_flash > 0.0 else Color.WHITE
 		active = active or _hit_flash > 0.0
+	if _direction_left > 0.0:
+		_direction_left = maxf(0.0, _direction_left - delta)
+		if _direction_left == 0.0: queue_redraw()
+		else: active = true
 	if not active and is_unit():
 		set_process(false)
 
@@ -260,7 +270,7 @@ func _draw_contact(sprite: Sprite2D, shift: Vector2, tint: Color) -> void:
 	draw_set_transform(Vector2.ZERO)
 
 func _draw_flag(half_height: float, color: Color) -> void:
-	var flag := Rect2(-5, -half_height - 12, 10, 3)
+	var flag := Rect2(-3.5, -half_height - 11, 7, 2)
 	draw_rect(flag.grow(1), Color("11151c"))
 	draw_rect(flag, color)
 
@@ -271,10 +281,18 @@ func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
 		draw_circle(center, 6.0, Color("29191b"))
 		draw_arc(center, 5.0, -PI / 2, TAU * remaining - PI / 2, 22, Color("ff713d"), 2.0)
 		draw_circle(center, 1.5, Color.WHITE)
-	if team != GameData.Team.NEUTRAL: _draw_flag(half_size.y, get_team_color())
+	if _direction_left > 0.0 and team == GameData.Team.PLAYER:
+		var tip := _hit_direction * (maxf(half_size.x, half_size.y) + 17.0)
+		var arm := _hit_direction.orthogonal() * 5.0
+		var base := tip - _hit_direction * 6.0
+		var arrow := PackedVector2Array([base - arm, tip, base + arm])
+		draw_polyline(arrow, Color("421914"), 4.0)
+		draw_polyline(arrow, Color("ff754a"), 2.0)
 	var ratio: float = get_hp_ratio()
-	var show_hp: bool = selected or ratio < 0.999 or vet_rank > 0
-	if selected:
+	var highlighted: bool = selected or world_ref.tactical_overlay.marked_enemies.has(self)
+	var show_hp: bool = highlighted or vet_rank > 0 or (ratio < 0.75 if (is_unit() and (self as Unit).is_air) else ratio < 0.999)
+	if team != GameData.Team.NEUTRAL and not show_hp: _draw_flag(half_size.y, get_team_color())
+	if highlighted:
 		var col := Color(1.0, 0.30, 0.25)
 		if team == GameData.Team.PLAYER: col = Color(0.25, 1.0, 0.35)
 		elif team == GameData.Team.NEUTRAL: col = Color.LIGHT_GRAY
@@ -294,20 +312,26 @@ func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
 		draw_line(Vector2(x1, y1), Vector2(x1, y1 - l), col, 2.0)
 
 	if show_hp:
-		var bw: float = maxf(20.0, bar_width)
-		var bh: float = 4.0
+		var compact := is_unit() and not highlighted
+		var bw: float = clampf(bar_width, 13.0, 18.0) if compact else maxf(20.0, bar_width)
+		var bh: float = 2.5 if compact else 4.0
 		var bx: float = -bw * 0.5
 		var by: float = -half_size.y - 8.0
+		if compact and (self as Unit).is_air:
+			by -= float(get_instance_id() % 3) * 3.5
 		draw_rect(Rect2(bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0), Color(0.05, 0.06, 0.08, 0.85))
+		if team != GameData.Team.NEUTRAL:
+			draw_rect(Rect2(bx - 4.0, by - 1.0, 3, bh + 2.0), get_team_color())
 		var hp_col := Color(0.22, 0.92, 0.30)
 		if ratio < 0.30:
 			hp_col = Color(0.96, 0.22, 0.18)
 		elif ratio < 0.60:
 			hp_col = Color(0.98, 0.78, 0.16)
 		draw_rect(Rect2(bx, by, bw * ratio, bh), hp_col)
-		var segments := clampi(roundi(bw / 6.0), 2, 12)
-		for i in range(1, segments):
-			draw_rect(Rect2(bx + roundf(bw * i / segments), by, 1, bh), Color(0, 0, 0, 0.55))
+		if highlighted or bw >= 32.0:
+			var segments := clampi(roundi(bw / 6.0), 2, 12)
+			for i in range(1, segments):
+				draw_rect(Rect2(bx + roundf(bw * i / segments), by, 1, bh), Color(0, 0, 0, 0.55))
 
 		if vet_rank > 0:
 			var star_count: int = 1 if vet_rank == 1 else 3

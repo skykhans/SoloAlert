@@ -2,6 +2,7 @@ extends RefCounted
 ## Handles player input, unit/building selection, control groups, cursor modes, wall dragging, and tactical orders.
 
 var world: BattleWorld
+var _pressed_enemy: EntityBase
 
 func _init(w: BattleWorld) -> void:
 	world = w
@@ -27,7 +28,13 @@ func handle_world_input(event: InputEvent) -> void:
 		return
 
 	if world.camera != null and (event is InputEventMouseButton or event is InputEventMouseMotion):
-		if world.camera.handle_camera_input(event): cancel_action()
+		if world.camera.handle_camera_input(event):
+			if Profile.option("right_click_orders", false) and world.cursor_mode == BattleWorld.CursorMode.NORMAL and not world.selected_entities.is_empty() and event is InputEventMouseButton:
+				var rb := event as InputEventMouseButton
+				var rpos := world.get_canvas_transform().affine_inverse() * rb.position
+				handle_click(rpos, rb.shift_pressed, true)
+			else:
+				cancel_action()
 
 	if event is InputEventKey and event.pressed and not event.echo:
 		handle_hotkey(event as InputEventKey)
@@ -72,24 +79,28 @@ func command(kc: int) -> void:
 			world.hud_dirty.emit()
 		KEY_T:
 			var now := Time.get_ticks_msec()
-			select_same_type(get_selected_units(), world._last_select_key == KEY_T and now - world._last_select_time < 350)
+			select_same_type(get_selected_units(), world._last_select_key == KEY_T and now - world._last_select_time < 400)
 			world._last_select_key = KEY_T
 			world._last_select_time = now
 			world.hud_dirty.emit()
 		KEY_P, KEY_F:
 			if get_selected_units().is_empty(): return
 			set_cursor_mode(BattleWorld.CursorMode.PATROL if kc == KEY_P else BattleWorld.CursorMode.FOLLOW)
+			AudioSynth.play("click", -2.0)
 			world.status_message.emit(world.tr("ORDER_PATROL") if kc == KEY_P else world.tr("ORDER_FOLLOW"), Color.SKY_BLUE)
 		KEY_V:
 			world.formation = (world.formation + 1) % BattleWorld.FORMATIONS.size()
+			AudioSynth.play("click", -3.0)
 			world.status_message.emit(world.tr("ORDER_FORMATION") + world.tr(BattleWorld.FORMATIONS[world.formation]), Color.SKY_BLUE)
 		KEY_A:
 			if not get_selected_units().is_empty():
 				set_cursor_mode(BattleWorld.CursorMode.ATTACK_MOVE)
+				AudioSynth.play("click", -2.0)
 				world.status_message.emit(world.tr("ORDER_ATTACK_MOVE"), Color(1.0, 0.45, 0.25))
 		KEY_C:
 			if not get_selected_units().is_empty():
 				set_cursor_mode(BattleWorld.CursorMode.FORCE_FIRE)
+				AudioSynth.play("click", -2.0)
 				world.status_message.emit(world.tr("ORDER_FORCE_FIRE"), Color(1.0, 0.62, 0.18))
 		KEY_X:
 			scatter_selected_units()
@@ -101,15 +112,26 @@ func command(kc: int) -> void:
 			production_template(kc, false)
 		KEY_N:
 			cycle_harvester()
-		KEY_S, KEY_G:
+		KEY_U:
+			var units := get_selected_units()
+			if units.is_empty(): units = world.get_team_units(GameData.Team.PLAYER)
+			var injured := units.filter(func(u: Unit): return u.hp < u.max_hp and u.visible)
+			if injured.is_empty(): return
+			clear_selection()
+			for u in injured: add_to_selection(u)
+			world.hud_dirty.emit()
+		KEY_S, KEY_G, KEY_Z, KEY_J:
 			var squad := get_selected_units()
 			if squad.is_empty(): return
 			if world.cursor_mode in [BattleWorld.CursorMode.ATTACK_MOVE, BattleWorld.CursorMode.PATROL, BattleWorld.CursorMode.FOLLOW, BattleWorld.CursorMode.FORCE_FIRE]:
 				set_cursor_mode(BattleWorld.CursorMode.NORMAL)
 			for u in squad:
-				if kc == KEY_S: u.order_stop()
-				else: u.order_guard()
-			world.status_message.emit((world.tr("CMD_STOP") if kc == KEY_S else world.tr("CMD_GUARD")) + world.tr("ORDER_COUNT") % squad.size(), Color.SKY_BLUE)
+				match kc:
+					KEY_S: u.order_stop()
+					KEY_G: u.order_guard()
+					KEY_Z: u.order_guard(Unit.Stance.AGGRESSIVE)
+					KEY_J: u.order_stop(Unit.Stance.SILENT)
+			world.status_message.emit(world.tr(Profile.COMMANDS[kc]) + world.tr("ORDER_COUNT") % squad.size(), Color.SKY_BLUE)
 			AudioSynth.play("select")
 			world.hud_dirty.emit()
 		KEY_D:
@@ -128,7 +150,7 @@ func command(kc: int) -> void:
 			cycle_con_yard()
 		KEY_SPACE:
 			if world.last_alert_pos != Vector2.ZERO:
-				world.camera.jump_to(world.last_alert_pos)
+				_focus_camera(world.last_alert_pos)
 		KEY_ESCAPE:
 			if world.cursor_mode != BattleWorld.CursorMode.NORMAL:
 				set_cursor_mode(BattleWorld.CursorMode.NORMAL)
@@ -138,6 +160,12 @@ func command(kc: int) -> void:
 			else:
 				world.pause_requested.emit()
 
+func _focus_camera(world_pos: Vector2) -> void:
+	if Profile.option("smooth_camera", false):
+		world.camera.glide_to(world_pos)
+	else:
+		world.camera.jump_to(world_pos)
+
 func cycle_con_yard() -> Building:
 	var hqs: Array[Building] = []
 	for b in world.get_team_buildings(GameData.Team.PLAYER):
@@ -146,7 +174,7 @@ func cycle_con_yard() -> Building:
 	if not hqs.is_empty():
 		var target_hq: Building = hqs[world._hq_cycle_idx % hqs.size()]
 		world._hq_cycle_idx += 1
-		world.camera.jump_to(target_hq.position)
+		_focus_camera(target_hq.position)
 		clear_selection()
 		add_to_selection(target_hq)
 		AudioSynth.play("select")
@@ -155,12 +183,12 @@ func cycle_con_yard() -> Building:
 	var troops := world.get_team_units(GameData.Team.PLAYER)
 	for unit in troops:
 		if unit.entity_id != "mcv": continue
-		world.camera.jump_to(unit.position)
+		_focus_camera(unit.position)
 		clear_selection()
 		add_to_selection(unit)
 		world.hud_dirty.emit()
 		return null
-	if not troops.is_empty(): world.camera.jump_to(troops[0].position)
+	if not troops.is_empty(): _focus_camera(troops[0].position)
 	return null
 
 func select_combat_army() -> int:
@@ -200,7 +228,7 @@ func cycle_idle() -> void:
 	var next := idle[index % idle.size()]
 	clear_selection()
 	add_to_selection(next)
-	world.camera.jump_to(next.position)
+	_focus_camera(next.position)
 	world.hud_dirty.emit()
 
 func production_template(key: int, store: bool) -> void:
@@ -297,10 +325,10 @@ func select_control_group(grp: int, additive := false) -> void:
 		add_to_selection(e)
 	AudioSynth.play("select")
 	var now: int = Time.get_ticks_msec()
-	if not additive and world._last_select_key == grp and (now - world._last_select_time) < 350:
+	if not additive and world._last_select_key == grp and (now - world._last_select_time) < 400:
 		var center := Vector2.ZERO
 		for member in alive_list: center += member.position
-		world.camera.jump_to(center / alive_list.size())
+		_focus_camera(center / alive_list.size())
 	world._last_select_key = -1 if additive else grp
 	world._last_select_time = now
 	world.hud_dirty.emit()
@@ -327,6 +355,7 @@ func drag_selecting() -> bool:
 	return world._box_selecting and world._box_start_screen.distance_squared_to(world._box_end_screen) >= 36.0
 
 func battlefield_cursor(world_pos: Vector2) -> Control.CursorShape:
+	world.tactical_overlay.hover_enemy = null
 	var mode := world.cursor_mode
 	if mode == BattleWorld.CursorMode.PLACE_BUILDING:
 		var id := world.get_ready_building(GameData.Team.PLAYER, world.placement_track)
@@ -348,29 +377,38 @@ func battlefield_cursor(world_pos: Vector2) -> Control.CursorShape:
 			for unit in get_selected_units():
 				if unit.can_follow(leader): return Control.CURSOR_DRAG
 		return Control.CURSOR_FORBIDDEN
-	if mode in [BattleWorld.CursorMode.PATROL, BattleWorld.CursorMode.ATTACK_MOVE]:
-		var shape := Control.CURSOR_MOVE if mode == BattleWorld.CursorMode.PATROL else Control.CURSOR_CROSS
-		return movement_cursor(world_pos, get_selected_units(), shape)
-	if mode != BattleWorld.CursorMode.NORMAL or drag_selecting():
+	if mode == BattleWorld.CursorMode.PATROL:
+		return movement_cursor(world_pos, get_selected_units(), Control.CURSOR_MOVE)
+	if mode not in [BattleWorld.CursorMode.NORMAL, BattleWorld.CursorMode.ATTACK_MOVE] or drag_selecting():
 		return Control.CURSOR_CROSS
 	var target := pick_entity_at(world_pos)
+	var squad := get_selected_units()
+	if not squad.is_empty() and _enemy(target):
+		for unit in squad:
+			if unit.can_target(target):
+				if target is Building and (unit.can_capture or unit.entity_id == "spy"): return Control.CURSOR_DRAG
+				world.tactical_overlay.hover_enemy = target
+				return Control.CURSOR_CROSS
+		return Control.CURSOR_FORBIDDEN
+	if mode == BattleWorld.CursorMode.ATTACK_MOVE:
+		return movement_cursor(world_pos, squad, Control.CURSOR_CROSS)
 	if target is Unit and target.entity_id == "mcv" and target.team == 0 and target.selected and world.selected_entities.size() == 1:
 		var possible: bool = target.deployment_available() and world.can_deploy_at(world.battle_map.world_to_cell(target.position), target)
 		return Control.CURSOR_CAN_DROP if possible else Control.CURSOR_FORBIDDEN
-	var squad := get_selected_units()
 	if target == null:
 		if squad.is_empty(): return Control.CURSOR_ARROW
 		if world.battle_map.find_broken_bridge_at(world_pos) >= 0 and squad.any(func(u): return u.can_capture):
+			return Control.CURSOR_POINTING_HAND
+		if world.battle_map.ore_amounts.has(world.battle_map.world_to_cell(world_pos)) and world.fog_of_war.is_world_visible(world_pos) and squad.any(func(u): return u.can_harvest):
 			return Control.CURSOR_POINTING_HAND
 		return movement_cursor(world_pos, squad, Control.CURSOR_MOVE)
 	if target is Building:
 		for unit in squad:
 			if (unit.can_capture or unit.entity_id == "spy") and unit.can_target(target): return Control.CURSOR_DRAG
-	if not squad.is_empty() and target.team != GameData.Team.NEUTRAL and not world.allied(0, target.team):
-		for unit in squad:
-			if unit.can_target(target): return Control.CURSOR_CROSS
-		return Control.CURSOR_FORBIDDEN
 	return Control.CURSOR_POINTING_HAND
+
+func _enemy(target: EntityBase) -> bool:
+	return target != null and target.team != GameData.Team.NEUTRAL and not world.allied(0, target.team)
 
 func movement_cursor(pos: Vector2, squad: Array[Unit], shape: Control.CursorShape) -> Control.CursorShape:
 	var map := world.battle_map
@@ -396,7 +434,11 @@ func issue_map_target(world_pos: Vector2, append: bool) -> bool:
 				world.status_message.emit(world.tr("ORDER_NO_SPACE"), Color.ORANGE)
 		BattleWorld.CursorMode.ATTACK_MOVE, BattleWorld.CursorMode.PATROL:
 			var mode := Unit.OrderMode.PATROL if world.cursor_mode == BattleWorld.CursorMode.PATROL else Unit.OrderMode.ATTACK_MOVE
-			formation_order(get_selected_units(), world_pos, mode, append)
+			var target := pick_entity_at(world_pos) if mode == Unit.OrderMode.ATTACK_MOVE else null
+			if _enemy(target):
+				try_order(world_pos, target, append)
+			else:
+				formation_order(get_selected_units(), world_pos, mode, append)
 			set_cursor_mode(BattleWorld.CursorMode.NORMAL)
 		BattleWorld.CursorMode.FORCE_FIRE:
 			issue_force_fire_order(world_pos, append)
@@ -477,6 +519,9 @@ func on_left_press(mb: InputEventMouseButton) -> void:
 				set_cursor_mode(BattleWorld.CursorMode.NORMAL)
 			return
 
+	# Keep the moving target under the initial press until the gesture becomes a drag.
+	var target := pick_entity_at(world_pos) if not mb.ctrl_pressed and not get_selected_units().is_empty() else null
+	_pressed_enemy = target if _enemy(target) else null
 	world._box_selecting = true
 	world._box_start_screen = mb.position
 	world._box_end_screen = mb.position
@@ -536,8 +581,13 @@ func on_left_release(mb: InputEventMouseButton) -> void:
 		if mb.ctrl_pressed:
 			world._last_clicked_entity = null
 			issue_force_fire_order(world_pos, mb.shift_pressed)
+		elif is_instance_valid(_pressed_enemy):
+			world._last_clicked_entity = null
+			if _pressed_enemy.is_alive and _enemy(_pressed_enemy) and world.spotted(_pressed_enemy, 0):
+				try_order(world_pos, _pressed_enemy, mb.shift_pressed)
 		else:
 			handle_click(world_pos, mb.shift_pressed)
+	_pressed_enemy = null
 	world.tactical_overlay.queue_redraw()
 	world.hud_dirty.emit()
 
@@ -605,22 +655,26 @@ func handle_box_select(shift_held: bool) -> void:
 	var br: Vector2 = xform_inv * rect_screen.end
 	var world_rect := Rect2(tl, br - tl).abs()
 
-	if not shift_held:
-		clear_selection()
-
-	var picked_units: int = 0
+	var combat_units: Array[EntityBase] = []
+	var support_units: Array[EntityBase] = []
 	for u in world.get_team_units(GameData.Team.PLAYER):
 		if u.visible and world_rect.has_point(u.selection_position()):
-			add_to_selection(u)
-			picked_units += 1
+			if not u.can_harvest and u.entity_id != "mcv":
+				combat_units.append(u)
+			else:
+				support_units.append(u)
 
-	if picked_units == 0:
+	# Prefer combat units when box-selecting a mixed group so harvesters/MCVs aren't dragged into battle.
+	var picked := combat_units if not combat_units.is_empty() else support_units
+	if picked.is_empty():
 		for b in world.get_team_buildings(GameData.Team.PLAYER):
 			if b.visible and world_rect.intersects(b.get_selection_rect()):
-				add_to_selection(b)
-
-	if not world.selected_entities.is_empty():
-		AudioSynth.play("select")
+				picked.append(b)
+	# A slight drag over impassable terrain must not discard the current squad.
+	if picked.is_empty(): return
+	if not shift_held: clear_selection()
+	for entity in picked: add_to_selection(entity)
+	AudioSynth.play("select")
 
 func cancel_action() -> void:
 	world._last_clicked_entity = null
@@ -647,9 +701,9 @@ func issue_force_fire_order(world_pos: Vector2, append := false) -> void:
 		issued += 1
 	order_feedback(fire_pos, sel_units.size(), issued, 0, 0, true)
 
-func order_feedback(point: Vector2, total: int, issued: int, blocked := 0, full := 0, hostile := false) -> void:
+func order_feedback(point: Vector2, total: int, issued: int, blocked := 0, full := 0, hostile := false, patrol := false) -> void:
 	if issued > 0:
-		world.fx.spawn_move_marker(point, hostile)
+		world.fx.spawn_move_marker(point, hostile, patrol)
 		AudioSynth.play("attack" if hostile else "move")
 	if issued == total: return
 	var summary := world.tr("ORDER_ASSIGNED") % [issued, total]
@@ -697,7 +751,7 @@ func try_order(world_pos: Vector2, clicked: EntityBase, append: bool) -> bool:
 		var issued := 0
 		var blocked := 0
 		var full := 0
-		var hostile := clicked.team != GameData.Team.NEUTRAL and not world.allied(clicked.team, GameData.Team.PLAYER)
+		var hostile := _enemy(clicked)
 		var serviceable := clicked.is_building() and clicked.entity_id != "outpost" and (
 			clicked.team == GameData.Team.NEUTRAL or (world.allied(clicked.team, GameData.Team.PLAYER) and (clicked.hp < clicked.max_hp or not clicked.demolition.is_empty())))
 		var service_mode := Unit.OrderMode.SERVICE if clicked is Unit else Unit.OrderMode.SEEK_SERVICE
@@ -742,7 +796,7 @@ func try_order(world_pos: Vector2, clicked: EntityBase, append: bool) -> bool:
 			else:
 				continue
 			issued += 1
-		if issued + blocked + full == 0 and not hostile: return false
+		if issued + blocked + full == 0 and not hostile and clicked.team != GameData.Team.NEUTRAL: return false
 		order_feedback(clicked.position, sel_units.size(), issued, blocked, full, hostile)
 		return true
 
@@ -804,19 +858,28 @@ func _ground_formation_slot(u: Unit, dest: Vector2, reserved: Dictionary) -> Vec
 		if best != Vector2.INF: return best
 	return Vector2.INF
 
-func formation_order(squad: Array[Unit], center: Vector2, mode: int, append: bool) -> void:
+func formation_slots(squad: Array[Unit], center: Vector2, preview := false) -> Dictionary:
 	var n := squad.size()
-	if n == 0: return
+	if n == 0: return {}
+	var map := world.battle_map
+	var center_cell := map.world_to_cell(center)
+	if not map.in_bounds(center_cell): return {}
+	var known := not preview or world.fog_of_war.is_world_visible(center)
+	var ground_allowed := BattleMap.SPEED[map.get_tile(center_cell)] > 0.0
 	var cols := ceili(sqrt(n))
 	if world.formation == 1: cols = n
 	if world.formation == 2: cols = 1
 	var origin := Vector2.ZERO
 	for u in squad: origin += u.position / n
-	var speed := INF
 	var destinations := {}
 	var reserved := {}
 	for i in n:
 		var u := squad[i]
+		if known and not u._is_air_def:
+			if u.uses_water_paths():
+				if not map.water_passable(center_cell, u.amphibious()): continue
+			elif not ground_allowed or (n > 1 and map.is_walkable_tile(center_cell) and not u.can_travel_to(center)):
+				continue
 		var off := Vector2(i % cols - (cols - 1) * 0.5, i / cols - ((n - 1) / cols) * 0.5) * 34.0
 		if world.formation == 3: off = u.position - origin
 		elif world.formation == 4:
@@ -824,15 +887,29 @@ func formation_order(squad: Array[Unit], center: Vector2, mode: int, append: boo
 			var wing := -1 if i % 2 else 1
 			off = Vector2(n / 4.0 - row, wing * row).rotated((center - origin).angle()) * 30.0
 		var dest := (center + off).clamp(Vector2.ONE * 16, world.battle_map.get_world_size() - Vector2.ONE * 16)
+		if preview and not world.fog_of_war.is_world_visible(dest):
+			destinations[u] = dest
+			continue
 		if not u.uses_water_paths() and not u._is_air_def:
 			dest = _ground_formation_slot(u, dest, reserved)
 			if dest == Vector2.INF: continue
 			reserved[world.battle_map.world_to_cell(dest)] = u.radius
+		elif preview and u.uses_water_paths():
+			# Match the movement cursor. Resolve full ship routes only on command.
+			if not world.battle_map.water_passable(world.battle_map.world_to_cell(dest), u.amphibious()): continue
 		elif not u.can_travel_to(dest): continue
 		destinations[u] = dest
+	return destinations
+
+func formation_order(squad: Array[Unit], center: Vector2, mode: int, append: bool) -> void:
+	var n := squad.size()
+	if n == 0: return
+	var destinations := formation_slots(squad, center)
+	var speed := INF
+	for u: Unit in destinations:
 		speed = minf(speed, u.move_speed * u.get_speed_mult())
 	for u: Unit in destinations: u.issue(mode, destinations[u], append, speed)
-	order_feedback(center, n, destinations.size(), n - destinations.size(), 0, mode == Unit.OrderMode.ATTACK_MOVE)
+	order_feedback(center, n, destinations.size(), n - destinations.size(), 0, mode == Unit.OrderMode.ATTACK_MOVE, mode == Unit.OrderMode.PATROL)
 
 func pick_entity_at(world_pos: Vector2) -> EntityBase:
 	var hit: Unit

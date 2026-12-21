@@ -80,6 +80,7 @@ class TargetSearch:
 		fog_on = world.fog_of_war.fog_enabled
 		obs_is_player_ally = world.allied(my_team, 0)
 		ai_contact_set = {} if (not fog_on or obs_is_player_ally) else world.commanders[my_team].get_contact_set()
+		if fog_on and not obs_is_player_ally and ai_contact_set.is_empty(): return null
 		fog = world.fog_of_war
 
 		# Pre-extract single-weapon flags once outside the spatial loop.
@@ -116,10 +117,13 @@ class TargetSearch:
 		var hi_x: int = mini(SpatialIndex.GRID_W - 1, floori((fx + max_range) * SpatialIndex.INV_BUCKET))
 		var hi_y: int = mini(SpatialIndex.GRID_H - 1, floori((fy + max_range) * SpatialIndex.INV_BUCKET))
 		var max_ring: int = maxi(maxi(cx - lo_x, hi_x - cx), maxi(cy - lo_y, hi_y - cy))
+		var local_x := fx - cx * SpatialIndex.BUCKET_SIZE
+		var local_y := fy - cy * SpatialIndex.BUCKET_SIZE
+		var edge := minf(minf(local_x, local_y), SpatialIndex.BUCKET_SIZE - maxf(local_x, local_y))
 
 		for ring in range(max_ring + 1):
 			if ring > 0 and best != null:
-				var ring_min_d: float = float(ring - 1) * SpatialIndex.BUCKET_SIZE
+				var ring_min_d: float = float(ring - 1) * SpatialIndex.BUCKET_SIZE + edge
 				var ring_lb: float = ring_min_d * ring_min_d * min_score_factor
 				if shooter != null and not multi_weapon and ring_min_d > w_reach:
 					ring_lb += r2 * 2.0
@@ -132,30 +136,27 @@ class TargetSearch:
 			for y in range(ry0, ry1 + 1):
 				var on_y_edge := (y == cy - ring or y == cy + ring)
 				var row := y * SpatialIndex.GRID_W
-				var x := rx0
-				while x <= rx1:
-					var gi := row + x
-					if (sm[gi] & enemy_mask) != 0:
-						_scan_bucket(grid[gi])
-					if on_y_edge or ring == 0:
-						x += 1
-					elif x == rx0 and rx1 > rx0:
-						x = rx1
-					else:
-						break
+				if on_y_edge:
+					for gi in range(row + rx0, row + rx1 + 1):
+						if (sm[gi] & enemy_mask) != 0: _scan_bucket(grid[gi])
+				else:
+					# A clipped edge belongs to a previous ring.
+					if cx - ring >= lo_x and (sm[row + rx0] & enemy_mask) != 0: _scan_bucket(grid[row + rx0])
+					if cx + ring <= hi_x and (sm[row + rx1] & enemy_mask) != 0: _scan_bucket(grid[row + rx1])
 
 	func _scan_bucket(units: Array) -> void:
 		for u: Unit in units:
-			if u._side == my_side or not u.is_alive:
+			if u._side == my_side or not u.is_alive or u.incoming_damage >= u.hp:
 				continue
 			var upos: Vector2 = u.position
-			var dx: float = upos.x - fx
-			var dy: float = upos.y - fy
-			var d2: float = dx * dx + dy * dy
+			var ox: float = fx - upos.x
+			var oy: float = fy - upos.y
+			var d2: float = ox * ox + oy * oy
 			if d2 > r2:
 				continue
 			if d2 * min_score_factor >= best_score:
 				continue
+			if fog_on and not obs_is_player_ally and not ai_contact_set.has(u): continue
 			var needs_chase: bool
 			if multi_weapon:
 				var active := shooter.get_active_weapon(u)
@@ -191,6 +192,9 @@ class TargetSearch:
 				if w_needs_water_line and shooter != null and not world.battle_map.clear_water_line(shooter.position, upos, u):
 					continue
 			var sc: float = d2 * unit_weight
+			if shooter != null and shooter.focus_armor != "" and u.armor_type != shooter.focus_armor: sc += r2
+			if not u._aw_valid: sc *= 1.35
+			if u.iron_curtain_timer > 0.0: sc += r2 * 3.0
 			if pref_veh and u.can_be_infested_by(my_team):
 				sc *= 0.25
 			if needs_chase:
@@ -200,11 +204,7 @@ class TargetSearch:
 			# Visibility & cloak check last (only for units that actually beat best_score!)
 			if (u.cloaked or u._is_submerged or not u.disguise.is_empty()) and u.hidden_from(my_team):
 				continue
-			if fog_on:
-				if obs_is_player_ally:
-					if not fog.is_world_visible(upos): continue
-				elif not ai_contact_set.has(u):
-					continue
+			if fog_on and obs_is_player_ally and not fog.is_world_visible(upos): continue
 			best_score = sc
 			best = u
 
@@ -230,16 +230,22 @@ class TargetSearch:
 					if not b.can_be_hit_by(weapon):
 						continue
 					var bpos: Vector2 = b.position
-					var center_dist: float = from_pos.distance_to(bpos)
-					var dist: float = maxf(0.0, center_dist - b.radius)
-					if dist > max_range:
+					var bx_d: float = fx - bpos.x
+					var by_d: float = fy - bpos.y
+					var cd2: float = bx_d * bx_d + by_d * by_d
+					var max_bd: float = max_range + b.radius
+					if cd2 > max_bd * max_bd:
 						continue
+					var center_dist: float = sqrt(cd2)
+					var dist: float = maxf(0.0, center_dist - b.radius)
 					if w_min > 0.0 and center_dist < w_min:
 						continue
 					var needs_chase: bool = shooter != null and dist > w_reach
 					if needs_chase and shooter_idle:
 						continue
 					var sc: float = dist * dist * b_weight
+					if b.incoming_damage >= b.hp: continue
+					if shooter != null and shooter.focus_armor != "" and b.armor_type != shooter.focus_armor: sc += r2
 					if needs_chase:
 						sc += r2 * 2.0
 					if sc >= best_score:

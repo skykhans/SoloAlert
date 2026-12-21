@@ -3,6 +3,7 @@ extends Node
 
 const RATE := 11025
 const SAMPLES := RATE * 6
+const FADE_SAMPLES := int(RATE * 0.25)
 const CLIMATES := {
 	"polar_sound":"snow", "frostfall":"snow", "oasis":"sand", "caldera":"lava",
 	"mangrove":"marsh", "metro":"city", "sky_pass":"ridge", "iron_fortress":"ridge",
@@ -12,6 +13,8 @@ var current := ""
 var _clips := {}
 var _voices: Array[AudioStreamPlayer] = []
 var _fade: Tween
+var _warm_thread: Thread
+var _warm_mutex := Mutex.new()
 
 func _ready() -> void:
 	for i in 2:
@@ -19,6 +22,25 @@ func _ready() -> void:
 		player.bus = "SFX"
 		add_child(player)
 		_voices.append(player)
+	_warm_thread = Thread.new()
+	_warm_thread.start(_prewarm_clips)
+
+func _exit_tree() -> void:
+	if _warm_thread != null and _warm_thread.is_started():
+		_warm_thread.wait_to_finish()
+		_warm_thread = null
+
+func _prewarm_clips() -> void:
+	for kind in ["field", "water", "marsh", "sand", "snow", "lava", "ridge", "city"]:
+		_warm_mutex.lock()
+		var exists := _clips.has(kind)
+		_warm_mutex.unlock()
+		if exists: continue
+		var clip := _synthesize(kind)
+		_warm_mutex.lock()
+		if not _clips.has(kind):
+			_clips[kind] = clip
+		_warm_mutex.unlock()
 
 func stop() -> void:
 	if _fade: _fade.kill()
@@ -36,12 +58,19 @@ func sample(map: BattleMap, point: Vector2) -> void:
 		GameData.TileType.HIGHLAND: kind = "ridge"
 	if kind == current: return
 	current = kind
-	if not _clips.has(kind): _clips[kind] = _synthesize(kind)
+	_warm_mutex.lock()
+	var clip: AudioStreamWAV = _clips.get(kind)
+	_warm_mutex.unlock()
+	if clip == null:
+		clip = _synthesize(kind)
+		_warm_mutex.lock()
+		_clips[kind] = clip
+		_warm_mutex.unlock()
 	if _fade: _fade.kill()
 	_voices.reverse()
 	var next := _voices[0]
 	var old := _voices[1]
-	next.stream = _clips[kind]
+	next.stream = clip
 	next.volume_linear = 0.0
 	next.play()
 	_fade = create_tween().set_parallel().set_ignore_time_scale(true)
@@ -53,11 +82,12 @@ func _synthesize(kind: String) -> AudioStreamWAV:
 	# Filtered wind, with surf, insects, gusts, industrial hum or volcanic rumble.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = kind.hash()
-	var pcm := PackedByteArray()
-	pcm.resize(SAMPLES * 2)
+	var total := SAMPLES + FADE_SAMPLES
+	var raw := PackedFloat32Array()
+	raw.resize(total)
 	var low := 0.0
 	var mid := 0.0
-	for i in SAMPLES:
+	for i in total:
 		var t := float(i) / RATE
 		var noise := rng.randf_range(-1.0, 1.0)
 		low += 0.028 * (noise - low)
@@ -76,8 +106,16 @@ func _synthesize(kind: String) -> AudioStreamWAV:
 			"sand": wave += (noise - mid) * gust * 0.12
 			"lava": wave += 0.08 * sin(TAU * 48 * t + 2 * gust) + (noise if noise > 0.998 else 0.0) * 0.44
 			"city": wave += 0.05 * sin(TAU * 100 * t) + gust * 0.035 * sin(TAU * 151 * t)
-		var edge := smoothstep(0.0, 0.06, minf(t, 6.0 - t))
-		pcm.encode_s16(i * 2, int(clampf(wave * edge, -1, 1) * 32767))
+		raw[i] = wave
+	# Equal-power crossfade from tail into head for a seamless loop without volume dips.
+	var pcm := PackedByteArray()
+	pcm.resize(SAMPLES * 2)
+	for i in SAMPLES:
+		var s := raw[i]
+		if i < FADE_SAMPLES:
+			var a := float(i) / float(FADE_SAMPLES)
+			s = s * sqrt(a) + raw[SAMPLES + i] * sqrt(1.0 - a)
+		pcm.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 32767))
 	var clip := AudioStreamWAV.new()
 	clip.format = AudioStreamWAV.FORMAT_16_BITS
 	clip.mix_rate = RATE

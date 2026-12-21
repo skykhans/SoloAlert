@@ -126,12 +126,12 @@ void fragment() {
 	vec4 mask = texture(TEXTURE, uv);
 	vec3 ground = vec3(0.0);
 	if (mask.b < 1.0) {
-		float relief = broad * 0.58 + tuft * 0.32 + grit * 0.19;
-		float soil = smoothstep(0.05, 0.86, mask.r + relief * 1.35 + speck * 0.18);
+		float relief = broad * 0.64 + tuft * 0.24 + grit * 0.10;
+		float soil = smoothstep(0.02, 0.92, mask.r + relief * 1.28 + speck * 0.07);
 		float slope = tuft - noise_at((p - vec2(1.0, 1.7)) / 160.0);
 		float flecks = smoothstep(0.23, 0.36, grit + speck * 0.37);
-		ground = mix(meadow.rgb, earth.rgb, soil) * (0.96 + relief * 0.86 + slope * 0.33);
-		ground += speck * 0.049 + flecks * vec3(0.069, 0.063, 0.041);
+		ground = mix(meadow.rgb, earth.rgb, soil) * (0.97 + relief * 0.81 + slope * 0.22);
+		ground += speck * 0.024 + flecks * vec3(0.038, 0.036, 0.022);
 		if (climate > 1) {
 			ground = landscape(p, uv, TEXTURE_PIXEL_SIZE, ground, broad, tuft, grit);
 		}

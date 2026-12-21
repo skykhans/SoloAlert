@@ -4,10 +4,13 @@ extends EntityBase
 
 const RALLY_STRUCTURES := {"barracks": true, "war_factory": true, "dock": true, "airfield": true, "air_base": true, "cloning_center": true}
 const Visuals := preload("res://scripts/world/entities/building_visuals.gd")
+const BaseTransition := preload("res://scripts/world/entities/base_transition.gd")
 const Cursors := preload("res://scripts/ui/battle_cursors.gd")
 
 var oil_timer := 5.0
 var drop_left := GameData.SUPPORT_COOLDOWN
+var _intake_timer := 0.0
+var producing := false
 var servicing_count := 0
 var servicing_unit: Unit
 var grid_origin: Vector2i = Vector2i.ZERO
@@ -120,6 +123,9 @@ func unload_queue() -> Array[Unit]:
 		return a.unload_since < b.unload_since if a.unload_since != b.unload_since else a.get_index() < b.get_index())
 	return waiting
 
+func production_line() -> String:
+	return "factory_%d_%d" % [grid_origin.x, grid_origin.y]
+
 func supports_rally() -> bool:
 	return RALLY_STRUCTURES.has(entity_id)
 
@@ -192,6 +198,7 @@ func activate() -> void:
 				return
 			var truck: Unit = world_ref.spawn_unit(team, "mcv", position, faction)
 			truck.hp = truck.max_hp * get_hp_ratio()
+			truck.add_child(BaseTransition.new(self, truck, false))
 			world_ref._remove_entity(self)
 			world_ref._recompute_power(team)
 			world_ref._update_fog()
@@ -220,6 +227,11 @@ func _process(delta: float) -> void:
 		_update_damage(delta)
 		return
 	if _is_facility:
+		if entity_id == "service":
+			_intake_timer -= delta
+			if _intake_timer <= 0.0:
+				_intake_timer = 0.75
+				Logistics.call_for_repairs(self)
 		servicing_count = Logistics.service(self, delta)
 	if entity_id == "airstrip" and drop_left > 0.0:
 		drop_left = maxf(0.0, drop_left - delta)
@@ -371,7 +383,7 @@ func _draw() -> void:
 	var hs: Vector2 = get_pixel_half_size()
 	# The sprite's bottom vertex sits on the near corner of its projected base.
 	var foot := Vector2(0, hs.y * 0.38)
-	if entity_id != "wall":
+	if entity_id != "wall" and _sprite.visible:
 		var palette: Array = GameData.WorldDefs.LANDSCAPES[world_ref.battle_map.map_id]
 		var extent := Vector2(1.58, 1.10) * hs
 		draw_texture_rect(SpriteAtlas.foundation, Rect2(foot - extent, extent * 2.0), false, Color(palette[1], 0.85))
@@ -384,11 +396,12 @@ func _draw() -> void:
 			var end := Vector2(side * 9, hs.y + 23)
 			draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(end - Vector2(7, 20), Vector2(14, 40)), false, Color("332a1b48"))
 			draw_dashed_line(start, end, Color("28231b59"), 4, 2)
-	var ground := Transform2D(Vector2.RIGHT, Vector2(-0.29, -0.16), foot)
-	draw_set_transform_matrix(ground)
-	var height := _visual_size.y * (1.0 - _build_flash * 1.5)
-	draw_texture_rect(_sprite.texture, Rect2(-_visual_size.x * 0.5, -height, _visual_size.x, height), false, Color(0.03, 0.05, 0.09, 0.24))
-	_draw_contact(_sprite, Vector2(0.6, 1.8), Color("151211b8"))
+	if _sprite.visible:
+		var ground := Transform2D(Vector2.RIGHT, Vector2(-0.29, -0.16), foot)
+		draw_set_transform_matrix(ground)
+		var height := _visual_size.y * (1.0 - _build_flash * 1.5)
+		draw_texture_rect(_sprite.texture, Rect2(-_visual_size.x * 0.5, -height, _visual_size.x, height), false, Color(0.03, 0.05, 0.09, 0.24))
+		_draw_contact(_sprite, Vector2(0.6, 1.8), Color("151211b8"))
 	var roof := hs.y - _visual_size.y
 	if not is_powered():
 		draw_circle(Vector2(0, roof + 8), 7.0, Color(0.1, 0.1, 0.1, 0.85))

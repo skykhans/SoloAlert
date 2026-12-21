@@ -26,6 +26,8 @@ var _income_mult: float = 1.0
 var _dock_retry := 0.0
 var _crossing := {}
 var _crossing_retry := 0.0
+var _offensive := {}
+var _sightings := {}
 var _attack_cd: float = 0.0
 var _expansion_target: Vector2 = Vector2.ZERO
 
@@ -97,7 +99,8 @@ func _process(delta: float) -> void:
 		_tick_ai()
 
 func _tick_ai() -> void:
-	_observe()
+	_observe(true)
+	_remember_composition()
 	# 1. Deploy MCV if no ConYard exists, or drive expansion MCV to rich ore site
 	if not world_ref.has_building_type(team, "con_yard"):
 		for u: Unit in world_ref.get_team_units(team):
@@ -135,17 +138,43 @@ func _tick_ai() -> void:
 	_tactical.manage_specialists()
 	_tactical.coordinate_army()
 
+func _remember_composition() -> void:
+	var counts := {"air": 0, "armor": 0, "infantry": 0}
+	for contact in _contacts:
+		if not contact is Unit or contact._is_naval or contact.can_harvest: continue
+		if contact.is_air: counts.air += 1
+		elif contact.is_infantry: counts.infantry += 1
+		elif contact._aw_valid: counts.armor += 1
+	for kind in counts:
+		if counts[kind] > 0: _sightings[kind] = {"count":counts[kind], "until":world_ref.elapsed_time + 18.0}
+		elif _sightings.has(kind) and _sightings[kind].until <= world_ref.elapsed_time: _sightings.erase(kind)
+
+func remembered_count(kind: String, observed: int) -> int:
+	if observed > 0 or not _sightings.has(kind) or _sightings[kind].until <= world_ref.elapsed_time: return observed
+	return _sightings[kind].count
+
 func forget_intel() -> void:
+	_sightings.clear()
+	_offensive.clear()
 	_known_bases.clear()
 	_memory_time = 0.0
 	_last_seen = Vector2.ZERO
 	_contacts.clear()
 	_contact_set.clear()
 
-func _observe() -> void:
+func _observe(use_cache := false) -> void:
 	_contacts.clear()
 	_contact_set.clear()
 	var my_side: int = world_ref.team_side(team)
+	var now: float = world_ref.elapsed_time
+	if use_cache and world_ref._ai_obs_cache.has(my_side):
+		var cached: Dictionary = world_ref._ai_obs_cache[my_side]
+		if cached.time == now and cached.team != team:
+			_contacts.assign(cached.contacts)
+			_contact_set = cached.contact_set.duplicate()
+			var zones_c: Array = world_ref.shroud_zones(team)
+			_update_known_bases(zones_c, not zones_c.is_empty(), cached.unrestricted, cached.observers)
+			return
 	var zones: Array = world_ref.shroud_zones(team)
 	var has_zones: bool = not zones.is_empty()
 	var observers := PackedVector3Array()
@@ -158,6 +187,15 @@ func _observe() -> void:
 	_detect_enemy_buildings(enemy_bldgs, zones, has_zones, unrestricted, observers)
 	_scan_unit_grid(my_side, stamp, unit_pass.unseen_units, observers)
 	_scan_oob_units(unit_pass.oob_enemies, observers)
+	if use_cache:
+		world_ref._ai_obs_cache[my_side] = {
+			"time": now,
+			"team": team,
+			"contacts": _contacts.duplicate(),
+			"contact_set": _contact_set.duplicate(),
+			"unrestricted": unrestricted,
+			"observers": observers,
+		}
 	_update_known_bases(zones, has_zones, unrestricted, observers)
 
 func _observe_buildings(my_side: int, observers: PackedVector3Array, unrestricted: bool) -> Dictionary:

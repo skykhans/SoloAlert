@@ -300,6 +300,8 @@ func pick_infantry(troops: Array[Unit] = []) -> String:
 			if first_air == null: first_air = e
 		elif e.is_infantry:
 			infantry += 1
+	air_count = ai.remembered_count("air", air_count)
+	infantry = ai.remembered_count("infantry", infantry)
 	if producer.faction == "soviet" and air_count > 0:
 		if not counter_unit(["flak_trooper", "flak_track", "hq9"], air_count, first_air, troops).is_empty():
 			if w.can_queue_item(t, "flak_trooper"): return "flak_trooper"
@@ -345,6 +347,8 @@ func pick_vehicle(troops: Array[Unit] = []) -> String:
 			aircraft += 1
 			air_target = enemy
 		elif not enemy.is_infantry and not enemy._is_naval and not enemy.can_harvest and enemy.def_data.has("weapon"): armor += 1
+	aircraft = ai.remembered_count("air", aircraft)
+	armor = ai.remembered_count("armor", armor)
 	var counter := counter_unit(["hq9", "ifv", "flak_track"], aircraft, air_target, troops)
 	if not counter.is_empty(): return counter
 	var has_lift: bool = not ai._crossing.is_empty() and not ai._crossing.get("blocked", false) and (w.count_unit_type(t, "ferry") > 0 or w.count_unit_type(t, "hainan") > 0)
@@ -459,9 +463,21 @@ func find_build_spot(b_id: String) -> Vector2i:
 		var occupied: Array[Rect2i] = []
 		var near_r := float((GameData.BUILD_RADIUS_TILES + 6) * map.TS)
 		var near_r2 := near_r * near_r
-		for b in w.buildings:
-			if b.position.distance_squared_to(anchor.position) < near_r2:
-				occupied.append(Rect2i(b.grid_origin, b.grid_size).grow(1))
+		var b_pad := near_r + w.spatial.max_building_radius
+		var bx0 := maxi(0, floori((anchor.position.x - b_pad) * SpatialIndex.INV_BUCKET))
+		var by0 := maxi(0, floori((anchor.position.y - b_pad) * SpatialIndex.INV_BUCKET))
+		var bx1 := mini(SpatialIndex.GRID_W - 1, floori((anchor.position.x + b_pad) * SpatialIndex.INV_BUCKET))
+		var by1 := mini(SpatialIndex.GRID_H - 1, floori((anchor.position.y + b_pad) * SpatialIndex.INV_BUCKET))
+		var b_grid := w.spatial.b_grid
+		for by in range(by0, by1 + 1):
+			if w.spatial.building_rows[by] == 0: continue
+			var brow := by * SpatialIndex.GRID_W
+			for bx in range(bx0, bx1 + 1):
+				var barr = b_grid[brow + bx]
+				if barr == null: continue
+				for b: Building in barr:
+					if b.position.distance_squared_to(anchor.position) < near_r2:
+						occupied.append(Rect2i(b.grid_origin, b.grid_size).grow(1))
 		var bias := anchor.position.direction_to(target)
 		var ore := map.find_nearest_ore_cell(anchor.position, 25) if b_id == "refinery" else Vector2i(-1, -1)
 		var best_cell := Vector2i(-1, -1)

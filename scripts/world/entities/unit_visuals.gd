@@ -35,7 +35,7 @@ static func build_sprites(u: Unit, world: Node) -> void:
 		set_upright_sprite(u, SpriteAtlas.GROUND_WIDTH[u.entity_id] * 0.90, 0.085)
 	elif u.is_infantry:
 		if not u.is_air: u._hull_sprite.hframes = SpriteAtlas.FIRING_FRAME + 1
-		set_upright_sprite(u, 18.0 if u.entity_id == "guard_dog" else 21.5, 0.34)
+		set_upright_sprite(u, 20.0 if u.entity_id == "guard_dog" else 25.0, 0.34)
 	u._wheels = u.entity_id in ["harvester", "ifv", "flak_track", "demo_truck", "v3_launcher", "weishi", "hq9"]
 	u.add_child(u._hull_sprite)
 	if u.entity_id == "transport_heli":
@@ -165,7 +165,6 @@ static func update_ground(u: Unit, delta: float, moved: bool) -> void:
 			u._hull_sprite.position = Vector2.ZERO
 			u.queue_redraw()
 		if not moved and u._prone <= 0 and u._recoil <= 0 and u._stride == 0 and u._hull_sprite.frame == 0 and u._hull_sprite.rotation == 0: return
-		u._prone = maxf(0.0, u._prone - delta)
 		u._stride = fposmod(u._stride + travel * TAU / 24.0, TAU) if moved else 0.0
 		var prone := u._prone > 0 and not moved and not u.deployed
 		# Stagger the first footfall so a squad does not march in lockstep.
@@ -196,10 +195,14 @@ static func update_ground(u: Unit, delta: float, moved: bool) -> void:
 			u._track_pos = u.position
 	if u._recoil > 0.0:
 		u._recoil = maxf(0.0, u._recoil - delta)
-		if u._turret_sprite != null: u._turret_sprite.position = u._turret_rest + u._exit_offset - Vector2.from_angle(u._turret_angle) * (u._recoil * 19.0)
+		if u._turret_sprite != null:
+			var kick := (4.5 if u.can_crush else 2.8) * smoothstep(0.0, 0.16, u._recoil)
+			u._turret_sprite.position = u._turret_rest + u._exit_offset - Vector2.from_angle(u._turret_angle) * kick
 
 static func draw_unit(u: Unit) -> void:
 	if u.cloaked and u._side != u._player_side and not u._hull_sprite.visible: return
+	if u.selected and not u.is_air:
+		u.draw_arc(Vector2.ZERO, u.radius + 2, 0, TAU, 24, Color("61ff994d"), 2.0)
 	if u.swimming():
 		u.draw_arc(Vector2.ZERO, 9.0 + sin(u._stride), 0.18, PI - 0.18, 16, Color(0.75, 0.96, 1, 0.75), 1.6)
 	if u._weld_left > 0.0:
@@ -235,12 +238,12 @@ static func draw_unit(u: Unit) -> void:
 		u.draw_set_transform(Vector2.ZERO)
 	elif u.is_air:
 		u.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(-5, -6, 23, 12), false, Color("08101977"))
-	elif not u.cloaked and not u.swimming():
+	elif u._hull_sprite.visible and not u.cloaked and not u.swimming():
 		var width := u._hull_sprite.scale.x * u._hull_sprite.texture.get_width() / u._hull_sprite.hframes
 		var extent := Vector2(0.54, 0.35) * width
 		var angle := u._hull_sprite.frame * TAU / SpriteAtlas.HEADINGS if u._hull_sprite.hframes == 8 else 0.0
 		if u.is_infantry:
-			extent = Vector2(9, 4.5)
+			extent = Vector2(0.43, 0.21) * width
 			angle = 0.36
 		else:
 			u._draw_contact(u._hull_sprite, Vector2(0.5, 1.35), Color("0a1016b0"))
@@ -248,14 +251,20 @@ static func draw_unit(u: Unit) -> void:
 		u.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(-extent, extent * 2.0), false, Color("0a1016ac"))
 		u.draw_set_transform(Vector2.ZERO)
 
-	if u.deployed and u.entity_id == "desolator":
-		u.draw_circle(Vector2.ZERO, u.def_data.weapon.splash, Color(0.52, 1.0, 0.16, 0.16))
-		u.draw_arc(Vector2.ZERO, u.def_data.weapon.splash, 0, TAU, 48, Color("94e84e"), 1.5)
-	if u.deployed and u.entity_id == "gi":
-		var bags := SpriteAtlas.get_misc("sandbags")
-		var bounds := Rect2(-16, -16 / RTSCamera.DEPTH, 32, 32 / RTSCamera.DEPTH)
-		u.draw_texture_rect(bags, Rect2(bounds.position + Vector2(2, 2), bounds.size), false, Color("08101988"))
-		u.draw_texture_rect(bags, bounds, false)
+	if u._deploy_progress > 0:
+		var t := smoothstep(0, 1, u._deploy_progress)
+		var anchor := Vector2.ZERO if u.deployed else u._deploy_origin - u.position
+		if u.entity_id == "desolator":
+			u.draw_circle(anchor, u.def_data.weapon.splash, Color(0.52, 1.0, 0.16, 0.16 * t))
+			u.draw_arc(anchor, u.def_data.weapon.splash, 0, TAU, 48, Color(Color("94e84e"), t), 1.5)
+		elif u.entity_id == "gi":
+			var bags := SpriteAtlas.get_misc("sandbags")
+			var size := Vector2(32, 32 / RTSCamera.DEPTH)
+			var offset := Vector2(0, 1.0 - t)
+			var bounds := Rect2(anchor + size * (offset - Vector2.ONE * 0.5), size * (Vector2.ONE - offset))
+			var src := Rect2(bags.get_size() * offset, bags.get_size() * (Vector2.ONE - offset))
+			u.draw_texture_rect_region(bags, Rect2(bounds.position + Vector2(2, 2), bounds.size), src, Color(0.03, 0.06, 0.10, 0.53 * t))
+			u.draw_texture_rect_region(bags, bounds, src)
 
 	if u.entity_id == "ifv" and not u.passengers.is_empty():
 		var rider: Dictionary = u.passengers[0]

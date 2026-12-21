@@ -241,6 +241,21 @@ static func _restore(unit: Unit, amount: float) -> void:
 	if unit.parasite_team >= 0: unit.purge_parasite()
 	if unit.hp < unit.max_hp: unit.heal(amount)
 
+static func call_for_repairs(bay: Building) -> void:
+	const REACH := 6.0 * GameData.TILE_SIZE
+	var patient: Unit
+	for u in bay.world_ref.nearby_units(bay.position, REACH):
+		if u.team != bay.team or not u.is_alive: continue
+		if u.order_mode == Unit.OrderMode.SEEK_SERVICE and u.target_entity == bay: return
+		if u.order_mode not in [Unit.OrderMode.IDLE, Unit.OrderMode.GUARD] or not u.orders.is_empty() or u.target_entity != null: continue
+		if u.deployed or u.can_harvest or u._exit_time > 0 or u.chrono_lock > 0.0 or u.position.distance_squared_to(bay.position) > REACH * REACH: continue
+		if not can_service(bay, u) or (patient != null and patient.get_hp_ratio() <= u.get_hp_ratio()): continue
+		if service_point(bay, u) != Vector2.INF: patient = u
+	if patient == null: return
+	var post := patient.target_pos if patient.order_mode == Unit.OrderMode.GUARD else patient.position
+	patient.issue(Unit.OrderMode.SEEK_SERVICE, bay)
+	patient.issue(Unit.OrderMode.MOVE, post, true)
+
 static func service(source: EntityBase, delta: float) -> int:
 	if source.team == GameData.Team.NEUTRAL: return 0
 	if source is Unit and source.order_mode == Unit.OrderMode.SERVICE:

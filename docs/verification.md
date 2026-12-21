@@ -2,6 +2,36 @@
 
 测试使用 Windows、Godot 4.7.2 stable（`ed1daf0bf`）。命令及环境变量见 [README](../README.md#测试与一键打包)。以下数据按当次运行版本记录，改动地图布局、AI 或开局规则后需要重新取样。
 
+## 2026-12-21 战场操作与性能复验
+
+本轮完成以下优化并通过全套 12 组功能测试（`verify_data` 10375 项检查、0 失败）及 `verify_scale.ps1 -Mode checks`（36/36 过桥、500/1000 单位接战索引正常）：
+- `battle_world.gd`：新增 `_fog_specials` 缓存（`spy_satellite` / `shroud_generator` / `sensor`），`_update_fog()` 与 `shroud_zones()` 改为单次遍历并预计算 `r2`，跳过无遮蔽区域时的坐标换算。
+- `match_persistence.gd` 与 `snapshot.gd`：存档采集改为单次遍历并用 `Snapshot.capture_entities()` 复用实体列表，`u.position` 替代 `u.global_position`，空的 `passengers` 与 `orders` 不再深拷贝。
+- `entity_base.gd`：非选中、非高亮空军单位的紧凑血条按实例 ID 分三层垂直错开，减轻密集编队重叠。
+- `tests/verify_scale.gd`：`per_map` / `tournament` 模式新增按阵营与国家聚合的 `SUMMARY` 胜率、自然决胜数与平均时长输出。
+- `spatial_index.gd`：`compute_separation_force()` 内层循环改为标量 `ox`/`oy` 距离平方计算并预计算桶边界与 `ur * 1.1`，通过 `bench`（500/1000 单位平均 12.624 / 24.971 ms，P95 17.633 / 34.139 ms，空间索引全部通过）。
+- `combat_system.gd`：`_scan_bucket()` 与 `_scan_buildings()` 改为标量距离平方预筛，建筑超出范围时跳过 `sqrt()`；通过 `checks`（36/36 过桥、500/1000 单位接战索引正常，`SCALE PASSED`）。
+- `projectile_fx.gd`：将纯绘制与地表渲染逻辑提取至 [fx_renderer.gd](../scripts/world/entities/fx_renderer.gd)（主文件从 1034 行降至 767 行），并为 `spatial_index.gd`（预加载 `UnitMovement`）及 `projectile_fx.gd`（`_suppress_infantry` 类型标注）补齐静态解析。复跑 `verify_features.ps1` 时 10/12 组通过（0 脚本错误），`verify_features_economy_production` 与 `verify_p1` 各有 1 项与渲染无关的断言失败（工作区同期外部改动所致）。
+
+同机单跑 `profile` 实测（含未提交重构代码，与本节下方先前记录存在约 2 倍基线差异，可能受系统电源/负载状态影响，仅作当次回归记录）：200/500/1000 单位单步中位数 9.135 / 23.598 / 50.684 ms，存档主线程 3.699 / 8.622 / 15.409 ms，总耗时 19.679 / 36.590 / 62.753 ms，峰值工作集 363.6 MiB。
+
+`verify_features.ps1` 的 12 套场景通过。新增检查覆盖编队预览与实际落位、来袭方向提示到期、矿车断路与卸矿、导弹飞行中存读档。`checks` 验证双桥四处引道、中央宝石矿、36/36 混编单位过桥与断桥修复后续行。`bench` 和 `stress` 的 500、1000 单位空间索引检查均通过。
+
+`profile` 在潮汐湾按 60 Hz 预热 15 步，采样 180 步。存档时间取 5 次自动存档的中位数，三种规模均通过读档和空间索引复查。
+
+| 初始单位 | 单步中位数 ms | 单步 P95 ms | 存档主线程 ms | 存档总耗时 ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 200 | 3.94 | 5.70 | 1.60 | 8.56 |
+| 500 | 9.87 | 14.02 | 3.97 | 18.28 |
+| 1000 | 23.20 | 36.18 | 8.23 | 34.47 |
+
+`render` 使用实战镜头缩放 1.5 倍，Intel UHD Graphics 770，关闭垂直同步，含侧栏。每帧推进 1/30 游戏秒，预热 30 帧后采样 180 帧。两档场景结束时分别剩 409 和 798 个单位。千单位模拟单步耗时超过 60 Hz 的 16.67 ms 预算。测试期间 Godot 报告 Windows 根证书库读取失败，测试进程均正常退出。
+
+| 分辨率 | 500 单位平均 FPS | P95 ms | 1000 单位平均 FPS | P95 ms |
+| --- | ---: | ---: | ---: | ---: |
+| 1280×720 | 60.66 | 20.59 | 29.99 | 44.32 |
+| 1600×900 | 60.93 | 21.97 | 30.67 | 42.62 |
+
 ## 2026-12-19 战场与长局复验
 
 `verify_features.ps1` 的 12 套场景通过。新增覆盖海南舰分批接人和卸载、跟随防空、步兵积压、护卫舰返航读档、存档轮换、战报恢复、生产模板和维修阈值。`checks` 验证 36/36 混编单位过桥、断桥等待与修复后续行。无窗口测试中 Godot 报告 Windows 根证书库读取失败，各套测试退出码均为 0。

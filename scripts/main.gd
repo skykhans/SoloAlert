@@ -9,11 +9,15 @@ const LobbyScreenScene := preload("res://scenes/ui/lobby_screen.tscn")
 class BattlefieldInput extends Control:
 	const Cursors := preload("res://scripts/ui/battle_cursors.gd")
 	var world: BattleWorld
-	var _wrench: Texture2D
+	var _tool: Texture2D
+	var _frame := 0
+	var _tool_frame := -1
+	var _animation_time := 0.0
 	var _pixel: Vector2
 	var _camera_transform: Transform2D
 	var _mode := -1
 	var _refresh_left := 0.0
+	var _move_target := Vector2.INF
 
 	func _init(battle: BattleWorld) -> void:
 		world = battle
@@ -25,15 +29,34 @@ class BattlefieldInput extends Control:
 			_refresh_left = 0.0
 
 	func _ready() -> void:
-		Input.set_custom_mouse_cursor(Cursors.base, Input.CURSOR_CAN_DROP, Vector2(16, 14))
+		visibility_changed.connect(func(): _set_cursors(is_visible_in_tree()))
 
 	func _exit_tree() -> void:
-		Input.set_custom_mouse_cursor(null, Input.CURSOR_CAN_DROP)
-		Input.set_custom_mouse_cursor(null, Input.CURSOR_HELP)
+		if visible: _set_cursors(false)
+
+	func _set_cursors(active: bool) -> void:
+		for shape in Cursors.shapes:
+			var spec: Array = Cursors.shapes[shape]
+			Input.set_custom_mouse_cursor(spec[0] if active else null, shape, spec[1])
+		if not active:
+			_tool = null
+			Input.set_custom_mouse_cursor(null, Input.CURSOR_HELP)
+
+	func _tool_cursor(icon: Texture2D, hotspot := Vector2(16, 16)) -> int:
+		var frame := _frame if icon == Cursors.wrench else 0
+		if icon != _tool or frame != _tool_frame:
+			_tool = icon
+			_tool_frame = frame
+			Input.set_custom_mouse_cursor(Cursors.wrenches[frame] if icon == Cursors.wrench else icon, Input.CURSOR_HELP, hotspot)
+		return CURSOR_HELP
 
 	func _get_tooltip(at_position: Vector2) -> String:
 		var map := world.battle_map
-		var cell := map.world_to_cell(world.get_canvas_transform().affine_inverse() * at_position)
+		var point := world.get_canvas_transform().affine_inverse() * at_position
+		var target := world.commands.pick_entity_at(point)
+		if target != null and (world.allied(0, target.team) or world.spotted(target, 0)):
+			return SelectionInspector.summary(world, target, true)
+		var cell := map.world_to_cell(point)
 		if not map.in_bounds(cell) or not world.fog_of_war.is_cell_explored(cell): return ""
 		return BattleMap.TERRAIN_HINTS.get(map.get_tile(cell), "")
 
@@ -42,20 +65,49 @@ class BattlefieldInput extends Control:
 		_camera_transform = world.get_canvas_transform()
 		_mode = world.cursor_mode
 		_refresh_left = 0.05
-		var shape := world.battlefield_cursor(_camera_transform.affine_inverse() * at_position)
-		if _mode != BattleWorld.CursorMode.REPAIR: return shape
-		var tool := Cursors.blocked_wrench if shape == CURSOR_FORBIDDEN else Cursors.wrench
-		if tool != _wrench:
-			_wrench = tool
-			Input.set_custom_mouse_cursor(tool, Input.CURSOR_HELP, Vector2(8, 7))
-		return CURSOR_HELP
+		var point := _camera_transform.affine_inverse() * at_position
+		var shape := world.battlefield_cursor(point)
+		var moving := shape == CURSOR_MOVE or (_mode == BattleWorld.CursorMode.ATTACK_MOVE and shape == CURSOR_CROSS and world.tactical_overlay.hover_enemy == null)
+		_move_target = point if moving else Vector2.INF
+		match _mode:
+			BattleWorld.CursorMode.NORMAL:
+				if shape in [CURSOR_ARROW, CURSOR_MOVE]:
+					var dir := world.camera.scroll_at(at_position)
+					if dir.length_squared() > 0.16:
+						return _tool_cursor(Cursors.arrows[posmod(roundi(dir.angle() / (PI / 4)), 8)])
+				elif shape == CURSOR_CROSS and world.commands.drag_selecting():
+					return _tool_cursor(Cursors.aim)
+			BattleWorld.CursorMode.REPAIR:
+				return _tool_cursor(Cursors.blocked_wrench if shape == CURSOR_FORBIDDEN else Cursors.wrench, Vector2(8, 7))
+			BattleWorld.CursorMode.SELL:
+				if shape != CURSOR_FORBIDDEN: return _tool_cursor(Cursors.sell)
+			BattleWorld.CursorMode.PATROL:
+				if moving: return _tool_cursor(Cursors.patrol)
+			BattleWorld.CursorMode.FORCE_FIRE:
+				return _tool_cursor(Cursors.force_fire)
+			BattleWorld.CursorMode.PLACE_BUILDING, BattleWorld.CursorMode.AIRDROP, BattleWorld.CursorMode.SUPPORT:
+				if shape == CURSOR_CROSS: return _tool_cursor(Cursors.aim)
+		if shape == CURSOR_MOVE or shape == CURSOR_CROSS:
+			var icon: Texture2D = Cursors.movements[_frame] if shape == CURSOR_MOVE else Cursors.targets[_frame]
+			if Cursors.shapes[shape][0] != icon:
+				Cursors.shapes[shape][0] = icon
+				Input.set_custom_mouse_cursor(icon, shape as Input.CursorShape, Vector2(16, 16))
+		return shape
 
 	func _process(delta: float) -> void:
-		if not visible or get_viewport().gui_get_hovered_control() != self: return
+		if not visible: return
+		var overlay := world.tactical_overlay
+		if get_viewport().gui_get_hovered_control() != self:
+			overlay.preview_slots.clear()
+			overlay.hover_enemy = null
+			return
+		_animation_time += delta / Engine.time_scale
+		_frame = int(_animation_time * 8.0) % 4
 		# The target can move under a stationary pointer.
 		_refresh_left -= delta
 		if _refresh_left <= 0 or _mode != world.cursor_mode or _camera_transform != world.get_canvas_transform():
 			DisplayServer.cursor_set_shape(get_cursor_shape(_pixel) as DisplayServer.CursorShape)
+		overlay.update_preview(_move_target, delta / Engine.time_scale)
 
 var _world_viewport_catcher: BattlefieldInput
 var _battle_world: BattleWorld

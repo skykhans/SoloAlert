@@ -36,6 +36,13 @@ func production_faction(t: int, item: Dictionary) -> String:
 		return world.team_state[t][GameData.READY_ORIGIN[track]]
 	for entry in get_queue(t, track):
 		if entry.id == item.id and entry.has("faction"): return entry.faction
+	if track == "vehicle":
+		for line in world.team_state[t].queues:
+			if line in GameData.TRACKS and line != "vehicle": continue
+			for entry in world.team_state[t].queues[line]:
+				if entry.id == item.id and entry.has("faction"): return entry.faction
+		var factory := selected_factory(t)
+		if factory != null: return factory.faction
 	var source := world.find_primary_building(t, GameData.producer_for(item))
 	return source.faction if source != null else world.get_team_faction(t)
 
@@ -159,26 +166,69 @@ func clear_ready_building(t: int, track: String) -> void:
 	if t == GameData.Team.PLAYER and world.placement_track == track and world.cursor_mode == BattleWorld.CursorMode.PLACE_BUILDING:
 		world.set_cursor_mode(BattleWorld.CursorMode.NORMAL)
 
+# The standard line accepts mixed orders from the sidebar. Selecting a factory
+# assigns its own line, identified by the building's stable map coordinates.
+func selected_factory(t: int) -> Building:
+	if t != GameData.Team.PLAYER or world.selected_entities.size() != 1: return null
+	var site := world.selected_entities[0]
+	if site is Building and site.entity_id == "war_factory" and site.team == t and site.is_alive: return site
+	return null
+
+func _factories(t: int) -> Dictionary:
+	var factories := {}
+	for b in world._team_buildings_ref(t):
+		if b.entity_id == "war_factory" and b.is_alive: factories[b.production_line()] = b
+	return factories
+
+func _vehicle_line(t: int, origin := "both") -> String:
+	var queues: Dictionary = world.team_state[t].queues
+	var factory := selected_factory(t)
+	var selected := factory != null
+	if not selected or (origin != "both" and factory.faction != origin):
+		factory = world.find_primary_building(t, "war_factory", origin)
+	if factory == null: return "vehicle"
+	var key := factory.production_line()
+	if not queues.get(key, []).is_empty(): return key
+	if queues.vehicle.is_empty(): return "vehicle"
+	if t != GameData.Team.PLAYER and world.count_building_type(t, "war_factory", factory.faction) > 1:
+		for other in world._team_buildings_ref(t):
+			if other.entity_id != "war_factory" or other.faction != factory.faction or other == factory: continue
+			if queues.get(other.production_line(), []).is_empty(): return other.production_line()
+	for entry in queues.vehicle:
+		if entry.get("factory") == key: return "vehicle"
+	if not selected and queues.vehicle[0].faction != factory.faction: return "vehicle"
+	return key
+
 func recheck_production(t: int) -> void:
 	if t == GameData.Team.NEUTRAL: return
 	var slots := {}
 	var refund := 0
-	for track in GameData.TRACKS:
-		var q := get_queue(t, track)
+	var state: Dictionary = world.team_state[t]
+	var factories := _factories(t)
+	for track in state.queues.keys():
+		var q: Array = state.queues[track]
+		if track not in GameData.TRACKS and not factories.has(track):
+			for entry in q: refund += int(entry.paid)
+			state.queues.erase(track)
+			continue
 		var catalog: Dictionary = GameData.BUILDINGS if track in GameData.STRUCTURE_TRACKS else GameData.UNITS
 		var i := 0
 		while i < q.size():
 			var entry: Dictionary = q[i]
 			var item: Dictionary = catalog[entry.id]
 			if not entry.has("faction"): entry.faction = production_faction(t, item)
+			if track == "vehicle" and not entry.has("factory"):
+				var source := world.find_primary_building(t, "war_factory", entry.faction)
+				if source != null: entry.factory = source.production_line()
 			if entry.id in GameData.FIGHTERS and not slots.has(entry.id):
 				slots[entry.id] = air_capacity(t, entry.id)
-			if not has_production_access(t, item, entry.faction) or (slots.has(entry.id) and slots[entry.id] <= 0):
+			if (entry.has("factory") and not factories.has(entry.factory)) or not has_production_access(t, item, entry.faction) or (slots.has(entry.id) and slots[entry.id] <= 0):
 				refund += int(entry.paid)
 				q.remove_at(i)
 				continue
 			if slots.has(entry.id): slots[entry.id] -= 1
 			i += 1
+	state.funding_cursor %= state.queues.size()
 	for track in GameData.STRUCTURE_TRACKS:
 		var ready := get_ready_building(t, track)
 		if ready != "" and world.find_primary_building(t, "con_yard", world.team_state[t][GameData.READY_ORIGIN[track]]) == null:
@@ -187,10 +237,16 @@ func recheck_production(t: int) -> void:
 	if refund > 0: world.refund_credits(t, refund)
 
 func get_queue(t: int, track: String) -> Array:
-	return world.team_state[t]["queues"][track]
+	if track == "vehicle" and t == GameData.Team.PLAYER: track = _vehicle_line(t)
+	return world.team_state[t].queues.get(track, [])
 
 func get_queue_size(t: int, track: String) -> int:
-	return (world.team_state[t]["queues"][track] as Array).size()
+	if track == "vehicle" and t != GameData.Team.PLAYER:
+		var size := 0
+		for line in world.team_state[t].queues:
+			if line == track or line not in GameData.TRACKS: size += world.team_state[t].queues[line].size()
+		return size
+	return get_queue(t, track).size()
 
 func get_ready_building(t: int, track: String) -> String:
 	return world.team_state[t]["ready_" + track]
@@ -200,15 +256,19 @@ func get_item_queue_count(t: int, item_id: String) -> int:
 	if track == "":
 		return 0
 	var cnt: int = 0
-	for entry: Dictionary in world.team_state[t]["queues"][track]:
-		if entry["id"] == item_id:
-			cnt += 1
+	var lines := [get_queue(t, track)]
+	if track == "vehicle" and t != GameData.Team.PLAYER:
+		for key in world.team_state[t].queues:
+			if key not in GameData.TRACKS: lines.append(world.team_state[t].queues[key])
+	for q in lines:
+		for entry in q:
+			if entry.id == item_id: cnt += 1
 	if track in GameData.STRUCTURE_TRACKS and get_ready_building(t, track) == item_id:
 		cnt += 1
 	return cnt
 
 func get_active_queue_entry(t: int, track: String) -> Dictionary:
-	var q: Array = world.team_state[t]["queues"][track]
+	var q := get_queue(t, track)
 	if q.is_empty():
 		return {}
 	return q[0]
@@ -216,7 +276,9 @@ func get_active_queue_entry(t: int, track: String) -> Dictionary:
 func enqueue_item(t: int, item_id: String, batch := false) -> bool:
 	var track := GameData.production_track(item_id)
 	if track == "": return false
-	var q := get_queue(t, track)
+	var line := track
+	if track == "vehicle": line = _vehicle_line(t, GameData.producer_faction(GameData.UNITS[item_id], world.team_state[t].country))
+	var q: Array = world.team_state[t].queues.get(line, [])
 	if not q.is_empty() and q[0].id == item_id and q[0].paused:
 		q[0].paused = false
 	else:
@@ -228,11 +290,21 @@ func enqueue_item(t: int, item_id: String, batch := false) -> bool:
 		if count <= 0: return false
 		var item: Dictionary = GameData.BUILDINGS[item_id] if track in GameData.STRUCTURE_TRACKS else GameData.UNITS[item_id]
 		var source := production_faction(t, item)
+		var factory: Building
+		if track == "vehicle":
+			factory = selected_factory(t)
+			if line != track:
+				world.team_state[t].queues[line] = q
+				factory = _factories(t)[line]
+			if factory == null or (item.faction != "both" and factory.faction != source):
+				factory = world.find_primary_building(t, "war_factory", source)
+			source = factory.faction
 		for i in count:
 			q.append({
 				"id": item_id, "faction": source, "cost": int(item.cost),
 				"paid": 0, "progress": 0.0, "duration": float(item.build_time), "paused": false,
 			})
+			if factory != null: q.back().factory = factory.production_line()
 	if t == GameData.Team.PLAYER:
 		AudioSynth.play("click")
 		world.hud_dirty.emit()
@@ -285,16 +357,24 @@ func production_speed(t: int, count: int) -> float:
 func process_queues(delta: float) -> void:
 	for t in world.team_state:
 		var state: Dictionary = world.team_state[t]
+		var lines := GameData.TRACKS.duplicate()
+		var factories := _factories(t)
+		for key in factories:
+			factories[key].producing = false
+			if state.queues.has(key): lines.append(key)
 		var progress := {}
 		var due := {}
 		var total := 0
 		# Quote all active heads against the same balance before charging any line.
-		for track in GameData.TRACKS:
+		for track in lines:
 			var q: Array = state.queues[track]
 			if q.is_empty() or q[0].paused: continue
 			var entry: Dictionary = q[0]
 			var producer := "con_yard" if track in GameData.STRUCTURE_TRACKS else GameData.producer_for(GameData.UNITS[entry.id])
 			var origin: String = "both" if entry.id in state.stolen_plans else entry.faction
+			if producer == "war_factory":
+				var factory: Building = factories[entry.factory] if entry.has("factory") else world.find_primary_building(t, producer, origin)
+				factory.producing = true
 			var speed := production_speed(t, world.count_building_type(t, producer, origin))
 			var next := minf(1.0, entry.progress + delta * speed / maxf(0.5, entry.duration))
 			progress[track] = next
@@ -302,7 +382,7 @@ func process_queues(delta: float) -> void:
 			total += due[track]
 
 		var balance := world.get_credits(t)
-		var funded := due if total <= balance else _share_funds(state, due, balance)
+		var funded := due if total <= balance else _share_funds(state, due, balance, lines)
 		if total > balance and t == GameData.Team.PLAYER:
 			AudioSynth.play_eva("insufficient_funds")
 		for track in progress:
@@ -316,16 +396,16 @@ func process_queues(delta: float) -> void:
 		world.spend_credits(t, mini(total, balance))
 		for track in progress:
 			var q: Array = state.queues[track]
-			if q[0].progress >= 1.0: _finish_order(t, track, q)
+			if q[0].progress >= 1.0: _finish_order(t, track, q, factories.get(q[0].get("factory")))
 
-static func _share_funds(state: Dictionary, due: Dictionary, budget: int) -> Dictionary:
+static func _share_funds(state: Dictionary, due: Dictionary, budget: int, lines: Array) -> Dictionary:
 	var funded := {}
 	if budget == 0: return funded
 
 	# Cap each share at the current bill. Rotate indivisible credits across ticks.
 	var pending: Array[String] = []
-	for i in GameData.TRACKS.size():
-		var track: String = GameData.TRACKS[(state.funding_cursor + i) % GameData.TRACKS.size()]
+	for i in lines.size():
+		var track: String = lines[(state.funding_cursor + i) % lines.size()]
 		if due.get(track, 0) > 0:
 			pending.append(track)
 			funded[track] = 0
@@ -336,12 +416,12 @@ static func _share_funds(state: Dictionary, due: Dictionary, budget: int) -> Dic
 			funded[track] += amount
 			budget -= amount
 			if budget == 0:
-				state.funding_cursor = (GameData.TRACKS.find(track) + 1) % GameData.TRACKS.size()
+				state.funding_cursor = (lines.find(track) + 1) % lines.size()
 				return funded
 		pending = pending.filter(func(track): return funded[track] < due[track])
 	return funded
 
-func _finish_order(t: int, track: String, q: Array) -> void:
+func _finish_order(t: int, track: String, q: Array, factory: Building) -> void:
 	var state: Dictionary = world.team_state[t]
 	var entry: Dictionary = q[0]
 	var structure := track in GameData.STRUCTURE_TRACKS
@@ -350,7 +430,7 @@ func _finish_order(t: int, track: String, q: Array) -> void:
 		state[GameData.READY_ORIGIN[track]] = entry.faction
 	else:
 		var origin: String = "both" if entry.id in state.stolen_plans else entry.faction
-		var factory := world.find_primary_building(t, GameData.producer_for(GameData.UNITS[entry.id]), origin)
+		if factory == null: factory = world.find_primary_building(t, GameData.producer_for(GameData.UNITS[entry.id]), origin)
 		if not spawn_produced_unit(t, entry.id, factory): return
 	q.pop_front()
 	if entry.has("wall_line"):
@@ -395,7 +475,17 @@ func spawn_produced_unit(t: int, u_id: String, fac_b: Building) -> bool:
 	if u._is_wing:
 		fac_b = u.airfield
 		u.position = u.parking_position()
-	if u.can_harvest or fac_b.rally_point == fac_b.position: return true
+	if u.can_harvest: return true
+	if prod_b_id in ["war_factory", "barracks"] and not u.is_air and fac_b.rally_point == fac_b.position + Vector2.DOWN * (fac_b.get_pixel_half_size().y + 38.0):
+		var forward := fac_b.position.direction_to(spawn_world)
+		for angle in [0.0, 0.56, -0.56, 1.12, -1.12]:
+			var cell := world.battle_map.world_to_cell(spawn_world + forward.rotated(angle) * 64.0)
+			if not EntityBase.Logistics.has_space(world, cell, u.radius): continue
+			var point := world.battle_map.cell_to_world(cell)
+			if not u.can_travel_to(point): continue
+			u.order_move(point)
+			return true
+	if fac_b.rally_point == fac_b.position: return true
 	var rally := fac_b.rally_point
 	if prod_b_id == "dock" and not u.can_travel_to(rally): return true
 	if prod_b_id == "barracks" or prod_b_id == "war_factory":
@@ -515,6 +605,7 @@ func deploy_mcv(mcv: Unit) -> bool:
 	world._remove_entity(mcv)
 	var yard := place_building(t, mcv.def_data.deploy_building, origin, true, mcv.faction)
 	yard.hp = yard.max_hp * mcv.get_hp_ratio()
+	yard.add_child(Building.BaseTransition.new(yard, mcv, true))
 	if t == GameData.Team.PLAYER:
 		if selected: world._add_to_selection(yard)
 		AudioSynth.play("place")

@@ -8,6 +8,8 @@ func run_suite() -> void:
 	await verify_vehicle_groups()
 	await verify_portraits()
 	verify_battlefield_cursor()
+	verify_focus_target()
+	verify_deployment_motion()
 	await verify_controls()
 	verify_edge_follow()
 	verify_ground_motion()
@@ -157,6 +159,11 @@ func verify_unit_effects() -> void:
 	check(tank._turret_sprite.position != tank._turret_rest, "Firing starts recoil")
 	tank._update_facing(0.2, false)
 	check(tank._turret_sprite.position == tank._turret_rest, "Turret returns to its mount without drift")
+	tank.take_damage(5, "bullet", 1, soldier)
+	check(tank._direction_left > 0 and tank._hit_direction == Vector2.RIGHT, "Incoming fire shows the attack bearing")
+	soldier.position = tank.position - Vector2.RIGHT * 90
+	tank._process(0.6)
+	check(tank._direction_left == 0 and tank._hit_direction == Vector2.RIGHT, "Indicator expires without tracking the shooter")
 	soldier.take_damage(5, "bullet", 0)
 	soldier._update_facing(0.05, false)
 	check(absf(soldier._hull_sprite.rotation) > 1.0, "Hit infantry drop prone")
@@ -615,21 +622,28 @@ func verify_battlefield_cursor() -> void:
 	w._add_to_selection(tank)
 	check(w.battlefield_cursor(land) == Control.CURSOR_MOVE and w.battlefield_cursor(water) == Control.CURSOR_FORBIDDEN, "Tank cursor distinguishes visible land from water")
 	check(w.battlefield_cursor(enemy.position) == Control.CURSOR_CROSS, "Attack cursor on valid enemy")
+	w.camera.jump_to(land)
+	var edge := Vector2(16, w.get_viewport_rect().size.y * 0.5)
+	check(field.get_cursor_shape(edge) == Control.CURSOR_HELP and field._tool == field.Cursors.arrows[4], "Left edge indicates the actual scroll direction")
+	w.camera.jump_to(yard.position)
+	motion.position = w.get_canvas_transform() * yard.position
 	w.command(KEY_F)
 	check(w.battlefield_cursor(soldier.position) == Control.CURSOR_DRAG and w.battlefield_cursor(enemy.position) == Control.CURSOR_FORBIDDEN, "Follow cursor requires an allied leader")
 	w.command(KEY_P)
 	check(w.battlefield_cursor(land) == Control.CURSOR_MOVE and w.battlefield_cursor(water) == Control.CURSOR_FORBIDDEN, "Patrol cursor checks terrain")
+	check(field.get_cursor_shape(w.get_canvas_transform() * land) == Control.CURSOR_HELP and field._tool == field.Cursors.patrol, "Patrol uses paired arrows")
 	w.command(KEY_L)
 	check(w.battlefield_cursor(yard.position) == Control.CURSOR_POINTING_HAND and w.battlefield_cursor(land) == Control.CURSOR_FORBIDDEN, "Sell cursor requires an owned building")
+	check(field.get_cursor_shape(motion.position) == Control.CURSOR_HELP and field._tool == field.Cursors.sell, "Sell cursor on owned yard")
 	w.command(KEY_K)
 	check(w.battlefield_cursor(yard.position) == Control.CURSOR_FORBIDDEN, "Repair cursor rejects healthy buildings")
-	check(field.get_cursor_shape(motion.position) == Control.CURSOR_HELP and field._wrench == field.Cursors.blocked_wrench, "Repair mode shows the blocked wrench on intact buildings")
+	check(field.get_cursor_shape(motion.position) == Control.CURSOR_HELP and field._tool == field.Cursors.blocked_wrench, "Repair mode shows the blocked wrench on intact buildings")
 	yard.hp -= 1
 	check(w.battlefield_cursor(yard.position) == Control.CURSOR_POINTING_HAND and w.battlefield_cursor(tank.position) == Control.CURSOR_FORBIDDEN, "Repair cursor identifies damage")
 	get_viewport().push_input(motion, true)
 	if DisplayServer.get_name() != "headless":
 		check(Input.get_current_cursor_shape() == Input.CURSOR_HELP, "Window activates the repair tool")
-	check(field.get_cursor_shape(motion.position) == Control.CURSOR_HELP and field._wrench == field.Cursors.wrench, "A damaged building enables the wrench")
+	check(field.get_cursor_shape(motion.position) == Control.CURSOR_HELP and field._tool == field.Cursors.wrench, "A damaged building enables the wrench")
 	mouse_order(yard.position)
 	check(yard.is_repairing, "Clicking a damaged building starts repairs")
 	mouse_order(yard.position)
@@ -655,6 +669,98 @@ func verify_battlefield_cursor() -> void:
 	w._clear_selection()
 	w._add_to_selection(w.spawn_unit(0, "engineer", land + Vector2(-64,0)))
 	check(w.battlefield_cursor(enemy.position) == Control.CURSOR_FORBIDDEN and w.battlefield_cursor(yard.position) == Control.CURSOR_DRAG, "Engineer cursor distinguishes invalid attack from building service")
+
+func verify_focus_target() -> void:
+	main._start_match({"map_id":"split_coast", "seed":2026, "fog_enabled":false})
+	var center := w.battle_map.cell_to_world(Vector2i(35, 54))
+	w.camera.jump_to(center)
+	var tank := w.spawn_unit(0, "grizzly_tank", center)
+	var partner := w.spawn_unit(0, "grizzly_tank", center + Vector2.DOWN * 48)
+	var enemy := w.spawn_unit(1, "rhino_tank", center + Vector2.RIGHT * 128)
+	var overlay := w.tactical_overlay
+	w._clear_selection()
+	w._add_to_selection(tank)
+	w._add_to_selection(partner)
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.position = w.get_canvas_transform() * enemy.selection_position()
+	press.pressed = true
+	main._world_viewport_catcher.get_cursor_shape(press.position)
+	overlay._process(0)
+	check(overlay.marked_enemies.has(enemy) and not enemy.selected, "Hover shows the enemy selection frame without transferring control")
+	get_viewport().push_input(press, true)
+	enemy.position += Vector2(0, 58)
+	press.pressed = false
+	get_viewport().push_input(press, true)
+	w.battlefield_cursor(center)
+	overlay._process(0)
+	check(tank.target_entity == enemy and partner.target_entity == enemy and overlay.marked_enemies.has(enemy) and tank.selected and partner.selected, "Click follows the enemy tank that moved between press and release")
+	press_key(KEY_S)
+	overlay._process(0)
+	check(overlay.marked_enemies.is_empty(), "Stopping clears focus")
+	var attack_key: Key = Profile.bindings.get(KEY_A, KEY_A)
+	press_key(attack_key)
+	check(w.cursor_mode == BattleWorld.CursorMode.ATTACK_MOVE, "Configured attack key starts targeting")
+	mouse_order(enemy.position)
+	check(tank.order_mode == Unit.OrderMode.ATTACK_TARGET and partner.target_entity == enemy and w.cursor_mode == BattleWorld.CursorMode.NORMAL, "Attack mode on an enemy vehicle gives a focus order")
+	var building := w.place_building(1, "power_plant", Vector2i(40, 53), true)
+	press_key(attack_key)
+	mouse_order(building.position)
+	check(tank.target_entity == building and partner.target_entity == building, "Attack mode can select an enemy building")
+	press_key(attack_key)
+	mouse_order(center + Vector2.DOWN * 128)
+	check(tank.order_mode == Unit.OrderMode.ATTACK_MOVE, "Attack mode on empty land still advances")
+	press_key(KEY_G)
+	tank._physics_process(0.05)
+	check(tank.order_mode == Unit.OrderMode.GUARD and tank.target_entity == enemy, "Guard immediately acquires a nearby hostile vehicle")
+
+func verify_deployment_motion() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "mobile_start":true, "fog_enabled":false, "troops":0,
+		"seats":[{"faction":"soviet", "country":"伊拉克", "side":0, "spawn":0}, {"faction":"allied", "side":1, "spawn":1}]})
+	var truck := w.get_team_units(0)[0]
+	w._clear_selection()
+	w._add_to_selection(truck)
+	w.command(KEY_D)
+	var yard := w.selected_entities[0] as Building
+	var motion := yard.get_node("BaseTransition") as Building.BaseTransition
+	motion._process(0.7)
+	var mid := motion.progress
+	check(mid > 0 and mid < 0.5 and not yard._sprite.visible, "MCV unfolds in stages while the yard accepts commands")
+	w.command(KEY_D)
+	truck = w.selected_entities[0]
+	motion = truck.get_node("BaseTransition")
+	check(motion.progress == mid and not truck._hull_sprite.visible, "Mid-deployment reversal begins at the same pose")
+	motion._process(0.2)
+	check(motion.progress < mid and motion.progress > 0, "Packing passes through intermediate poses")
+	w.command(KEY_D)
+	yard = w.selected_entities[0]
+	motion = yard.get_node("BaseTransition")
+	motion._process(1.65)
+	check(yard._sprite.visible and yard.machinery.visible and motion.is_queued_for_deletion(), "Deployed yard takes over cleanly")
+	w.command(KEY_D)
+	truck = w.selected_entities[0]
+	motion = truck.get_node("BaseTransition")
+	motion._process(0.65)
+	check(is_equal_approx(motion.progress, 0.5), "Full pack takes 1.3 seconds")
+	truck.position += Vector2(48, 0)
+	motion._process(0.016)
+	check(truck._hull_sprite.visible and motion.is_queued_for_deletion(), "Driving away clears the packed yard")
+	truck.position = yard.position
+	for id in ["gi", "desolator"]:
+		var unit := w.spawn_unit(0, id, truck.position + Vector2(128, 0))
+		unit.trigger_deploy()
+		unit._update_facing(0.35, false)
+		check(is_equal_approx(unit._deploy_progress, 0.5) and unit.deployed, id + " deploys gradually")
+		unit.trigger_deploy()
+		unit._update_facing(0.3, false)
+		check(unit._deploy_progress == 0 and not unit.deployed, id + " repacks without lingering effects")
+		unit.trigger_deploy()
+	w.command(KEY_D)
+	check(w.save_match() and w.load_match(), "Save and restore during deployment")
+	yard = w.selected_entities[0] as Building
+	check(yard != null and yard._sprite.visible and not yard.has_node("BaseTransition"), "Restore the working yard without replaying the transition")
+	var infantry := w.get_team_units(0)
+	check(infantry.size() == 2 and infantry.all(func(u): return u.deployed and u._deploy_progress == 1), "Restored infantry are fully deployed")
 
 func verify_sidebar() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
@@ -965,9 +1071,20 @@ func verify_controls() -> void:
 		var camera := RTSCamera.new()
 		view.add_child(camera)
 		camera.configure_bounds(w.battle_map.get_world_size())
+		for dir: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+			camera.jump_to(camera.world_bounds * 0.5)
+			var start := camera.position
+			var pixel := mid + dir * (mid - Vector2.ONE * 24)
+			for frame in 12: camera._pan(Vector2.ZERO, 1.0 / 60, camera.scroll_at(pixel))
+			valid = valid and ((camera.position - start) * camera.zoom).dot(dir) > 70
+			var stopped := camera.position
+			camera._pan(Vector2.ZERO, 0.05, camera.scroll_at(mid))
+			valid = valid and camera.position == stopped
 		camera.jump_to(Vector2.ZERO)
+		valid = valid and camera.scroll_at(Vector2.ZERO) == Vector2.ZERO
 		valid = valid and camera.position.is_equal_approx(mid / RTSCamera.FIELD_ZOOM)
 		camera.jump_to(camera.world_bounds)
+		valid = valid and camera.scroll_at(size) == Vector2.ZERO
 		valid = valid and (view.canvas_transform * camera.world_bounds).is_equal_approx(size - Vector2(RTSCamera.SIDEBAR_WIDTH, 0))
 		view.free()
 		check(valid, "Window and sidebar scroll margins and fixed-scale map corners at %s" % size)

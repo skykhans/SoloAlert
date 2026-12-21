@@ -39,6 +39,11 @@ static func _valid_order(cmd: Dictionary, buildings: Array, total: int) -> bool:
 static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 	if not snapshot.has_all(["entities", "groups", "selected", "ai", "grid", "projectiles", "world", "events", "rng", "storms", "nukes", "regen", "speed"]): return false
 	if not snapshot.projectiles is Array or not snapshot.world is Dictionary or not snapshot.events is Dictionary: return false
+	var alerts = snapshot.world.get("base_alerts", {})
+	if not alerts is Dictionary: return false
+	for point in alerts:
+		var alert = alerts[point]
+		if not point is Vector2 or not point.is_finite() or not alert is Dictionary or not alert.get("direction") is Vector2 or not alert.direction.is_finite() or not _finite_number(alert.get("until")): return false
 	var formation = snapshot.world.get("formation", 0)
 	if not formation is int or formation < 0 or formation >= BattleWorld.FORMATIONS.size(): return false
 	if snapshot.has("report"):
@@ -69,6 +74,13 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 	for i in snapshot.ai.size():
 		var ai = snapshot.ai[i]
 		if not ai is Dictionary or not _finite_number(ai.get("_crossing_retry", 0.0)): return false
+		var wave = ai.get("_offensive", {})
+		if not wave is Dictionary: return false
+		if not wave.is_empty() and (not wave.get("point") is Vector2 or not wave.point.is_finite() or not _finite_number(wave.get("start")) or not wave.get("size_sent") is int): return false
+		var sightings = ai.get("_sightings", {})
+		if not sightings is Dictionary: return false
+		for report in sightings.values():
+			if not report is Dictionary or not report.get("count") is int or not _finite_number(report.get("until")): return false
 		var route = ai.get("_crossing", {})
 		if not route is Dictionary: return false
 		if route.is_empty(): continue
@@ -122,6 +134,9 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 			if not _reference(squid, total, count) or squid == -1 or squid == i or data.units[squid - count].id != "squid": return false
 		if state.get("is_air", false) and unit.id in GameData.RIFLEMEN:
 			if not _finite_number(state.get("air_altitude")) or state.air_altitude <= 0 or state.air_altitude > Unit.DROP_HEIGHT: return false
+		if state.has("stance") and (not state.stance is int or state.stance not in Unit.Stance.values()): return false
+		if state.has("focus_armor") and not state.focus_armor is String: return false
+		if state.has("_prone") and not _finite_number(state._prone): return false
 		var mode = unit.get("order_mode", Unit.OrderMode.IDLE)
 		if state.has("service_since") and (mode != Unit.OrderMode.SEEK_SERVICE or not _finite_number(state.service_since) or state.service_since < 0): return false
 		if not _finite_number(mode) or mode < Unit.OrderMode.IDLE or mode > Unit.OrderMode.SEEK_SERVICE or mode != int(mode): return false

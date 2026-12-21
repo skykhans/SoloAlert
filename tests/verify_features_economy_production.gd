@@ -1,6 +1,7 @@
 extends "res://tests/lib/feature_test_base.gd"
 
 func run_suite() -> void:
+	verify_factory_lines()
 	verify_column_and_mining()
 	verify_ground_production()
 	verify_special_buildings()
@@ -14,6 +15,54 @@ func run_suite() -> void:
 	verify_parallel_tracks()
 	verify_production_funding()
 	verify_production_speed()
+
+func verify_factory_lines() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "player_faction":"allied", "troops":0, "fog_enabled":false})
+	for x in range(14, 40):
+		for y in range(37, 55): w.battle_map.set_tile(Vector2i(x, y), GameData.TileType.GRASS)
+	var first := w.place_building(0, "war_factory", Vector2i(16, 40), true)
+	var second := w.place_building(0, "war_factory", Vector2i(25, 40), true)
+	first.rally_point = first.position + Vector2.DOWN * 200
+	second.rally_point = second.position + Vector2.RIGHT * 200
+	w._add_to_selection(first)
+	check(w.enqueue_item(0, "grizzly_tank"), "First factory accepts armor")
+	w.handle_click(second.position)
+	check(w.get_queue_size(0, "vehicle") == 0 and w.enqueue_item(0, "ifv"), "Second factory starts with an independent line")
+	w.team_state[0].credits = 21
+	w._process_queues(1.0)
+	var second_line := w.get_active_queue_entry(0, "vehicle")
+	w.handle_click(first.position)
+	var first_line := w.get_active_queue_entry(0, "vehicle")
+	check(first_line.paid == 11 and second_line.paid == 10 and first.producing and second.producing, "Two operating gantries split a limited budget fairly")
+	w.toggle_pause_or_cancel(0, "grizzly_tank")
+	check(w.save_match() and w.load_match(), "Parallel production survives save and load")
+	first = w.find_primary_building(0, "war_factory")
+	second = w.get_team_buildings(0).filter(func(b): return b.entity_id == "war_factory" and not b.is_primary)[0]
+	w.team_state[0].credits = 10000
+	w._process_queues(60)
+	check(w.get_active_queue_entry(0, "vehicle").paused and w.units.back().entity_id == "ifv" and w.units.back().target_pos.distance_to(second.rally_point) < 36, "Only the active line exits to its own rally point")
+	w.enqueue_item(0, "grizzly_tank")
+	w._process_queues(60)
+	check(w.units.back().target_pos.distance_to(first.rally_point) < 36, "First line resumes with the original rally")
+	w.enqueue_item(0, "grizzly_tank")
+	w.handle_click(second.position)
+	w.enqueue_item(0, "grizzly_tank")
+	w._process_queues(1)
+	var refund: int = w.get_active_queue_entry(0, "vehicle").paid
+	var balance := w.get_credits(0)
+	w.capture_building(second, 1)
+	check(w.get_credits(0) == balance + refund and w.get_queue_size(0, "vehicle") == 1, "Capture refunds the lost line without cancelling the other factory")
+	var bay := w.place_building(0, "service", Vector2i(32, 46), true)
+	var post := bay.position + Vector2.DOWN * 128
+	var guard := w.spawn_unit(0, "grizzly_tank", post)
+	guard.order_guard()
+	guard.hp -= 60
+	bay._process(0.8)
+	check(guard.order_mode == Unit.OrderMode.SEEK_SERVICE and guard.orders.size() == 1 and guard.orders[0].value == post, "Automatic repair remembers the guard post")
+	for i in 220:
+		guard._physics_process(0.05)
+		bay._process(0.05)
+	check(guard.hp == guard.max_hp and guard.order_mode == Unit.OrderMode.GUARD and guard.position.distance_to(post) < 4, "Vehicle returns to its post after repairs")
 
 func verify_production_funding() -> void:
 	main._start_match({"map_id":"tidal_bay", "seed":2026, "player_faction":"allied"})
@@ -493,6 +542,8 @@ func verify_mining_routes() -> void:
 	truck.cargo = 280
 	truck.order_return_refinery(north)
 	check(truck.waiting_for_ore_route() and truck.cargo == 280, "Ground miner waits with cargo when only the other shore has a refinery")
+	w._check_harvesters()
+	check(w._harvest_warning == "HARVEST_NO_REFINERY", "A stranded loaded miner reports the missing route")
 	var chrono := w.spawn_unit(0, "harvester", pos, "allied")
 	chrono.cargo = 100
 	chrono.order_return_refinery(north)
@@ -501,6 +552,8 @@ func verify_mining_routes() -> void:
 	var south := w.place_building(0, "refinery", Vector2i(8, 76), true)
 	truck._physics_process(0.5)
 	check(truck.target_refinery == south and not truck.path.is_empty(), "A new accessible refinery restarts ground deliveries")
+	w._check_harvesters()
+	check(w._harvest_warning.is_empty(), "A just-unloaded truck does not report an ore shortage")
 	w.capture_building(south, 1)
 	truck._physics_process(0.1)
 	check(truck.waiting_for_ore_route() and truck.cargo == 280, "A captured refinery cannot receive the shipment")
@@ -511,6 +564,18 @@ func verify_mining_routes() -> void:
 		w.place_building(0, "wall", ore + direction, true)
 	truck._physics_process(0.1)
 	check(map.ore_amounts.has(ore) and truck.target_ore_cell != ore and truck.target_ore_cell.x >= 0, "A sealed ore tile is replaced even while it still contains ore")
+	map.ore_amounts.clear()
+	truck.cargo = 0
+	truck._physics_process(0.1)
+	var reports := w.battle_log.size()
+	w._check_harvesters()
+	w._check_harvesters()
+	check(w.battle_log.size() == reports + 1 and w.battle_log.front().text.contains(tr("HARVEST_DEPLETED")), "Exhausted ore warns only once")
+	map.set_tile(Vector2i(29, 52), GameData.TileType.ORE)
+	for u in w.get_team_units(0):
+		if u.can_harvest: u.order_harvest_cell(Vector2i(29, 52))
+	w._check_harvesters()
+	check(w._harvest_warning.is_empty(), "Restarting harvest clears the warning")
 
 func verify_refinery_queue() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})

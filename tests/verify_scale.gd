@@ -96,6 +96,8 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 	var simulated := 0.0
 	var observed := {}
 	var countries := {}
+	var faction_stats := {}
+	var country_stats := {}
 	var reloads := 0
 	var next_report := 60.0
 	var clock := 0.0
@@ -194,9 +196,25 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 					if b.def_data.tab != "neutral" and b.entity_id != "wall": sites[b.grid_origin] = b.entity_id
 				print("SURVIVOR seat=", t, " funds=", world.get_credits(t), " income=", world.team_state[t].stats.credits_earned, " intel=", ai._known_bases.size(), " crossing=", ai._crossing, " forces=", forces, " sites=", sites)
 		if per_map:
+			var win_side := world.leading_side(world.surviving_sides()) if world.match_ended else -1
+			var natural_end := world.match_ended and world.surviving_sides().size() <= 1
 			for t in 8:
 				var seat: Dictionary = world.team_state[t]
 				print("SEAT map=%s country=%s side=%d income=%d ore=%d kills=%d losses=%d bases=%d" % [map_id, seat.country, seat.side, seat.stats.credits_earned, seat.stats.get("ore_delivered", 0), seat.stats.units_killed, seat.stats.units_lost, world.remaining_bases(t)])
+				var fac: String = seat.faction
+				var ctry: String = seat.country
+				if not faction_stats.has(fac): faction_stats[fac] = {"seats": 0, "wins": 0, "natural": 0, "time": 0.0}
+				if not country_stats.has(ctry): country_stats[ctry] = {"seats": 0, "wins": 0, "natural": 0, "time": 0.0}
+				faction_stats[fac].seats += 1
+				country_stats[ctry].seats += 1
+				faction_stats[fac].time += world.elapsed_time
+				country_stats[ctry].time += world.elapsed_time
+				if win_side == seat.side:
+					faction_stats[fac].wins += 1
+					country_stats[ctry].wins += 1
+					if natural_end:
+						faction_stats[fac].natural += 1
+						country_stats[ctry].natural += 1
 			print("MAP id=%s seed=%d time=%.1f resumed=%s ended=%s" % [map_id, match_seed, world.elapsed_time, loaded, world.match_ended])
 			if world.elapsed_time >= 90 and not loaded: return false
 			if free_for_all and not world.match_ended: return false
@@ -210,6 +228,13 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 			print("FINISH swapped=", swapped, " natural=",world.surviving_sides().size() <= 1, " winner=", world.leading_side(world.surviving_sides()))
 			print("RESULT map=%s time=%.1f winner=%d survivors=%s allies=%s enemies=%s" % [map_id,world.elapsed_time,world.leading_side(world.surviving_sides()),survivors,world._sum_alliance_stats(true),world._sum_alliance_stats(false)])
 	print("OBSERVED ", observed, " reloads=", reloads, " countries=", countries.keys())
+	if per_map:
+		for fac in faction_stats:
+			var fs: Dictionary = faction_stats[fac]
+			print("SUMMARY faction=%s seats=%d wins=%d natural=%d win_rate=%.1f%% avg_time=%.1f" % [fac, fs.seats, fs.wins, fs.natural, 100.0 * fs.wins / maxi(1, fs.seats), fs.time / maxi(1, fs.seats)])
+		for ctry in country_stats:
+			var cs: Dictionary = country_stats[ctry]
+			print("SUMMARY country=%s seats=%d wins=%d natural=%d win_rate=%.1f%% avg_time=%.1f" % [ctry, cs.seats, cs.wins, cs.natural, 100.0 * cs.wins / maxi(1, cs.seats), cs.time / maxi(1, cs.seats)])
 	if ((per_map and not start_map) or (realtime and seconds >= 3600)) and countries.size() != GameData.ALL_COUNTRIES.size(): return false
 	print("RUN mode=%s elapsed=%.1f simulated=%.1f rounds=%d resumed=%d peak_units=%d ticks=%d" % ["realtime" if realtime else "accelerated",clock,simulated,rounds,resumed,peak,ticks])
 	return ticks > 0 and peak >= 8 and (seconds < 100 or resumed > 0) and (seconds < 900 or rounds > 0)
@@ -251,8 +276,18 @@ func step(dt: float, profile_units := false) -> int:
 
 func index_valid() -> bool:
 	var indexed := 0
-	for key in world._buckets:
-		for unit in world._buckets[key]:
+	var sp := world.spatial
+	for y in SpatialIndex.GRID_H:
+		var row := y * SpatialIndex.GRID_W
+		for x in SpatialIndex.GRID_W:
+			var arr = sp.grid[row + x]
+			if arr == null: continue
+			var key := Vector2i(x, y)
+			for unit in arr:
+				if not is_instance_valid(unit) or unit.bucket != key: return false
+				indexed += 1
+	for key in sp.buckets:
+		for unit in sp.buckets[key]:
 			if not is_instance_valid(unit) or unit.bucket != key: return false
 			indexed += 1
 	for unit in world.units:
@@ -267,6 +302,11 @@ func verify_routes() -> void:
 	world.start_match({"map_id":"twin_bridges", "seed":2026})
 	var map := world.battle_map
 	var bridge := map.bridges[0]
+	check(map.get_tile(Vector2i(42, 42)) == GameData.TileType.GEM, "Bridge approaches leave the island gem field intact")
+	for crossing in map.bridges:
+		var center := map.world_to_cell(crossing.center)
+		for offset in [-4, 4]:
+			check(map.get_tile(center + Vector2i.ONE * offset) == GameData.TileType.ROAD, "Access road meets the bridge deck")
 	var squad: Array[Unit] = []
 	for i in 36:
 		var cell := Vector2i(15 + i % 6, 48 + i / 6)
@@ -507,7 +547,7 @@ func verify_rendering() -> void:
 		await get_tree().process_frame
 		for size in [500, 1000]:
 			spawn_stress(size)
-			world.camera.zoom = Vector2(0.74, 0.74 * RTSCamera.DEPTH)
+			check(world.camera.zoom == RTSCamera.FIELD_ZOOM, "Render with the live battlefield camera")
 			world.camera.jump_to(world.battle_map.cell_to_world(Vector2i(47, 41)))
 			hud.bind_world(world)
 			var times := PackedInt64Array()
@@ -643,6 +683,8 @@ func profile_battle(size: int) -> void:
 	var times := PackedInt64Array()
 	var units_us := 0
 	var dt := 1.0 / Engine.physics_ticks_per_second
+	for _warm in 15:
+		step(dt, false)
 	for frame in 180:
 		var start := Time.get_ticks_usec()
 		units_us += step(dt, true)

@@ -376,11 +376,18 @@ static func _generate_twin_bridges(map: BattleMap, rng: RandomNumberGenerator) -
 	_paint_circle(map, Vector2i(42, 42), 5, GameData.TileType.GRASS)
 	paint_ore_patch(map, Vector2i(42, 42), 3, GameData.TileType.GEM, rng)
 
-	# Connecting roads
-	_paint_road_line(map, map.player_spawn, Vector2i(25, 58))
-	_paint_road_line(map, Vector2i(25, 58), Vector2i(42, 42))
-	_paint_road_line(map, Vector2i(42, 42), Vector2i(58, 25))
-	_paint_road_line(map, Vector2i(58, 25), map.enemy_spawn)
+	# Approach each deck perpendicular to the river, then turn toward the island.
+	for bridge in map.bridges:
+		var c := map.world_to_cell(bridge.center)
+		var direction := 1 if c.x < c.y else -1
+		var approach := Vector2i(4, 4) * direction
+		var bend := Vector2i(4, 7) * direction
+		var spawn := map.player_spawn if direction > 0 else map.enemy_spawn
+		_paint_road_line(map, spawn, c + bend)
+		_paint_road_line(map, c + bend, c + approach)
+		_paint_road_line(map, c + approach, c - approach)
+		_paint_road_line(map, c - approach, c - bend)
+		_paint_road_line(map, c - bend, Vector2i(42, 42) + Vector2i(-5, 2) * direction)
 
 	# Symmetric starter ore & expansion ore
 	_paint_symmetric_ore(map, Vector2i(19, 73), 4, GameData.TileType.ORE, rng)

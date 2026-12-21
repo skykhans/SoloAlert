@@ -23,6 +23,14 @@ func _ready() -> void:
 	fullscreen.toggled.connect(func(on): size_box.disabled = on)
 	size_box.disabled = fullscreen.button_pressed
 	box.add_child(fullscreen)
+	var smooth_cam := CheckButton.new()
+	smooth_cam.text = "平滑镜头跳转"
+	smooth_cam.button_pressed = Profile.option("smooth_camera", false)
+	box.add_child(smooth_cam)
+	var right_click := CheckButton.new()
+	right_click.text = "右键下令（现代 RTS）"
+	right_click.button_pressed = Profile.option("right_click_orders", false)
+	box.add_child(right_click)
 	var grid := GridContainer.new()
 	grid.columns = 3
 	grid.add_theme_constant_override("h_separation", 8)
@@ -51,6 +59,8 @@ func _ready() -> void:
 		Profile.config.set_value("options", "keys", draft)
 		Profile.config.set_value("options", "size", size_box.selected)
 		Profile.config.set_value("options", "fullscreen", fullscreen.button_pressed)
+		Profile.config.set_value("options", "smooth_camera", smooth_cam.button_pressed)
+		Profile.config.set_value("options", "right_click_orders", right_click.button_pressed)
 		Profile.config.save(Profile.FILE)
 		Profile.apply_display()
 	)

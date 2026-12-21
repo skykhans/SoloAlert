@@ -24,6 +24,7 @@ enum CursorMode {
 }
 
 const MatchReport := preload("res://scripts/world/systems/match_report.gd")
+const MatchOutcome := preload("res://scripts/world/systems/match_outcome.gd")
 var report := MatchReport.new()
 var combat_rng := RandomNumberGenerator.new()
 var ai_rng := RandomNumberGenerator.new()
@@ -65,6 +66,8 @@ var _units_by_team: Dictionary = {} # int -> Array[Unit]
 var _buildings_by_team: Dictionary = {} # int -> Array[Building]
 var _unit_counts: Dictionary = {} # int -> Dictionary[String, int]
 var _bldg_counts: Dictionary = {} # int -> Dictionary[String, int]
+var _site_agents: Array[Unit] = [] # spies, engineers, and tesla troopers for O(k) building-loss cleanup
+var _ai_obs_cache: Dictionary = {} # side -> {time, contacts, contact_set} shared across allied AIs per tick
 var _empty_units: Array[Unit] = []
 var _empty_buildings: Array[Building] = []
 var _buckets: Dictionary:
@@ -100,10 +103,13 @@ var _last_select_key: int = -1
 var _last_select_time: int = 0
 var _hq_cycle_idx: int = 0
 var _harv_cycle_idx: int = 0
+var _harvest_warning := ""
 
 var _fog_timer: float = 0.0
+var _fog_specials: Array[Building] = []
 var _victory_timer: float = 0.0
 var _low_power_warned: bool = false
+var base_alerts := {}
 var last_alert_pos: Vector2 = Vector2.ZERO
 var battle_log: Array[Dictionary] = []
 var rally_ping := Vector2.ZERO
@@ -168,6 +174,7 @@ func start_match(config: Dictionary) -> void:
 	chrono_origin = Vector2.INF
 	cursor_mode = CursorMode.NORMAL
 	_low_power_warned = false
+	base_alerts.clear()
 	last_alert_pos = Vector2.ZERO
 	alert_ping_timer = 0.0
 	_alert_notify_cd = 0.0
@@ -387,6 +394,8 @@ func _clear_world() -> void:
 	_last_select_key = -1
 	_hq_cycle_idx = 0
 	_harv_cycle_idx = 0
+	_harvest_warning = ""
+	tactical_overlay.preview_slots.clear()
 	_fog_timer = 0.0
 	_victory_timer = 0.0
 	_sensor_warnings.clear()
@@ -412,6 +421,9 @@ func _clear_world() -> void:
 	_buildings_by_team.clear()
 	_unit_counts.clear()
 	_bldg_counts.clear()
+	_fog_specials.clear()
+	_site_agents.clear()
+	_ai_obs_cache.clear()
 	spatial.clear()
 	selected_entities.clear()
 	control_groups.clear()
@@ -506,9 +518,13 @@ func _register_unit(u: Unit) -> void:
 		counts = {}
 		_unit_counts[t] = counts
 	counts[u.entity_id] = int(counts.get(u.entity_id, 0)) + 1
+	if (u.entity_id == "spy" or u.can_capture or u.entity_id == "tesla_trooper") and not _site_agents.has(u):
+		_site_agents.append(u)
 	u._registered = true
 
 func _unregister_unit_from(u: Unit, t: int) -> void:
+	if u.entity_id == "spy" or u.can_capture or u.entity_id == "tesla_trooper":
+		_site_agents.erase(u)
 	if _units_by_team.has(t):
 		var arr: Array[Unit] = _units_by_team[t]
 		var idx := u._team_idx
@@ -546,10 +562,14 @@ func _register_building(b: Building) -> void:
 		_bldg_counts[t] = counts
 	counts[b.entity_id] = int(counts.get(b.entity_id, 0)) + 1
 	b._registered = true
+	if b.entity_id in ["spy_satellite", "shroud_generator", "sensor"]:
+		_fog_specials.append(b)
 	if b._b_bucket < 0:
 		spatial.index_building(b)
 
 func _unregister_building_from(b: Building, t: int) -> void:
+	if b.entity_id in ["spy_satellite", "shroud_generator", "sensor"]:
+		_fog_specials.erase(b)
 	if _buildings_by_team.has(t):
 		var arr: Array[Building] = _buildings_by_team[t]
 		var idx := b._team_idx
@@ -662,6 +682,11 @@ func find_nearest_refinery(t: int, from_pos: Vector2, teleport := false, speed :
 				var travel := 0.0 if teleport else maxf(0.0, d - b.radius - 32.0) / speed
 				var queue := b.unload_queue()
 				var wait := 0.0 if queue.is_empty() else queue.size() * Unit.UNLOAD_SECONDS - queue[0]._unload_tick
+				# Trucks already on approach occupy the next unloading slots.
+				for truck in _team_units_ref(t):
+					if truck.order_mode != Unit.OrderMode.RETURN_ORE or truck.target_refinery != b or truck.unload_since >= 0 or truck.cargo <= 0: continue
+					var arrival := 0.0 if truck.faction == "allied" else maxf(0.0, truck.position.distance_to(b.position) - b.radius - 32.0) / truck.move_speed
+					if arrival <= travel: wait = maxf(wait, arrival) + Unit.UNLOAD_SECONDS
 				eta = maxf(travel, wait)
 			if (eta < best_time or (eta == best_time and d < best_d)) and battle_map.approach_point(from_pos, b.position, b.radius + 32.0, teleport) != Vector2.INF:
 				best_time = eta
@@ -1008,6 +1033,11 @@ func notify_under_attack(ent: EntityBase) -> void:
 		return
 	last_alert_pos = ent.position
 	alert_ping_timer = 4.5
+	if ent is Building:
+		var dir := Vector2.ZERO
+		if is_instance_valid(ent.last_attacker):
+			dir = Vector2.from_angle(snappedf(ent.position.angle_to_point(ent.last_attacker.position), PI / 4.0))
+		base_alerts[ent.position] = {"direction": dir, "until": elapsed_time + 12.0}
 	if not _recent_attack_near(ent.position):
 		log_event(tr("LOG_ATTACK") % ent.display_name, ent.position, Color.SALMON, true)
 	if _alert_notify_cd <= 0.0:
@@ -1015,6 +1045,32 @@ func notify_under_attack(ent: EntityBase) -> void:
 		AudioSynth.play("alert", 0.0)
 		AudioSynth.play_eva("base_under_attack", true)
 		status_message.emit(tr("BATTLE_ATTACKED") % [ent.display_name, Profile.key_name(KEY_SPACE)], Color(1.0, 0.34, 0.28))
+
+func _check_harvesters() -> void:
+	var reason := ""
+	var point := Vector2.ZERO
+	if count_unit_type(0, "harvester") > 0:
+		for u in _team_units_ref(0):
+			if not u.can_harvest: continue
+			if u.order_mode == Unit.OrderMode.IDLE:
+				reason = "HARVEST_PAUSED"
+			elif u.waiting_for_ore_route():
+				if u.order_mode == Unit.OrderMode.RETURN_ORE:
+					reason = "HARVEST_NO_REFINERY"
+				else:
+					# A fresh truck or a completed unload has not searched for ore yet.
+					if u._repath_timer <= 0.0 or not u.path.is_empty(): continue
+					reason = "HARVEST_DEPLETED" if battle_map.ore_amounts.is_empty() else "HARVEST_NO_ORE"
+			else: continue
+			point = u.position
+			break
+	if reason == _harvest_warning: return
+	_harvest_warning = reason
+	if reason.is_empty(): return
+	_harv_cycle_idx = 0
+	var text := tr("HARVEST_WARNING") % [tr(reason), Profile.key_name(KEY_N)]
+	log_event(text, point, Color.GOLD)
+	status_message.emit(text, Color.GOLD)
 
 func _recent_attack_near(point: Vector2) -> bool:
 	for event in battle_log:
@@ -1077,7 +1133,8 @@ func _remove_entity(ent: EntityBase) -> void:
 	if ent.is_building():
 		var b := ent as Building
 		buildings.erase(b)
-		for agent in units:
+		for agent in _site_agents:
+			if not is_instance_valid(agent) or not agent.is_alive: continue
 			if agent.entity_id == "spy" or agent.can_capture: agent.cancel_site_orders(b)
 			if b.entity_id == "tesla_coil" and agent.entity_id == "tesla_trooper": agent.cancel_charging(b)
 		_ensure_primary(b.team, b.entity_id, b.faction)
@@ -1115,6 +1172,7 @@ func _process(delta: float) -> void:
 	if match_ended or team_state.is_empty():
 		return
 	elapsed_time += delta
+	_ai_obs_cache.clear()
 	report.sample(self)
 	battle_map.advance_water_and_wind(elapsed_time)
 	if elapsed_time >= _next_autosave and not _autosave.is_started():
@@ -1123,6 +1181,9 @@ func _process(delta: float) -> void:
 	if rally_seconds > 0.0:
 		rally_seconds = maxf(0.0, rally_seconds - delta)
 		tactical_overlay.queue_redraw()
+	if not base_alerts.is_empty():
+		for point in base_alerts.keys():
+			if base_alerts[point].until <= elapsed_time: base_alerts.erase(point)
 	if alert_ping_timer > 0.0:
 		alert_ping_timer = maxf(0.0, alert_ping_timer - delta)
 	if _alert_notify_cd > 0.0:
@@ -1140,6 +1201,7 @@ func _process(delta: float) -> void:
 	_victory_timer += delta
 	if _victory_timer >= 0.65 or elapsed_time >= MATCH_LIMIT:
 		_victory_timer = 0.0
+		_check_harvesters()
 		_check_win_loss()
 
 	if cursor_mode != CursorMode.NORMAL or _box_selecting or not selected_entities.is_empty():
@@ -1148,40 +1210,53 @@ func _process(delta: float) -> void:
 func shroud_zones(observer: int) -> Array:
 	var zones := []
 	if fog_of_war.fog_enabled:
-		for b in buildings:
+		for b in _fog_specials:
 			if b.entity_id == "shroud_generator" and b.is_alive and not allied(observer, b.team) and b.is_powered():
-				zones.append({"cell": battle_map.world_to_cell(b.position), "sight": b.sight_range})
+				var s: int = b.sight_range
+				zones.append({"cell": battle_map.world_to_cell(b.position), "sight": s, "r2": s * s})
 	return zones
 
 func _inside_shroud(pos: Vector2, zones: Array) -> bool:
 	if zones.is_empty(): return false
 	var cell := battle_map.world_to_cell(pos)
 	for zone in zones:
-		var s: int = zone.sight
-		if cell.distance_squared_to(zone.cell) <= s * s: return true
+		var r2: int = zone.r2 if zone.has("r2") else int(zone.sight) * int(zone.sight)
+		if cell.distance_squared_to(zone.cell) <= r2: return true
 	return false
 
 func _update_fog() -> void:
 	var satellite := false
-	for b in buildings:
-		if b.is_alive and allied(b.team, 0) and b.entity_id == "spy_satellite" and b.is_powered():
-			satellite = true
-			break
-	var zones := shroud_zones(0)
-	if fog_of_war.fog_enabled:
-		fog_of_war.recompute_from_entities(buildings, units, self, satellite, zones)
+	var zones := []
 	var prev_warn_count := _sensor_warnings.size()
 	_sensor_warnings.clear()
+	var fog_on := fog_of_war.fog_enabled
+	for b in _fog_specials:
+		if not is_instance_valid(b) or not b.is_alive:
+			continue
+		var is_ally := allied(b.team, 0)
+		if b.entity_id == "spy_satellite":
+			if is_ally and not satellite and b.is_powered():
+				satellite = true
+		elif b.entity_id == "shroud_generator":
+			if fog_on and not is_ally and b.is_powered():
+				var s: int = b.sight_range
+				zones.append({"cell": battle_map.world_to_cell(b.position), "sight": s, "r2": s * s})
+		elif b.entity_id == "sensor":
+			if is_ally:
+				_sensor_warnings.merge(incoming_orders(b))
+	if fog_on:
+		fog_of_war.recompute_from_entities(buildings, units, self, satellite, zones)
+	var has_zones := not zones.is_empty()
 	for b in buildings:
 		var is_ally := allied(b.team, 0)
-		b.visible = is_ally
-		if is_ally and b.entity_id == "sensor":
-			_sensor_warnings.merge(incoming_orders(b))
-		if is_ally: continue
-		if not fog_of_war.fog_enabled:
+		if is_ally:
 			b.visible = true
 			continue
-		if not fog_of_war.is_cell_explored(battle_map.world_to_cell(b.position)) and _inside_shroud(b.position, zones):
+		if not fog_on:
+			b.visible = true
+			continue
+		b.visible = false
+		if has_zones and not fog_of_war.is_cell_explored(battle_map.world_to_cell(b.position)) and _inside_shroud(b.position, zones):
 			continue
 		for dy in b.grid_size.y:
 			if b.visible: break
@@ -1199,23 +1274,25 @@ func incoming_orders(sensor: Building) -> Dictionary:
 	var reach2 := reach * reach
 	var tile2 := float(GameData.TILE_SIZE * GameData.TILE_SIZE)
 	var spos := sensor.position
-	for u in units:
-		if not u.is_alive or allied(sensor.team, u.team) or u.returning: continue
-		var goal: Vector2
-		match u.order_mode:
-			Unit.OrderMode.ATTACK_TARGET, Unit.OrderMode.CAPTURE_OR_REPAIR:
-				if not is_instance_valid(u.target_entity) or not u.target_entity.is_alive or not allied(sensor.team, u.target_entity.team): continue
-				goal = u.target_entity.position
-			Unit.OrderMode.FOLLOW:
-				if not is_instance_valid(u.leader) or not u.leader.is_alive or not allied(u.team, u.leader.team): continue
-				goal = u.leader.position
-			Unit.OrderMode.ATTACK_GROUND, Unit.OrderMode.ATTACK_MOVE, Unit.OrderMode.MOVE, Unit.OrderMode.PATROL:
-				goal = u.target_pos
-			_: continue
-		if goal.distance_squared_to(spos) > reach2 or u.position.distance_squared_to(goal) < tile2: continue
-		if u.hidden_from(sensor.team): continue
-		var cell := battle_map.world_to_cell(goal)
-		if not warnings.has(cell): warnings[cell] = goal.direction_to(u.position)
+	for t: int in _units_by_team:
+		if allied(sensor.team, t): continue
+		for u: Unit in _units_by_team[t]:
+			if not u.is_alive or u.returning: continue
+			var goal: Vector2
+			match u.order_mode:
+				Unit.OrderMode.ATTACK_TARGET, Unit.OrderMode.CAPTURE_OR_REPAIR:
+					if not is_instance_valid(u.target_entity) or not u.target_entity.is_alive or not allied(sensor.team, u.target_entity.team): continue
+					goal = u.target_entity.position
+				Unit.OrderMode.FOLLOW:
+					if not is_instance_valid(u.leader) or not u.leader.is_alive or not allied(u.team, u.leader.team): continue
+					goal = u.leader.position
+				Unit.OrderMode.ATTACK_GROUND, Unit.OrderMode.ATTACK_MOVE, Unit.OrderMode.MOVE, Unit.OrderMode.PATROL:
+					goal = u.target_pos
+				_: continue
+			if goal.distance_squared_to(spos) > reach2 or u.position.distance_squared_to(goal) < tile2: continue
+			if u.hidden_from(sensor.team): continue
+			var cell := battle_map.world_to_cell(goal)
+			if not warnings.has(cell): warnings[cell] = goal.direction_to(u.position)
 	return warnings
 
 func remaining_bases(t: int) -> int:
@@ -1226,89 +1303,22 @@ func remaining_bases(t: int) -> int:
 	return total
 
 static func score(stats: Dictionary) -> int:
-	return int(stats.units_killed) * 40 + int(stats.buildings_destroyed) * 250 + int(stats.credits_earned) / 25
+	return MatchOutcome.score(stats)
 
 func surviving_sides() -> Dictionary:
-	var bases := {}
-	for t in team_state:
-		var count := remaining_bases(t)
-		if count > 0:
-			var side := team_side(t)
-			bases[side] = bases.get(side, 0) + count
-	return bases
+	return MatchOutcome.surviving_sides(self)
 
 func leading_side(bases: Dictionary) -> int:
-	var leader := DRAW
-	var high := -1
-	var most_bases := 0
-	for side in bases:
-		var totals := {"units_killed": 0, "buildings_destroyed": 0, "credits_earned": 0}
-		for t in team_state:
-			if team_side(t) != side: continue
-			for key in totals:
-				totals[key] += int(team_state[t].stats[key])
-		var points := score(totals)
-		if points > high or (points == high and bases[side] > most_bases):
-			high = points
-			most_bases = bases[side]
-			leader = side
-		elif points == high and bases[side] == most_bases:
-			leader = DRAW
-	return leader
+	return MatchOutcome.leading_side(self, bases)
 
 func _check_win_loss() -> void:
-	if match_ended: return
-	var bases := surviving_sides()
-	var player_side := team_side(0)
-	var timed := bases.size() > 1 and bases.has(player_side) and elapsed_time >= MATCH_LIMIT
-	if bases.size() > 1 and bases.has(player_side) and not timed:
-		var out := remaining_bases(0) == 0 and _team_units_ref(0).is_empty() and not _team_buildings_ref(0).any(func(b): return not b.passengers.is_empty())
-		if not out: spectating = false
-		elif not spectating:
-			spectating = true
-			_clear_selection()
-			set_cursor_mode(CursorMode.NORMAL)
-			status_message.emit(tr("BATTLE_SPECTATOR"), Color.SKY_BLUE)
-		return
-	var winner := leading_side(bases)
-	var victory := winner == player_side
-	var draw := timed and winner == DRAW
-	match_ended = true
-	if not draw:
-		var cue := "victory" if victory else "defeat"
-		AudioSynth.play(cue + "_stinger")
-		AudioSynth.play_eva(cue, true)
-	report.sample(self, true)
-	var summary := _build_summary(victory)
-	summary.timed = timed
-	summary.draw = draw
-	match_finished.emit(victory, summary)
+	MatchOutcome.check_win_loss(self)
 
 func _sum_alliance_stats(ally_with_player: bool) -> Dictionary:
-	var totals := {"units_built": 0, "units_lost": 0, "units_killed": 0, "buildings_built": 0, "buildings_destroyed": 0, "credits_earned": 0, "ore_delivered": 0, "ore_bonus": 0}
-	for t in team_state:
-		if allied(GameData.Team.PLAYER, t) != ally_with_player:
-			continue
-		var st: Dictionary = team_state[t].get("stats", {})
-		for k: String in totals:
-			totals[k] = int(totals[k]) + int(st.get(k, 0))
-	return totals
+	return MatchOutcome.sum_alliance_stats(self, ally_with_player)
 
 func _build_summary(victory: bool) -> Dictionary:
-	var standings := []
-	for t in team_state:
-		var stats: Dictionary = team_state[t].stats
-		standings.append({"seat":t, "side":team_side(t), "country":team_state[t].country, "color":color_index(t), "points":score(stats), "stats":stats})
-	standings.sort_custom(func(a,b): return a.points > b.points if a.points != b.points else a.seat < b.seat)
-	return {
-		"standings": standings,
-		"victory": victory,
-		"elapsed": elapsed_time,
-		"player_stats": team_state[GameData.Team.PLAYER]["stats"],
-		"enemy_stats": team_state[GameData.Team.ENEMY]["stats"] if team_state.has(GameData.Team.ENEMY) else _sum_alliance_stats(false),
-		"ally_stats": _sum_alliance_stats(true),
-		"opponent_stats": _sum_alliance_stats(false),
-	}
+	return MatchOutcome.build_summary(self, victory)
 
 # -----------------------------------------------------------------------------
 # Player Input, Selection & Command Delegation

@@ -17,7 +17,13 @@ $ExePath = Join-Path $SourceDir "SoloAlert.exe"
 $ZipPath = Join-Path $StageDir ("SoloAlert_v{0}_Portable.zip" -f $AppVersion)
 $SetupPath = Join-Path $StageDir "SoloAlert_Setup.exe"
 
-Write-Host "=== [1/5] 检查 Godot 4.7.2 环境 ===" -ForegroundColor Cyan
+$GitRev = ""
+try {
+    $rev = (& git -C $ProjectRoot rev-parse --short HEAD 2>$null)
+    if ($LASTEXITCODE -eq 0 -and $rev) { $GitRev = $rev.Trim() }
+} catch {}
+$BuildLabel = if ($GitRev) { "v$AppVersion ($GitRev)" } else { "v$AppVersion" }
+Write-Host "=== [1/5] 检查 Godot 4.7.2 环境 · 构建版本 $BuildLabel ===" -ForegroundColor Cyan
 . (Join-Path $ProjectRoot 'tests\_common.ps1')
 $GodotExe = Resolve-GodotExe $GodotExe
 

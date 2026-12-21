@@ -168,6 +168,21 @@ msgstr "强火"
 msgid "CMD_FORMATION"
 msgstr "队形"
 
+msgid "CMD_AGGRESSIVE"
+msgstr "主动迎敌"
+
+msgid "CMD_SILENT"
+msgstr "停火"
+
+msgid "CMD_INJURED"
+msgstr "筛选伤兵"
+
+msgid "HUD_GROUP_STRENGTH"
+msgstr "%d 队 · %d 个单位 · 剩余生命 %d%%"
+
+msgid "HUD_ROOKIE"
+msgstr "新兵"
+
 msgid "CMD_GUARD"
 msgstr "警戒"
 
@@ -263,6 +278,12 @@ msgstr "选中基地车，再点车身或按部署键展开建造厂"
 
 msgid "HARVEST_MINING"
 msgstr "正在采矿"
+
+msgid "HARVEST_DEPLETED"
+msgstr "矿区已枯竭"
+
+msgid "HARVEST_WARNING"
+msgstr "矿车闲置 · %s  [%s] 定位"
 
 msgid "HARVEST_NO_ORE"
 msgstr "等待可达的矿点"
@@ -622,7 +643,7 @@ msgid "ORDER_ASSIGNED"
 msgstr "已安排 %d/%d"
 
 msgid "ORDER_ATTACK_MOVE"
-msgstr "攻击移动模式: 左键点击目标区域"
+msgstr "点敌人集火，点空地沿途交战"
 
 msgid "ORDER_COUNT"
 msgstr " · %d 个单位"

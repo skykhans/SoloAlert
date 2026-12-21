@@ -231,6 +231,15 @@ func _draw() -> void:
 	draw_line(center, center + beam, Color("79ffbc55"), 1.5)
 
 	# Under-attack pulsing tactical ping
+	for point: Vector2 in world_ref.base_alerts:
+		var ping := point * Vector2(sx, sy)
+		var direction: Vector2 = world_ref.base_alerts[point].direction
+		var tint := Color("ff714d", 0.78 + 0.22 * sin(world_ref.elapsed_time * 7.0))
+		draw_arc(ping, 6, 0, TAU, 20, tint, 2.0)
+		if direction == Vector2.ZERO: continue
+		var tip := ping + direction * 8
+		draw_line(tip, ping + direction * 23, tint, 2.5)
+		draw_polyline([tip + direction.rotated(-0.62) * 8, tip, tip + direction.rotated(0.62) * 8], tint, 2.5)
 	if world_ref.alert_ping_timer > 0.0 and world_ref.last_alert_pos != Vector2.ZERO:
 		var ap := Vector2(world_ref.last_alert_pos.x * sx, world_ref.last_alert_pos.y * sy)
 		var pulse_t: float = fmod(Time.get_ticks_msec() * 0.003, 1.0)

@@ -34,7 +34,7 @@ const TERRAIN_HINTS := {
 	GameData.TileType.POOL: "水潭 · 禁止通行和建造",
 }
 # Direct TileType -> TileSet column lookup (-1 = no overlay tile).
-const TILE_TO_COL := [-1, -1, -1, -1, 0, -1, 1, 2, 3, -1, -1, -1, -1, -1, -1, -1]
+const TILE_TO_COL := [-1, -1, -1, -1, -1, -1, 0, 1, 2, -1, -1, -1, -1, -1, -1, -1]
 const CARDINALS := [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]
 const WATER_EXIT_OFFSETS := [Vector2i(0,-1), Vector2i(1,-1), Vector2i(2,0), Vector2i(2,1), Vector2i(1,2), Vector2i(0,2), Vector2i(-1,1), Vector2i(-1,0)]
 
@@ -685,27 +685,53 @@ func _draw() -> void:
 	draw_texture_rect(_ground, Rect2(Vector2.ZERO, get_world_size()), false)
 
 func _draw_shore_overlay() -> void:
+	# The small river runs diagonally, the large map's crossings run east-west.
+	var angle := PI / 4.0 if side == W else 0.0
+	var layer := _shore_overlay
 	for br in bridges:
-		if not bool(br["intact"]):
-			for c: Vector2i in br["cells"]:
-				var wp := Vector2(c.x * TS + 16, c.y * TS + 16)
-				_shore_overlay.draw_circle(wp, 5.0, Color(0.22, 0.24, 0.28, 0.80))
-				_shore_overlay.draw_line(wp - Vector2(7, 5), wp + Vector2(7, 5), Color(0.68, 0.42, 0.18, 0.85), 2.0)
-			continue
+		var span := Rect2()
 		for c: Vector2i in br.cells:
-			for direction in CARDINALS:
-				if get_tile(c + direction) != GameData.TileType.WATER: continue
-				var edge := cell_to_world(c) + Vector2(direction) * (TS / 2 - 2)
-				var along := Vector2(direction).orthogonal()
-				var start := edge - along * TS * 0.5
-				var end := edge + along * TS * 0.5
-				var normal := Vector2(direction)
-				if direction == Vector2i.DOWN or direction == Vector2i.RIGHT:
-					_shore_overlay.draw_line(start + normal * 9, end + normal * 9, Color("16283163"), 10)
-					_shore_overlay.draw_line(start + normal * 4, end + normal * 4, Color("374045"), 7)
-				_shore_overlay.draw_line(start, end, Color("434744"), 5)
-				_shore_overlay.draw_line(start - normal, end - normal, Color("b8b09a"), 2)
-				_shore_overlay.draw_line(edge - along * 3, edge + along * 3, Color("d3a652"), 4)
-		if float(br["hp"]) < float(br["max_hp"]) * 0.75:
-			var cp: Vector2 = br["center"]
-			_shore_overlay.draw_line(cp - Vector2(22, 8), cp + Vector2(18, 12), Color(0.10, 0.08, 0.08, 0.75), 3.0)
+			span = span.expand((cell_to_world(c) - br.center).rotated(-angle))
+		span = span.grow(TS * 0.5)
+		layer.draw_set_transform(br.center + span.get_center().rotated(angle), angle)
+		var half := span.size * 0.5
+		var deck := Rect2(-half, span.size)
+		if br.intact:
+			layer.draw_rect(Rect2(-half + Vector2(4, 9).rotated(-angle), span.size), Color("101b2459"))
+			layer.draw_rect(deck, Color("66665d"))
+			var road := Rect2(-half.x, -TS * 2, span.size.x, TS * 4)
+			layer.draw_rect(road, Color("484c4b"))
+			layer.draw_texture_rect(SpriteAtlas.get_terrain_grain(), deck, false, Color("d6cdb51c"))
+			for x in range(TS, int(span.size.x), TS):
+				layer.draw_line(Vector2(x - half.x, -half.y), Vector2(x - half.x, half.y), Color("1d202342"), 1)
+			layer.draw_dashed_line(Vector2(-half.x, 0), Vector2(half.x, 0), Color("f3ce7bce"), 2, 13)
+			for y in [-45, -21, 21, 45]:
+				layer.draw_line(Vector2(-half.x, y), Vector2(half.x, y), Color("16191623"), 7)
+			if br.hp < br.max_hp * 0.75:
+				layer.draw_polyline(PackedVector2Array([Vector2(-26,-16), Vector2(-6,4), Vector2(5,-3), Vector2(23,18)]), Color("271f1dd0"), 3)
+		for edge: int in [-1, 1]:
+			# Concrete abutments remain on both banks when the span is destroyed.
+			var bank := Vector2((half.x - 4) * edge, 0)
+			var end := Vector2(0, half.y)
+			layer.draw_line(bank - end, bank + end, Color("363938"), 11)
+			layer.draw_dashed_line(bank - end, bank + end, Color("858372"), 7, 3)
+			if not br.intact:
+				for y in range(9, int(span.size.y), 18):
+					var base := bank + Vector2(0, y - half.y)
+					var tip := base + Vector2(-edge * (8 + hash(y * edge) % 24), 5)
+					layer.draw_line(base, tip, Color("302e2b"), 8)
+					layer.draw_line(base, tip, Color("986849"), 3)
+					layer.draw_line(base, base.lerp(tip, 0.47), Color("585650"), 15)
+				continue
+			var rail: float = (half.y - 4) * edge
+			var a := Vector2(-half.x, rail)
+			var b := Vector2(half.x, rail)
+			layer.draw_line(a + Vector2.DOWN * 5, b + Vector2.DOWN * 5, Color("252d30"), 9)
+			layer.draw_line(a, b, Color("363c3e"), 8)
+			layer.draw_dashed_line(a, b, Color("d6a147"), 6, 9)
+			layer.draw_line(a + Vector2.UP * 4, b + Vector2.UP * 4, Color("c5c4ab"), 2)
+			for x in range(8, int(span.size.x), TS):
+				var post := a + Vector2(x, -4)
+				layer.draw_rect(Rect2(post - Vector2(4, 4), Vector2(9, 12)), Color("242d32"))
+				layer.draw_rect(Rect2(post - Vector2(3, 5), Vector2(7, 6)), Color("b2b3a4"))
+			layer.draw_line(Vector2(-half.x, edge * TS * 2), Vector2(half.x, edge * TS * 2), Color("d9d2bca6"), 2)

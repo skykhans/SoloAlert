@@ -3,10 +3,11 @@ extends Camera2D
 ## Fixed-scale battlefield camera with manual panning and edge scrolling.
 
 const DEPTH := 0.72
-const FIELD_ZOOM := Vector2(1.32, 1.32 * DEPTH)
+const FIELD_ZOOM := Vector2(1.0, DEPTH) * 1.5
 const PAN_SPEED: float = 820.0
-const EDGE_MARGIN: float = 14.0
-const FOLLOW_MARGIN := Vector2(180, 140)
+const EDGE_MARGIN := 48.0
+const EDGE_SPEED := 1080.0
+const FOLLOW_FRACTION := 0.30
 const SIDEBAR_WIDTH: float = 304.0
 
 var world_bounds: Vector2 = Vector2.ONE * GameData.MAP_WIDTH * GameData.TILE_SIZE
@@ -17,6 +18,8 @@ var _right_dragging := false
 var _right_origin := Vector2.ZERO
 var _shake_strength: float = 0.0
 var _follow_offset := Vector2.ZERO
+var _edge_velocity := Vector2.ZERO
+var _glide_target := Vector2.INF
 
 func _ready() -> void:
 	make_current()
@@ -26,17 +29,25 @@ func configure_bounds(size: Vector2) -> void:
 	world_bounds = size
 	zoom = FIELD_ZOOM
 	_follow_offset = Vector2.ZERO
+	_edge_velocity = Vector2.ZERO
+	_glide_target = Vector2.INF
 	_middle_dragging = false
 	_right_down = false
 	_shake_strength = 0.0
 	offset = Vector2.ZERO
-	_clamp_position()
+	position = _bounded(position)
 
 func jump_to(world_pos: Vector2) -> void:
 	_follow_offset = Vector2.ZERO
-	position = world_pos
-	_clamp_position()
+	_edge_velocity = Vector2.ZERO
+	_glide_target = Vector2.INF
+	position = _bounded(world_pos)
 	force_update_scroll()
+
+func glide_to(world_pos: Vector2) -> void:
+	_follow_offset = Vector2.ZERO
+	_edge_velocity = Vector2.ZERO
+	_glide_target = _bounded(world_pos)
 
 func add_shake(amount: float) -> void:
 	_shake_strength = minf(24.0, _shake_strength + amount)
@@ -63,6 +74,8 @@ func handle_camera_input(event: InputEvent) -> bool:
 
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT]:
+		_edge_velocity = Vector2.ZERO
+		_follow_offset = Vector2.ZERO
 		_middle_dragging = false
 		_right_down = false
 		_right_dragging = false
@@ -81,7 +94,8 @@ func track_movement(origin: Vector2, dest: Vector2) -> void:
 	if not Rect2(Vector2.ZERO, field).has_point(pixel): return
 	var movement := dest - origin
 	pixel += movement * zoom
-	var outwards := pixel - pixel.clamp(FOLLOW_MARGIN, field - FOLLOW_MARGIN)
+	var margin := field * FOLLOW_FRACTION
+	var outwards := pixel - pixel.clamp(margin, field - margin)
 	# Use the leading unit on each axis, so larger groups don't scroll faster.
 	if movement.x * outwards.x > 0 and absf(outwards.x) > absf(_follow_offset.x):
 		_follow_offset.x = outwards.x
@@ -93,15 +107,23 @@ static func edge_direction(pixel: Vector2, size: Vector2) -> Vector2:
 	var direction := Vector2.ZERO
 	var field_right := size.x - SIDEBAR_WIDTH
 	var right := field_right if pixel.x <= field_right else size.x
-	direction.x = smoothstep(1.0, EDGE_MARGIN, pixel.x) - smoothstep(1.0, EDGE_MARGIN, right - pixel.x)
-	direction.y = smoothstep(1.0, EDGE_MARGIN, pixel.y) - smoothstep(1.0, EDGE_MARGIN, size.y - pixel.y)
+	direction.x = smoothstep(3.0, EDGE_MARGIN, pixel.x) - smoothstep(3.0, EDGE_MARGIN, right - pixel.x)
+	direction.y = smoothstep(3.0, EDGE_MARGIN, pixel.y) - smoothstep(3.0, EDGE_MARGIN, size.y - pixel.y)
+	return direction
+
+func scroll_at(pixel: Vector2) -> Vector2:
+	if not edge_scroll_enabled or _middle_dragging or _right_down: return Vector2.ZERO
+	var direction := edge_direction(pixel, get_viewport_rect().size)
+	if direction == Vector2.ZERO: return direction
+	var next := _bounded(position + direction.sign())
+	if next.x == position.x: direction.x = 0
+	if next.y == position.y: direction.y = 0
 	return direction
 
 func _process(delta: float) -> void:
 	var move_vec := Input.get_vector("cam_left", "cam_right", "cam_up", "cam_down")
-	if edge_scroll_enabled and not _middle_dragging and not _right_down and DisplayServer.window_is_focused():
-		move_vec += edge_direction(get_viewport().get_mouse_position(), get_viewport_rect().size)
-	_pan(move_vec, delta / Engine.time_scale)
+	var edge := scroll_at(get_viewport().get_mouse_position()) if DisplayServer.window_is_focused() else Vector2.ZERO
+	_pan(move_vec, delta / Engine.time_scale, edge)
 
 	if _shake_strength > 0.1:
 		offset = Vector2(randf_range(-_shake_strength, _shake_strength), randf_range(-_shake_strength, _shake_strength))
@@ -110,26 +132,34 @@ func _process(delta: float) -> void:
 		_shake_strength = 0.0
 		offset = Vector2.ZERO
 
-func _pan(direction: Vector2, seconds: float) -> void:
+func _pan(direction: Vector2, seconds: float, edge := Vector2.ZERO) -> void:
 	var pan := direction.limit_length() * PAN_SPEED * seconds
-	if pan == Vector2.ZERO and not _middle_dragging and not _right_down and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-		pan = (_follow_offset * (1.0 - exp(-seconds * 10.0))).limit_length(PAN_SPEED * seconds)
-	_follow_offset = Vector2.ZERO
+	if direction == Vector2.ZERO and edge != Vector2.ZERO:
+		_edge_velocity = _edge_velocity.lerp(edge.limit_length() * EDGE_SPEED, 1.0 - exp(-seconds * 16.0))
+		pan = _edge_velocity * seconds
+	else:
+		_edge_velocity = Vector2.ZERO
+	if pan == Vector2.ZERO and _glide_target != Vector2.INF:
+		var remaining := _glide_target - position
+		if remaining.length_squared() < 9.0:
+			jump_to(_glide_target)
+		else:
+			position = _bounded(position + remaining * (1.0 - exp(-seconds * 12.0)))
+			force_update_scroll()
+		return
+	if pan == Vector2.ZERO and edge_scroll_enabled and not _middle_dragging and not _right_down and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		# Keep the remaining distance between physics ticks and ease to rest on arrival.
+		pan = (_follow_offset * (1.0 - exp(-seconds * 7.0))).limit_length(PAN_SPEED * seconds)
+		_follow_offset -= pan
+		if _follow_offset.length_squared() < 0.25: _follow_offset = Vector2.ZERO
+	else:
+		_follow_offset = Vector2.ZERO
 	if pan != Vector2.ZERO:
-		jump_to(position + pan / zoom)
+		_glide_target = Vector2.INF
+		position = _bounded(position + pan / zoom)
+		force_update_scroll()
 
-func _clamp_position() -> void:
-	var vp_size: Vector2 = get_viewport_rect().size / zoom
-	var extra_right: float = SIDEBAR_WIDTH / zoom.x
-	var min_x: float = vp_size.x * 0.5
-	var max_x: float = world_bounds.x + extra_right - vp_size.x * 0.5
-	var min_y: float = vp_size.y * 0.5
-	var max_y: float = world_bounds.y - vp_size.y * 0.5
-	if max_x < min_x:
-		position.x = (world_bounds.x + extra_right) * 0.5
-	else:
-		position.x = clampf(position.x, min_x, max_x)
-	if max_y < min_y:
-		position.y = world_bounds.y * 0.5
-	else:
-		position.y = clampf(position.y, min_y, max_y)
+func _bounded(point: Vector2) -> Vector2:
+	var extent := world_bounds + Vector2(SIDEBAR_WIDTH / zoom.x, 0)
+	var half := (get_viewport_rect().size / zoom).min(extent) * 0.5
+	return point.clamp(half, extent - half)

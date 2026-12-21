@@ -1,6 +1,7 @@
 extends "res://tests/lib/feature_test_base.gd"
 
 func run_suite() -> void:
+	verify_stances()
 	verify_orders()
 	verify_combat_orders()
 	verify_group_orders()
@@ -17,6 +18,57 @@ func run_suite() -> void:
 	verify_cannon_range()
 	verify_backup_power()
 	await verify_detonation_after_attacker_loss()
+
+func verify_stances() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "troops":0, "fog_enabled":false})
+	var map := w.battle_map
+	for x in range(24, 45):
+		for y in range(37, 44): map.set_tile(Vector2i(x, y), GameData.TileType.GRASS)
+	var start := map.cell_to_world(Vector2i(26, 40))
+	var tank := w.spawn_unit(0, "grizzly_tank", start)
+	var target := w.spawn_unit(1, "rhino_tank", start + Vector2.RIGHT * 300)
+	w._add_to_selection(tank)
+	w.command(KEY_G)
+	tank._physics_process(0.05)
+	check(tank.target_entity == null and tank.position == start, "Area guard waits for a nearer target")
+	w.command(KEY_Z)
+	tank._physics_process(0.05)
+	check(tank.target_entity == target and tank.position.x > start.x, "Aggressive stance pursues beyond area guard range")
+	target.position = start + Vector2.RIGHT * 120
+	w.command(KEY_J)
+	for i in 8: tank._physics_process(0.05)
+	check(tank.target_entity == null and w.fx._projectiles.is_empty(), "Hold fire suppresses automatic acquisition")
+	tank.issue(Unit.OrderMode.ATTACK_TARGET, target)
+	tank._physics_process(0.05)
+	check(target.incoming_damage > 0.0, "Manual focus overrides hold fire")
+	var other := w.spawn_unit(1, "rhino_tank", start + Vector2.RIGHT * 170)
+	var infantry := w.spawn_unit(1, "conscript", start + Vector2.RIGHT * 75)
+	target.hp = 1.0
+	var wingman := w.spawn_unit(0, "grizzly_tank", start + Vector2.DOWN * 32)
+	wingman._scan_timer = 0.0
+	wingman.order_move(start + Vector2(300,32))
+	wingman._physics_process(0.05)
+	check(wingman.position.x > start.x and wingman.target_entity == infantry and wingman._fire_cd > 0.0, "Turret fires on the move and skips a doomed tank")
+	w.fx.clear_all()
+	check(target.incoming_damage == 0.0 and infantry.incoming_damage == 0.0, "Removing in-flight shells releases their damage reservations")
+	w.command(KEY_S)
+	tank.issue(Unit.OrderMode.ATTACK_TARGET, target)
+	w._remove_entity(target)
+	tank._physics_process(0.05)
+	check(tank.target_entity == null, "Lost focus cannot redirect the current shot")
+	tank._physics_process(0.05)
+	check(tank.target_entity == other, "Next scan prefers another armored threat over closer infantry")
+	w.fx._suppress_infantry(infantry.position, 0, 60.0)
+	check(infantry._prone > 1.0, "Artillery near miss suppresses infantry")
+	w.command(KEY_G)
+	w._add_to_selection(wingman)
+	wingman.hp *= 0.5
+	w.command(KEY_U)
+	check(w.selected_entities == [wingman], "Injured filter narrows the current squad")
+	var blocker := w.spawn_unit(0, "grizzly_tank", start + Vector2(260, 32))
+	wingman.position = blocker.position - Vector2.RIGHT * 25
+	wingman._physics_process(0.05)
+	check(blocker.order_mode == Unit.OrderMode.MOVE and blocker.target_pos.y != blocker.position.y, "An idle vehicle yields sideways to a column")
 
 func verify_detonation_after_attacker_loss() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":3032, "fog_enabled":false})
@@ -97,11 +149,17 @@ func verify_combat_orders() -> void:
 	check(a._scan_timer == 0.0, "Attack move immediately checks for nearby targets")
 	w.formation = 3
 	w.place_building(0, "wall", Vector2i(35, 40), true)
-	w._formation_order(squad, dest, Unit.OrderMode.MOVE, false)
-	check(a.can_travel_to(a.target_pos) and b.can_travel_to(b.target_pos) and map.world_to_cell(a.target_pos) != map.world_to_cell(b.target_pos), "Blocked formation slots resolve to distinct accessible cells")
-	var enemy := w.spawn_unit(1, "conscript", start + Vector2(96, 0))
 	w._clear_selection()
 	for u in squad: w._add_to_selection(u)
+	w.tactical_overlay.update_preview(dest, 0.1)
+	var preview := w.tactical_overlay.preview_slots
+	check(a.order_mode == Unit.OrderMode.ATTACK_MOVE and a.target_pos == dest, "Preview leaves existing orders untouched")
+	w._formation_order(squad, dest, Unit.OrderMode.MOVE, false)
+	check(preview == PackedVector2Array([a.target_pos, b.target_pos]), "Preview and actual slots agree around obstacles")
+	w.tactical_overlay.update_preview(Vector2.INF, 0.01)
+	check(w.tactical_overlay.preview_slots.is_empty(), "Leaving the move cursor clears the preview immediately")
+	check(a.can_travel_to(a.target_pos) and b.can_travel_to(b.target_pos) and map.world_to_cell(a.target_pos) != map.world_to_cell(b.target_pos), "Blocked formation slots resolve to distinct accessible cells")
+	var enemy := w.spawn_unit(1, "conscript", start + Vector2(96, 0))
 	w._try_order(enemy.position, enemy, false)
 	check(a.target_entity == enemy and b.target_entity == enemy, "Both tanks focus the selected target")
 	check(a.path.is_empty() and b.path.is_empty(), "In-range focus fire does not route the squad into the target")
@@ -142,6 +200,14 @@ func verify_group_orders() -> void:
 	runner.issue(Unit.OrderMode.MOVE, end)
 	runner.issue(Unit.OrderMode.MOVE, start, true)
 	w._clear_selection()
+	w._add_to_selection(runner)
+	for point in [map.cell_to_world(Vector2i(35, 42)), across]:
+		w.camera.jump_to(point)
+		mouse_order(point)
+		mouse_order(point, MOUSE_BUTTON_LEFT, Vector2(8, 2))
+		check(runner.selected and w.selected_entities == [runner] and runner.target_pos == end and runner.orders.size() == 1, "Unreachable click and slight drag keep the squad and queued route at %s" % point)
+	mouse_order(across, MOUSE_BUTTON_RIGHT)
+	check(w.selected_entities.is_empty(), "Explicit cancel still clears an unreachable order selection")
 	w._add_to_selection(runner)
 	w._add_to_selection(scout)
 	w._formation_order(w._get_selected_units(), across, Unit.OrderMode.PATROL, false)
@@ -461,6 +527,12 @@ func verify_elite_weapons() -> void:
 	w.fx.clear_all()
 	infantry._aim_and_fire_pos(launcher.position, infantry.def_data.weapon, 0.05, launcher)
 	check(w.fx._beams.size() == 3 and w.fx._projectiles[0].rank == 2, "Elite rifle fire uses a three-ray muzzle flash and upgraded tracer")
+	w.fx.clear_all()
+	w.fire_weapon(launcher, tank, launcher.def_data.weapon, launcher.position)
+	w.fx._update_projectiles(w.fx._projectiles[0].dur * 0.5)
+	check(w.save_match() and w.load_match(), "Save and restore missiles in flight")
+	var missile := w.fx._interceptables[0]
+	check(missile.ground_pos.is_equal_approx(missile.start.lerp(missile.end, 0.5)) and missile.pos.y < missile.ground_pos.y, "Interception uses the restored ground track below the missile")
 
 func verify_specialist_weapons() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})

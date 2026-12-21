@@ -38,6 +38,8 @@ var _pow_prod: int = 30
 var _pow_cons: int = 0
 
 # Selection and orders
+var _groups := {}
+var _stances := {}
 var _selection_panel: PanelContainer
 var _selection_portrait: Button
 var _portrait_overlay: ColorRect
@@ -341,7 +343,41 @@ func _build_readouts(readouts: MarginContainer) -> void:
 	_selection_panel.custom_maximum_size.x = 478
 	_selection_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_selection_panel.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.READOUT))
-	readouts.add_child(_selection_panel)
+	var bottom := VBoxContainer.new()
+	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bottom.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	bottom.size_flags_vertical = Control.SIZE_SHRINK_END
+	readouts.add_child(bottom)
+	bottom.add_child(_selection_panel)
+	var controls := HBoxContainer.new()
+	controls.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bottom.add_child(controls)
+	for key in [KEY_S, KEY_G, KEY_Z, KEY_J, KEY_U]:
+		var button := Button.new()
+		button.add_theme_font_size_override("font_size", 14)
+		button.pressed.connect(func(): world_ref.command(key))
+		button.toggle_mode = key != KEY_U
+		button.hide()
+		controls.add_child(button)
+		_stances[key] = button
+	var groups := HBoxContainer.new()
+	groups.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bottom.add_child(groups)
+	for i in 10:
+		var number := (i + 1) % 10
+		var button := Button.new()
+		button.custom_minimum_size = Vector2(68, 36)
+		button.add_theme_font_size_override("font_size", 14)
+		button.pressed.connect(func(): world_ref.commands.select_control_group(number, Input.is_key_pressed(KEY_SHIFT)))
+		var bar := ColorRect.new()
+		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bar.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+		bar.offset_top = -4
+		bar.offset_bottom = -1
+		button.add_child(bar)
+		button.hide()
+		groups.add_child(button)
+		_groups[number] = [button, bar]
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 16)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -547,6 +583,32 @@ func _refresh_hud() -> void:
 	_refresh_selection_panel()
 
 func _refresh_selection_panel() -> void:
+	var squad := world_ref.commands.get_selected_units()
+	for key in _stances:
+		var button: Button = _stances[key]
+		button.visible = not squad.is_empty()
+		if not button.visible: continue
+		button.text = tr(Profile.COMMANDS[key]) + " " + Profile.key_name(key)
+		if key != KEY_U:
+			button.set_pressed_no_signal(squad.all(func(u): return Unit.STANCE_LABELS[u.stance] == Profile.COMMANDS[key]))
+	for number in _groups:
+		var button: Button = _groups[number][0]
+		var count := 0
+		var hp := 0.0
+		var total := 0.0
+		for member in world_ref.control_groups.get(number, []):
+			if not is_instance_valid(member) or not member.is_alive or member.team != 0: continue
+			count += 1
+			hp += member.hp
+			total += member.max_hp
+		button.visible = count > 0
+		if count == 0: continue
+		var ratio := hp / total
+		button.text = "%d ×%d" % [number, count]
+		button.tooltip_text = tr("HUD_GROUP_STRENGTH") % [number, count, roundi(ratio * 100)]
+		var bar: ColorRect = _groups[number][1]
+		bar.anchor_right = ratio
+		bar.color = Color("ef684b") if ratio < 0.35 else (Color("ffbf4b") if ratio < 0.65 else Color("7bd784"))
 	_selection_panel.visible = SelectionInspector.refresh(world_ref, _selection_title, _selection_detail, _cmd_deploy_btn)
 	_cmd_deploy_btn.visible = not _cmd_deploy_btn.disabled
 	var selected := world_ref.selected_entities

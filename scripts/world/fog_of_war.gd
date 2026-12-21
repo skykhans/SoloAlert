@@ -24,6 +24,8 @@ var _source_max_sight: PackedByteArray = PackedByteArray()
 var _active_cells: PackedInt32Array = PackedInt32Array()
 var _coverage_delta := PackedInt32Array()
 var _prev_state: PackedByteArray = PackedByteArray()
+var _vis_y0: int = 0
+var _vis_y1: int = -1
 
 func _ready() -> void:
 	_sprite = Sprite2D.new()
@@ -41,6 +43,8 @@ func _resize(new_side: int) -> void:
 	state.resize(side * side)
 	state.fill(Vis.UNEXPLORED)
 	_prev_state = state.duplicate()
+	_vis_y0 = 0
+	_vis_y1 = -1
 	_coverage_delta.resize(side * (side + 1))
 	_source_max_sight.resize(side * side)
 	_source_max_sight.fill(0)
@@ -67,17 +71,25 @@ func set_fog_enabled(enabled: bool, new_side := side) -> void:
 	visible = enabled
 	if not enabled:
 		state.fill(Vis.VISIBLE)
+		_vis_y0 = 0
+		_vis_y1 = side - 1
 		version += 1
 	else:
 		state.fill(Vis.UNEXPLORED)
+		_vis_y0 = 0
+		_vis_y1 = -1
 		_sync_image(true)
 
 func reset_fog() -> void:
 	if fog_enabled:
 		state.fill(Vis.UNEXPLORED)
+		_vis_y0 = 0
+		_vis_y1 = -1
 		_sync_image(true)
 	else:
 		state.fill(Vis.VISIBLE)
+		_vis_y0 = 0
+		_vis_y1 = side - 1
 		version += 1
 
 func reveal_circle(center_cell: Vector2i, radius_tiles: int, visibility := Vis.VISIBLE) -> void:
@@ -88,6 +100,13 @@ func reveal_circle(center_cell: Vector2i, radius_tiles: int, visibility := Vis.V
 	var cy := center_cell.y
 	var y0 := maxi(0, cy - radius_tiles)
 	var y1 := mini(side - 1, cy + radius_tiles)
+	if visibility == Vis.VISIBLE:
+		if _vis_y1 < 0:
+			_vis_y0 = y0
+			_vis_y1 = y1
+		else:
+			if y0 < _vis_y0: _vis_y0 = y0
+			if y1 > _vis_y1: _vis_y1 = y1
 	for y in range(y0, y1 + 1):
 		var dx_max: int = spans[y - cy + radius_tiles]
 		var x0 := maxi(0, cx - dx_max)
@@ -99,10 +118,17 @@ func reveal_circle(center_cell: Vector2i, radius_tiles: int, visibility := Vis.V
 func _begin_recompute(satellite: bool, jammers: Array) -> void:
 	if satellite:
 		state.fill(Vis.VISIBLE)
+		_vis_y0 = 0
+		_vis_y1 = side - 1
 	else:
-		for i in side * side:
-			if state[i] == Vis.VISIBLE:
-				state[i] = Vis.SHROUD
+		if _vis_y1 >= _vis_y0:
+			var i0 := _vis_y0 * side
+			var i1 := (_vis_y1 + 1) * side
+			for i in range(i0, i1):
+				if state[i] == Vis.VISIBLE:
+					state[i] = Vis.SHROUD
+		_vis_y0 = 0
+		_vis_y1 = -1
 	for jammer in jammers:
 		reveal_circle(jammer.cell, jammer.sight, Vis.UNEXPLORED)
 
@@ -183,9 +209,19 @@ func _reveal_sources() -> void:
 	for y in side:
 		var coverage := 0
 		var row := y * side
+		var row_lit := false
 		for i in range(row, row + side):
 			coverage += _coverage_delta[i + y]
-			if coverage > 0: state[i] = Vis.VISIBLE
+			if coverage > 0:
+				state[i] = Vis.VISIBLE
+				row_lit = true
+		if row_lit:
+			if _vis_y1 < 0:
+				_vis_y0 = y
+				_vis_y1 = y
+			else:
+				if y < _vis_y0: _vis_y0 = y
+				if y > _vis_y1: _vis_y1 = y
 
 func is_cell_visible(c: Vector2i) -> bool:
 	if not fog_enabled:

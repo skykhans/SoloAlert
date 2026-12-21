@@ -74,7 +74,10 @@ func objective_value(target: EntityBase) -> float:
 		"refinery", "harvester": return 2500.0 if ai.style == 1 else 1400.0
 		"nuclear_reactor", "power_plant": return 1500.0
 		"con_yard", "war_factory", "airfield", "air_base": return 1300.0
-	return 1000.0 if target.is_building() else 100.0
+	var base := 1000.0 if target.is_building() else 100.0
+	if target is Unit and not target.is_air and not target._is_naval and target.on_highland():
+		base += 150.0
+	return base
 
 func coordinate_army() -> void:
 	var w: BattleWorld = ai.world_ref
@@ -83,6 +86,7 @@ func coordinate_army() -> void:
 	if bases.is_empty(): return
 	var troops: Array[Unit] = w.get_team_units(t)
 	var intel := _assess_threats_and_targets(bases, troops)
+	if intel.threat == Vector2.ZERO: _regroup_survivors(troops, intel.home)
 	var forces := _classify_troops(troops, intel)
 	var available: Array[Unit] = forces.available
 	var aircraft: Array[Unit] = forces.aircraft
@@ -109,11 +113,53 @@ func coordinate_army() -> void:
 	if w.elapsed_time > 900.0 and intel.threat == Vector2.ZERO and not ai._crossing.is_empty():
 		available = ai._naval.stage_reinforcements(available, troops)
 		forces.available = available
+	if intel.threat == Vector2.ZERO and ai._attack_cd <= 0.0 and available.size() >= 4 and ai.difficulty != "easy":
+		for other: SkirmishAI in w.commanders.values():
+			if other == ai or not w.allied(other.team, t) or other._offensive.is_empty(): continue
+			var plan := other._offensive
+			if w.elapsed_time - plan.start > 7.0: continue
+			if send_support(plan.point) > 0:
+				ai._attack_cd = 10.0
+				return
 	var searching: bool = pursue_base and ai._known_bases.is_empty() and intel.threat == Vector2.ZERO
 	if (intel.objective == Vector2.ZERO or searching) and (not available.is_empty() or not aircraft.is_empty()) and ai._scout_cd <= 0.0:
 		_dispatch_scouts(available, aircraft)
 		return
 	_launch_attack_wave(intel, forces)
+
+func _regroup_survivors(troops: Array[Unit], home: Vector2) -> void:
+	if ai._offensive.is_empty(): return
+	var w: BattleWorld = ai.world_ref
+	var wave := ai._offensive
+	var age: float = w.elapsed_time - wave.start
+	if age > 45.0:
+		ai._offensive.clear()
+		return
+	if age < 3.0 or w.elapsed_time > 900.0: return
+	var survivors: Array[Unit] = []
+	for u in troops:
+		if u.is_air or u._is_naval or u.can_harvest: continue
+		if u.order_mode == Unit.OrderMode.ATTACK_MOVE and u.target_pos == wave.point:
+			survivors.append(u)
+		elif u.order_mode == Unit.OrderMode.ATTACK_TARGET and is_instance_valid(u.target_entity) and u.target_entity.position.distance_squared_to(wave.point) < 9216.0:
+			survivors.append(u)
+	if survivors.size() * 2 > wave.size_sent: return
+	if survivors.is_empty():
+		ai._offensive.clear()
+		return
+	var opponents := 0
+	for contact in ai._contacts:
+		if contact is Unit and contact._aw_valid and contact.position.distance_squared_to(wave.point) < 160000.0: opponents += 1
+	if opponents <= survivors.size(): return
+	for unit in survivors:
+		var bay := w.find_first_building(ai.team, "hospital" if unit.is_infantry else "service")
+		if bay != null and EntityBase.Logistics.can_service(bay, unit) and EntityBase.Logistics.service_point(bay, unit) != Vector2.INF:
+			unit.issue(Unit.OrderMode.SEEK_SERVICE, bay)
+		else:
+			var regroup := w.battle_map.approach_point(unit.position, home, 128.0)
+			if regroup != Vector2.INF: unit.issue(Unit.OrderMode.MOVE, regroup)
+	ai._attack_cd = 14.0
+	ai._offensive.clear()
 
 func _collect_defense_sites(bases: Array[Building]) -> Dictionary:
 	var w: BattleWorld = ai.world_ref
@@ -123,7 +169,7 @@ func _collect_defense_sites(bases: Array[Building]) -> Dictionary:
 	var protected_site := home
 	var sites: Array[Building] = []
 	for b: Building in bases:
-		if _KEY_SITES.has(b.entity_id):
+		if _KEY_SITES.has(b.entity_id) or b.entity_id in GameData.POWER_COOLDOWNS or b.entity_id == "tech_center":
 			sites.append(b)
 		if b.entity_id == "sensor" and threat == Vector2.ZERO:
 			var alerts: Dictionary = w.incoming_orders(b)
@@ -133,9 +179,11 @@ func _collect_defense_sites(bases: Array[Building]) -> Dictionary:
 	if sites.is_empty(): sites.append(bases[0])
 	var my_side: int = w.team_side(t)
 	var allied_yards: Array[Building] = []
-	for b: Building in w.buildings:
-		if b.team != t and b.entity_id == "con_yard" and b._side == my_side:
-			allied_yards.append(b)
+	for ot: int in w._buildings_by_team:
+		if ot == t or w.team_side(ot) != my_side: continue
+		for b: Building in w._buildings_by_team[ot]:
+			if b.is_alive and (b.entity_id == "con_yard" or b.entity_id in GameData.POWER_COOLDOWNS):
+				allied_yards.append(b)
 	return {"home": home, "threat": threat, "protected_site": protected_site, "sites": sites, "allied_yards": allied_yards}
 
 func _find_sample_ground(troops: Array[Unit]) -> Unit:
@@ -177,7 +225,10 @@ func _assess_threats_and_targets(bases: Array[Building], troops: Array[Unit]) ->
 			var near_any_site := false
 			for site: Building in sites:
 				var d := site.position.distance_squared_to(tpos)
-				if d < site_threat_r2: near_any_site = true
+				if d >= site_threat_r2: continue
+				near_any_site = true
+				if site.entity_id in GameData.POWER_COOLDOWNS: d *= 0.36
+				elif site.entity_id in ["con_yard", "nuclear_reactor", "tech_center"]: d *= 0.68
 				if d >= threat_distance: continue
 				threat_distance = d
 				threat = tpos
@@ -527,7 +578,7 @@ func _launch_attack_wave(intel: Dictionary, forces: Dictionary) -> void:
 				chrono_squad.append(u)
 		if chrono_squad.size() >= 3 or (chrono_squad.size() >= 2 and w.elapsed_time > 240.0):
 			w.fire_power(t, "chronosphere", objective, chrono_squad)
-	var focus := primary != null and primary.entity_id in ["harvester", "mcv"]
+	var focus := primary != null and primary.entity_id in ["harvester", "mcv", "power_plant", "nuclear_reactor"]
 	var spearhead: Unit
 	for armor in main_force:
 		if armor.entity_id in ["type99", "grizzly_tank", "rhino_tank", "apocalypse_tank"] and (spearhead == null or armor.position.distance_squared_to(objective) < spearhead.position.distance_squared_to(objective)):
@@ -541,6 +592,8 @@ func _launch_attack_wave(intel: Dictionary, forces: Dictionary) -> void:
 		else: u.issue(Unit.OrderMode.ATTACK_MOVE, objective)
 		sent += 1
 	if sent > 0:
+		if sent >= 4:
+			ai._offensive = {"point":objective, "start":w.elapsed_time, "size_sent":sent}
 		var base_cd := 22.0 if ai.difficulty == "easy" else (14.0 if ai.difficulty == "normal" else 10.0)
 		ai._attack_cd = base_cd * ([1.0, 0.75, 1.25][ai.style])
 		if w.elapsed_time > 900.0: ai._attack_cd *= 0.25 if sent >= ai._wave_threshold else 0.5
