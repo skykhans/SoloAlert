@@ -207,6 +207,7 @@ static func known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
 				factories["factory_%d_%d" % [site.gx, site.gy]] = site.get("faction")
 		var cursor = state.get("funding_cursor", 0)
 		if not Validation._finite_number(cursor) or cursor != int(cursor) or cursor < 0 or cursor >= state.queues.size(): return false
+		var assigned := {}
 		for line in state.queues:
 			if line not in GameData.TRACKS and not factories.has(line): return false
 			var track: String = line if line in GameData.TRACKS else "vehicle"
@@ -230,6 +231,9 @@ static func known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
 				if not valid_origin(entry, item, state): return false
 				if line != track and entry.get("factory") != line: return false
 				if entry.has("factory") and (track != "vehicle" or not factories.has(entry.factory) or factories[entry.factory] != entry.get("faction")): return false
+				if entry.has("factory"):
+					if assigned.get(entry.factory, line) != line: return false
+					assigned[entry.factory] = line
 				if item.get("requires_plan", false) and entry.id not in state.stolen_plans: return false
 				if GameData.production_track(entry.id) != track or (structure and item.tab not in ["main", "defense"]): return false
 				if entry.cost != item.cost or not is_equal_approx(entry.duration, item.build_time): return false

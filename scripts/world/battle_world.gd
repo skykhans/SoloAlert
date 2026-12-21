@@ -683,10 +683,13 @@ func find_nearest_refinery(t: int, from_pos: Vector2, teleport := false, speed :
 				var queue := b.unload_queue()
 				var wait := 0.0 if queue.is_empty() else queue.size() * Unit.UNLOAD_SECONDS - queue[0]._unload_tick
 				# Trucks already on approach occupy the next unloading slots.
+				var arrivals: Array[float] = []
 				for truck in _team_units_ref(t):
 					if truck.order_mode != Unit.OrderMode.RETURN_ORE or truck.target_refinery != b or truck.unload_since >= 0 or truck.cargo <= 0: continue
-					var arrival := 0.0 if truck.faction == "allied" else maxf(0.0, truck.position.distance_to(b.position) - b.radius - 32.0) / truck.move_speed
-					if arrival <= travel: wait = maxf(wait, arrival) + Unit.UNLOAD_SECONDS
+					var arrival := 0.0 if truck.faction == "allied" else maxf(0.0, truck.position.distance_to(b.position) - b.radius - 32.0) / (truck.move_speed * truck.get_speed_mult())
+					if arrival <= travel: arrivals.append(arrival)
+				arrivals.sort()
+				for arrival in arrivals: wait = maxf(wait, arrival) + Unit.UNLOAD_SECONDS
 				eta = maxf(travel, wait)
 			if (eta < best_time or (eta == best_time and d < best_d)) and battle_map.approach_point(from_pos, b.position, b.radius + 32.0, teleport) != Vector2.INF:
 				best_time = eta
@@ -1028,15 +1031,15 @@ func log_event(text: String, point: Vector2, color: Color, attack := false) -> v
 	if battle_log.size() > 30: battle_log.pop_back()
 	event_log_changed.emit()
 
-func notify_under_attack(ent: EntityBase) -> void:
+func notify_under_attack(ent: EntityBase, attacker: EntityBase = null) -> void:
 	if ent == null or not is_instance_valid(ent):
 		return
 	last_alert_pos = ent.position
 	alert_ping_timer = 4.5
 	if ent is Building:
 		var dir := Vector2.ZERO
-		if is_instance_valid(ent.last_attacker):
-			dir = Vector2.from_angle(snappedf(ent.position.angle_to_point(ent.last_attacker.position), PI / 4.0))
+		if is_instance_valid(attacker) and attacker.position != ent.position:
+			dir = Vector2.from_angle(snappedf(ent.position.angle_to_point(attacker.position), PI / 4.0))
 		base_alerts[ent.position] = {"direction": dir, "until": elapsed_time + 12.0}
 	if not _recent_attack_near(ent.position):
 		log_event(tr("LOG_ATTACK") % ent.display_name, ent.position, Color.SALMON, true)
@@ -1161,7 +1164,7 @@ func request_support(point: Vector2) -> void:
 	rally_seconds = 15.0
 	var sent := 0
 	for t in commanders:
-		if allied(0, t): sent += commanders[t]._tactical.send_support(point)
+		if allied(0, t): sent += commanders[t]._tactical.send_support(point, _team_units_ref(t))
 	status_message.emit(tr("BATTLE_PING") % sent, Color.AQUAMARINE)
 	log_event(tr("BATTLE_PING") % sent, point, Color.AQUAMARINE)
 	AudioSynth.play("move")

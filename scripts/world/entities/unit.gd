@@ -77,6 +77,7 @@ var gripped_by: Unit
 var _blink_cd: float = 0.0
 
 var stance := Stance.HOLD
+var offensive_start := -1.0
 var focus_armor := ""
 var drive_weight := 1.0
 var yield_until := 0.0
@@ -644,7 +645,7 @@ func _physics_process(delta: float) -> void:
 	var previous_speed := _ground_speed
 	var moved := _run_order(delta)
 	if can_crush and visible and not is_air and not _is_naval and not cloaked:
-		if previous_speed == 0.0 and moved and _exit_time <= 0.0:
+		if previous_speed == 0.0 and moved and _exit_time <= 0.0 and _fx._visible_rect().has_point(position):
 			_fx.spawn_smoke(position - Vector2.from_angle(_hull_angle) * radius, false, false, 4.0, 0.52)
 		elif previous_speed > move_speed * 0.42 and (not moved or _ground_speed <= move_speed * 0.42):
 			_fx.brake_dust(position, Vector2.from_angle(_hull_angle))
@@ -699,6 +700,7 @@ func _resume_orders(delta: float) -> void:
 		# A cancelled focus order must not redirect the same shot to another target.
 		_scan_timer = delta
 	if order_mode == OrderMode.IDLE and orders.is_empty() and stance in [Stance.GUARD, Stance.AGGRESSIVE]:
+		pace = 0.0
 		target_pos = position
 		order_mode = OrderMode.GUARD
 	if order_mode == OrderMode.IDLE and not orders.is_empty() and (not _is_wing or ready_for_orders()):
@@ -1025,7 +1027,9 @@ func _engage_enemy(w: Dictionary, delta: float) -> bool:
 		return false
 	else:
 		var leash := 288.0 if stance == Stance.AGGRESSIVE else 160.0
-		var can_pursue := order_mode != OrderMode.GUARD or position.distance_squared_to(target_pos) < leash * leash
+		var post_distance := position.distance_squared_to(target_pos)
+		var returning_to_post := _path_goal == target_pos and post_distance > 144.0 and path_idx < path.size()
+		var can_pursue := order_mode != OrderMode.GUARD or (not returning_to_post and post_distance < leash * leash)
 		var close_attack := order_mode != OrderMode.IDLE and (_is_guard_dog or _is_squid) and d2 <= float(sight_range * GameData.TILE_SIZE) * float(sight_range * GameData.TILE_SIZE)
 		var adv_r := maxf(eff_r + 120.0, guard_radius()) if stance == Stance.AGGRESSIVE else eff_r + 120.0
 		var advancing := (order_mode == OrderMode.ATTACK_MOVE or order_mode == OrderMode.PATROL or order_mode == OrderMode.GUARD) and d2 <= adv_r * adv_r

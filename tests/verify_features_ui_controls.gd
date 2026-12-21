@@ -9,6 +9,7 @@ func run_suite() -> void:
 	await verify_portraits()
 	verify_battlefield_cursor()
 	verify_focus_target()
+	verify_field_feedback()
 	verify_deployment_motion()
 	await verify_controls()
 	verify_edge_follow()
@@ -713,6 +714,36 @@ func verify_focus_target() -> void:
 	press_key(KEY_G)
 	tank._physics_process(0.05)
 	check(tank.order_mode == Unit.OrderMode.GUARD and tank.target_entity == enemy, "Guard immediately acquires a nearby hostile vehicle")
+
+func verify_field_feedback() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "troops":0, "fog_enabled":false})
+	var field := main._world_viewport_catcher
+	for frames in [field.Cursors.movements, field.Cursors.targets, field.Cursors.wrenches]:
+		check(frames.size() == 4 and frames[0].get_image().get_data() != frames[2].get_image().get_data(), "Command cursor animation changes the rendered pixels")
+	var center := w.battle_map.cell_to_world(Vector2i(35, 54))
+	w.camera.jump_to(center)
+	var tank := w.spawn_unit(0, "grizzly_tank", center)
+	var partner := w.spawn_unit(0, "grizzly_tank", center + Vector2.DOWN * 48)
+	var enemy := w.spawn_unit(1, "rhino_tank", center + Vector2.RIGHT * 128)
+	var hint := field._get_tooltip(w.get_canvas_transform() * enemy.selection_position())
+	check(hint.contains(enemy.display_name) and hint.contains(GameData.FACTIONS[enemy.faction].short_name) and hint.contains("%d/%d" % [enemy.hp, enemy.max_hp]), "Enemy tooltip shows type, faction and health")
+	w._clear_selection()
+	w._add_to_selection(tank)
+	w._add_to_selection(partner)
+	partner.hp *= 0.5
+	press_key(KEY_3, true)
+	w.command(KEY_Z)
+	hud._refresh_selection_panel()
+	check(hud._groups[3][0].text == "3 ×2" and is_equal_approx(hud._groups[3][1].anchor_right, 0.75) and hud._stances[KEY_Z].button_pressed, "Group strength and active stance match the selected troops")
+	var yard := w.find_first_building(0, "con_yard")
+	var location := yard.position
+	yard.take_damage(10.0, "bullet", 1, enemy)
+	var direction := Vector2.from_angle(snappedf(location.angle_to_point(enemy.position), PI / 4.0))
+	w.fx.spawn_projectile(tank.position, enemy, enemy.position, tank.get_active_weapon(), 0, 40.0, tank)
+	var incoming := enemy.incoming_damage
+	check(incoming > 0.0 and w.save_match() and w.load_match(), "Save with an incoming shell and an active base alert")
+	check(w.base_alerts.has(location) and w.base_alerts[location].direction.is_equal_approx(direction) and is_equal_approx(w.base_alerts[location].until - w.elapsed_time, 12.0), "Radar retains attack direction and duration")
+	check(w.control_groups[3][0].stance == Unit.Stance.AGGRESSIVE and is_equal_approx(w.units.back().incoming_damage, incoming), "Load restores stances and counts each in-flight shell once")
 
 func verify_deployment_motion() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "mobile_start":true, "fog_enabled":false, "troops":0,

@@ -32,15 +32,17 @@ func restore_mining() -> bool:
 		item = "harvester"
 	elif not w.can_queue_item(t, item):
 		return false
-	var track: String = w.get_track_for_item(item)
-	var order: Dictionary = w.get_active_queue_entry(t, track)
 	var remaining: int = GameData.UNITS.harvester.cost if item == "harvester" else GameData.BUILDINGS.refinery.cost
-	if order.get("id") == item: remaining -= order.paid
+	var producing := false
 	var funds: int = w.get_credits(t)
 	var cancel := []
-	for lane in GameData.TRACKS:
+	for lane in w.team_state[t].queues:
 		var head: Dictionary = w.get_active_queue_entry(t, lane)
-		if head.is_empty() or head.id == item: continue
+		if head.is_empty(): continue
+		if head.id == item and not producing:
+			producing = true
+			remaining -= head.paid
+			continue
 		cancel.append(lane)
 		funds += head.paid
 	var sales: Array[Building] = []
@@ -59,7 +61,7 @@ func restore_mining() -> bool:
 	for lane in cancel: w.cancel_queue(t, lane)
 	for b in sales: w.sell_building(b)
 	for b: Building in w.get_team_buildings(t): b.is_repairing = false
-	if order.get("id") != item: w.enqueue_item(t, item)
+	if not producing: w.enqueue_item(t, item)
 	return true
 
 func plan_buildings() -> void:

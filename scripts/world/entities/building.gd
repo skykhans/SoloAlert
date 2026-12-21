@@ -129,8 +129,11 @@ func production_line() -> String:
 func supports_rally() -> bool:
 	return RALLY_STRUCTURES.has(entity_id)
 
+func default_rally_point() -> Vector2:
+	return position if entity_id in ["airfield", "air_base", "dock"] else position + Vector2(0, get_pixel_half_size().y + 38.0)
+
 func _reset_rally_point() -> void:
-	rally_point = position if entity_id in ["airfield", "air_base", "dock"] else position + Vector2(0, get_pixel_half_size().y + 38.0)
+	rally_point = default_rally_point()
 
 func capture_by(new_team: int) -> void:
 	team = new_team

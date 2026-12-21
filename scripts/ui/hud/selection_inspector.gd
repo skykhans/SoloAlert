@@ -35,7 +35,7 @@ static func summary(world_ref: BattleWorld, e: EntityBase, hover := false) -> St
 		vet_tag = world_ref.tr("SELECTION_ELITE")
 	if hover:
 		if e.faction in GameData.FACTIONS: team_tag += " · " + GameData.FACTIONS[e.faction].short_name
-		if vet_tag.is_empty(): vet_tag = " · " + world_ref.tr("HUD_ROOKIE")
+		if vet_tag.is_empty() and e.can_gain_xp(): vet_tag = " · " + world_ref.tr("HUD_ROOKIE")
 	return "[%s] %s%s  %d/%d" % [team_tag, e.display_name, vet_tag, int(ceil(e.hp)), int(e.max_hp)]
 
 static func _refresh_single(world_ref: BattleWorld, e: EntityBase, title_lbl: Label, detail_lbl: Label, deploy_btn: Button) -> void:

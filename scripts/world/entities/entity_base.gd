@@ -108,7 +108,7 @@ func plant_charge(attacker: EntityBase, damage: float) -> void:
 	demolition = {"left": GameData.UNITS.demolition.weapon.fuse, "damage": damage, "team": attacker.team, "attacker": attacker}
 	_wake_process()
 	if team == GameData.Team.PLAYER:
-		world_ref.notify_under_attack(self)
+		world_ref.notify_under_attack(self, attacker)
 		var response := tr("SELECTION_DEFUSE_ENGINEER") if is_building() else tr("ENTITY_REPAIR")
 		world_ref.status_message.emit(tr("ENTITY_BOMB") % [display_name, response], Color.ORANGE)
 	queue_redraw()
@@ -194,7 +194,7 @@ func take_damage(amount: float, damage_type: String, attacker_team: int, attacke
 		if is_unit() and is_instance_valid(attacker_ref) and position != attacker_ref.position:
 			_hit_direction = Vector2.from_angle(snappedf(position.angle_to_point(attacker_ref.position), PI / 4.0))
 			_direction_left = 0.55
-		world_ref.notify_under_attack(self)
+		world_ref.notify_under_attack(self, attacker_ref)
 	queue_redraw()
 	if hp <= 0.0:
 		_destroy(attacker_team)

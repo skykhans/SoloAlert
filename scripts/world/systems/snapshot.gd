@@ -3,7 +3,7 @@ extends RefCounted
 const VERSION := 8
 const COMMON := ["passengers", "iron_curtain_timer", "chrono_slow_timer", "_fire_cd", "_turret_angle"]
 const STRUCTURE := COMMON + ["oil_timer", "_smoke_timer", "_build_flash", "_repair_credit"]
-const MOBILE := COMMON + ["stance", "focus_armor", "_prone", "unsafe_ore", "avoid_until", "air_slot", "fuel", "landed", "returning", "is_air", "air_altitude", "z_index", "pace", "patrol_end", "target_ore_cell", "target_bridge_id", "_harvest_tick", "_unload_tick", "unload_since", "path", "path_idx",
+const MOBILE := COMMON + ["stance", "offensive_start", "focus_armor", "_prone", "unsafe_ore", "avoid_until", "air_slot", "fuel", "landed", "returning", "is_air", "air_altitude", "z_index", "pace", "patrol_end", "target_ore_cell", "target_bridge_id", "_harvest_tick", "_unload_tick", "unload_since", "path", "path_idx",
 	"_path_goal", "_repath_timer", "_blink_cd", "_scan_timer", "_cloak_idle_time", "cloaked", "_hull_angle", "_burst_delay",
 	"parasite_team", "parasite_faction", "parasite_hp", "parasite_rank", "parasite_xp", "_parasite_tick"]
 const WORLD := ["base_alerts", "rally_ping", "rally_seconds", "spectating", "formation", "last_alert_pos", "alert_ping_timer", "_alert_notify_cd", "_low_power_warned", "_victory_timer", "_fog_timer"]
@@ -30,6 +30,7 @@ static func _mobile_state(u: Unit) -> Dictionary:
 		"patrol_end": u.patrol_end, "is_air": u.is_air, "air_altitude": u.air_altitude, "z_index": u.z_index,
 	}
 	if u.stance != Unit.Stance.HOLD: state.stance = u.stance
+	if u.offensive_start >= 0.0: state.offensive_start = u.offensive_start
 	if not u.focus_armor.is_empty(): state.focus_armor = u.focus_armor
 	if u._prone > 0: state._prone = u._prone
 	if u.iron_curtain_timer > 0.0: state.iron_curtain_timer = u.iron_curtain_timer

@@ -34,6 +34,12 @@ func verify_stances() -> void:
 	w.command(KEY_Z)
 	tank._physics_process(0.05)
 	check(tank.target_entity == target and tank.position.x > start.x, "Aggressive stance pursues beyond area guard range")
+	tank.position = start + Vector2.RIGHT * 290
+	target.position = start + Vector2.RIGHT * 540
+	tank._physics_process(0.05)
+	for i in 12: tank._physics_process(0.05)
+	check(tank.position.x < start.x + 285 and tank._path_goal == start, "Guard continues home instead of chasing again at the leash boundary")
+	tank.position = start
 	target.position = start + Vector2.RIGHT * 120
 	w.command(KEY_J)
 	for i in 8: tank._physics_process(0.05)

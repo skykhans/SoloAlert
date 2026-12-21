@@ -134,6 +134,7 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 			if not _reference(squid, total, count) or squid == -1 or squid == i or data.units[squid - count].id != "squid": return false
 		if state.get("is_air", false) and unit.id in GameData.RIFLEMEN:
 			if not _finite_number(state.get("air_altitude")) or state.air_altitude <= 0 or state.air_altitude > Unit.DROP_HEIGHT: return false
+		if not _finite_number(state.get("offensive_start", -1.0)): return false
 		if state.has("stance") and (not state.stance is int or state.stance not in Unit.Stance.values()): return false
 		if state.has("focus_armor") and not state.focus_armor is String: return false
 		if state.has("_prone") and not _finite_number(state._prone): return false

@@ -32,7 +32,17 @@ func verify_joint_operations() -> void:
 	check(w.get_team_units(2).filter(func(u): return u.order_mode == Unit.OrderMode.ATTACK_MOVE and u.target_pos == point).size() == 2, "Ally sends half its reserve to join an offensive")
 	var lone := w.spawn_unit(1, "rhino_tank", point + Vector2.UP * 90)
 	lone.order_attack_move(point)
+	lone.offensive_start = 0.0
+	var escorts: Array[Unit] = []
+	for i in 5:
+		var escort := w.spawn_unit(1, "flak_track", point + Vector2.UP * (120 + i * 32))
+		escort.offensive_start = 0.0
+		escort.issue(Unit.OrderMode.FOLLOW, lone)
+		escorts.append(escort)
 	w.elapsed_time = 5.0
+	ai._tactical._regroup_survivors(w.get_team_units(1), home)
+	check(lone.order_mode == Unit.OrderMode.ATTACK_MOVE, "Escorts away from the objective still count as survivors")
+	for escort in escorts: escort.take_damage(10000, "bullet", 0)
 	ai._tactical._regroup_survivors(w.get_team_units(1), home)
 	check(lone.order_mode == Unit.OrderMode.MOVE and lone.target_pos.distance_to(home) < 150 and ai._attack_cd > 0, "Outnumbered survivors regroup before another push")
 	w.elapsed_time = 20.0

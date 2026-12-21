@@ -33,6 +33,8 @@ var ground_shadow: ImageTexture
 var foundation: ImageTexture
 var wake_material := ShaderMaterial.new()
 const DRIVE_FRAMES := 24
+const UNIT_SURFACE := preload("res://art/shaders/unit_surface.gdshader")
+var detail_material := ShaderMaterial.new()
 var drive_materials: Array[ShaderMaterial] = []
 var tileset: TileSet
 var _terrain_grain: ImageTexture
@@ -49,11 +51,13 @@ var _purge_scheduled: bool = false
 
 func _ready() -> void:
 	wake_material.shader = preload("res://art/shaders/wake.gdshader")
+	detail_material.shader = UNIT_SURFACE
 	# Share one rotation cycle per drive type, independent of the number of vehicles.
 	for wheels in [false, true]:
 		for frame in DRIVE_FRAMES:
 			var material := ShaderMaterial.new()
-			material.shader = preload("res://art/shaders/running_gear.gdshader")
+			material.shader = UNIT_SURFACE
+			material.set_shader_parameter("chassis", true)
 			material.set_shader_parameter("wheels", wheels)
 			material.set_shader_parameter("phase", TAU * frame / DRIVE_FRAMES)
 			drive_materials.append(material)
@@ -198,7 +202,11 @@ func get_icon(item_id: String, faction: String, country := "") -> Texture2D:
 		return _icon_cache[key]
 	var tex: Texture2D
 	var portrait := portrait_key(item_id, faction)
-	if portrait in PORTRAITS:
+	if item_id in VEHICLE_ICONS:
+		var index := VEHICLE_ICONS.find(item_id)
+		var icon := _get_sheet_image("ground").get_region(Rect2i(1024 + index * 192, 3584, 192, 192))
+		tex = _make_cameo_icon_from_images(icon, null, faction)
+	elif portrait in PORTRAITS:
 		tex = _make_cameo_icon_from_images(portrait_image(portrait), null, faction)
 	elif GameData.BUILDINGS.has(item_id):
 		var b_img := get_building_texture(item_id, faction).get_image()
@@ -212,32 +220,30 @@ func get_icon(item_id: String, faction: String, country := "") -> Texture2D:
 		else:
 			var hull := get_unit_hull(item_id, faction, black_eagle)
 			var turret := get_unit_turret(item_id, faction)
-			if item_id in GROUND_WIDTH:
-				hull_img = hull.get_image().get_region(Rect2i(240, 0, 80, 80))
+			if item_id in TRUCKS:
+				hull_img = hull.get_image().get_region(Rect2i(TRUCK_PX, 0, TRUCK_PX, TRUCK_PX))
 				if turret != null:
-					turret_img = turret.get_image().get_region(Rect2i(240, 0, 80, 80))
-			elif item_id in TRUCKS:
-				hull_img = hull.get_image().get_region(Rect2i(80, 0, 80, 80))
-				if turret != null:
-					turret_img = turret.get_image().get_region(Rect2i(240, 0, 80, 80))
+					turret_img = turret.get_image().get_region(Rect2i(fleet_frame(3, turret.get_width() / 8)))
+					turret_img.resize(TRUCK_PX, TRUCK_PX, Image.INTERPOLATE_LANCZOS)
 			else:
-				hull_img = hull.get_image().get_region(Rect2i(0, 0, 64, 64))
-				if turret != null:
-					turret_img = turret.get_image()
+				hull_img = hull.get_image().get_region(Rect2i(0, 0, CREW_PX, CREW_PX))
 		tex = _make_cameo_icon_from_images(hull_img, turret_img, faction, item_id in GROUND_TURRETS)
 	else:
 		tex = _make_solid_tex(92, 54, Color(0.2, 0.2, 0.2))
 	_icon_cache[key] = tex
 	return tex
 
-# The last block of the vehicle sheet shares space between the wall and field equipment.
+# Icons and field equipment share the final row with the last IFV mount.
+const VEHICLE_ICONS := ["grizzly_tank", "ifv", "prism_tank", "mirage_tank", "rhino_tank",
+	"apocalypse_tank", "flak_track", "tesla_tank", "type99", "hq9", "weishi", "terror_drone",
+	"tank_destroyer", "v3_launcher", "demo_truck"]
 const FIELD_PROPS := ["supply", "sandbags", "canopy", "rotor"]
 
 func get_misc(name_key: String) -> Texture2D:
 	if not _misc_cache.has(name_key):
 		var sheet := _get_sheet_image("ground")
 		for i in FIELD_PROPS.size():
-			var img := sheet.get_region(Rect2i(2688 + i * 128, 1600, 128, 128))
+			var img := sheet.get_region(Rect2i(1152 + i * 128, 3840, 128, 128))
 			img.generate_mipmaps()
 			_misc_cache[FIELD_PROPS[i]] = ImageTexture.create_from_image(img)
 	return _misc_cache[name_key]
@@ -381,7 +387,10 @@ func _fleet_portrait_image(model: String) -> Image:
 func _cell(sheet: Image, index: int, faction: String, pixels: int) -> Image:
 	var size := Vector2(sheet.get_size()) / 4.0
 	var origin := (Vector2(index % 4, index / 4) * size).round()
-	var img := sheet.get_region(Rect2i(origin, size.floor()).grow(-2))
+	return _scaled_region(sheet, Rect2i(origin, size.floor()).grow(-2), faction, pixels)
+
+func _scaled_region(sheet: Image, region: Rect2i, faction: String, pixels: int) -> Image:
+	var img := sheet.get_region(region)
 	if img.get_format() != Image.FORMAT_RGBA8:
 		img.convert(Image.FORMAT_RGBA8)
 	img.resize(pixels, pixels, Image.INTERPOLATE_LANCZOS)
@@ -421,7 +430,7 @@ func _generate_building_texture(building_id: String, faction: String) -> Texture
 		img = portrait_image(building_id)
 		img.resize(192, 192, Image.INTERPOLATE_LANCZOS)
 	elif building_id == "wall":
-		img = _paint_faction(_get_sheet_image("ground").get_region(Rect2i(2560, 1600, 112, 112)), faction)
+		img = _paint_faction(_get_sheet_image("ground").get_region(Rect2i(1024, 3840, 112, 112)), faction)
 	elif building_id in INDUSTRY:
 		img = _cell(_get_sheet_image("industry"), INDUSTRY.find(building_id), faction, 192)
 	else:
@@ -429,11 +438,16 @@ func _generate_building_texture(building_id: String, faction: String) -> Texture
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
+const TRUCK_PX := 160
+# The side-view shovel crosses the regular first column boundary in field_units.
+const TRUCK_COLUMNS := [0, 320, 627, 940, 1254]
+
 func _direction_strip(sheet: Image, row: int, faction: String) -> ImageTexture:
-	var strip := Image.create(320, 80, false, Image.FORMAT_RGBA8)
+	var strip := Image.create(4 * TRUCK_PX, TRUCK_PX, false, Image.FORMAT_RGBA8)
 	for i in 4:
-		var img := _cell(sheet, row * 4 + i, faction, 80)
-		strip.blit_rect(img, Rect2i(0, 0, 80, 80), Vector2i(i * 80, 0))
+		var region := Rect2i(TRUCK_COLUMNS[i], row * 314, TRUCK_COLUMNS[i + 1] - TRUCK_COLUMNS[i], 313)
+		var img := _scaled_region(sheet, region.grow(-2), faction, TRUCK_PX)
+		strip.blit_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), Vector2i(i * TRUCK_PX, 0))
 	strip.generate_mipmaps()
 	return ImageTexture.create_from_image(strip)
 
@@ -452,13 +466,13 @@ func _fleet_texture(model: String, faction := "") -> Texture2D:
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
-# Each PLA block has 32 views at twice the original ground sprite resolution.
+# 32 headings per block, 128px per vehicle frame and 160px on the PLA sheet.
 func _ground_texture(index: int, faction := "") -> ImageTexture:
 	var img: Image
 	if index >= 29:
 		img = _get_sheet_image("pla_armor").get_region(Rect2i(0, (index - 29) * 640, 1280, 640))
 	else:
-		img = _get_sheet_image("ground").get_region(Rect2i(index % 5 * 640, index / 5 * 320, 640, 320))
+		img = _get_sheet_image("ground").get_region(Rect2i(index % 4 * 1024, index / 4 * 512, 1024, 512))
 		if faction == "china": img = _paint_faction(img, faction)
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
@@ -485,62 +499,58 @@ func _generate_unit_hull(unit_id: String, faction: String, black_eagle: bool) ->
 	var img: Image
 	if unit_id in TINTED_MODELS:
 		var model: Array = TINTED_MODELS[unit_id]
-		img = _cell(_get_sheet_image("field_units"), model[0], faction, 64)
+		img = _cell(_get_sheet_image("field_units"), model[0], faction, CREW_PX)
 		for y in img.get_height():
 			for x in img.get_width():
 				var pixel := img.get_pixel(x, y)
 				if pixel.a > 0.5 and pixel.v > 0.35:
 					img.set_pixel(x, y, Color(pixel.lerp(model[1] * pixel.v, 0.58), pixel.a))
 	elif CREW.has(unit_id):
-		img = _cell(_get_sheet_image("field_units"), CREW[unit_id], faction, 64)
+		img = _cell(_get_sheet_image("field_units"), CREW[unit_id], faction, CREW_PX)
 	elif unit_id in SUPPORT:
-		img = _cell(_get_sheet_image("specialists"), SUPPORT.find(unit_id), faction, 64)
+		img = _cell(_get_sheet_image("specialists"), SUPPORT.find(unit_id), faction, CREW_PX)
 	if not GameData.UNITS[unit_id].get("is_air", false):
 		img = _infantry_poses(img, unit_id == "guard_dog", faction)
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
-# Keep the portrait in frame zero. Pose the thighs and shins independently,
-# planting the supporting foot while the other passes underneath the hip.
+const CREW_PX := 96
 const WALK_FRAMES := 8
 const FIRING_FRAME := WALK_FRAMES + 1
 
 func _infantry_poses(src: Image, dog: bool, faction: String) -> Image:
-	# Bake upper-left light into the silhouette once, before building the pose strip.
-	var uniform := Color("49b77c") if faction == "china" else (Color("d95343") if faction == "soviet" else Color("539ee8"))
-	for y in src.get_height():
-		for x in src.get_width():
-			var pixel := src.get_pixel(x, y)
-			if pixel.a < 0.1: continue
-			var light := 1.0 - src.get_pixel(maxi(0, x - 2), maxi(0, y - 3)).a
-			var shade := 1.0 - src.get_pixel(mini(63, x + 2), mini(63, y + 2)).a
-			if not dog and y >= 16 and y < 34 and x >= 15 and x < 39 and pixel.v > 0.18:
-				pixel = pixel.lerp(Color(uniform * (pixel.v + 0.22), pixel.a), 0.38)
-			src.set_pixel(x, y, Color(pixel.darkened(shade * 0.32).lightened(0.06 + 0.42 * light), pixel.a))
-	var strip := Image.create(64 * (FIRING_FRAME + 1), 64, false, Image.FORMAT_RGBA8)
-	strip.blit_rect(src, Rect2i(0, 0, 64, 64), Vector2i.ZERO)
-	var hip := 42 if dog else 36
-	var split := 31 if dog else 27
+	# Tint the vest without bleaching the weapon, helmet or dark seams.
+	if not dog:
+		var uniform := Color("49b77c") if faction == "china" else (Color("d95343") if faction == "soviet" else Color("539ee8"))
+		for y in range(24, 51):
+			for x in range(22, 58):
+				var pixel := src.get_pixel(x, y)
+				if pixel.a > 0.5 and pixel.v > 0.18:
+					src.set_pixel(x, y, pixel.lerp(Color(uniform * (pixel.v + 0.12), pixel.a), 0.26))
+	var strip := Image.create(CREW_PX * (FIRING_FRAME + 1), CREW_PX, false, Image.FORMAT_RGBA8)
+	strip.blit_rect(src, Rect2i(0, 0, CREW_PX, CREW_PX), Vector2i.ZERO)
+	var hip := 63 if dog else 54
+	var split := 46 if dog else 40
 	for frame in range(1, FIRING_FRAME + 1):
 		var firing := frame == FIRING_FRAME
 		var phase := TAU * (frame - 1) / WALK_FRAMES
-		var x0 := 64 * frame
-		var crouch := 3 if firing else roundi(2.0 * absf(sin(phase)))
+		var x0 := CREW_PX * frame
+		var crouch := 5 if firing else roundi(3.0 * absf(sin(phase)))
 		for leg in 2:
 			var stride := phase + PI * leg
 			var step := (1.0 if leg else -1.0) if firing else sin(stride)
 			var lift := 0.0 if firing else maxf(0, cos(stride))
 			var left := 0 if leg == 0 else split
-			var width := split if leg == 0 else 64 - split
-			for y in range(hip, 64):
-				var h := float(y - hip) / (64 - hip)
+			var width := split if leg == 0 else CREW_PX - split
+			for y in range(hip, CREW_PX):
+				var h := float(y - hip) / (CREW_PX - hip)
 				var bend := sin(h * PI)
-				var dx := h * (step - (1 if leg else -1)) * 10 + bend * (2 + 5 * lift)
-				var dy := crouch * (1 - h) - lift * h * 6
+				var dx := h * (step - (1 if leg else -1)) * 15 + bend * (3 + 7.5 * lift)
+				var dy := crouch * (1 - h) - lift * h * 9
 				var start := maxi(left, -roundi(dx))
-				var end := mini(left + width, 64 - roundi(dx))
+				var end := mini(left + width, CREW_PX - roundi(dx))
 				strip.blend_rect(src, Rect2i(start, y, end - start, 1), Vector2i(x0 + start + roundi(dx), y + roundi(dy)))
-		strip.blit_rect(src, Rect2i(0, 0, 64, hip), Vector2i(x0, crouch))
+		strip.blit_rect(src, Rect2i(0, 0, CREW_PX, hip), Vector2i(x0, crouch))
 	return strip
 
 func _generate_unit_turret(unit_id: String, faction: String, mount: String) -> Texture2D:
@@ -591,7 +601,7 @@ func _make_cameo_icon_from_images(src_in: Image, ov_in: Image, faction: String, 
 				ov.convert(Image.FORMAT_RGBA8)
 			var offset := (src.get_size() - ov.get_size()) / 2
 			if raised:
-				offset.y -= 9
+				offset.y -= roundi(src.get_height() * 9.0 / 80.0)
 			src.blend_rect(ov, Rect2i(Vector2i.ZERO, ov.get_size()), offset)
 		var used := src.get_used_rect()
 		if used.size.x > 0 and used.size.y > 0:

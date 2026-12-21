@@ -90,7 +90,7 @@ func sync_interceptables() -> void:
 
 func _reserve_damage(p: Dictionary, sign_value: float) -> void:
 	var victim: EntityBase = p.target if is_instance_valid(p.target) else null
-	if victim == null or p.force_fire: return
+	if victim == null or p.get("force_fire", false): return
 	var estimate: float = p.damage * GameData.get_damage_multiplier(p.damage_type, victim.armor_type)
 	victim.incoming_damage = maxf(0.0, victim.incoming_damage + sign_value * estimate)
 

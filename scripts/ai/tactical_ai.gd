@@ -118,7 +118,7 @@ func coordinate_army() -> void:
 			if other == ai or not w.allied(other.team, t) or other._offensive.is_empty(): continue
 			var plan := other._offensive
 			if w.elapsed_time - plan.start > 7.0: continue
-			if send_support(plan.point) > 0:
+			if send_support(plan.point, available) > 0:
 				ai._attack_cd = 10.0
 				return
 	var searching: bool = pursue_base and ai._known_bases.is_empty() and intel.threat == Vector2.ZERO
@@ -138,11 +138,7 @@ func _regroup_survivors(troops: Array[Unit], home: Vector2) -> void:
 	if age < 3.0 or w.elapsed_time > 900.0: return
 	var survivors: Array[Unit] = []
 	for u in troops:
-		if u.is_air or u._is_naval or u.can_harvest: continue
-		if u.order_mode == Unit.OrderMode.ATTACK_MOVE and u.target_pos == wave.point:
-			survivors.append(u)
-		elif u.order_mode == Unit.OrderMode.ATTACK_TARGET and is_instance_valid(u.target_entity) and u.target_entity.position.distance_squared_to(wave.point) < 9216.0:
-			survivors.append(u)
+		if u.offensive_start == wave.start: survivors.append(u)
 	if survivors.size() * 2 > wave.size_sent: return
 	if survivors.is_empty():
 		ai._offensive.clear()
@@ -152,6 +148,7 @@ func _regroup_survivors(troops: Array[Unit], home: Vector2) -> void:
 		if contact is Unit and contact._aw_valid and contact.position.distance_squared_to(wave.point) < 160000.0: opponents += 1
 	if opponents <= survivors.size(): return
 	for unit in survivors:
+		if unit.order_mode not in [Unit.OrderMode.ATTACK_MOVE, Unit.OrderMode.ATTACK_TARGET, Unit.OrderMode.FOLLOW]: continue
 		var bay := w.find_first_building(ai.team, "hospital" if unit.is_infantry else "service")
 		if bay != null and EntityBase.Logistics.can_service(bay, unit) and EntityBase.Logistics.service_point(bay, unit) != Vector2.INF:
 			unit.issue(Unit.OrderMode.SEEK_SERVICE, bay)
@@ -468,9 +465,9 @@ func _reinforce_ally(ally_attacker: Unit, available: Array[Unit]) -> Array[Unit]
 			remaining_avail.append(u)
 	return remaining_avail
 
-func send_support(point: Vector2) -> int:
+func send_support(point: Vector2, candidates: Array[Unit]) -> int:
 	var ready: Array[Unit] = []
-	for unit in ai.world_ref._team_units_ref(ai.team):
+	for unit in candidates:
 		if unit.can_harvest or unit.get_hp_ratio() < 0.5 or unit.get_active_weapon().is_empty(): continue
 		if (unit._is_wing and not unit.ready_for_orders()) or unit.order_mode not in [Unit.OrderMode.IDLE, Unit.OrderMode.GUARD]: continue
 		if unit.can_travel_to(point): ready.append(unit)
@@ -567,6 +564,7 @@ func _launch_attack_wave(intel: Dictionary, forces: Dictionary) -> void:
 				u.issue(Unit.OrderMode.MOVE, approach)
 				u.issue(Unit.OrderMode.ATTACK_MOVE, secondary.position, true)
 			else: u.order_attack_move(secondary.position)
+			u.offensive_start = w.elapsed_time
 			flank -= 1
 			sent += 1
 		elif primary == null or u.can_target(primary) or u.entity_id in ["hq9", "flak_trooper"]:
@@ -590,6 +588,7 @@ func _launch_attack_wave(intel: Dictionary, forces: Dictionary) -> void:
 		elif primary != null and u.can_target(primary) and ai.difficulty != "easy" and (focus or u.position.distance_to(objective) < 320.0 or u.entity_id in ["weishi", "v3_launcher", "prism_tank"]):
 			u.issue(Unit.OrderMode.ATTACK_TARGET, primary)
 		else: u.issue(Unit.OrderMode.ATTACK_MOVE, objective)
+		u.offensive_start = w.elapsed_time
 		sent += 1
 	if sent > 0:
 		if sent >= 4:

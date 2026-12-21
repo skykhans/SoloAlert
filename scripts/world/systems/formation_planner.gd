@@ -1,0 +1,77 @@
+extends RefCounted
+## Stateless squad formation slot computation and ground spacing helpers.
+
+static func _formation_space(world, cell: Vector2i, radius: float, reserved: Dictionary) -> bool:
+	var reach := ceili((radius + world.spatial.max_unit_radius) * BattleMap.INV_TS) - 1
+	for y in range(-reach, reach + 1):
+		for x in range(-reach, reach + 1):
+			var other := cell + Vector2i(x, y)
+			if reserved.has(other) and Vector2(x, y).length() * GameData.TILE_SIZE < radius + reserved[other]:
+				return false
+	return true
+
+static func _ground_formation_slot(world, u: Unit, dest: Vector2, reserved: Dictionary) -> Vector2:
+	var map: BattleMap = world.battle_map
+	var cell := map.world_to_cell(dest)
+	var start := map.find_nearest_walkable(map.world_to_cell(u.position), 4)
+	if map.is_walkable_tile(cell):
+		if not map.can_walk_between(start, cell): return Vector2.INF
+		if _formation_space(world, cell, u.radius, reserved): return dest
+	for r in range(1, 9):
+		var best := Vector2.INF
+		var distance := INF
+		for y in range(-r, r + 1):
+			for x in range(-r, r + 1):
+				if maxi(absi(x), absi(y)) != r: continue
+				var candidate := cell + Vector2i(x, y)
+				if not _formation_space(world, candidate, u.radius, reserved) or not map.can_walk_between(start, candidate): continue
+				var point := map.cell_to_world(candidate)
+				var d := dest.distance_squared_to(point)
+				if d < distance:
+					best = point
+					distance = d
+		if best != Vector2.INF: return best
+	return Vector2.INF
+
+static func formation_slots(world, squad: Array[Unit], center: Vector2, preview := false) -> Dictionary:
+	var n := squad.size()
+	if n == 0: return {}
+	var map: BattleMap = world.battle_map
+	var center_cell := map.world_to_cell(center)
+	if not map.in_bounds(center_cell): return {}
+	var known: bool = not preview or world.fog_of_war.is_world_visible(center)
+	var ground_allowed := BattleMap.SPEED[map.get_tile(center_cell)] > 0.0
+	var cols := ceili(sqrt(n))
+	if world.formation == 1: cols = n
+	if world.formation == 2: cols = 1
+	var origin := Vector2.ZERO
+	for u in squad: origin += u.position / n
+	var destinations := {}
+	var reserved := {}
+	for i in n:
+		var u := squad[i]
+		if known and not u._is_air_def:
+			if u.uses_water_paths():
+				if not map.water_passable(center_cell, u.amphibious()): continue
+			elif not ground_allowed or (n > 1 and map.is_walkable_tile(center_cell) and not u.can_travel_to(center)):
+				continue
+		var off := Vector2(i % cols - (cols - 1) * 0.5, i / cols - ((n - 1) / cols) * 0.5) * 34.0
+		if world.formation == 3: off = u.position - origin
+		elif world.formation == 4:
+			var row := (i + 1) / 2
+			var wing := -1 if i % 2 else 1
+			off = Vector2(n / 4.0 - row, wing * row).rotated((center - origin).angle()) * 30.0
+		var dest := (center + off).clamp(Vector2.ONE * 16, map.get_world_size() - Vector2.ONE * 16)
+		if preview and not world.fog_of_war.is_world_visible(dest):
+			destinations[u] = dest
+			continue
+		if not u.uses_water_paths() and not u._is_air_def:
+			dest = _ground_formation_slot(world, u, dest, reserved)
+			if dest == Vector2.INF: continue
+			reserved[map.world_to_cell(dest)] = u.radius
+		elif preview and u.uses_water_paths():
+			# Match the movement cursor. Resolve full ship routes only on command.
+			if not map.water_passable(map.world_to_cell(dest), u.amphibious()): continue
+		elif not u.can_travel_to(dest): continue
+		destinations[u] = dest
+	return destinations

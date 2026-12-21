@@ -28,15 +28,22 @@ static func build_sprites(u: Unit, world: Node) -> void:
 			if u._is_wing: u.z_index = 1
 	elif u.entity_id in SpriteAtlas.TRUCKS:
 		u._hull_sprite.hframes = 4
-		set_upright_sprite(u, 47.0 if u.entity_id == "mcv" else 39.0)
+		set_upright_sprite(u, 50.0 if u.entity_id == "mcv" else 42.0)
 	elif u.entity_id in SpriteAtlas.GROUND_WIDTH:
 		u._hull_sprite.hframes = 8
 		u._hull_sprite.vframes = 4
-		set_upright_sprite(u, SpriteAtlas.GROUND_WIDTH[u.entity_id] * 0.90, 0.085)
+		set_upright_sprite(u, SpriteAtlas.GROUND_WIDTH[u.entity_id], 0.085)
 	elif u.is_infantry:
 		if not u.is_air: u._hull_sprite.hframes = SpriteAtlas.FIRING_FRAME + 1
-		set_upright_sprite(u, 20.0 if u.entity_id == "guard_dog" else 25.0, 0.34)
+		# Keep the selection center at the same height above the feet as the art scales up.
+		var dog := u.entity_id == "guard_dog"
+		var width := 22.0 if dog else 29.0
+		set_upright_sprite(u, width, (6.8 if dog else 8.5) / width)
 	u._wheels = u.entity_id in ["harvester", "ifv", "flak_track", "demo_truck", "v3_launcher", "weishi", "hq9"]
+	if u.is_infantry or u._is_drone:
+		u._hull_sprite.material = SpriteAtlas.detail_material
+	elif not u._is_fleet:
+		u._hull_sprite.material = SpriteAtlas.drive_materials[SpriteAtlas.DRIVE_FRAMES if u._wheels else 0]
 	u.add_child(u._hull_sprite)
 	if u.entity_id == "transport_heli":
 		u._rotor = Node2D.new()
@@ -47,15 +54,16 @@ static func build_sprites(u: Unit, world: Node) -> void:
 		u._turret_sprite = Sprite2D.new()
 		u._turret_sprite.modulate = u._hull_sprite.modulate
 		u._turret_sprite.texture = SpriteAtlas.get_unit_turret(u.entity_id, u.faction)
+		u._turret_sprite.hframes = 8
+		u._turret_sprite.vframes = 4
 		if u.entity_id == "cutter":
-			u._turret_sprite.hframes = 8
-			u._turret_sprite.vframes = 4
 			u._turret_sprite.scale = u._hull_sprite.scale * 0.52
 		else:
-			u._turret_sprite.hframes = 8
-			u._turret_sprite.vframes = 4
-			u._turret_sprite.scale = u._hull_sprite.scale
-			u._turret_sprite.position.y = -u._sprite_lift - u._hull_sprite.scale.y * u._turret_sprite.texture.get_height() / 32.0
+			u._turret_sprite.material = SpriteAtlas.detail_material
+			var hull_height := u._hull_sprite.texture.get_height() / u._hull_sprite.vframes
+			var gun_height := u._turret_sprite.texture.get_height() / u._turret_sprite.vframes
+			u._turret_sprite.scale = u._hull_sprite.scale * hull_height / gun_height
+			u._turret_sprite.position.y = -u._sprite_lift - u._hull_sprite.scale.y * hull_height / 8.0
 		u._turret_rest = u._turret_sprite.position
 		u.add_child(u._turret_sprite)
 

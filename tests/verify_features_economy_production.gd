@@ -22,6 +22,11 @@ func verify_factory_lines() -> void:
 		for y in range(37, 55): w.battle_map.set_tile(Vector2i(x, y), GameData.TileType.GRASS)
 	var first := w.place_building(0, "war_factory", Vector2i(16, 40), true)
 	var second := w.place_building(0, "war_factory", Vector2i(25, 40), true)
+	w._add_to_selection(second)
+	w.enqueue_item(0, "ifv")
+	w._clear_selection()
+	check(w.get_queue_size(0, "vehicle") == 1, "Sidebar still shows an order from the secondary factory after deselection")
+	w.cancel_queue(0, "vehicle")
 	first.rally_point = first.position + Vector2.DOWN * 200
 	second.rally_point = second.position + Vector2.RIGHT * 200
 	w._add_to_selection(first)

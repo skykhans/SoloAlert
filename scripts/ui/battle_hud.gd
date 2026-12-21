@@ -584,13 +584,16 @@ func _refresh_hud() -> void:
 
 func _refresh_selection_panel() -> void:
 	var squad := world_ref.commands.get_selected_units()
+	var stance := ""
+	if not squad.is_empty() and squad.all(func(u): return u.stance == squad[0].stance):
+		stance = Unit.STANCE_LABELS[squad[0].stance]
 	for key in _stances:
 		var button: Button = _stances[key]
 		button.visible = not squad.is_empty()
 		if not button.visible: continue
 		button.text = tr(Profile.COMMANDS[key]) + " " + Profile.key_name(key)
 		if key != KEY_U:
-			button.set_pressed_no_signal(squad.all(func(u): return Unit.STANCE_LABELS[u.stance] == Profile.COMMANDS[key]))
+			button.set_pressed_no_signal(stance == Profile.COMMANDS[key])
 	for number in _groups:
 		var button: Button = _groups[number][0]
 		var count := 0
