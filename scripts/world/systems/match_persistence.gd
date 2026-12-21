@@ -197,8 +197,6 @@ static func known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
 			if used_spawns.has(int(spawn)): return false
 			used_spawns[int(spawn)] = true
 		if not state.get("queues") is Dictionary: return false
-		var priority = state.get("priority_track", "")
-		if priority != "" and priority not in GameData.TRACKS: return false
 		var cursor = state.get("funding_cursor", 0)
 		if not Validation._finite_number(cursor) or cursor != int(cursor) or cursor < 0 or cursor >= GameData.TRACKS.size(): return false
 		for track in GameData.TRACKS:
@@ -335,7 +333,7 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 	world.team_state.clear()
 	for key in ts_raw:
 		world.team_state[int(key)] = ts_raw[key]
-		ts_raw[key].priority_track = ts_raw[key].get("priority_track", "")
+		ts_raw[key].erase("priority_track")
 		ts_raw[key].funding_cursor = int(ts_raw[key].get("funding_cursor", 0))
 		if not ts_raw[key].has("national_drop"): world.team_state[int(key)].national_drop = GameData.SUPPORT_COOLDOWN
 		if not ts_raw[key].has("country"):

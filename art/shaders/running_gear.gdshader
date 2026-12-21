@@ -3,13 +3,12 @@ shader_type canvas_item;
 uniform float phase = 0.0;
 uniform bool wheels = false;
 
-// Both vehicle atlases use 80 px cells. Rotate the wheel faces in their
-// own plane, then run the tread highlights along the lower contact edge.
+// Map each atlas frame to the same 80-unit wheel and tread coordinates.
 void fragment() {
-	vec2 pixel = UV / TEXTURE_PIXEL_SIZE;
-	vec2 cell = floor(pixel / 80.0);
-	vec2 p = mod(pixel, vec2(80.0)) - 40.0;
 	bool strip = TEXTURE_PIXEL_SIZE.y > 0.01;
+	vec2 atlas = strip ? vec2(4.0, 1.0) : vec2(8.0, 4.0);
+	vec2 cell = floor(UV * atlas);
+	vec2 p = (fract(UV * atlas) - 0.5) * 80.0;
 	float yaw = strip ? (cell.x == 3.0 ? -0.79 : cell.x * 0.79) : (cell.x + 8.0 * cell.y) * 0.19635;
 	float c = cos(yaw);
 	float s = sin(yaw);
@@ -27,7 +26,7 @@ void fragment() {
 		if (length(v) < r && max(COLOR.r, COLOR.b) < 0.55) {
 			float angle = -phase * direction;
 			vec2 sample_pos = mat2(vec2(cos(angle),sin(angle)), vec2(-sin(angle),cos(angle))) * v;
-			vec2 sample_uv = (cell * 80.0 + 40.0 + hub + sample_pos * vec2(spread,1.0)) * TEXTURE_PIXEL_SIZE;
+			vec2 sample_uv = (cell + 0.5 + (hub + sample_pos * vec2(spread,1.0)) / 80.0) / atlas;
 			COLOR.rgb = mix(COLOR.rgb, texture(TEXTURE, sample_uv).rgb, 0.76);
 		}
 		if (!wheels && abs(dot(p-origin,along)) < 24.0 && abs(dot(p-origin,vec2(-along.y,along.x))*direction-5.0) < 1.7) {

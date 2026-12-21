@@ -92,10 +92,9 @@ static func edge_direction(pixel: Vector2, size: Vector2) -> Vector2:
 	if pixel.x < 0 or pixel.y < 0 or pixel.x > size.x or pixel.y > size.y: return Vector2.ZERO
 	var direction := Vector2.ZERO
 	var field_right := size.x - SIDEBAR_WIDTH
-	if pixel.x < EDGE_MARGIN: direction.x = -1
-	elif pixel.x > size.x - EDGE_MARGIN or (pixel.x <= field_right and pixel.x > field_right - EDGE_MARGIN): direction.x = 1
-	if pixel.y < EDGE_MARGIN: direction.y = -1
-	elif pixel.y > size.y - EDGE_MARGIN: direction.y = 1
+	var right := field_right if pixel.x <= field_right else size.x
+	direction.x = smoothstep(1.0, EDGE_MARGIN, pixel.x) - smoothstep(1.0, EDGE_MARGIN, right - pixel.x)
+	direction.y = smoothstep(1.0, EDGE_MARGIN, pixel.y) - smoothstep(1.0, EDGE_MARGIN, size.y - pixel.y)
 	return direction
 
 func _process(delta: float) -> void:
@@ -112,9 +111,9 @@ func _process(delta: float) -> void:
 		offset = Vector2.ZERO
 
 func _pan(direction: Vector2, seconds: float) -> void:
-	var pan := direction.normalized() * PAN_SPEED * seconds
+	var pan := direction.limit_length() * PAN_SPEED * seconds
 	if pan == Vector2.ZERO and not _middle_dragging and not _right_down and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-		pan = (_follow_offset * minf(1.0, seconds * 8.0)).limit_length(PAN_SPEED * seconds)
+		pan = (_follow_offset * (1.0 - exp(-seconds * 10.0))).limit_length(PAN_SPEED * seconds)
 	_follow_offset = Vector2.ZERO
 	if pan != Vector2.ZERO:
 		jump_to(position + pan / zoom)

@@ -320,17 +320,13 @@ func process_queues(delta: float) -> void:
 
 static func _share_funds(state: Dictionary, due: Dictionary, budget: int) -> Dictionary:
 	var funded := {}
-	var priority: String = state.priority_track
-	if due.get(priority, 0) > 0:
-		funded[priority] = mini(budget, due[priority])
-		budget -= funded[priority]
 	if budget == 0: return funded
 
 	# Cap each share at the current bill. Rotate indivisible credits across ticks.
 	var pending: Array[String] = []
 	for i in GameData.TRACKS.size():
 		var track: String = GameData.TRACKS[(state.funding_cursor + i) % GameData.TRACKS.size()]
-		if track != priority and due.get(track, 0) > 0:
+		if due.get(track, 0) > 0:
 			pending.append(track)
 			funded[track] = 0
 	while budget > 0:

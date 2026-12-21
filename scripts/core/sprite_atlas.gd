@@ -298,15 +298,13 @@ func _terrain_object(field: Image, kind: int, variant: int, rng: RandomNumberGen
 	if variant >= 4: obj.flip_x()
 	var tile := Image.create(REGION.x, REGION.y, false, Image.FORMAT_RGBA8)
 	var center := Vector2i(32 + rng.randi_range(-3, 3), 32 + rng.randi_range(-3, 3))
-	var foot := center + Vector2i(4, int(height * (0.38 if tree else 0.21)))
-	for y in range(-7, 8):
-		var fy := float(y) / 7.0
-		var fy2 := fy * fy
-		for x in range(-18, 19):
-			var fx := float(x) / 18.0
-			var density := 1.0 - (fx * fx + fy2)
-			if density > 0.0:
-				tile.set_pixel(foot.x + x, foot.y + y, Color(0.03, 0.05, 0.06, density * 0.8))
+	var foot := center + Vector2i(1, roundi(height * (0.43 if tree else 0.26)))
+	var radius := roundi(width * (0.32 if tree else 0.52))
+	for y in range(-5, mini(6, REGION.y - foot.y)):
+		for x in range(-radius, radius + 1):
+			var distance := Vector2(float(x) / radius, y / 5.0).length()
+			var density := 1.0 - smoothstep(0.15, 1.0, distance)
+			tile.set_pixel(foot.x + x, foot.y + y, Color(0.03, 0.05, 0.06, density * 0.68))
 	tile.blend_rect(obj, Rect2i(Vector2i.ZERO, obj.get_size()), center - obj.get_size() / 2)
 	return tile
 

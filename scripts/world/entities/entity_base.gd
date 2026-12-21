@@ -244,6 +244,21 @@ func _process(delta: float) -> void:
 func _on_destroyed(_attacker_team: int) -> void:
 	pass
 
+# Trace the visible lower silhouette, including atlas frames and construction crops.
+func _draw_contact(sprite: Sprite2D, shift: Vector2, tint: Color) -> void:
+	var rect := sprite.get_rect()
+	var source := sprite.region_rect if sprite.region_enabled else Rect2(Vector2(sprite.frame_coords) * rect.size, rect.size)
+	var cut := source.size.y * 0.5
+	source.position.y += cut
+	source.size.y -= cut
+	rect.position.y += cut
+	rect.size.y -= cut
+	var scale_factor := sprite.scale
+	if sprite.flip_h: scale_factor.x = -scale_factor.x
+	draw_set_transform(sprite.position + shift, sprite.rotation, scale_factor)
+	draw_texture_rect_region(sprite.texture, rect, source, tint)
+	draw_set_transform(Vector2.ZERO)
+
 func _draw_flag(half_height: float, color: Color) -> void:
 	var flag := Rect2(-5, -half_height - 12, 10, 3)
 	draw_rect(flag.grow(1), Color("11151c"))

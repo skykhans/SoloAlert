@@ -20,7 +20,7 @@ func _draw() -> void:
 		draw_line(tip, tip + dir.rotated(0.55) * 10.0, color, 2.0)
 
 	# 1. Green drag selection rectangle (in world coordinates)
-	if world._box_selecting:
+	if world.commands.drag_selecting():
 		var rect_screen := Rect2(world._box_start_screen, world._box_end_screen - world._box_start_screen).abs()
 		var xform_inv: Transform2D = get_viewport().get_canvas_transform().affine_inverse()
 		var tl: Vector2 = xform_inv * rect_screen.position
@@ -87,12 +87,10 @@ func _draw() -> void:
 		for dy in range(sz.y):
 			for dx in range(sz.x):
 				_draw_placement_tile(origin + Vector2i(dx, dy), overall_ok)
-	elif cm == BattleWorld.CursorMode.REPAIR or cm == BattleWorld.CursorMode.SELL:
-		var repair := cm == BattleWorld.CursorMode.REPAIR
-		var mark := "+" if repair else "$"
+	elif cm == BattleWorld.CursorMode.SELL:
 		var anchor := mouse_world + Vector2(14, -10)
-		draw_string_outline(UITheme.FONT, anchor, mark, HORIZONTAL_ALIGNMENT_LEFT, -1, 23, 4, Color.BLACK)
-		draw_string(UITheme.FONT, anchor, mark, HORIZONTAL_ALIGNMENT_LEFT, -1, 23, Color.AQUAMARINE if repair else Color.GOLD)
+		draw_string_outline(UITheme.FONT, anchor, "$", HORIZONTAL_ALIGNMENT_LEFT, -1, 23, 4, Color.BLACK)
+		draw_string(UITheme.FONT, anchor, "$", HORIZONTAL_ALIGNMENT_LEFT, -1, 23, Color.GOLD)
 	elif cm == BattleWorld.CursorMode.ATTACK_MOVE or cm == BattleWorld.CursorMode.PATROL or cm == BattleWorld.CursorMode.FOLLOW or cm == BattleWorld.CursorMode.FORCE_FIRE:
 		var reticle_col := Color(1.0, 0.25, 0.20)
 		match cm:

@@ -4,6 +4,7 @@ extends EntityBase
 
 const RALLY_STRUCTURES := {"barracks": true, "war_factory": true, "dock": true, "airfield": true, "air_base": true, "cloning_center": true}
 const Visuals := preload("res://scripts/world/entities/building_visuals.gd")
+const Cursors := preload("res://scripts/ui/battle_cursors.gd")
 
 var oil_timer := 5.0
 var drop_left := GameData.SUPPORT_COOLDOWN
@@ -14,7 +15,11 @@ var grid_size: Vector2i = Vector2i(2, 2)
 var power_delta: int = 0
 var cost: int = 300
 var is_primary: bool = false
-var is_repairing: bool = false
+var is_repairing: bool = false:
+	set(value):
+		if is_repairing == value: return
+		is_repairing = value
+		queue_redraw()
 var rally_point: Vector2 = Vector2.ZERO
 var def_data: Dictionary = {}
 
@@ -82,7 +87,7 @@ func setup(b_id: String, b_team: int, b_faction: String, origin: Vector2i, world
 	_sprite.texture = SpriteAtlas.city_texture(origin) if urban else SpriteAtlas.get_building_texture(entity_id, faction)
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	var base := Vector2(grid_size) * ts
-	_visual_size = base if entity_id == "wall" else Vector2(base.x, base.x / RTSCamera.DEPTH)
+	_visual_size = base if entity_id == "wall" else Vector2(base.x, base.y / RTSCamera.DEPTH)
 	if urban: _visual_size *= Vector2(1.16, 1.3)
 	_sprite.scale = _visual_size / _sprite.texture.get_size()
 	_sprite.position.y = (base.y - _visual_size.y) * 0.5
@@ -365,15 +370,13 @@ func _draw() -> void:
 	if is_queued_for_deletion(): return
 	var hs: Vector2 = get_pixel_half_size()
 	# The sprite's bottom vertex sits on the near corner of its projected base.
-	var foot := Vector2(0, hs.y - _visual_size.x * 0.31)
+	var foot := Vector2(0, hs.y * 0.38)
 	if entity_id != "wall":
 		var palette: Array = GameData.WorldDefs.LANDSCAPES[world_ref.battle_map.map_id]
-		var water := entity_id == "dock"
-		var ground_color: Color = palette[3 if water else 1]
-		var extent := Vector2(0.78, 0.52) * _visual_size.x
-		draw_texture_rect(SpriteAtlas.foundation, Rect2(foot - extent, extent * 2.0), false, Color(ground_color, 0.79))
-		extent *= Vector2(0.84, 0.78)
-		draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(foot - extent, extent * 2.0), false, Color("091219d0"))
+		var extent := Vector2(1.58, 1.10) * hs
+		draw_texture_rect(SpriteAtlas.foundation, Rect2(foot - extent, extent * 2.0), false, Color(palette[1], 0.85))
+		extent = Vector2(1.28, 0.76) * hs
+		draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(foot - extent, extent * 2.0), false, Color("091219a0"))
 	if entity_id == "war_factory":
 		var exit := machinery.door_exit()
 		for side in [-1, 1]:
@@ -381,11 +384,11 @@ func _draw() -> void:
 			var end := Vector2(side * 9, hs.y + 23)
 			draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(end - Vector2(7, 20), Vector2(14, 40)), false, Color("332a1b48"))
 			draw_dashed_line(start, end, Color("28231b59"), 4, 2)
-	var ground := Transform2D(Vector2.RIGHT, Vector2(-0.36, -0.21), foot)
+	var ground := Transform2D(Vector2.RIGHT, Vector2(-0.29, -0.16), foot)
 	draw_set_transform_matrix(ground)
 	var height := _visual_size.y * (1.0 - _build_flash * 1.5)
-	draw_texture_rect(_sprite.texture, Rect2(-_visual_size.x * 0.5, -height, _visual_size.x, height), false, Color(0.03, 0.05, 0.09, 0.32))
-	draw_set_transform(Vector2.ZERO)
+	draw_texture_rect(_sprite.texture, Rect2(-_visual_size.x * 0.5, -height, _visual_size.x, height), false, Color(0.03, 0.05, 0.09, 0.24))
+	_draw_contact(_sprite, Vector2(0.6, 1.8), Color("151211b8"))
 	var roof := hs.y - _visual_size.y
 	if not is_powered():
 		draw_circle(Vector2(0, roof + 8), 7.0, Color(0.1, 0.1, 0.1, 0.85))
@@ -395,9 +398,12 @@ func _draw() -> void:
 		draw_line(Vector2(2, roof + 8), Vector2(-2, roof + 14), Color(1.0, 0.85, 0.1, pulse), 2.0)
 
 	if is_repairing:
-		draw_circle(Vector2(hs.x - 9, roof + 9), 7.0, Color(0.1, 0.4, 0.15, 0.9))
-		draw_line(Vector2(hs.x - 13, roof + 9), Vector2(hs.x - 5, roof + 9), Color(0.4, 1.0, 0.5), 2.5)
-		draw_line(Vector2(hs.x - 9, roof + 5), Vector2(hs.x - 9, roof + 13), Color(0.4, 1.0, 0.5), 2.5)
+		var pivot := Vector2(_visual_size.x * 0.5 + 2, roof + 10)
+		var swing := sin(world_ref.elapsed_time * 8.0) * 0.55
+		var upright := Transform2D.IDENTITY.scaled(Vector2(1, 1.0 / RTSCamera.DEPTH))
+		draw_set_transform_matrix(Transform2D(0, pivot) * upright.rotated_local(swing))
+		draw_texture_rect(Cursors.wrench, Rect2(-6, -6, 19, 19), false)
+		draw_set_transform(Vector2.ZERO)
 
 	if is_primary:
 		var badge := Vector2(-hs.x * 0.66, roof + 11)

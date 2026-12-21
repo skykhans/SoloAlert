@@ -5,6 +5,13 @@ const BUILD_ORDER := {
 	"power_plant": 0, "refinery": 1, "barracks": 2, "war_factory": 3,
 	"airfield": 4, "radar": 4, "joint_command": 4, "dock": 5, "tech_center": 6, "air_base": 7,
 }
+const PRICE_COLOR := Color("ffcf60")
+const BADGE_COLOR := Color("89ffd2")
+const LOCKED_TEXT := Color("a0a8ae")
+static var _locked_material := ShaderMaterial.new()
+
+static func _static_init() -> void:
+	_locked_material.shader = preload("res://art/shaders/locked_cameo.gdshader")
 
 static func building_hint(w: BattleWorld, item_id: String) -> String:
 	if item_id == "dock" and not w.battle_map.has_water():
@@ -56,6 +63,38 @@ static func apply_livery(hud: BattleHUD, faction: String) -> void:
 		button.add_theme_stylebox_override("pressed", active)
 		button.add_theme_stylebox_override("hover_pressed", active)
 	hud._country_label.add_theme_color_override("font_color", GameData.FACTIONS[faction].accent)
+
+static func header_button(row: HBoxContainer, draw_icon: Callable) -> Button:
+	var button := Button.new()
+	button.custom_minimum_size = Vector2(32, 30)
+	button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var frame := UITheme.instrument(Rect2(151, 73, 62, 26), 4)
+	for state in ["normal", "hover", "pressed"]:
+		button.add_theme_stylebox_override(state, frame)
+	button.draw.connect(func() -> void:
+		var color := Color("ffda86") if button.is_hovered() else Color("c4d9e6")
+		draw_icon.call(button, button.size * 0.5, color)
+	)
+	row.add_child(button)
+	return button
+
+static func draw_pause(button: Button, center: Vector2, color: Color) -> void:
+	for x in [-6, 2]:
+		button.draw_rect(Rect2(center + Vector2(x, -7), Vector2(4, 14)), color)
+
+static func draw_speaker(button: Button, center: Vector2, color: Color) -> void:
+	button.draw_set_transform(center)
+	button.draw_colored_polygon(PackedVector2Array([
+		Vector2(-9, -3), Vector2(-5, -3), Vector2(0, -7),
+		Vector2(0, 7), Vector2(-5, 3), Vector2(-9, 3)
+	]), color)
+	if AudioSynth.muted:
+		for side in [-1, 1]:
+			button.draw_line(Vector2(3, side * 3), Vector2(9, -side * 3), Color("ff8365"), 2, true)
+	else:
+		for radius in [5, 9]:
+			button.draw_arc(Vector2.ZERO, radius, -0.8, 0.8, 12, color, 1.7, true)
+	button.draw_set_transform(Vector2.ZERO)
 
 # The brass pointer and the 25 illuminated cells share a scale, even during an overload.
 static func draw_power_meter(hud: BattleHUD) -> void:
@@ -143,7 +182,7 @@ static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) 
 	cost_lbl.offset_top = 4.0
 	cost_lbl.text = "$" + str(item_def["cost"])
 	cost_lbl.add_theme_font_size_override("font_size", 14)
-	cost_lbl.add_theme_color_override("font_color", Color("ffcf60"))
+	cost_lbl.add_theme_color_override("font_color", PRICE_COLOR)
 	cost_lbl.add_theme_constant_override("outline_size", 3)
 	cost_lbl.add_theme_color_override("font_outline_color", Color("0e100f"))
 	cost_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -155,6 +194,8 @@ static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) 
 		"def": item_def,
 		"btn": btn,
 		"icon": tex_rect,
+		"name_label": name_lbl,
+		"cost_label": cost_lbl,
 		"progress": 0.0,
 		"active": false,
 		"ready": false,
@@ -179,7 +220,7 @@ static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) 
 	badge_lbl.offset_right = -4.0
 	badge_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	badge_lbl.add_theme_font_size_override("font_size", 13)
-	badge_lbl.add_theme_color_override("font_color", Color("89ffd2"))
+	badge_lbl.add_theme_color_override("font_color", BADGE_COLOR)
 	badge_lbl.add_theme_constant_override("outline_size", 3)
 	badge_lbl.add_theme_color_override("font_outline_color", Color("081213"))
 	badge_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -321,8 +362,13 @@ static func refresh_slots(hud: BattleHUD) -> void:
 		var prev_paused: bool = bool(slot["paused"])
 		var prev_prog: float = float(slot["progress"])
 
-		UITheme.set_button_disabled(btn, not unlocked and q_cnt == 0)
-		slot.icon.modulate = Color("777777") if btn.disabled else Color.WHITE
+		var locked := not unlocked and q_cnt == 0
+		if btn.disabled != locked:
+			UITheme.set_button_disabled(btn, locked)
+			slot.icon.material = _locked_material if locked else null
+			slot.name_label.modulate = LOCKED_TEXT if locked else Color.WHITE
+			slot.cost_label.add_theme_color_override("font_color", LOCKED_TEXT if locked else PRICE_COLOR)
+			badge.add_theme_color_override("font_color", Color("d3d8dc") if locked else BADGE_COLOR)
 		if ready_b == item_id:
 			slot["ready"] = true
 			slot["active"] = false

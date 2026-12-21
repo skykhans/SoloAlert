@@ -7,7 +7,9 @@ const BattleHUDScene := preload("res://scenes/ui/battle_hud.tscn")
 const LobbyScreenScene := preload("res://scenes/ui/lobby_screen.tscn")
 
 class BattlefieldInput extends Control:
+	const Cursors := preload("res://scripts/ui/battle_cursors.gd")
 	var world: BattleWorld
+	var _wrench: Texture2D
 	var _pixel: Vector2
 	var _camera_transform: Transform2D
 	var _mode := -1
@@ -15,7 +17,19 @@ class BattlefieldInput extends Control:
 
 	func _init(battle: BattleWorld) -> void:
 		world = battle
-		gui_input.connect(world.handle_world_input)
+
+	func _gui_input(event: InputEvent) -> void:
+		world.handle_world_input(event)
+		if event is InputEventMouseButton:
+			_pixel = event.position
+			_refresh_left = 0.0
+
+	func _ready() -> void:
+		Input.set_custom_mouse_cursor(Cursors.base, Input.CURSOR_CAN_DROP, Vector2(16, 14))
+
+	func _exit_tree() -> void:
+		Input.set_custom_mouse_cursor(null, Input.CURSOR_CAN_DROP)
+		Input.set_custom_mouse_cursor(null, Input.CURSOR_HELP)
 
 	func _get_tooltip(at_position: Vector2) -> String:
 		var map := world.battle_map
@@ -27,8 +41,14 @@ class BattlefieldInput extends Control:
 		_pixel = at_position
 		_camera_transform = world.get_canvas_transform()
 		_mode = world.cursor_mode
-		_refresh_left = 0.12
-		return world.battlefield_cursor(_camera_transform.affine_inverse() * at_position)
+		_refresh_left = 0.05
+		var shape := world.battlefield_cursor(_camera_transform.affine_inverse() * at_position)
+		if _mode != BattleWorld.CursorMode.REPAIR: return shape
+		var tool := Cursors.blocked_wrench if shape == CURSOR_FORBIDDEN else Cursors.wrench
+		if tool != _wrench:
+			_wrench = tool
+			Input.set_custom_mouse_cursor(tool, Input.CURSOR_HELP, Vector2(8, 7))
+		return CURSOR_HELP
 
 	func _process(delta: float) -> void:
 		if not visible or get_viewport().gui_get_hovered_control() != self: return

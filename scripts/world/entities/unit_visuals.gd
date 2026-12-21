@@ -148,6 +148,7 @@ static func advance_exit(u: Unit, delta: float) -> void:
 	u.queue_redraw()
 
 static func update_ground(u: Unit, delta: float, moved: bool) -> void:
+	var travel := (u.move_speed if u._exit_time > 0 else u._ground_speed) * delta
 	if u.is_infantry:
 		if u.swimming():
 			u._stride = fposmod(u._stride + delta * 6.0, TAU)
@@ -165,9 +166,13 @@ static func update_ground(u: Unit, delta: float, moved: bool) -> void:
 			u.queue_redraw()
 		if not moved and u._prone <= 0 and u._recoil <= 0 and u._stride == 0 and u._hull_sprite.frame == 0 and u._hull_sprite.rotation == 0: return
 		u._prone = maxf(0.0, u._prone - delta)
-		u._stride = fposmod(u._stride + delta * 16.0, TAU) if moved else 0.0
+		u._stride = fposmod(u._stride + travel * TAU / 24.0, TAU) if moved else 0.0
 		var prone := u._prone > 0 and not moved and not u.deployed
-		var pose := 1 + int(u._stride * SpriteAtlas.WALK_FRAMES / TAU) if moved else 0
+		# Stagger the first footfall so a squad does not march in lockstep.
+		var pose := 0
+		if moved:
+			var phase := int(u._stride * SpriteAtlas.WALK_FRAMES / TAU)
+			pose = 1 + (phase + u.get_instance_id()) % SpriteAtlas.WALK_FRAMES
 		if u._recoil > 0 and not prone: pose = SpriteAtlas.FIRING_FRAME
 		if u._hull_sprite.frame != pose: u._hull_sprite.frame = pose
 		u._hull_sprite.rotation = (1.27 if not u._hull_sprite.flip_h else -1.27) if prone else 0.0
@@ -177,9 +182,10 @@ static func update_ground(u: Unit, delta: float, moved: bool) -> void:
 		if u.can_harvest and u._scoop_left > 0.0:
 			u._scoop_left = maxf(0, u._scoop_left - delta)
 			u._hull_sprite.rotation = sin(u._scoop_left * TAU / 0.32) * 0.09 * cos(u._hull_angle)
+			u.queue_redraw()
 		if moved:
 			var radius := 6.8 if u._wheels else 3.9
-			u._stride = fposmod(u._stride + u.move_speed * delta * 1.8 / radius, TAU)
+			u._stride = fposmod(u._stride + travel * 1.8 / radius, TAU)
 			var frame := int(u._stride * SpriteAtlas.DRIVE_FRAMES / TAU)
 			u._hull_sprite.material = SpriteAtlas.drive_materials[frame + (SpriteAtlas.DRIVE_FRAMES if u._wheels else 0)]
 		var distance := u._track_pos.distance_squared_to(u.position)
@@ -218,24 +224,28 @@ static func draw_unit(u: Unit) -> void:
 			u.draw_line(canopy + Vector2(15 * side, 3), harness, Color("e9ddbd"), 0.9, true)
 			u.draw_line(canopy + Vector2(7 * side, 11), harness, Color("b7aa8d"), 0.8, true)
 		u.draw_texture_rect(cloth, Rect2(canopy - size * 0.5, size), false, Color.WHITE.lerp(u.get_team_color(), 0.45))
+	elif u._wake != null:
+		if not u._is_submerged:
+			u._draw_contact(u._hull_sprite, Vector2(0.7, 1.6), Color("082b39a0"))
 	elif u._is_fleet:
 		var shadow := Vector2(u.air_altitude * 0.39 + 2.0, 2.0)
-		if u._wake != null: shadow = Vector2(u._sprite_lift * 0.28, -u._sprite_lift * 0.56)
 		u.draw_set_transform(shadow, 0.0, u._hull_sprite.scale)
 		var source := SpriteAtlas.fleet_frame(u._hull_sprite.frame, u._hull_sprite.texture.get_width() / 8)
-		u.draw_texture_rect_region(u._hull_sprite.texture, Rect2(-source.size * 0.5, source.size), source, Color(0.01, 0.02, 0.035, 0.40 if u._wake != null else 0.38))
+		u.draw_texture_rect_region(u._hull_sprite.texture, Rect2(-source.size * 0.5, source.size), source, Color(0.01, 0.02, 0.035, 0.38))
 		u.draw_set_transform(Vector2.ZERO)
 	elif u.is_air:
-		u.draw_circle(Vector2(5, 0), u.radius * 0.65, Color("08101966"))
+		u.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(-5, -6, 23, 12), false, Color("08101977"))
 	elif not u.cloaked and not u.swimming():
 		var width := u._hull_sprite.scale.x * u._hull_sprite.texture.get_width() / u._hull_sprite.hframes
-		var extent := Vector2(0.69, 0.49) * width
+		var extent := Vector2(0.54, 0.35) * width
 		var angle := u._hull_sprite.frame * TAU / SpriteAtlas.HEADINGS if u._hull_sprite.hframes == 8 else 0.0
 		if u.is_infantry:
-			extent = Vector2(11, 5.6)
+			extent = Vector2(9, 4.5)
 			angle = 0.36
-		u.draw_set_transform(u._exit_offset + Vector2(3, 2.5), angle)
-		u.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(-extent, extent * 2.0), false, Color("0a1016ca"))
+		else:
+			u._draw_contact(u._hull_sprite, Vector2(0.5, 1.35), Color("0a1016b0"))
+		u.draw_set_transform(u._exit_offset + Vector2(1.5, 2.0), angle)
+		u.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(-extent, extent * 2.0), false, Color("0a1016ac"))
 		u.draw_set_transform(Vector2.ZERO)
 
 	if u.deployed and u.entity_id == "desolator":

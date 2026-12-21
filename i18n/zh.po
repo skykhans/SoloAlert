@@ -117,15 +117,6 @@ msgstr "待出港"
 msgid "BUILD_FUNDS"
 msgstr "缺资金"
 
-msgid "BUILD_PRIORITY"
-msgstr "优先"
-
-msgid "BUILD_TANKS"
-msgstr "战车"
-
-msgid "BUILD_PRIORITY_HINT"
-msgstr "资金不足时先付%s生产线本次所需费用，余款均分。\n再次点击取消优先。暂停或空闲的生产线不占资金。"
-
 msgid "BUILD_INSPECT"
 msgstr "鼠标中键查看装备大图"
 
@@ -306,8 +297,8 @@ msgstr "部署  %s"
 msgid "HUD_ENEMY_TIMER"
 msgstr "敌 %d · %s  %s"
 
-msgid "HUD_MUTED"
-msgstr "静"
+msgid "HUD_MUTE"
+msgstr "静音"
 
 msgid "HUD_NO_SLOT"
 msgstr "没有空闲机位"
@@ -339,8 +330,8 @@ msgstr "维修  %s"
 msgid "HUD_SELL"
 msgstr "出售  %s"
 
-msgid "HUD_SOUND"
-msgstr "声"
+msgid "HUD_UNMUTE"
+msgstr "恢复声音"
 
 msgid "HUD_SPACE"
 msgstr "空格"

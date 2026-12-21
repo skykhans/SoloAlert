@@ -346,7 +346,6 @@ func _make_team_state(fac: String, start_credits: int) -> Dictionary:
 	return {
 		"faction": fac,
 		"credits": start_credits,
-		"priority_track": "",
 		"funding_cursor": 0,
 		"power_produced": 0,
 		"blackout": 0.0,

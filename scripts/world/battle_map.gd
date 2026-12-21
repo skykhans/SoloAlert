@@ -402,6 +402,23 @@ func find_path(from_world: Vector2, to_world: Vector2) -> PackedVector2Array:
 	_path_cache[key] = res.duplicate()
 	return res
 
+# Straighten open stretches only. Keep the planned route on roads, slow terrain
+# and at corners where a diagonal would cut through an occupied cell.
+func can_straighten_path(start: Vector2, route: PackedVector2Array) -> bool:
+	for point in route:
+		if _path_cost(get_tile(world_to_cell(point))) != 1.0: return false
+	var end := route[-1]
+	var previous := world_to_cell(start)
+	var steps := ceili(start.distance_to(end) * INV_TS * 2.0)
+	for i in range(1, steps + 1):
+		var cell := world_to_cell(start.lerp(end, float(i) / steps))
+		if cell == previous: continue
+		if not is_walkable_tile(cell) or _path_cost(get_tile(cell)) != 1.0: return false
+		if cell.x != previous.x and cell.y != previous.y:
+			if not is_walkable_xy(cell.x, previous.y) or not is_walkable_xy(previous.x, cell.y): return false
+		previous = cell
+	return true
+
 func find_nearest_walkable(origin: Vector2i, max_radius: int = 6) -> Vector2i:
 	if is_walkable_tile(origin):
 		return origin

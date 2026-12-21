@@ -10,6 +10,7 @@ func run_suite() -> void:
 	verify_battlefield_cursor()
 	await verify_controls()
 	verify_edge_follow()
+	verify_ground_motion()
 	await verify_shortcuts()
 	await verify_frame_input()
 	verify_timing()
@@ -126,6 +127,12 @@ func verify_unit_effects() -> void:
 	check(yard._sprite.region_enabled and is_equal_approx(yard._sprite.position.y + yard._sprite.region_rect.size.y * yard._sprite.scale.y * 0.5, base), "Construction reveal preserves ground contact")
 	yard._process(0.3)
 	check(not yard._sprite.region_enabled, "Construction completes with full artwork")
+	for id in ["war_factory", "refinery", "nuclear_reactor", "tech_center"]:
+		var site := Building.new()
+		site.setup(id, 0, "allied", Vector2i(20, 45), w)
+		var screen_size := site._sprite.get_rect().size * site._sprite.scale * w.camera.zoom
+		check(is_equal_approx(screen_size.aspect(), 1.5) and is_equal_approx(site.get_selection_rect().end.y, site.position.y + 32), id + " artwork follows its 3 by 2 footprint and front edge")
+		site.free()
 	var pos := yard.position + Vector2(100,0)
 	var tank := w.spawn_unit(0, "grizzly_tank", pos)
 	tank._update_facing(0.1, false)
@@ -133,8 +140,10 @@ func verify_unit_effects() -> void:
 	tank._update_facing(0.1, true)
 	check(w.fx._tracks.size() == 1, "Moving armor leaves tracks")
 	var soldier := w.spawn_unit(1, "conscript", tank.position + Vector2(90,0))
+	soldier._move_direct(Vector2.RIGHT, 0.1)
 	soldier._update_facing(0.1, true)
 	var step := soldier._hull_sprite.frame
+	soldier._move_direct(Vector2.RIGHT, 0.1)
 	soldier._update_facing(0.1, true)
 	check(step > 0 and soldier._hull_sprite.frame != step, "Infantry advance through walking poses")
 	soldier._aim_and_fire(tank, soldier.get_active_weapon(), 1.0)
@@ -360,7 +369,10 @@ func verify_lobby_and_hud() -> void:
 	check(FileAccess.file_exists(w.AUTO_PATH), "Automatic save")
 	check(w.save_match(w.SAVE_PATH) and w.save_match(w.SAVE_PATH), "Manual slot can be overwritten")
 	main._start_match({"seed": 111})
-	hud._set_paused(true)
+	await get_tree().process_frame
+	var pause_button: Button = hud.get_node("%TopRow").get_child(-1)
+	check(pause_button.size == hud._mute_btn.size and pause_button.tooltip_text.contains("暂停"), "Header sound and pause buttons match")
+	mouse_at_pixel(pause_button.get_global_rect().get_center())
 	await get_tree().process_frame
 	check(get_tree().paused and controls_fit(hud), "Pause menu fits viewport")
 	_check_audio_controls()
@@ -472,12 +484,14 @@ func verify_building_unlocks() -> void:
 		var radar_name: String = GameData.BUILDINGS[radar].name
 		var ids := hud._item_slots.map(func(slot): return slot.id)
 		check(ids.slice(0, 3) == ["power_plant", "refinery", "barracks"] and ids.find("war_factory") < ids.find("tech_center") and ids.find(radar) < ids.find("tech_center"), "Construction order follows prerequisites · " + faction)
-		var dock: Button = hud._item_slots[ids.find("dock")].btn
+		var dock_slot: Dictionary = hud._item_slots[ids.find("dock")]
+		var dock: Button = dock_slot.btn
 		var lab: Button = hud._item_slots[ids.find("tech_center")].btn
 		await get_tree().process_frame
 		await get_tree().process_frame
 		dock.mouse_entered.emit()
 		check(dock.disabled and "矿石精炼厂" in hud._tooltip_label.text, "Dock explains missing refinery")
+		check(dock_slot.icon.material is ShaderMaterial and dock_slot.name_label.modulate != Color.WHITE and dock_slot.cost_label.get_theme_color("font_color").s < 0.1, "Locked dock has a grayscale portrait and muted labels")
 		dock.mouse_exited.emit()
 		var scroll: ScrollContainer = hud._pages.main.scroll
 		scroll.ensure_control_visible(lab)
@@ -490,6 +504,7 @@ func verify_building_unlocks() -> void:
 		w.place_building(0, "war_factory", Vector2i(16,64), true)
 		lab.mouse_entered.emit()
 		check(not dock.disabled and lab.disabled and radar_name in hud._tooltip_label.text and "战车工厂" not in hud._tooltip_label.text, "Only missing radar provider remains · " + faction)
+		check(dock_slot.icon.material == null and dock_slot.name_label.modulate == Color.WHITE and dock_slot.cost_label.get_theme_color("font_color") == Color("ffcf60"), "Unlock restores the portrait and gold price")
 		lab.mouse_exited.emit()
 		w.place_building(0, radar, Vector2i(6,56), true)
 		mouse_at_pixel(lab.get_global_rect().get_center())
@@ -536,7 +551,7 @@ func verify_vehicle_groups() -> void:
 	var sea: Button = hud._vehicle_buttons.naval
 	var air: Button = hud._vehicle_buttons.air
 	check(hud._vehicle_groups.visible and hud._vehicle_groups.get_children() == [land, sea, air] and [land.text, sea.text, air.text] == ["陆军", "海军", "空军"], "R shows land, sea and air in order")
-	check(land.disabled and sea.disabled and air.disabled and hud._item_slots.all(func(s): return s.btn.disabled and s.icon.modulate != Color.WHITE), "Missing factories dim groups and land portraits")
+	check(land.disabled and sea.disabled and air.disabled and hud._item_slots.all(func(s): return s.btn.disabled and s.icon.material is ShaderMaterial), "Missing factories dim groups and land portraits")
 	mouse_at_pixel(sea.get_global_rect().get_center())
 	check(land.button_pressed and "船厂" in sea.tooltip_text and "空指部" in air.tooltip_text and sea.mouse_default_cursor_shape == Control.CURSOR_FORBIDDEN, "Locked group stays inactive and names its requirement")
 	w.place_building(0, "war_factory", Vector2i(16,61), true)
@@ -608,9 +623,29 @@ func verify_battlefield_cursor() -> void:
 	check(w.battlefield_cursor(yard.position) == Control.CURSOR_POINTING_HAND and w.battlefield_cursor(land) == Control.CURSOR_FORBIDDEN, "Sell cursor requires an owned building")
 	w.command(KEY_K)
 	check(w.battlefield_cursor(yard.position) == Control.CURSOR_FORBIDDEN, "Repair cursor rejects healthy buildings")
+	check(field.get_cursor_shape(motion.position) == Control.CURSOR_HELP and field._wrench == field.Cursors.blocked_wrench, "Repair mode shows the blocked wrench on intact buildings")
 	yard.hp -= 1
 	check(w.battlefield_cursor(yard.position) == Control.CURSOR_POINTING_HAND and w.battlefield_cursor(tank.position) == Control.CURSOR_FORBIDDEN, "Repair cursor identifies damage")
+	get_viewport().push_input(motion, true)
+	if DisplayServer.get_name() != "headless":
+		check(Input.get_current_cursor_shape() == Input.CURSOR_HELP, "Window activates the repair tool")
+	check(field.get_cursor_shape(motion.position) == Control.CURSOR_HELP and field._wrench == field.Cursors.wrench, "A damaged building enables the wrench")
+	mouse_order(yard.position)
+	check(yard.is_repairing, "Clicking a damaged building starts repairs")
+	mouse_order(yard.position)
+	check(not yard.is_repairing, "A second repair click cancels repairs")
 	w.cancel_action()
+	w._clear_selection()
+	w._add_to_selection(yard)
+	w.command(KEY_D)
+	var truck := w.selected_entities[0] as Unit
+	get_viewport().push_input(motion, true)
+	if DisplayServer.get_name() != "headless":
+		check(Input.get_current_cursor_shape() == Input.CURSOR_CAN_DROP, "Window activates the deployment tool")
+	check(truck != null and field.get_cursor_shape(motion.position) == Control.CURSOR_CAN_DROP, "Packing up the yard gives its selected truck the deployment cursor")
+	check(w.battlefield_cursor(land) == Control.CURSOR_MOVE, "The truck keeps the move cursor away from its hull")
+	mouse_order(truck.position)
+	check(w.selected_entities[0].entity_id == "con_yard" and field.get_cursor_shape(motion.position) == Control.CURSOR_POINTING_HAND, "Deploying restores the normal building cursor")
 	w._clear_selection()
 	var ship := w.spawn_unit(0, "cutter", water + Vector2(64,0))
 	w._add_to_selection(ship)
@@ -631,13 +666,9 @@ func verify_sidebar() -> void:
 	await get_tree().process_frame
 	var scroll: ScrollContainer = hud._pages.main.scroll
 	var zoom := w.camera.zoom
-	var funding := hud._funding_buttons
-	mouse_at_pixel(funding.naval.get_global_rect().get_center())
-	check(w.team_state[0].priority_track == "naval" and funding.naval.button_pressed and hud.active_tab == "main", "Naval funding can be selected without changing tabs")
-	mouse_at_pixel(funding.vehicle.get_global_rect().get_center())
-	check(w.team_state[0].priority_track == "vehicle" and not funding.naval.button_pressed and funding.vehicle.button_pressed, "Switching funding clears the previous priority")
-	mouse_at_pixel(funding.vehicle.get_global_rect().get_center())
-	check(w.team_state[0].priority_track == "" and not funding.vehicle.button_pressed, "Clicking again restores equal funding")
+	var meter: Control = hud.get_node("%Meter")
+	var tabs: Control = hud.get_node("%Tabs")
+	check(tabs.get_index() == meter.get_index() + 1, "Build tabs sit directly below the power meter")
 	mouse_at_pixel(hud._item_slots[2].btn.get_global_rect().get_center(), MOUSE_BUTTON_WHEEL_DOWN)
 	var offset := scroll.scroll_vertical
 	var first: Button = hud._item_slots.front().btn
@@ -926,6 +957,8 @@ func verify_controls() -> void:
 			valid = valid and RTSCamera.edge_direction(border, size) == dir and RTSCamera.edge_direction(border + dir, size) == Vector2.ZERO and RTSCamera.edge_direction(border - dir * RTSCamera.EDGE_MARGIN, size) == Vector2.ZERO
 		var seam := Vector2(size.x - RTSCamera.SIDEBAR_WIDTH, mid.y)
 		valid = valid and RTSCamera.edge_direction(seam - Vector2.RIGHT, size) == Vector2.RIGHT and RTSCamera.edge_direction(seam + Vector2.RIGHT, size) == Vector2.ZERO
+		var gentle := RTSCamera.edge_direction(seam - Vector2(8, 0), size).x
+		valid = valid and gentle > 0 and gentle < 1
 		var view := SubViewport.new()
 		view.size = Vector2i(size)
 		add_child(view)
@@ -967,6 +1000,44 @@ func verify_edge_follow() -> void:
 	saved.cam_zoom = 0.55
 	check(MatchPersistence.write_file(saved, w.SAVE_PATH) and w.load_match() and cam.zoom == RTSCamera.FIELD_ZOOM, "Legacy save cannot change battlefield scale")
 
+func verify_ground_motion() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
+	var map := w.battle_map
+	for x in range(29, 43):
+		for y in range(39, 52): map.set_tile(Vector2i(x, y), GameData.TileType.DIRT)
+	for id in ["gi", "grizzly_tank"]:
+		var start := map.cell_to_world(Vector2i(30, 40 if id == "gi" else 47))
+		var mover := w.spawn_unit(0, id, start)
+		var goal := start + Vector2(281, 69)
+		mover.order_move(goal)
+		mover._physics_process(1.0 / 60)
+		check(mover._ground_speed > 0.0 and mover._ground_speed < mover.move_speed * 0.3, id + " accelerates from rest")
+		for tick in 30: mover._physics_process(1.0 / 60)
+		check(absf(mover._ground_speed - mover.move_speed) < 0.1 and Geometry2D.get_closest_point_to_segment(mover.position, start, goal).distance_to(mover.position) < 1, id + " crosses open ground without zigzagging")
+		goal = mover.position + Vector2(-50, 68)
+		mover.order_move(goal)
+		var aligned := true
+		var braked := false
+		for tick in 180:
+			var before := mover.position
+			mover._physics_process(1.0 / 60)
+			if mover.order_mode == Unit.OrderMode.IDLE: break
+			if before != mover.position:
+				aligned = aligned and before.direction_to(mover.position).dot(Vector2.from_angle(mover._hull_angle)) > 0.99
+				if mover.position.distance_to(goal) < 4 and mover._ground_speed < mover.move_speed * 0.65: braked = true
+		check(aligned and braked and mover.position.distance_to(goal) < 2 and mover.order_mode == Unit.OrderMode.IDLE, id + " turns into a new order and slows to a stop")
+	var obstacle := Vector2i(36, 45)
+	map.set_tile(obstacle, GameData.TileType.WATER)
+	var tank := w.spawn_unit(0, "grizzly_tank", map.cell_to_world(obstacle + Vector2i.LEFT * 4))
+	var dest := map.cell_to_world(obstacle + Vector2i.RIGHT * 4)
+	tank.order_move(dest)
+	var detour := tank.path_idx < tank.path.size() - 1
+	for tick in 300:
+		tank._physics_process(1.0 / 60)
+		detour = detour and map.is_walkable_tile(map.world_to_cell(tank.position))
+		if tank.order_mode == Unit.OrderMode.IDLE: break
+	check(detour and tank.position.distance_to(dest) < 2, "Steering keeps the planned detour around water")
+
 func _check_move_timing() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
 	for y in range(45, 49):
@@ -982,13 +1053,26 @@ func _check_move_timing() -> void:
 	unit._physics_process(1.0 / 60)
 	check(unit.position.x > start.x, "Movement starts in first physics step")
 	var ticks := 1
-	while ticks < 60 and absf(unit._hull_angle) > 0.001:
+	while ticks < 60 and absf(angle_difference(unit._hull_angle, unit.position.angle_to_point(target))) > 0.001:
 		unit._physics_process(1.0 / 60)
 		ticks += 1
 	var stopped := unit.position
 	press_key(KEY_S)
 	for i in 12: unit._physics_process(1.0 / 60)
-	check(ticks == 11 and unit.position == stopped, "Quarter turn and zero stopping drift")
+	check(ticks >= 14 and ticks <= 18 and unit.position == stopped, "Tank makes a quarter turn in under 0.3s and stops without drift")
+	for id in ["grizzly_tank", "cutter"]:
+		var row := 42 if id == "cutter" else 60
+		main._start_match({"map_id":"split_coast", "seed":2026, "fog_enabled":false})
+		var p := w.battle_map.cell_to_world(Vector2i(40, row)) + Vector2(15, 0)
+		var mover := w.spawn_unit(0, id, p)
+		var goal := p + Vector2(92, 0)
+		mover.order_move(goal)
+		mover._physics_process(1.0 / 60)
+		check(mover.position.x > p.x, id + " does not backtrack to its starting cell center")
+		for frame in 180:
+			mover._physics_process(1.0 / 60)
+			if mover.order_mode == Unit.OrderMode.IDLE: break
+		check(mover.position.distance_to(goal) <= 2.0, id + " stops at the requested point within the destination tile")
 	print("TIMING turn_ticks=", ticks, " drift=", stopped.distance_to(unit.position))
 
 func verify_frame_input() -> void:
@@ -1056,9 +1140,9 @@ func _check_audio_controls() -> void:
 	music.value = 0.25
 	sfx.value = 0.5
 	eva.value = 0.65
-	check(AudioSynth.muted and not player.playing, "Channel sliders respect master mute")
+	check(AudioSynth.muted and not player.playing and hud._mute_btn.tooltip_text == "恢复声音", "Channel sliders respect master mute")
 	hud._mute_btn.pressed.emit()
-	check(player.playing and player.stream == AudioSynth._ensure_stream("bgm_allied"), "Unmuting a match started muted plays its faction track")
+	check(player.playing and player.stream == AudioSynth._ensure_stream("bgm_allied") and hud._mute_btn.tooltip_text == "静音", "Unmuting a match started muted plays its faction track")
 	AudioSynth.update_ambience(w)
 	check(not AudioSynth.ambience.current.is_empty(), "Camera terrain plays after unmuting")
 	var bgm := AudioServer.get_bus_index("BGM")

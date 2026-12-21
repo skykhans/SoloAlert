@@ -26,7 +26,6 @@ var _minimap: MinimapView
 var _repair_btn: Button
 var _sell_btn: Button
 var _power_buttons := {}
-var _funding_buttons := {}
 @onready var _power_meter: Control = %Meter
 var _tab_buttons: Dictionary = {}
 @onready var _vehicle_groups: HBoxContainer = %VehicleGroups
@@ -163,7 +162,6 @@ func _build_ui() -> void:
 	_minimap = MinimapView.new()
 	_radar_frame.add_child(_minimap)
 	_build_tools(%Tools)
-	_build_funding(%Funding)
 	_build_production(%Tabs, %Production)
 	_build_support()
 	_build_readouts(%Readouts)
@@ -191,26 +189,21 @@ func _build_header(top_row: HBoxContainer) -> void:
 	_timer_label.add_theme_color_override("font_color", Color(0.68, 0.78, 0.88))
 	top_row.add_child(_timer_label)
 
-	_mute_btn = Button.new()
-	_mute_btn.text = tr("HUD_MUTED") if AudioSynth.muted else tr("HUD_SOUND")
-	_mute_btn.custom_minimum_size = Vector2(28, 24)
-	_mute_btn.add_theme_font_size_override("font_size", 13)
+	_mute_btn = BuildSidebar.header_button(top_row, BuildSidebar.draw_speaker)
+	_mute_btn.tooltip_text = tr("HUD_UNMUTE") if AudioSynth.muted else tr("HUD_MUTE")
 	_mute_btn.pressed.connect(func() -> void:
 		AudioSynth.set_muted(not AudioSynth.muted)
 		Profile.put("mute", AudioSynth.muted)
-		_mute_btn.text = tr("HUD_MUTED") if AudioSynth.muted else tr("HUD_SOUND")
+		_mute_btn.tooltip_text = tr("HUD_UNMUTE") if AudioSynth.muted else tr("HUD_MUTE")
+		_mute_btn.queue_redraw()
 	)
-	top_row.add_child(_mute_btn)
 
-	var menu_btn := Button.new()
-	menu_btn.text = tr("HUD_PAUSE")
-	menu_btn.custom_minimum_size = Vector2(40, 24)
-	menu_btn.add_theme_font_size_override("font_size", 13)
+	var menu_btn := BuildSidebar.header_button(top_row, BuildSidebar.draw_pause)
+	menu_btn.tooltip_text = tr("HUD_PAUSE") + "  Esc"
 	menu_btn.pressed.connect(func() -> void:
 		_set_paused(not _pause_overlay.visible)
 		AudioSynth.play("click")
 	)
-	top_row.add_child(menu_btn)
 
 func _build_tools(tools_row: HBoxContainer) -> void:
 	_country_label = Label.new()
@@ -237,29 +230,6 @@ func _build_tools(tools_row: HBoxContainer) -> void:
 
 	_power_meter.draw.connect(BuildSidebar.draw_power_meter.bind(self))
 	_power_meter.tooltip_text = tr("HUD_POWER_HINT")
-
-func _build_funding(row: HBoxContainer) -> void:
-	var label := Label.new()
-	label.text = tr("BUILD_PRIORITY")
-	label.add_theme_font_size_override("font_size", 13)
-	label.add_theme_color_override("font_color", Color("ffcf60"))
-	row.add_child(label)
-	var names := {"building":"CMD_BUILDINGS", "defense":"CMD_DEFENSE", "infantry":"CMD_INFANTRY",
-		"vehicle":"BUILD_TANKS", "naval":"BUILD_GROUP_NAVAL", "air":"BUILD_GROUP_AIR"}
-	for track in names:
-		var button := Button.new()
-		button.text = tr(names[track])
-		button.tooltip_text = tr("BUILD_PRIORITY_HINT") % button.text
-		button.add_theme_font_size_override("font_size", 13)
-		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		button.toggle_mode = true
-		button.pressed.connect(func() -> void:
-			world_ref.team_state[0].priority_track = track if button.button_pressed else ""
-			AudioSynth.play("click")
-			_refresh_hud()
-		)
-		row.add_child(button)
-		_funding_buttons[track] = button
 
 func _build_production(tab_row: HBoxContainer, production: PanelContainer) -> void:
 	for t_id in ["main", "defense", "infantry", "vehicle"]:
@@ -526,10 +496,6 @@ func _refresh_hud() -> void:
 		return
 	var t: int = GameData.Team.PLAYER
 	_credits_label.text = "$ %d" % world_ref.get_credits(t)
-	for track in _funding_buttons:
-		var button: Button = _funding_buttons[track]
-		button.button_pressed = world_ref.team_state[t].priority_track == track
-		UITheme.set_button_disabled(button, world_ref.spectating)
 	var secs := maxi(0, BattleWorld.MATCH_LIMIT - int(world_ref.elapsed_time))
 	_timer_label.text = "%02d:%02d" % [secs / 60, secs % 60]
 

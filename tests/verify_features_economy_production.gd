@@ -27,38 +27,23 @@ func verify_production_funding() -> void:
 	w.team_state[0].credits = 61
 	w._process_queues(60)
 	check(w.get_credits(0) == 0 and payments.call() == [11,10,10,10,10,10], "Equal funding with one indivisible credit")
-	w.team_state[0].priority_track = "naval"
+	w.team_state[0].priority_track = "naval" # Legacy save with a preferred production line.
 	w.toggle_pause_or_cancel(0, "ferry")
-	check(w.save_match() and w.load_match() and hud._funding_buttons.naval.button_pressed, "Priority survives reload and refreshes the sidebar")
-	w.team_state[0].credits = 1
+	check(w.save_match() and w.load_match() and not w.team_state[0].has("priority_track"), "Loading discards the former funding preference")
+	w.team_state[0].credits = 6
 	w._process_queues(60)
-	check(payments.call() == [11,11,10,10,10,10], "Paused priority yields the next credit to the saved rotation")
+	check(payments.call() == [12,12,11,11,11,10], "Paused lines skip payment and the saved rotation assigns the extra credit")
 	w.enqueue_item(0, "ferry")
 	w.team_state[0].credits = 18
 	w._process_queues(60)
 	var ship := w.get_active_queue_entry(0, "naval")
-	check(payments.call() == [11,11,10,10,10,28] and is_equal_approx(ship.progress, 28.0 / ship.cost), "Resumed naval priority gets the available funds and only paid progress")
-	w.team_state[0].priority_track = "defense"
-	w.team_state[0].credits = 99
-	w._process_queues(60)
-	check(w.get_ready_building(0, "defense") == "wall" and payments.call() == [21,0,20,20,20,38], "Priority takes only its remaining cost and shares the rest")
-	w.cancel_queue(0, "defense")
-	w._process_queues(60)
-	check(payments.call() == [33,0,32,32,32,50], "Idle priority reserves no money")
+	check(payments.call() == [15,15,14,14,14,13] and is_equal_approx(ship.progress, 13.0 / ship.cost), "Resumed naval orders receive the same share as all other lines")
 	for track in GameData.TRACKS: w.cancel_queue(0, track)
-	check(w.get_credits(0) == 179, "Cancel refunds exactly the six lines' combined payments")
-	w.team_state[0].priority_track = ""
+	check(w.get_credits(0) == 85, "Cancel refunds exactly the six lines' combined payments")
 	for id in items: w.enqueue_item(0, id)
 	w.team_state[0].credits = 455
 	w._process_queues(60)
 	check(w.get_ready_building(0, "defense") == "wall" and payments.call() == [79,0,79,79,79,79] and w.get_credits(0) == 0, "A small bill is capped and its unused share redistributed")
-	w.cancel_queue(0, "defense")
-	w.enqueue_item(0, "wall")
-	w.team_state[0].priority_track = "defense"
-	w.team_state[0].power_produced = 9999
-	w.team_state[0].credits = 20
-	w._process_queues(0.25)
-	check(payments.call() == [80,15,80,80,80,80] and w.get_credits(0) == 0, "Priority pays only this tick's $15 wall bill and shares $5 immediately")
 
 func verify_production_speed() -> void:
 	for count in [1, 5]:
@@ -129,7 +114,6 @@ func verify_parallel_tracks() -> void:
 	var old: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(w.SAVE_PATH))
 	old.version = 4
 	for team in old.team_state.values():
-		team.erase("priority_track")
 		team.erase("funding_cursor")
 		team.ready_building = team.ready_defense
 		team.erase("ready_defense")
@@ -142,7 +126,7 @@ func verify_parallel_tracks() -> void:
 	file.store_string(JSON.stringify(old))
 	file.close()
 	check(w.load_match() and w.get_ready_building(0, "defense") == "wall" and ["vehicle", "air", "naval"].all(func(track): return w.get_queue_size(0, track) == 1), "V4 mixed vehicle orders split correctly and retain ready defenses")
-	check(w.team_state[0].priority_track == "" and w.team_state[0].funding_cursor == 0, "Older saves start with equal funding")
+	check(w.team_state[0].funding_cursor == 0, "Older saves start at the first production line")
 
 func verify_column_and_mining() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})

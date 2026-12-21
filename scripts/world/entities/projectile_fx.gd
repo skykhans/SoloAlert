@@ -729,7 +729,7 @@ func _update_decay_lists(delta: float) -> void:
 	if not _transfers.is_empty(): _decay_simple(_transfers, delta)
 	if not _echoes.is_empty(): _decay_simple(_echoes, delta)
 	if not _wrecks.is_empty(): _decay_simple(_wrecks, delta)
-	if not _move_markers.is_empty(): _decay_simple(_move_markers, delta)
+	if not _move_markers.is_empty(): _decay_simple(_move_markers, delta / Engine.time_scale)
 	if not _smokes.is_empty():
 		var i := _smokes.size() - 1
 		while i >= 0:
@@ -876,8 +876,15 @@ func _draw() -> void:
 		var mpos: Vector2 = m["pos"]
 		if not vis.has_point(mpos): continue
 		var t: float = 1.0 - float(m["life"]) / float(m["max_life"])
-		var col: Color = Color(1.0, 0.25, 0.20, 1.0 - t) if bool(m["attack"]) else Color(0.25, 1.0, 0.40, 1.0 - t)
-		draw_arc(mpos, lerpf(16.0, 3.0, t), 0.0, TAU, 16, col, 2.0)
+		var alpha := 1.0 - smoothstep(0.42, 1.0, t)
+		var col := Color("ff5843") if m.attack else Color("65ff91")
+		var r := 5.0 + 15.0 * (1.0 - t) ** 3
+		for i in 4:
+			var dir := Vector2.from_angle(i * PI * 0.5 + (PI * 0.25 if m.attack else 0.0))
+			var tip := mpos + dir * r
+			var arrow := PackedVector2Array([tip + dir.rotated(-0.75) * 7, tip, tip + dir.rotated(0.75) * 7])
+			draw_polyline(arrow, Color(0.06, 0.10, 0.14, alpha * 0.8), 4.0, true)
+			draw_polyline(arrow, Color(col, alpha), 2.0, true)
 
 	for sm in _smokes:
 		var spos: Vector2 = sm["pos"]

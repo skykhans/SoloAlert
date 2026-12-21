@@ -58,5 +58,6 @@ func _draw() -> void:
 		var pos: Vector2 = item.pos
 		var crate := SpriteAtlas.get_misc("supply")
 		var size := Vector2(32, 32 / RTSCamera.DEPTH)
-		draw_texture_rect(crate, Rect2(pos + Vector2(4, 1) - size * 0.5, size), false, Color("08101988"))
-		draw_texture_rect(crate, Rect2(pos - Vector2(0, 5) - size * 0.5, size), false)
+		var rect := Rect2(pos - Vector2(0, 5) - size * 0.5, size)
+		draw_texture_rect(crate, Rect2(rect.position + Vector2(0.6, 1.8), size), false, Color("081019a0"))
+		draw_texture_rect(crate, rect, false)

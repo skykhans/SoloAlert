@@ -98,6 +98,7 @@ var _scan_interval: float = 0.25
 var _repath_interval: float = 0.5
 var _cloak_idle_time: float = 0.0
 var _hull_angle: float = 0.0
+var _ground_speed := 0.0
 var _turret_angle: float = 0.0
 var parasite_team: int = -1
 var parasite_faction: String = ""
@@ -532,18 +533,23 @@ func trigger_deploy() -> bool:
 func _request_path(dest: Vector2) -> void:
 	_path_goal = dest
 	_repath_timer = _repath_interval
-	if uses_water_paths():
-		path = world_ref.battle_map.water_route(position, dest, amphibious())
-		path_idx = 0
-		return
-	if _is_air_def:
-		path = PackedVector2Array([dest])
-		path_idx = 0
-		return
-	path = world_ref.battle_map.find_path(position, dest)
 	path_idx = 0
-	if path.size() > 1 and position.distance_squared_to(path[0]) < 196.0:
+	if uses_water_paths():
+		path = _map.water_route(position, dest, amphibious())
+	elif _is_air_def:
+		path = PackedVector2Array([dest])
+		return
+	else:
+		path = _map.find_path(position, dest)
+	if path.is_empty(): return
+	# A fresh order should not pull a moving unit back to the center of its cell.
+	if path.size() > 1 and _map.world_to_cell(position) == _map.world_to_cell(path[0]):
 		path_idx = 1
+	if dest == target_pos and order_mode in [OrderMode.MOVE, OrderMode.ATTACK_MOVE, OrderMode.PATROL] \
+			and _map.world_to_cell(path[-1]) == _map.world_to_cell(dest):
+		path[-1] = dest
+		if not uses_water_paths() and path_idx < path.size() - 1 and _map.can_straighten_path(position, path):
+			path_idx = path.size() - 1
 
 # A blocked route waits for a retry. A completed one keeps its final waypoint.
 func _follow_route(dest: Vector2, delta: float, moving_target := false) -> bool:
@@ -573,7 +579,7 @@ func _update_fleet(delta: float, moved: bool) -> void:
 	UnitVisuals.update_fleet(self, delta, moved)
 
 func hits_hull(world_pos: Vector2) -> bool:
-	return _is_fleet and _hull_sprite.is_pixel_opaque(_hull_sprite.to_local(world_pos))
+	return (_is_fleet or entity_id == "mcv") and _hull_sprite.is_pixel_opaque(_hull_sprite.to_local(world_pos))
 
 func selection_position() -> Vector2:
 	return position + _hull_sprite.position - Vector2(0, _sprite_lift)
@@ -612,6 +618,7 @@ func _physics_process(delta: float) -> void:
 	_resume_orders(delta)
 	var pending := _burst_delay > 0.0
 	var moved := _run_order(delta)
+	if not moved: _ground_speed = 0.0
 	if pending: _burst_delay = maxf(0.0, _burst_delay - delta)
 	_apply_movement_effects(delta, moved)
 	_update_facing(delta, moved)
@@ -730,8 +737,9 @@ func _update_facing(delta: float, moved: bool) -> void:
 		if _hull_angle != _last_hull_angle:
 			_last_hull_angle = _hull_angle
 			var old_frame := _hull_sprite.frame
+			var old_flip := _hull_sprite.flip_h
 			_face_sprite(_hull_sprite, _hull_angle)
-			if old_frame != _hull_sprite.frame: queue_redraw()
+			if old_frame != _hull_sprite.frame or old_flip != _hull_sprite.flip_h: queue_redraw()
 	if _turret_sprite != null and _turret_angle != _last_turret_angle:
 		_last_turret_angle = _turret_angle
 		_face_sprite(_turret_sprite, _turret_angle)
@@ -1089,7 +1097,9 @@ func _step_along_path(delta: float) -> bool:
 	if psz == 0 or path_idx >= psz:
 		return false
 	var pos := position
-	while path_idx < psz and pos.distance_squared_to(path[path_idx]) < 100.0:
+	while path_idx < psz:
+		var final_move := path_idx == psz - 1 and order_mode == OrderMode.MOVE and path[path_idx] == target_pos
+		if pos.distance_squared_to(path[path_idx]) >= (4.0 if final_move else 100.0): break
 		path_idx += 1
 	if path_idx >= psz: return false
 	var waypoint := path[path_idx]
@@ -1097,7 +1107,8 @@ func _step_along_path(delta: float) -> bool:
 	var dy := waypoint.y - pos.y
 	var rem := sqrt(dx * dx + dy * dy)
 	var forward := Vector2(dx / rem, dy / rem) if rem > 0.00001 else Vector2.ZERO
-	if not is_air and not uses_water_paths():
+	var ground_route := not is_air and not uses_water_paths()
+	if ground_route:
 		var sx := -forward.y * 32.0
 		var sy := forward.x * 32.0
 		if not _map.is_walkable_xy(floori((waypoint.x + sx) * BattleMap.INV_TS), floori((waypoint.y + sy) * BattleMap.INV_TS)) and not _map.is_walkable_xy(floori((waypoint.x - sx) * BattleMap.INV_TS), floori((waypoint.y - sy) * BattleMap.INV_TS)):
@@ -1110,17 +1121,12 @@ func _step_along_path(delta: float) -> bool:
 				if absf(offset.cross(forward)) >= radius + front.radius or offset.dot(forward) > rem + front.radius: continue
 				if forward.dot(front.position.direction_to(front.path[front.path_idx])) > 0.5:
 					return false
-		if not _map.is_walkable_xy(floori(waypoint.x * BattleMap.INV_TS), floori(waypoint.y * BattleMap.INV_TS)) or not _move_direct(forward, delta, rem):
-			path.clear()
-			_repath_timer = 0.25
-			return false
-		return true
-	if not _passable(waypoint) or not _move_direct(forward, delta, rem):
+	if not _passable(waypoint) or not _move_direct(forward, delta, rem, ground_route):
 		# The route changed under this unit (bridge, new building).
 		path.clear()
 		_repath_timer = 0.25
 		return false
-	return true
+	return position != pos
 
 func _passable(point: Vector2) -> bool:
 	if is_air: return true
@@ -1129,7 +1135,7 @@ func _passable(point: Vector2) -> bool:
 	if uses_water_paths(): return _map.water_passable(Vector2i(gx, gy), amphibious())
 	return _map.is_walkable_xy(gx, gy)
 
-func _move_direct(dir: Vector2, delta: float, remaining := INF) -> bool:
+func _move_direct(dir: Vector2, delta: float, remaining := INF, ground_route := false) -> bool:
 	var sep: Vector2 = _spatial.compute_separation_force(self)
 	if sep.dot(dir) < 0.0 and is_zero_approx(sep.cross(dir)):
 		sep = dir.orthogonal() * sep.length()
@@ -1159,16 +1165,26 @@ func _move_direct(dir: Vector2, delta: float, remaining := INF) -> bool:
 		cur_speed *= 0.7
 	elif not is_air and not _is_naval:
 		cur_speed *= BattleMap.SPEED[_map.get_tile(_map.world_to_cell(position))]
+	if ground_route:
+		# Ease into the next leg, without braking at each grid point.
+		if path_idx + 1 < path.size() and remaining < 24.0:
+			var outgoing := path[path_idx].direction_to(path[path_idx + 1])
+			move_dir = move_dir.lerp(outgoing, 0.45 * smoothstep(24.0, 10.0, remaining)).normalized()
+		var turn_rate := 18.0 if is_infantry else 6.5
+		_hull_angle = rotate_toward(_hull_angle, move_dir.angle(), delta * turn_rate)
+		var facing := Vector2.from_angle(_hull_angle)
+		var alignment := facing.dot(move_dir)
+		# Pivot before driving away from a reversed order. The path is still valid.
+		if alignment <= 0.0: return true
+		move_dir = facing
+		var acceleration := move_speed / (0.09 if is_infantry else 0.22)
+		cur_speed = minf(cur_speed * alignment, _ground_speed + acceleration * delta)
+		if path_idx == path.size() - 1 and orders.is_empty():
+			cur_speed = minf(cur_speed, remaining * (13.0 if is_infantry else 7.5))
 	var step := minf(cur_speed * delta, remaining)
 	var cur_pos := position
 	var next_pos := Vector2(cur_pos.x + move_dir.x * step, cur_pos.y + move_dir.y * step)
-	if not is_air and not uses_water_paths():
-		if not _map.is_walkable_xy(floori(next_pos.x * BattleMap.INV_TS), floori(next_pos.y * BattleMap.INV_TS)):
-			move_dir = dir
-			next_pos = Vector2(cur_pos.x + dir.x * step, cur_pos.y + dir.y * step)
-			if not _map.is_walkable_xy(floori(next_pos.x * BattleMap.INV_TS), floori(next_pos.y * BattleMap.INV_TS)):
-				return false
-	elif not _passable(next_pos):
+	if not _passable(next_pos):
 		move_dir = dir
 		next_pos = Vector2(cur_pos.x + dir.x * step, cur_pos.y + dir.y * step)
 		if not _passable(next_pos): return false
@@ -1178,7 +1194,10 @@ func _move_direct(dir: Vector2, delta: float, remaining := INF) -> bool:
 	position = next_pos
 	if selected and team == GameData.Team.PLAYER:
 		world_ref.camera.track_movement(cur_pos, next_pos)
-	_hull_angle = rotate_toward(_hull_angle, move_dir.angle(), delta * 9.0)
+	if not is_air and not _is_naval:
+		_ground_speed = cur_pos.distance_to(next_pos) / delta
+	if not ground_route:
+		_hull_angle = rotate_toward(_hull_angle, move_dir.angle(), delta * 9.0)
 	return true
 
 func _check_crush_infantry() -> void:

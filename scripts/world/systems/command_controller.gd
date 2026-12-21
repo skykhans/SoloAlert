@@ -323,6 +323,9 @@ func select_same_type(examples: Array, whole_map: bool) -> void:
 	for unit in matches: add_to_selection(unit)
 	AudioSynth.play("select")
 
+func drag_selecting() -> bool:
+	return world._box_selecting and world._box_start_screen.distance_squared_to(world._box_end_screen) >= 36.0
+
 func battlefield_cursor(world_pos: Vector2) -> Control.CursorShape:
 	var mode := world.cursor_mode
 	if mode == BattleWorld.CursorMode.PLACE_BUILDING:
@@ -348,9 +351,12 @@ func battlefield_cursor(world_pos: Vector2) -> Control.CursorShape:
 	if mode in [BattleWorld.CursorMode.PATROL, BattleWorld.CursorMode.ATTACK_MOVE]:
 		var shape := Control.CURSOR_MOVE if mode == BattleWorld.CursorMode.PATROL else Control.CURSOR_CROSS
 		return movement_cursor(world_pos, get_selected_units(), shape)
-	if mode != BattleWorld.CursorMode.NORMAL or world._box_selecting:
+	if mode != BattleWorld.CursorMode.NORMAL or drag_selecting():
 		return Control.CURSOR_CROSS
 	var target := pick_entity_at(world_pos)
+	if target is Unit and target.entity_id == "mcv" and target.team == 0 and target.selected and world.selected_entities.size() == 1:
+		var possible: bool = target.deployment_available() and world.can_deploy_at(world.battle_map.world_to_cell(target.position), target)
+		return Control.CURSOR_CAN_DROP if possible else Control.CURSOR_FORBIDDEN
 	var squad := get_selected_units()
 	if target == null:
 		if squad.is_empty(): return Control.CURSOR_ARROW
@@ -516,22 +522,22 @@ func on_left_release(mb: InputEventMouseButton) -> void:
 		return
 	if not world._box_selecting:
 		return
-	world._box_selecting = false
 	world._hq_cycle_idx = 0
 	world._harv_cycle_idx = 0
 	world._box_end_screen = battle_pixel(mb.position)
-	var drag_dist: float = world._box_start_screen.distance_to(world._box_end_screen)
+	var dragged := drag_selecting()
+	world._box_selecting = false
 
-	if drag_dist < 8.0 and world._box_end_screen == mb.position:
+	if dragged:
+		world._last_clicked_entity = null
+		handle_box_select(mb.shift_pressed)
+	elif world._box_end_screen == mb.position:
 		var world_pos := world.get_canvas_transform().affine_inverse() * mb.position
 		if mb.ctrl_pressed:
 			world._last_clicked_entity = null
 			issue_force_fire_order(world_pos, mb.shift_pressed)
 		else:
 			handle_click(world_pos, mb.shift_pressed)
-	elif drag_dist >= 8.0:
-		world._last_clicked_entity = null
-		handle_box_select(mb.shift_pressed)
 	world.tactical_overlay.queue_redraw()
 	world.hud_dirty.emit()
 
