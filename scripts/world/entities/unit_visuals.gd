@@ -6,6 +6,7 @@ const EXIT_DURATION := 0.58
 static func build_sprites(u: Unit, world: Node) -> void:
 	u.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	u._hull_sprite = Sprite2D.new()
+	u._hull_sprite.modulate = world.battle_map.ambient
 	u._hull_sprite.texture = SpriteAtlas.get_unit_hull(u.entity_id, u.faction, u.entity_id == "wing" and world.team_state[u.team].country == "韩国")
 	if u._is_fleet:
 		var width: float = SpriteAtlas.FLEET_WIDTH[u.entity_id]
@@ -19,7 +20,7 @@ static func build_sprites(u: Unit, world: Node) -> void:
 			u._wake.polygon = PackedVector2Array([Vector2(-1.5,-0.56),Vector2(0.5,-0.56),Vector2(0.5,0.56),Vector2(-1.5,0.56)])
 			u._wake.scale = Vector2.ONE * width
 			u._wake.material = SpriteAtlas.wake_material
-			var beam := 0.21 if u._is_ferry else (0.183 if u.entity_id == "carrier" else 0.136)
+			var beam := 0.21 if u._is_ferry else (0.183 if u._aw_is_air_strike else 0.136)
 			u._wake.color = Color(0, beam, 0.5, 0.28 if u._is_submerged else 1.0)
 			u.add_child(u._wake)
 		else:
@@ -31,13 +32,10 @@ static func build_sprites(u: Unit, world: Node) -> void:
 	elif u.entity_id in SpriteAtlas.GROUND_WIDTH:
 		u._hull_sprite.hframes = 8
 		u._hull_sprite.vframes = 4
-		set_upright_sprite(u, SpriteAtlas.GROUND_WIDTH[u.entity_id], 0.085)
-	elif u.entity_id in SpriteAtlas.MAIN_TANKS:
-		u._hull_sprite.hframes = 4
-		set_upright_sprite(u, 48.0, 0.12)
+		set_upright_sprite(u, SpriteAtlas.GROUND_WIDTH[u.entity_id] * 0.90, 0.085)
 	elif u.is_infantry:
 		if not u.is_air: u._hull_sprite.hframes = SpriteAtlas.FIRING_FRAME + 1
-		set_upright_sprite(u, 19.0 if u.entity_id == "guard_dog" else 24.0, 0.34)
+		set_upright_sprite(u, 18.0 if u.entity_id == "guard_dog" else 21.5, 0.34)
 	u._wheels = u.entity_id in ["harvester", "ifv", "flak_track", "demo_truck", "v3_launcher", "weishi", "hq9"]
 	u.add_child(u._hull_sprite)
 	if u.entity_id == "transport_heli":
@@ -47,15 +45,12 @@ static func build_sprites(u: Unit, world: Node) -> void:
 
 	if u.has_turret:
 		u._turret_sprite = Sprite2D.new()
+		u._turret_sprite.modulate = u._hull_sprite.modulate
 		u._turret_sprite.texture = SpriteAtlas.get_unit_turret(u.entity_id, u.faction)
 		if u.entity_id == "cutter":
 			u._turret_sprite.hframes = 8
 			u._turret_sprite.vframes = 4
 			u._turret_sprite.scale = u._hull_sprite.scale * 0.52
-		elif u.entity_id in SpriteAtlas.MAIN_TANKS:
-			u._turret_sprite.hframes = 4
-			u._turret_sprite.scale = u._hull_sprite.scale
-			u._turret_sprite.offset = u._hull_sprite.offset
 		else:
 			u._turret_sprite.hframes = 8
 			u._turret_sprite.vframes = 4
@@ -225,17 +220,23 @@ static func draw_unit(u: Unit) -> void:
 		u.draw_texture_rect(cloth, Rect2(canopy - size * 0.5, size), false, Color.WHITE.lerp(u.get_team_color(), 0.45))
 	elif u._is_fleet:
 		var shadow := Vector2(u.air_altitude * 0.39 + 2.0, 2.0)
-		if u._wake != null: shadow = Vector2(u._sprite_lift * 0.26, -u._sprite_lift * 0.81)
+		if u._wake != null: shadow = Vector2(u._sprite_lift * 0.28, -u._sprite_lift * 0.56)
 		u.draw_set_transform(shadow, 0.0, u._hull_sprite.scale)
 		var source := SpriteAtlas.fleet_frame(u._hull_sprite.frame, u._hull_sprite.texture.get_width() / 8)
-		u.draw_texture_rect_region(u._hull_sprite.texture, Rect2(-source.size * 0.5, source.size), source, Color(0.01, 0.02, 0.035, 0.26 if u._wake != null else 0.38))
+		u.draw_texture_rect_region(u._hull_sprite.texture, Rect2(-source.size * 0.5, source.size), source, Color(0.01, 0.02, 0.035, 0.40 if u._wake != null else 0.38))
 		u.draw_set_transform(Vector2.ZERO)
 	elif u.is_air:
 		u.draw_circle(Vector2(5, 0), u.radius * 0.65, Color("08101966"))
-	elif not u.cloaked:
-		var size := u.radius * 0.72 if u.is_infantry else u.radius
-		var origin := u._exit_offset + Vector2(-0.97, -0.46) * size
-		u.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(origin, Vector2(2.5, 1.28) * size), false)
+	elif not u.cloaked and not u.swimming():
+		var width := u._hull_sprite.scale.x * u._hull_sprite.texture.get_width() / u._hull_sprite.hframes
+		var extent := Vector2(0.69, 0.49) * width
+		var angle := u._hull_sprite.frame * TAU / SpriteAtlas.HEADINGS if u._hull_sprite.hframes == 8 else 0.0
+		if u.is_infantry:
+			extent = Vector2(11, 5.6)
+			angle = 0.36
+		u.draw_set_transform(u._exit_offset + Vector2(3, 2.5), angle)
+		u.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(-extent, extent * 2.0), false, Color("0a1016ca"))
+		u.draw_set_transform(Vector2.ZERO)
 
 	if u.deployed and u.entity_id == "desolator":
 		u.draw_circle(Vector2.ZERO, u.def_data.weapon.splash, Color(0.52, 1.0, 0.16, 0.16))
@@ -281,9 +282,11 @@ static func draw_unit(u: Unit) -> void:
 		return
 	if u._is_fleet:
 		var length: float = SpriteAtlas.FLEET_WIDTH[u.entity_id] * 0.45
-		var width := length * (0.53 if u._wake != null else 0.63)
+		var width := length * (0.74 if u._wake != null else 0.63)
 		var axis := Vector2.from_angle(u._hull_sprite.frame * TAU / SpriteAtlas.HEADINGS).abs()
 		var bounds := (axis * length + Vector2(axis.y, axis.x) * width).max(Vector2.ONE * u.radius)
 		u._draw_selection_and_hp(bounds, length * 1.6)
 		return
-	u._draw_selection_and_hp(Vector2(u.radius + 2.0, u.radius + 2.0 + u._sprite_lift * 0.8), u.radius * 2.1)
+	var half_height := u.radius + 2.0 + u._sprite_lift * 0.8
+	if u.entity_id in ["hq9", "weishi", "v3_launcher"]: half_height += 6.0
+	u._draw_selection_and_hp(Vector2(u.radius + 2.0, half_height), u.radius * 2.1)

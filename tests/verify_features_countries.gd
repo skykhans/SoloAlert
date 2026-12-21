@@ -9,8 +9,28 @@ func run_suite() -> void:
 	verify_pla_armor()
 	verify_pla_air()
 	verify_pla_spy_carrier()
+	verify_hainan()
+	verify_uavs()
 	verify_national_support()
 	verify_blueprints()
+
+func verify_uavs() -> void:
+	for id in GameData.UAVS:
+		var def: Dictionary = GameData.UNITS[id]
+		main._start_match({"map_id":"ore_valley", "seed":2026, "player_faction":def.faction, "troops":0, "fog_enabled":false})
+		w.place_building(0, "war_factory", Vector2i(20, 61), true)
+		check(not w.enqueue_item(0, id), "UAV needs its own technology " + id)
+		w.place_building(0, "joint_command" if id == "wing_loong" else "tech_center", Vector2i(24, 61), true)
+		check(w.enqueue_item(0, id) and w.get_queue_size(0, "air") == 1, "UAV enters air queue " + id)
+		w._process_queues(60)
+		var drone: Unit = w.units.back()
+		var victim := w.spawn_unit(1, "rhino_tank", drone.position + Vector2.RIGHT * 150)
+		var aa := w.spawn_unit(1, "flak_track", victim.position + Vector2.DOWN * 50)
+		check(drone.entity_id == id and drone.is_air and drone.airfield == null and not victim.can_target(drone) and aa.can_target(drone), "UAV is airborne and vulnerable to anti-air fire " + id)
+		drone.order_attack(victim)
+		for i in 10: drone._physics_process(0.05)
+		w.fx._process(1.0)
+		check(victim.hp < victim.max_hp and not drone.returning and w.save_match() and w.load_match() and w.count_unit_type(0, id) == 1, "UAV attacks, stays airborne and survives reload " + id)
 
 func verify_spy_origin() -> void:
 	main._start_match({"map_id":"ore_valley", "player_faction":"soviet", "enemy_faction":"allied", "seed":2026})
@@ -135,8 +155,9 @@ func verify_standard_rules() -> void:
 func verify_catalog() -> void:
 	const EXPECTED := {
 		"both": {"main":"power_plant refinery barracks war_factory tech_center service dock", "defense":"wall", "none":"con_yard", "neutral":"oil hospital depot outpost airstrip", "infantry":"engineer guard_dog", "vehicle":"harvester mcv ferry cutter"},
-		"allied": {"main":"airfield spy_satellite ore_purifier", "defense":"pillbox patriot prism_tower weather_controller chronosphere shroud_generator grand_cannon", "infantry":"gi spy sky_trooper tanya chrono_legion sniper phase_ranger pulse_scout", "vehicle":"ifv grizzly_tank mirage_tank prism_tank wing transport_heli aa_cruiser dolphin carrier tank_destroyer"},
-		"soviet": {"main":"nuclear_reactor radar air_base cloning_center", "defense":"sentry_gun flak_cannon tesla_coil nuclear_silo iron_curtain sensor", "infantry":"conscript pla flak_trooper tesla_trooper demolition psion desolator terrorist sky_lancer arc_guard", "vehicle":"terror_drone flak_track rhino_tank type99 v3_launcher weishi hq9 j20 tesla_tank apocalypse_tank kirov submarine squid missile_ship demo_truck"}
+		"allied": {"main":"airfield spy_satellite ore_purifier", "defense":"pillbox patriot prism_tower weather_controller chronosphere shroud_generator grand_cannon", "infantry":"gi spy sky_trooper tanya chrono_legion sniper phase_ranger pulse_scout", "vehicle":"mq9 ifv grizzly_tank mirage_tank prism_tank wing transport_heli aa_cruiser dolphin carrier tank_destroyer"},
+		"china": {"main":"joint_command air_base", "defense":"guard_post missile_battery", "infantry":"pla pathfinder", "vehicle":"type99 weishi hq9 j20 wing_loong hainan"},
+		"soviet": {"main":"nuclear_reactor radar cloning_center", "defense":"sentry_gun flak_cannon tesla_coil nuclear_silo iron_curtain sensor", "infantry":"conscript flak_trooper tesla_trooper demolition psion desolator terrorist sky_lancer arc_guard", "vehicle":"terror_drone flak_track rhino_tank okhotnik v3_launcher tesla_tank apocalypse_tank kirov submarine squid missile_ship demo_truck"}
 	}
 	var seen := []
 	var errors := []
@@ -153,10 +174,10 @@ func verify_catalog() -> void:
 				if tab == "infantry": producer = "barracks"
 				if tab == "vehicle": producer = "airfield" if id == "wing" else "war_factory"
 				if id == "j20": producer = "air_base"
-				if id in ["cutter", "ferry", "carrier", "submarine", "aa_cruiser", "dolphin", "squid", "missile_ship"]: producer = "dock"
+				if id in ["cutter", "ferry", "carrier", "hainan", "submarine", "aa_cruiser", "dolphin", "squid", "missile_ship"]: producer = "dock"
 				if GameData.producer_for(d) != producer: errors.append(id)
 	check(errors.is_empty() and seen.size() == GameData.UNITS.size() + GameData.BUILDINGS.size(), "Exact catalog with one producer per ID %s" % [errors])
-	check(GameData.COUNTRIES == {"allied":["美国", "英国", "法国", "德国", "韩国"], "soviet":["苏联", "伊拉克", "古巴", "利比亚", "中国"]}, "Ten countries mapped to their factions")
+	check(GameData.COUNTRIES == {"allied":["美国", "英国", "法国", "德国", "韩国"], "soviet":["俄罗斯", "伊拉克", "古巴", "利比亚"], "china":["中国"]}, "Ten countries mapped to their factions")
 
 func verify_country_rosters() -> void:
 	var all_items := GameData.BUILDINGS.values() + GameData.UNITS.values()
@@ -171,7 +192,7 @@ func verify_country_rosters() -> void:
 			for d in all_items:
 				if w.can_queue_item(0, d.id) != (d.id in ["power_plant", "wall"]): errors.append("start " + d.id)
 			var cell := Vector2i(16, 61)
-			for id in ["power_plant", "barracks", "refinery", "war_factory", "airfield" if faction == "allied" else "radar", "tech_center"]:
+			for id in ["power_plant", "barracks", "refinery", "war_factory", GameData.FACTIONS[faction].radar, "tech_center"]:
 				w.place_building(0, id, cell, true)
 				cell.x += 4
 			if country == "中国": w.place_building(0, "air_base", cell, true)
@@ -189,7 +210,6 @@ func verify_country_rosters() -> void:
 					shown.append(slot.id)
 			for d in all_items:
 				var allowed: bool = not d.get("requires_plan", false) and d.tab not in ["none", "neutral"] and d.faction in ["both", faction] and d.get("country", country) == country
-				if country == "中国" and d.id == "conscript": allowed = false
 				if country == "中国" and d.id in ["spy", "carrier"]: allowed = true
 				if allowed != (d.id in shown) or allowed != w.can_queue_item(0, d.id): errors.append("available " + d.id)
 				if not allowed and w.enqueue_item(0, d.id): errors.append("bypass " + d.id)
@@ -199,7 +219,7 @@ func verify_country_rosters() -> void:
 				for id in [ai._pick_infantry(), ai._pick_vehicle()]:
 					if not w.can_queue_item(0, id): errors.append("AI " + id)
 			ai.free()
-			var advanced := "prism_tank" if faction == "allied" else "apocalypse_tank"
+			var advanced: String = {"allied":"prism_tank", "soviet":"apocalypse_tank", "china":"weishi"}[faction]
 			w.enqueue_item(0, advanced)
 			var lab := w.find_first_building(0, "tech_center")
 			var before := w.get_credits(0)
@@ -211,7 +231,7 @@ func verify_country_rosters() -> void:
 			check(errors.is_empty(), "%s roster, sidebar, national restrictions and prerequisites %s" % [country, errors])
 
 func verify_pla() -> void:
-	var seats := [{"country":"中国", "faction":"soviet", "side":0, "spawn":0}, {"country":"中国", "faction":"soviet", "side":1, "spawn":1}]
+	var seats := [{"country":"中国", "faction":"china", "side":0, "spawn":0}, {"country":"中国", "faction":"china", "side":1, "spawn":1}]
 	main._start_match({"map_id":"tidal_bay", "seed":2026, "seats":seats, "troops":0})
 	w.place_building(0, "barracks", Vector2i(16, 61), true)
 	w.place_building(1, "barracks", Vector2i(56, 15), true)
@@ -244,14 +264,14 @@ func verify_pla() -> void:
 	check(airborne.size() == 4 and airborne.all(func(u): return u.entity_id == "pla" and u.has_squad_support()), "The four paratroopers support each other after landing")
 
 func verify_pla_armor() -> void:
-	var seats := [{"country":"苏联", "faction":"soviet", "side":0, "spawn":0}, {"country":"中国", "faction":"soviet", "side":1, "spawn":1}]
+	var seats := [{"country":"俄罗斯", "faction":"soviet", "side":0, "spawn":0}, {"country":"中国", "faction":"china", "side":1, "spawn":1}]
 	main._start_match({"map_id":"ore_valley", "seed":2026, "seats":seats, "troops":0, "fog_enabled":false, "starting_credits":10000})
 	w.place_building(1, "war_factory", Vector2i(56, 15), true)
-	check(not w.enqueue_item(1, "type99") and not w.enqueue_item(1, "weishi"), "China needs more than a factory for its national vehicles")
-	w.place_building(1, "radar", Vector2i(56, 20), true)
-	check(w.ai_commander._pick_vehicle() == "type99" and w.enqueue_item(1, "type99") and not w.enqueue_item(1, "weishi"), "Radar unlocks the Type 99 first")
+	check(w.can_queue_item(1, "type99") and not w.enqueue_item(1, "weishi"), "Chinese factories provide early armor before command upgrades")
+	w.place_building(1, "joint_command", Vector2i(56, 20), true)
+	check(w.ai_commander._pick_vehicle() == "type99" and w.enqueue_item(1, "type99") and not w.enqueue_item(1, "weishi"), "The AI builds a Type 99 first")
 	w.place_building(1, "tech_center", Vector2i(61, 20), true)
-	check(w.ai_commander._pick_vehicle() == "weishi" and w.enqueue_item(1, "weishi") and w.can_queue_item(1, "rhino_tank") and w.can_queue_item(1, "v3_launcher"), "The lab adds Weishi alongside the Soviet roster")
+	check(w.ai_commander._pick_vehicle() == "weishi" and w.enqueue_item(1, "weishi") and not w.can_queue_item(1, "rhino_tank") and not w.can_queue_item(1, "v3_launcher"), "China develops its own armor and artillery")
 	w._process_queues(60)
 	w._process_queues(60)
 	check(w.count_unit_type(1, "type99") == 1 and w.count_unit_type(1, "weishi") == 1, "Both national vehicles leave the factory")
@@ -297,40 +317,76 @@ func verify_pla_armor() -> void:
 	check(defender.hp == before, "A vehicle can evade a salvo after launch")
 
 func verify_pla_spy_carrier() -> void:
-	var seats := [{"country":"中国", "faction":"soviet", "side":0, "spawn":0}, {"country":"苏联", "faction":"soviet", "side":1, "spawn":1}]
+	var seats := [{"country":"中国", "faction":"china", "side":0, "spawn":0}, {"country":"俄罗斯", "faction":"soviet", "side":1, "spawn":1}]
 	main._start_match({"map_id":"tidal_bay", "seed":2026, "seats":seats, "troops":0, "starting_credits":10000})
 	w.place_building(0, "barracks", Vector2i(20, 61), true)
 	w.place_building(0, "dock", Vector2i(12, 54), true)
 	check(not w.can_queue_item(0, "spy") and not w.can_queue_item(0, "carrier"), "Chinese spies and carriers require radar and lab respectively")
-	w.place_building(0, "radar", Vector2i(25, 61), true)
+	w.place_building(0, "joint_command", Vector2i(25, 61), true)
 	check(w.enqueue_item(0, "spy") and not w.can_queue_item(0, "carrier"), "Native Chinese barracks unlock spies with radar")
 	w.place_building(0, "tech_center", Vector2i(30, 61), true)
-	check(w.enqueue_item(0, "carrier") and w.can_queue_item(0, "missile_ship"), "Chinese docks build both capital ships")
+	check(w.enqueue_item(0, "carrier") and not w.can_queue_item(0, "missile_ship"), "Chinese docks build their own carriers")
 	w._process_queues(1.0)
-	check(w.save_match() and w.load_match() and w.get_active_queue_entry(0, "infantry").faction == "soviet" and w.get_active_queue_entry(0, "naval").faction == "soviet", "Both domestic orders retain their sources across save/load")
+	check(w.save_match() and w.load_match() and w.get_active_queue_entry(0, "infantry").faction == "china" and w.get_active_queue_entry(0, "naval").faction == "china", "Both domestic orders retain their sources across save/load")
 	w._process_queues(60.0)
 	var spy: Unit = w.get_team_units(0).filter(func(u): return u.entity_id == "spy")[0]
 	var carrier: Unit = w.get_team_units(0).filter(func(u): return u.entity_id == "carrier")[0]
-	check(spy.faction == "soviet" and carrier.faction == "soviet" and carrier._hull_sprite.texture != SpriteAtlas.get_unit_hull("carrier", "allied"), "Chinese spy and carrier use their own faction's livery")
+	check(spy.faction == "china" and carrier.faction == "china" and carrier._hull_sprite.texture != SpriteAtlas.get_unit_hull("carrier", "allied"), "Chinese spy and carrier use their own faction's livery")
+	check(carrier.display_name == "福建舰" and SpriteAtlas.portrait_image("china_carrier").get_width() >= 1024, "Chinese carrier uses the full Fujian portrait")
 	var soldier := w.spawn_unit(1, "conscript", spy.position + Vector2.RIGHT * 80)
 	spy.order_attack(soldier)
 	var ship := w.spawn_unit(1, "missile_ship", carrier.position + Vector2.RIGHT * 200)
 	w.fire_weapon(carrier, ship, carrier.get_active_weapon(), carrier.position)
-	check(w.fx.planes.size() == 3 and w.save_match() and w.load_match(), "Chinese carrier launches a three-plane strike and saves it in flight")
+	check(w.fx.planes.size() == 4 and w.save_match() and w.load_match(), "Fujian launches four J-35s and saves them in flight")
+	var jet := w.fx.planes[0]
+	var aa := w.spawn_unit(1, "flak_track", jet.position + Vector2.RIGHT * 150)
+	check(jet.hidden_from(1) and not jet.hidden_from(0) and not w.fx.intercept(aa, aa.def_data.anti_air_weapon), "Outbound J-35s evade distant interception")
+	var detector := w.spawn_unit(1, "conscript", jet.position + Vector2.RIGHT * 50)
+	check(not jet.hidden_from(1) and w.fx.intercept(aa, aa.def_data.anti_air_weapon), "Nearby enemies reveal J-35s to air defense")
+	w._remove_entity(detector)
 	spy = w.get_team_units(0).filter(func(u): return u.entity_id == "spy")[0]
 	ship = w.get_team_units(1).filter(func(u): return u.entity_id == "missile_ship")[0]
 	var lab := w.place_building(1, "tech_center", Vector2i(54, 19), true)
 	check(spy.disguise.id == "conscript" and spy.can_target(lab), "Disguised Chinese spy can infiltrate enemy labs")
 	w.production.infiltrate(spy, lab)
 	w.fx._process(2.0)
-	check(w.can_queue_item(0, GameData.LAB_BLUEPRINTS.soviet.soviet) and ship.hp < ship.max_hp and w.fx.planes.size() == 3, "Infiltration grants the Soviet blueprint and the restored strike hits before recovery")
+	check(w.can_queue_item(0, GameData.LAB_BLUEPRINTS.china.soviet) and ship.hp < ship.max_hp and jet.returning and not jet.hidden_from(1), "Infiltration grants the Russian blueprint and returning J-35s are visible")
+
+func verify_hainan() -> void:
+	main._start_match({"map_id":"tidal_bay", "seed":2026, "player_faction":"china", "troops":0})
+	w.place_building(0, "dock", Vector2i(12, 54), true)
+	check(not w.can_queue_item(0, "hainan"), "Hainan requires joint command")
+	w.place_building(0, "joint_command", Vector2i(25, 61), true)
+	check(w.enqueue_item(0, "hainan") and not w.can_queue_item(0, "carrier"), "Hainan unlocks before Fujian")
+	w._process_queues(60.0)
+	var host: Unit = w.get_team_units(0).filter(func(u): return u.entity_id == "hainan")[0]
+	check(host.capacity == 6 and not host.amphibious() and SpriteAtlas.portrait_image("hainan").get_width() >= 1024, "Hainan has its own full portrait and stays afloat")
+	var map := w.battle_map
+	var cell := Vector2i(40, 41)
+	for d in BattleMap.CARDINALS: map.set_tile(cell + d, GameData.TileType.WATER)
+	map.set_tile(cell, GameData.TileType.WATER)
+	host.position = map.cell_to_world(cell)
+	for id in ["pla", "type99"]:
+		check(EntityBase.Logistics.board(w.spawn_unit(0, id, host.position), host), "Hainan embarks " + id)
+	check(not host.trigger_deploy() and host.passengers.size() == 2, "Open sea prevents disembarkation")
+	var enemy := w.spawn_unit(1, "cutter", host.position + Vector2.RIGHT * 160)
+	w.fire_weapon(host, enemy, host.get_active_weapon(), host.position)
+	check(w.fx.planes.size() == 2 and w.save_match() and w.load_match(), "Hainan saves both helicopters and its passengers")
+	host = w.get_team_units(0).filter(func(u): return u.entity_id == "hainan")[0]
+	check(w.fx.planes.all(func(p): return p.carrier == host and p.rotor != null and not p.stealth), "Restored helicopters use Hainan as their home ship")
+	host.order_stop()
+	check(w.fx.sortie_phase(host) == "air_return", "Stop recalls both helicopters")
+	for i in [1, 2]: map.set_tile(cell + Vector2i.RIGHT * i, GameData.TileType.GRASS)
+	check(host.trigger_deploy() and host.passengers.is_empty() and w.count_unit_type(0, "type99") == 1, "Hainan lands infantry and armor on a connected beach")
+	w._remove_entity(host)
+	check(w.fx.planes.is_empty(), "Losing Hainan removes its air wing")
 
 func verify_pla_air() -> void:
-	var seats := [{"country":"美国", "faction":"allied", "side":0, "spawn":0}, {"country":"中国", "faction":"soviet", "side":1, "spawn":1}]
+	var seats := [{"country":"美国", "faction":"allied", "side":0, "spawn":0}, {"country":"中国", "faction":"china", "side":1, "spawn":1}]
 	main._start_match({"map_id":"ore_valley", "seed":2026, "seats":seats, "troops":0, "fog_enabled":false, "starting_credits":20000})
 	w.place_building(1, "war_factory", Vector2i(56, 15), true)
 	check(not w.can_queue_item(1, "air_base") and not w.can_queue_item(1, "hq9"), "Radar gates Chinese air defenses and air base")
-	w.place_building(1, "radar", Vector2i(56, 20), true)
+	w.place_building(1, "joint_command", Vector2i(56, 20), true)
 	var jet_target := w.spawn_unit(0, "transport_heli", Vector2(1056, 1100))
 	w.ai_commander._contacts.assign([jet_target])
 	check(w.ai_commander._pick_vehicle() == "hq9" and w.enqueue_item(1, "hq9") and w.can_queue_item(1, "air_base"), "China counters aircraft with mobile HQ-9")
@@ -351,7 +407,7 @@ func verify_pla_air() -> void:
 	var base := w.place_building(1, "air_base", Vector2i(48, 32), true)
 	check(not w.can_queue_item(1, "j20") and not base.offers_drop(), "Chinese air base needs a lab for fighters and does not grant American drops")
 	w.place_building(1, "tech_center", Vector2i(61, 20), true)
-	w.place_building(1, "nuclear_reactor", Vector2i(61, 24), true)
+	for i in 3: w.place_building(1, "power_plant", Vector2i(61 + 3 * i, 24), true)
 	var foreign := w.place_building(0, "airfield", Vector2i(52, 32), true)
 	w.capture_building(foreign, 1)
 	check(w.enqueue_item(1, "j20", true) and w.get_item_queue_count(1, "j20") == 4 and not w.enqueue_item(1, "j20") and w.enqueue_item(1, "wing"), "Captured Allied slots remain separate from four Chinese slots")

@@ -112,6 +112,56 @@ func resume_crossing(fleet: Array[Unit], loaded: int) -> void:
 	ai._crossing.blocked = false
 	ai._crossing.outbound = true
 
+# Hainan has a dry landing site and a separate berth one cell offshore.
+func _berth(ship: Unit, beach: Vector2) -> Vector2:
+	var map: BattleMap = ai.world_ref.battle_map
+	var cell := map.world_to_cell(beach)
+	for direction in _CARDINAL_I:
+		var water: Vector2i = cell + direction
+		if not map.water_passable(water, false): continue
+		var point := map.cell_to_world(water)
+		if map.world_to_cell(ship.position) == water or (ship.target_pos == point and not ship.path.is_empty()) or ship.can_travel_to(point): return point
+	return Vector2.INF
+
+func _landing_ship(ship: Unit, troops: Array[Unit]) -> void:
+	var plan := ai._crossing
+	if ship.chrono_lock > 0.0 or plan.is_empty() or plan.get("blocked", false): return
+	var map: BattleMap = ai.world_ref.battle_map
+	var loaded := not ship.passengers.is_empty()
+	var returning: bool = plan.get("returning", false)
+	if not loaded:
+		if ai.world_ref.fx.has_sortie(ship): return
+		var target := ship.target_entity
+		if ship.order_mode == Unit.OrderMode.ATTACK_TARGET and ship._fire_cd <= 0.0 and is_instance_valid(target) and ship.can_target(target):
+			if ai.world_ref.spotted(target, ai.team) and ship.position.distance_to(target.position) <= ship.get_active_weapon().range: return
+	var boarding := EntityBase.Logistics.incoming(ship, ai.team)
+	if loaded and not returning and not boarding.is_empty() and ship.passengers.size() < ship.capacity:
+		if ship.boarding_since < 0.0: ship.boarding_since = ai.world_ref.elapsed_time
+		if ai.world_ref.elapsed_time - ship.boarding_since < 8.0: return
+		for rider in boarding: rider.order_stop()
+	ship.boarding_since = -1.0
+	var port := _berth(ship, plan.landing if loaded and not returning else plan.pickup)
+	if port == Vector2.INF: return
+	if map.world_to_cell(ship.position) != map.world_to_cell(port):
+		if ship.order_mode != Unit.OrderMode.MOVE or ship.target_pos != port or ship.path.is_empty(): ship.order_move(port)
+		return
+	if ship.order_mode == Unit.OrderMode.MOVE: ship.order_stop()
+	if loaded:
+		EntityBase.Logistics.unload(ship, Vector2.ZERO if returning else plan.goal)
+		if not returning:
+			for enemy in ai._contacts:
+				if ship.can_target(enemy) and ship.position.distance_to(enemy.position) <= ship.get_active_weapon().range:
+					ship.order_attack(enemy)
+					break
+		return
+	if returning: return
+	var seats := ship.capacity - boarding.size()
+	for rider in troops:
+		if seats <= 0: break
+		if rider.position.distance_squared_to(plan.pickup) > 192.0 * 192.0 or not can_embark(rider, ship.entity_id, plan.pickup): continue
+		rider.issue(Unit.OrderMode.BOARD, ship)
+		if rider.order_mode == Unit.OrderMode.BOARD: seats -= 1
+
 func manage_ferry(troops: Array[Unit] = []) -> void:
 	var world: BattleWorld = ai.world_ref
 	if troops.is_empty():
@@ -136,6 +186,8 @@ func manage_ferry(troops: Array[Unit] = []) -> void:
 		if world.elapsed_time < ai._crossing_retry: return
 		resume_crossing(fleet, loaded)
 		if ai._crossing.is_empty() or ai._crossing.get("blocked", false): return
+	for ship in troops:
+		if ship.entity_id == "hainan": _landing_ship(ship, troops)
 	if ai._crossing.get("returning", false):
 		_manage_returning_ferries(fleet, troops)
 		return
@@ -217,8 +269,11 @@ func stage_reinforcements(available: Array[Unit], troops: Array[Unit]) -> Array[
 	if map.can_walk_between(map.world_to_cell(plan.pickup), map.world_to_cell(plan.landing)): return available
 	var seats := 0
 	for u in troops:
-		if u.entity_id == "ferry": seats += u.capacity
-		elif u.order_mode == Unit.OrderMode.BOARD and u.target_entity is Unit and u.target_entity.entity_id == "ferry": seats -= 1
+		if u.entity_id in ["ferry", "hainan"]:
+			# An outbound vessel will be empty when it returns for this wave.
+			seats += u.capacity
+			if not plan.outbound and u.position.distance_squared_to(plan.pickup) <= 96.0 * 96.0: seats -= u.passengers.size()
+		elif u.order_mode == Unit.OrderMode.BOARD and u.target_entity is Unit and u.target_entity.entity_id in ["ferry", "hainan"]: seats -= 1
 		elif u.order_mode == Unit.OrderMode.ATTACK_MOVE and u.target_pos == plan.pickup and can_embark(u, "ferry", plan.pickup): seats -= 1
 	if seats <= 0: return available
 	var others: Array[Unit] = []
@@ -425,11 +480,14 @@ func coordinate_fleet(troops: Array[Unit]) -> void:
 	var crossing: bool = ai._crossing.get("outbound", false) and not ai._crossing.get("blocked", false) and not ai._crossing.get("returning", false)
 	for ship in troops:
 		if not ship._is_naval or ship.controller != null: continue
+		if ship.entity_id == "hainan" and not ai._crossing.is_empty() and not ai._crossing.get("blocked", false):
+			if not ship.passengers.is_empty(): convoy.append(ship)
+			continue
 		if ship.entity_id == "ferry":
 			if crossing and not ship.passengers.is_empty(): convoy.append(ship)
 			continue
 		if ship.order_mode != Unit.OrderMode.IDLE and ship.order_mode != Unit.OrderMode.ATTACK_MOVE and ship.order_mode != Unit.OrderMode.PATROL: continue
-		if ship.entity_id == "carrier" or ship.entity_id == "missile_ship": capital.append(ship)
+		if ship._aw_is_air_strike or ship.entity_id == "missile_ship": capital.append(ship)
 		else: escorts.append(ship)
 	if convoy.is_empty() and capital.is_empty() and escorts.is_empty():
 		return
@@ -516,6 +574,11 @@ func screen_ship(ship: Unit, station: Vector2, sonar: bool) -> void:
 			ship.target_entity = enemy
 			return
 
+func _naval_priority(target: EntityBase) -> int:
+	if target.entity_id in ["ferry", "hainan"] and not target.passengers.is_empty(): return 3
+	if target.entity_id in ["carrier", "missile_ship"]: return 2
+	return int(target.entity_id == "dock")
+
 func patrol_coast(ship: Unit, covering_landing: bool) -> void:
 	var map: BattleMap = ai.world_ref.battle_map
 	var targets: Array[EntityBase] = []
@@ -530,7 +593,10 @@ func patrol_coast(ship: Unit, covering_landing: bool) -> void:
 		if covering_landing and contact.position.distance_to(ai._crossing.landing) > weapon.range: continue
 		targets.append(contact)
 	var focus: Vector2 = ai._crossing.landing if covering_landing else ship.position
-	targets.sort_custom(func(a, b): return focus.distance_squared_to(a.position) < focus.distance_squared_to(b.position))
+	targets.sort_custom(func(a, b):
+		var pa := _naval_priority(a)
+		var pb := _naval_priority(b)
+		return pa > pb if pa != pb else focus.distance_squared_to(a.position) < focus.distance_squared_to(b.position))
 	for target in targets:
 		var weapon := ship.get_active_weapon(target)
 		var route := map.water_route(ship.position, target.position, false)

@@ -10,6 +10,61 @@ func run_suite() -> void:
 	verify_ai_tactics()
 	verify_ai_endgame()
 	verify_ai_beachhead()
+	verify_landing_ship()
+	verify_air_cover()
+
+func verify_landing_ship() -> void:
+	main._start_match({"map_id":"split_coast", "enemy_faction":"china", "seed":2026, "troops":0, "fog_enabled":false})
+	var map := w.battle_map
+	var ai := w.ai_commander
+	var channel := Vector2i(45, 42)
+	var north := channel
+	var south := channel
+	while map.water_passable(north, false): north.y -= 1
+	while map.water_passable(south, false): south.y += 1
+	var shore := map.cell_to_world(north)
+	var beach := map.cell_to_world(south)
+	ai._crossing = {"enemy":0, "pickup":shore, "landing":beach, "goal":beach, "deadline":0.0, "outbound":false}
+	var ship := w.spawn_unit(1, "hainan", map.cell_to_world(north + Vector2i.DOWN))
+	var first := w.spawn_unit(1, "pla", shore)
+	var second := w.spawn_unit(1, "pla", shore + Vector2.UP * 96)
+	ai._naval._landing_ship(ship, w.get_team_units(1))
+	check(first.order_mode == Unit.OrderMode.BOARD and second.order_mode == Unit.OrderMode.BOARD, "Landing ship takes multiple boarding orders from its berth")
+	first._physics_process(0.05)
+	ai._naval._landing_ship(ship, w.get_team_units(1))
+	check(ship.passengers.size() == 1 and ship.order_mode == Unit.OrderMode.IDLE, "Ship waits for a second passenger")
+	for i in 80:
+		if ship.passengers.size() == 2: break
+		second._physics_process(0.05)
+	ai._naval._landing_ship(ship, w.get_team_units(1))
+	check(ship.passengers.size() == 2 and ship.target_pos == map.cell_to_world(south + Vector2i.UP), "Ship sails to the water beside the landing")
+	for i in 300:
+		if ship.order_mode != Unit.OrderMode.MOVE: break
+		ship._physics_process(0.05)
+	ai._naval._landing_ship(ship, w.get_team_units(1))
+	check(ship.passengers.is_empty() and w.count_unit_type(1, "pla") == 2, "Both passengers disembark on the far shore")
+
+func verify_air_cover() -> void:
+	main._start_match({"map_id":"ore_valley", "enemy_faction":"china", "seed":2026, "troops":0, "fog_enabled":false})
+	var point := w.battle_map.cell_to_world(Vector2i(47, 32))
+	var tank := w.spawn_unit(1, "type99", point)
+	var escort := w.spawn_unit(1, "hq9", point + Vector2.LEFT * 48)
+	var aircraft := w.spawn_unit(0, "transport_heli", point + Vector2.UP * 112)
+	escort.issue(Unit.OrderMode.FOLLOW, tank)
+	for i in 60:
+		escort._physics_process(0.05)
+		if escort._fire_cd > 0: break
+	check(escort.leader == tank and escort.order_mode == Unit.OrderMode.FOLLOW and escort.target_entity == aircraft and escort._fire_cd > 0, "Air defense fires without losing its leader")
+	var ai := w.ai_commander
+	w.place_building(1, "war_factory", Vector2i(52, 26), true)
+	var infantry: Array[Unit] = []
+	for i in ai._wave_threshold * 4:
+		var soldier := w.spawn_unit(1, "pla", point)
+		soldier.order_attack_move(point + Vector2.DOWN * 160)
+		infantry.append(soldier)
+	check(ai._economy._infantry_backlog(infantry), "Four waves in transit free funds for armor")
+	infantry.back().order_stop()
+	check(not ai._economy._infantry_backlog(infantry), "Stationary units do not count toward the backlog")
 
 func verify_ai_endgame() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "enemy_faction":"soviet"})

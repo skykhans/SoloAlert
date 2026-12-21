@@ -219,7 +219,6 @@ func compute_separation_force(u: Unit) -> Vector2:
 	var y1: int = mini(GRID_H - 1, floori((uy + search_r) * INV_BUCKET))
 	var px: float = 0.0
 	var py: float = 0.0
-	var uid: int = u.get_instance_id()
 
 	for y in range(y0, y1 + 1):
 		var row := y * GRID_W
@@ -230,18 +229,16 @@ func compute_separation_force(u: Unit) -> Vector2:
 			for other: Unit in arr:
 				if other == u or other.is_air != uair or not other.is_alive:
 					continue
-				var opos: Vector2 = other.position
-				var dx: float = ux - opos.x
-				var dy: float = uy - opos.y
+				var offset := upos - other.position
 				var check_r: float = (ur + other.radius) * 1.1
-				var d2: float = dx * dx + dy * dy
+				var d2 := offset.length_squared()
 				if d2 >= check_r * check_r:
 					continue
 				if d2 <= 0.01:
-					px += 1.0 if uid < other.get_instance_id() else -1.0
+					px += 1.0 if u.get_instance_id() < other.get_instance_id() else -1.0
 				else:
 					var d: float = sqrt(d2)
 					var inv: float = (check_r - d) / (check_r * d)
-					px += dx * inv
-					py += dy * inv
+					px += offset.x * inv
+					py += offset.y * inv
 	return Vector2(px, py)

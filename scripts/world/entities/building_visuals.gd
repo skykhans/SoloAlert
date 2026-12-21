@@ -2,7 +2,7 @@ extends Node2D
 ## Moving parts use coordinates in the 100 × 100 building portrait.
 
 const MOUNTS := {
-	"pillbox": 0.345, "sentry_gun": 0.48, "patriot": 0.49,
+	"guard_post": 0.345, "pillbox": 0.345, "sentry_gun": 0.48, "patriot": 0.49,
 	"flak_cannon": 0.49, "grand_cannon": 0.50, "radar": 0.44, "spy_satellite": 0.435,
 }
 const LIGHTS := {
@@ -35,7 +35,7 @@ func _init(building: Building) -> void:
 	position = Vector2(-site._visual_size.x * 0.5, site.get_pixel_half_size().y - site._visual_size.y)
 	clock = fposmod(site.position.x * 0.13 + site.position.y * 0.05, TAU)
 	match site.entity_id:
-		"pillbox": _gun_sheet = SpriteAtlas.get_unit_turret("ifv", "allied", "flak_trooper")
+		"pillbox", "guard_post": _gun_sheet = SpriteAtlas.get_unit_turret("ifv", site.faction, "flak_trooper")
 		"sentry_gun": _gun_sheet = SpriteAtlas.get_unit_turret("harvester", "soviet")
 		"grand_cannon": _gun_sheet = SpriteAtlas.get_unit_turret("ifv", "allied", "sniper")
 		"patriot": _gun_sheet = SpriteAtlas.get_unit_turret("ifv", "allied")
@@ -46,6 +46,9 @@ func _init(building: Building) -> void:
 func open_door() -> Vector2:
 	door_time = 0.8
 	queue_redraw()
+	return door_exit()
+
+func door_exit() -> Vector2:
 	var door := FACTORY_DOOR if site.entity_id == "war_factory" else BARRACKS_DOOR
 	return position + scale * Vector2(door.get_center().x, door.end.y)
 

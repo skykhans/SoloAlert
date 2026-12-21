@@ -6,12 +6,38 @@ func run_suite() -> void:
 	await verify_sidebar()
 	await verify_building_unlocks()
 	await verify_vehicle_groups()
+	await verify_portraits()
 	verify_battlefield_cursor()
-	verify_controls()
+	await verify_controls()
+	await verify_shortcuts()
 	await verify_frame_input()
 	verify_timing()
 	verify_unit_effects()
 	await verify_battle_presentation()
+
+func verify_portraits() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "player_faction":"china"})
+	w.place_building(0, "war_factory", Vector2i(20, 61), true)
+	hud._switch_tab("vehicle")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var slot: Dictionary = hud._item_slots.filter(func(s): return s.id == "type99")[0]
+	mouse_at_pixel(slot.btn.get_global_rect().get_center(), MOUSE_BUTTON_MIDDLE)
+	await get_tree().process_frame
+	check(get_tree().paused and hud._portrait_overlay != null and w.get_queue_size(0, "vehicle") == 0, "Inspect production portrait without ordering")
+	if hud._portrait_overlay:
+		var image: TextureRect = hud._portrait_overlay.find_children("*", "TextureRect", true, false)[0]
+		check(image.texture.get_width() > 600 and image.size.y > 400, "Inspection uses original large art")
+		press_key(KEY_ESCAPE)
+	check(not get_tree().paused and hud._portrait_overlay == null, "Escape resumes play after inspection")
+	var tank := w.spawn_unit(0, "type99", Vector2(800, 1800))
+	w._add_to_selection(tank)
+	hud._refresh_selection_panel()
+	hud._selection_portrait.pressed.emit()
+	check(hud._selection_portrait.visible and hud._portrait_overlay != null, "Selection portrait opens the large artwork")
+	await get_tree().process_frame
+	mouse_at_pixel(hud.get_viewport_rect().get_center())
+	check(not get_tree().paused and hud._portrait_overlay == null, "Click closes inspection")
 
 func verify_battle_presentation() -> void:
 	main._start_match({"map_id":"tidal_bay", "seed":2026, "fog_enabled":false})
@@ -216,15 +242,15 @@ func verify_lobby_and_hud() -> void:
 	await get_tree().process_frame
 	check(rows[7].spawn.text == "南岸偏东" and lobby._setup.get_child(0).get_global_rect() == panel_rect, "Changing map and count keeps the roster in place and updates spawn names")
 	_select(lobby._map_picker, 0)
-	_select(rows[0].country, 4)
-	_select(rows[1].country, 6)
-	check(rows[0].country.tooltip_text.contains("黑鹰战机") and rows[1].country.tooltip_text.contains("辐射工兵") and rows[0].country.get_popup().get_item_tooltip(5).contains("磁暴坦克"), "Roster shows national specialties")
+	_select(rows[0].country, GameData.ALL_COUNTRIES.find("韩国"))
+	_select(rows[1].country, GameData.ALL_COUNTRIES.find("伊拉克"))
+	check(rows[0].country.tooltip_text.contains("黑鹰战机") and rows[1].country.tooltip_text.contains("辐射工兵") and rows[0].country.get_popup().get_item_tooltip(GameData.ALL_COUNTRIES.find("俄罗斯")).contains("磁暴坦克"), "Roster shows national specialties")
 	var seats := roster.seats.duplicate(true)
 	_set_opponents(lobby, 1)
 	_set_opponents(lobby, 7)
 	check(roster.seats == seats, "Reducing then restoring the roster keeps every seat's choices")
-	_select(rows[0].country, 0)
-	_select(rows[1].country, 5)
+	_select(rows[0].country, GameData.ALL_COUNTRIES.find("美国"))
+	_select(rows[1].country, GameData.ALL_COUNTRIES.find("俄罗斯"))
 	_select(rows[2].team, 2)
 	_select(rows[7].style, 1)
 	_set_opponents(lobby, 1)
@@ -326,6 +352,7 @@ func verify_lobby_and_hud() -> void:
 	w.fx.launch_weather_storm(friend.position, 1)
 	w._next_autosave = 0.0
 	w._process(0.01)
+	w.finish_autosave()
 	check(FileAccess.file_exists(w.AUTO_PATH), "Automatic save")
 	check(w.save_match(w.SAVE_PATH) and w.save_match(w.SAVE_PATH), "Manual slot can be overwritten")
 	main._start_match({"seed": 111})
@@ -518,7 +545,7 @@ func verify_vehicle_groups() -> void:
 	var airfield := w.place_building(0, "airfield", Vector2i(20,61), true)
 	mouse_at_pixel(air.get_global_rect().get_center())
 	var planes := hud._item_slots.map(func(s): return s.id)
-	check(air.button_pressed and planes.size() == 2 and "transport_heli" in planes and "wing" in planes, "Airfield unlocks helicopter and fighter")
+	check(air.button_pressed and planes.size() == 3 and "transport_heli" in planes and "wing" in planes and "mq9" in planes and hud._item_slots[planes.find("mq9")].btn.disabled, "US air group shows the locked MQ-9 until the lab is built")
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var fighter := (hud._item_slots[planes.find("wing")].btn as Button).get_global_rect().get_center()
@@ -543,7 +570,7 @@ func verify_vehicle_groups() -> void:
 	check(sea.disabled and "水域" in sea.tooltip_text and air.disabled and "作战实验室" in air.tooltip_text, "Land-only map and Soviet air prerequisites explained")
 	w.place_building(0, "tech_center", Vector2i(20,61), true)
 	air.pressed.emit()
-	check(not air.disabled and hud._item_slots.size() == 1 and hud._item_slots[0].id == "kirov", "Soviet factory and lab unlock airships")
+	check(not air.disabled and hud._item_slots.map(func(s): return s.id) == ["okhotnik", "kirov"], "Russian factory and lab unlock heavy UAV and airship")
 
 func verify_battlefield_cursor() -> void:
 	main._start_match({"map_id":"split_coast", "seed":2026, "fog_enabled":false})
@@ -685,8 +712,39 @@ func verify_sidebar() -> void:
 	for track in ["building", "infantry", "air"]: w.cancel_queue(0, track)
 	check(w.get_credits(0) == 1037, "All tracks refund only the amounts paid")
 
+func verify_shortcuts() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "troops":0, "fog_enabled":false})
+	var site := w.place_building(0, "barracks", Vector2i(15, 60), true)
+	w.enqueue_item(0, "gi")
+	press_key(KEY_F1, true)
+	press_key(KEY_F1)
+	check(w.get_queue_size(0, "infantry") == 2, "Ctrl+F1 stores and F1 repeats the unit queue")
+	var squad: Array[Unit] = []
+	for i in 3: squad.append(w.spawn_unit(0, "gi", Vector2(800, 1500 + i * 40)))
+	press_key(KEY_I)
+	press_key(KEY_I)
+	check(w.selected_entities == [squad[1]], "Cycle idle troops")
+	w.formation = 4
+	w._formation_order(squad, Vector2(1250, 1540), Unit.OrderMode.MOVE, false)
+	check(squad[0].target_pos.x > squad[1].target_pos.x and squad[1].target_pos.y < squad[2].target_pos.y, "Wedge points toward the destination")
+	Profile.put("repair_threshold", 50)
+	site.hp = site.max_hp * 0.51
+	site.take_damage(100, "siege", 1)
+	check(site.is_repairing, "Repair starts at the chosen health threshold")
+	site.is_repairing = false
+	site.take_damage(1, "siege", 1)
+	check(not site.is_repairing, "Manual stop persists below the threshold")
+	Profile.put("repair_threshold", 0)
+	w.report.sample(w, true)
+	preload("res://scripts/ui/dialogs/match_report.gd").open(hud)
+	await get_tree().process_frame
+	var dialog := hud.get_child(-1) as AcceptDialog
+	check(dialog.visible and dialog.size.y < 720, "Personal report fits the minimum viewport")
+	dialog.hide()
+
 func verify_controls() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
+	await get_tree().process_frame
 	var center := Vector2(1344,1344)
 	var cam := w.camera
 	cam.jump_to(center)

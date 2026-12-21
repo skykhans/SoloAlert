@@ -126,6 +126,15 @@ msgstr "战车"
 msgid "BUILD_PRIORITY_HINT"
 msgstr "资金不足时先付%s生产线本次所需费用，余款均分。\n再次点击取消优先。暂停或空闲的生产线不占资金。"
 
+msgid "BUILD_INSPECT"
+msgstr "鼠标中键查看装备大图"
+
+msgid "SELECTION_INSPECT"
+msgstr "点击查看装备大图"
+
+msgid "INSPECT_CLOSE"
+msgstr "点击画面或按 Esc 返回战场"
+
 msgid "BUILD_POWER"
 msgstr " | 电力+%d"
 
@@ -550,7 +559,7 @@ msgid "MENU_GUIDE_SELECT"
 msgstr "• 左键框选，Shift 加减选。双击或 T 选屏内同型，连按 T 选全图同型\n"
 
 msgid "MENU_GUIDE_TECH"
-msgstr "3. 再建兵营，盟军建空指部，苏军建雷达站。配合战车工厂解锁作战实验室。"
+msgstr "3. 再建兵营，盟军建空指部，俄军建雷达站，解放军建联合作战中心。配合战车工厂解锁作战实验室。"
 
 msgid "MENU_GUIDE_VETERANCY"
 msgstr "• 单位击杀晋升 ★老兵/★★★精英。[光棱塔] 相邻增伤，[航空/船厂] 立体作战。"
@@ -738,9 +747,6 @@ msgstr "敌方%s需要重新充能"
 msgid "PRODUCTION_TRAINING"
 msgstr "获取训练资料 · 新生产的作战%s从老兵等级开始"
 
-msgid "RADAR_AIRFIELD"
-msgstr "空指部"
-
 msgid "RADAR_BLACKOUT"
 msgstr "电网遭渗透 · %d 秒"
 
@@ -752,9 +758,6 @@ msgstr "雷达受干扰 · %d 秒"
 
 msgid "RADAR_LOW_POWER"
 msgstr "电力不足，请增加供电"
-
-msgid "RADAR_STATION"
-msgstr "雷达站"
 
 msgid "RADAR_UNAVAILABLE"
 msgstr "雷 达 离 线"
@@ -776,9 +779,6 @@ msgstr "无法读取"
 
 msgid "SEAT_AI"
 msgstr "电脑 %d"
-
-msgid "SEAT_ALLIED"
-msgstr "盟军 · "
 
 msgid "SEAT_BALANCED"
 msgstr "均衡"
@@ -872,9 +872,6 @@ msgstr "南岸偏东"
 
 msgid "SEAT_SOUTH_WEST"
 msgstr "南岸偏西"
-
-msgid "SEAT_SOVIET"
-msgstr "苏军 · "
 
 msgid "SEAT_SPAWN"
 msgstr "出生点"
@@ -1318,7 +1315,7 @@ msgid "SETTINGS_FULLSCREEN"
 msgstr "全屏显示"
 
 msgid "SETTINGS_KEY_HINT"
-msgstr "点击指令后按字母键或空格键"
+msgstr "可绑定字母、空格、F1–F3。Ctrl + 模板键保存当前部队生产队列。"
 
 msgid "SETTINGS_KEY_PROMPT"
 msgstr "请按新键 · "
@@ -1400,3 +1397,63 @@ msgstr "有单位占据建造位置"
 
 msgid "ORDER_TOO_FAR"
 msgstr "超出建造范围"
+
+msgid "BATTLE_AUTO_1"
+msgstr "自动存档 · 上一次"
+
+msgid "BATTLE_AUTO_2"
+msgstr "自动存档 · 上两次"
+
+msgid "BATTLE_WEDGE"
+msgstr "楔形阵"
+
+msgid "CMD_IDLE"
+msgstr "定位闲兵"
+
+msgid "CMD_BATCH_1"
+msgstr "生产模板 1"
+
+msgid "CMD_BATCH_2"
+msgstr "生产模板 2"
+
+msgid "CMD_BATCH_3"
+msgstr "生产模板 3"
+
+msgid "ORDER_NO_IDLE"
+msgstr "没有空闲战斗单位"
+
+msgid "ORDER_BATCH_EMPTY"
+msgstr "请先将单位加入生产队列"
+
+msgid "ORDER_BATCH_HINT"
+msgstr "按 Ctrl + %s 保存当前部队生产队列"
+
+msgid "ORDER_BATCH_SAVED"
+msgstr "%s 已保存 %d 个生产订单"
+
+msgid "ORDER_BATCH"
+msgstr "%s 已受理 %d / %d 个生产订单"
+
+msgid "MATCH_AUTO_REPAIR"
+msgstr "建筑自动维修 ≤ %d%%"
+
+msgid "MATCH_MANUAL_REPAIR"
+msgstr "建筑自动维修关闭"
+
+msgid "REPORT_TITLE"
+msgstr "个人战报"
+
+msgid "REPORT_COST"
+msgstr "建造投入  $%d     摧毁价值  $%d     产出 / 投入  %s"
+
+msgid "REPORT_KILLS"
+msgstr "兵种击杀排行（仅统计可归属的单位击杀）"
+
+msgid "REPORT_CREDITS"
+msgstr "剩余资金  $%d    峰值  $%d"
+
+msgid "REPORT_UNITS"
+msgstr "部队数量  %d    峰值  %d"
+
+msgid "REPORT_CLOSE"
+msgstr "关闭战报"

@@ -23,17 +23,22 @@ enum CursorMode {
 	AIRDROP,
 }
 
-const Snapshot := preload("res://scripts/world/systems/snapshot.gd")
+const MatchReport := preload("res://scripts/world/systems/match_report.gd")
+var report := MatchReport.new()
+var combat_rng := RandomNumberGenerator.new()
+var ai_rng := RandomNumberGenerator.new()
 const ProductionSystem := preload("res://scripts/world/systems/production_system.gd")
 const CommandController := preload("res://scripts/world/systems/command_controller.gd")
 const SAVE_PATH: String = "user://saves/quicksave.json"
 const AUTO_PATH := "user://saves/auto.json"
-const SLOTS := {SAVE_PATH: "BATTLE_QUICK", "user://saves/1.json": "BATTLE_SLOT_1", "user://saves/2.json": "BATTLE_SLOT_2", "user://saves/3.json": "BATTLE_SLOT_3", AUTO_PATH: "BATTLE_AUTO"}
+const AUTO_HISTORY := [AUTO_PATH, "user://saves/auto_1.json", "user://saves/auto_2.json"]
+var _autosave := Thread.new()
+const SLOTS := {SAVE_PATH: "BATTLE_QUICK", "user://saves/1.json": "BATTLE_SLOT_1", "user://saves/2.json": "BATTLE_SLOT_2", "user://saves/3.json": "BATTLE_SLOT_3", AUTO_PATH: "BATTLE_AUTO", AUTO_HISTORY[1]: "BATTLE_AUTO_1", AUTO_HISTORY[2]: "BATTLE_AUTO_2"}
 const MATCH_LIMIT := 45 * 60
 const DRAW := -1
 const AUTOSAVE_INTERVAL := 120.0
 const BUCKET_SIZE := SpatialIndex.BUCKET_SIZE
-const FORMATIONS := ["BATTLE_SQUARE", "BATTLE_LINE", "BATTLE_COLUMN", "BATTLE_RETAIN"]
+const FORMATIONS := ["BATTLE_SQUARE", "BATTLE_LINE", "BATTLE_COLUMN", "BATTLE_RETAIN", "BATTLE_WEDGE"]
 const PRIMARY_BUILDINGS := {"con_yard": true, "barracks": true, "war_factory": true, "dock": true, "airfield": true, "air_base": true, "cloning_center": true}
 
 var events := preload("res://scripts/world/field_events.gd").new()
@@ -150,6 +155,11 @@ func _ready() -> void:
 	camera = RTSCamera.new()
 	add_child(camera)
 
+func reset_streams(match_seed: int) -> void:
+	events.reset(match_seed)
+	combat_rng.seed = match_seed ^ 0x41C6
+	ai_rng.seed = match_seed ^ 0x70D3
+
 func start_match(config: Dictionary) -> void:
 	_clear_world()
 	match_ended = false
@@ -173,7 +183,7 @@ func start_match(config: Dictionary) -> void:
 	match_config.seed = seed_val
 	_next_autosave = AUTOSAVE_INTERVAL
 
-	events.reset(seed_val)
+	reset_streams(seed_val)
 	match_config.map_size = BattleMap.size_for(map_id, config.get("seats", []).size())
 	battle_map.setup_map(map_id, seed_val, false, match_config.map_size)
 	fog_of_war.set_fog_enabled(fog_on, battle_map.side)
@@ -225,6 +235,7 @@ func start_match(config: Dictionary) -> void:
 		_recompute_power(t)
 	_update_fog()
 
+	report.sample(self)
 	camera.jump_to(battle_map.cell_to_world(spawn_points[GameData.Team.PLAYER]))
 	hud_dirty.emit()
 
@@ -266,9 +277,31 @@ func _place_contested_sites(map_id: String, occupied: Dictionary) -> void:
 # Save & Load Delegation
 # -----------------------------------------------------------------------------
 func save_match(path: String = SAVE_PATH) -> bool:
-	return MatchPersistence.save_match(self, path)
+	finish_autosave()
+	var ok := MatchPersistence.write_file(MatchPersistence.capture(self), path)
+	if ok: _saved(path)
+	return ok
+
+func _saved(path: String) -> void:
+	status_message.emit(tr("FILE_SAVED") + tr(SLOTS.get(path, path.get_file())), Color(0.35, 0.95, 0.45))
+
+func _start_autosave() -> void:
+	var data := MatchPersistence.capture(self)
+	if _autosave.start(MatchPersistence.write_file.bind(data, AUTO_PATH)) != OK:
+		status_message.emit(tr("BATTLE_AUTOSAVE_FAILED"), Color.ORANGE_RED)
+
+func finish_autosave() -> bool:
+	if not _autosave.is_started(): return false
+	var ok: bool = _autosave.wait_to_finish()
+	if ok: _saved(AUTO_PATH)
+	else: status_message.emit(tr("BATTLE_AUTOSAVE_FAILED"), Color.ORANGE_RED)
+	return ok
+
+func _exit_tree() -> void:
+	finish_autosave()
 
 func load_match(path: String = SAVE_PATH) -> bool:
+	finish_autosave()
 	return MatchPersistence.load_match(self, path)
 
 static func is_skirmish_save(data: Dictionary) -> bool:
@@ -342,6 +375,8 @@ func _make_team_state(fac: String, start_credits: int) -> Dictionary:
 	}
 
 func _clear_world() -> void:
+	finish_autosave()
+	report = MatchReport.new()
 	battle_log.clear()
 	event_log_changed.emit()
 	formation = 0
@@ -389,7 +424,7 @@ func _spawn_starting_base(t: int, fac: String, spawn_cell: Vector2i) -> void:
 		spawn_unit(t, "mcv", center, fac)
 	else:
 		place_building(t, "con_yard", spawn_cell - Vector2i.ONE, true)
-	var starter_inf := GameData.rifleman(fac, team_state[t].country)
+	var starter_inf: String = GameData.FACTIONS[fac].rifleman
 	for i in int(match_config.get("troops", 3)):
 		var offset := Vector2(float(i % 3 - 1) * 28.0, 68.0 * (1 if (i < 3) == (t == 0) else -1))
 		var u := spawn_unit(t, starter_inf, center + offset)
@@ -1001,6 +1036,7 @@ func _on_bridge_repaired(_bridge_id: int, center: Vector2) -> void:
 	status_message.emit(tr("BATTLE_ENGINEER_BRIDGE"), Color(0.35, 0.95, 0.45))
 
 func _on_entity_died(entity: EntityBase, killer_team: int) -> void:
+	if killer_team == 0 and entity.team != GameData.Team.NEUTRAL and not allied(0, entity.team): report.record_kill(entity)
 	if is_instance_valid(entity.last_attacker) and entity.last_attacker.is_alive and entity.last_attacker.team == killer_team and not allied(killer_team, entity.team):
 		entity.last_attacker.gain_xp(entity.xp_reward)
 	if entity.is_building():
@@ -1051,7 +1087,7 @@ func _remove_entity(ent: EntityBase) -> void:
 		battle_map.set_building_footprint(b.grid_origin, b.grid_size, false)
 	else:
 		var u := ent as Unit
-		if u.entity_id in ["carrier", "cutter"]: fx.remove_sortie(u)
+		if u._aw_is_air_strike or u._is_cutter: fx.remove_sortie(u)
 		if u.entity_id == "squid": u.target_entity = null
 		if u.controlled_unit != null: u.release_control()
 		if u.controller != null: u.controller.release_control()
@@ -1077,14 +1113,15 @@ func request_support(point: Vector2) -> void:
 	tactical_overlay.queue_redraw()
 
 func _process(delta: float) -> void:
+	if _autosave.is_started() and not _autosave.is_alive(): finish_autosave()
 	if match_ended or team_state.is_empty():
 		return
 	elapsed_time += delta
+	report.sample(self)
 	battle_map.advance_water_and_wind(elapsed_time)
-	if elapsed_time >= _next_autosave:
+	if elapsed_time >= _next_autosave and not _autosave.is_started():
 		_next_autosave += AUTOSAVE_INTERVAL
-		if not save_match(AUTO_PATH):
-			status_message.emit(tr("BATTLE_AUTOSAVE_FAILED"), Color.ORANGE_RED)
+		_start_autosave()
 	if rally_seconds > 0.0:
 		rally_seconds = maxf(0.0, rally_seconds - delta)
 		tactical_overlay.queue_redraw()
@@ -1243,6 +1280,7 @@ func _check_win_loss() -> void:
 		var cue := "victory" if victory else "defeat"
 		AudioSynth.play(cue + "_stinger")
 		AudioSynth.play_eva(cue, true)
+	report.sample(self, true)
 	var summary := _build_summary(victory)
 	summary.timed = timed
 	summary.draw = draw

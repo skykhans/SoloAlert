@@ -83,7 +83,7 @@ func _find_spot(t: int, b_id: String, around: Vector2i = Vector2i(-1, -1)) -> Ve
 func verify_task06_stats() -> void:
 	_start_clean({"seats": [
 		{"country": "美国", "faction": "allied", "side": 0, "spawn": 0},
-		{"country": "苏联", "faction": "soviet", "side": 1, "spawn": 1},
+		{"country": "俄罗斯", "faction": "soviet", "side": 1, "spawn": 1},
 		{"country": "韩国", "faction": "allied", "side": 0, "spawn": 2},
 	]})
 	var b_errors := []
@@ -720,7 +720,7 @@ func verify_catalog_production() -> void:
 			for y in 2: w.battle_map.set_tile(shore + Vector2i(x, y), GameData.TileType.DIRT)
 		for x in range(-1, 3):
 			for y in range(-3, 0): w.battle_map.set_tile(shore + Vector2i(x, y), GameData.TileType.WATER)
-		var order := ["power_plant", "refinery", "dock", "barracks", "war_factory", "airfield" if faction == "allied" else "radar", "tech_center"]
+		var order := ["power_plant", "refinery", "dock", "barracks", "war_factory", GameData.FACTIONS[faction].radar, "tech_center"]
 		for d in GameData.BUILDINGS.values() + GameData.UNITS.values():
 			if w.roster_allows(0, d) and d.id not in order: order.append(d.id)
 		var exits: Array[Unit] = []
@@ -1256,16 +1256,14 @@ func verify_task10_abilities() -> void:
 # TASK 11: Nine Countries Across Player, AI, Default Skirmish, and Save/Load
 # =============================================================================
 func verify_task11_countries() -> void:
-	var all_allied: Array = GameData.COUNTRIES.allied
-	var all_soviet: Array = GameData.COUNTRIES.soviet
-	var countries: Array = all_allied + all_soviet
+	var countries: Array = GameData.ALL_COUNTRIES
 	check(countries.size() == 10, "11 Exactly 10 countries defined")
 
 	# 11a. Player & AI rules for all countries + cross-country capture
 	var c_errors := []
 	for country_v in countries:
 		var country: String = str(country_v)
-		var fac := "allied" if country in all_allied else "soviet"
+		var fac := GameData.country_faction(country)
 		var seats := [
 			{"country": country, "faction": fac, "side": 0, "spawn": 0},
 			{"country": country, "faction": fac, "side": 1, "spawn": 1},
@@ -1279,24 +1277,24 @@ func verify_task11_countries() -> void:
 			var base_c := w.spawn_points[t]
 			var off := Vector2i(4, 0) if t == 0 else Vector2i(-4, 0)
 			for idx in 6:
-				var bid: String = ["power_plant", "refinery", "barracks", "war_factory", "airfield" if fac == "allied" else "radar", "tech_center"][idx]
+				var bid: String = ["power_plant", "refinery", "barracks", "war_factory", GameData.FACTIONS[fac].radar, "tech_center"][idx]
 				w.place_building(t, bid, base_c + Vector2i(off.x + (idx % 3) * (3 if t == 0 else -3), (idx / 3) * 3 - 2), true)
 		# Capture a Soviet war factory for non-Soviet countries -> tesla_tank MUST still be blocked!
-		if country != "苏联":
+		if country != "俄罗斯":
 			var sov_wf := w.place_building(0, "war_factory", Vector2i(22, 62), true, "soviet")
 			w.handle_click(sov_wf.position)
 			w.handle_click(sov_wf.position)
-		var exclusive := {"苏联":"tesla_tank", "英国":"sniper", "法国":"grand_cannon", "德国":"tank_destroyer", "伊拉克":"desolator", "古巴":"terrorist", "利比亚":"demo_truck", "中国":"pla"}
+		var exclusive := {"俄罗斯":"tesla_tank", "英国":"sniper", "法国":"grand_cannon", "德国":"tank_destroyer", "伊拉克":"desolator", "古巴":"terrorist", "利比亚":"demo_truck", "中国":"pla"}
 		for t in [0, 1]:
 			for nation in exclusive:
 				if w.can_queue_item(t, exclusive[nation]) != (nation == country):
 					c_errors.append(country + ":" + exclusive[nation])
 			if country in exclusive and not w.enqueue_item(t, exclusive[country]):
 				c_errors.append(country + ":enqueue")
-		var expect_tesla: bool = (country == "苏联")
+		var expect_tesla: bool = (country == "俄罗斯")
 		if w.can_queue_item(0, "tesla_tank") != expect_tesla or w.can_queue_item(1, "tesla_tank") != expect_tesla:
 			c_errors.append(country + ":tesla_gate")
-		# Check AI never picks tesla_tank unless 苏联
+		# Check AI never picks tesla_tank unless 俄罗斯
 		var ai: SkirmishAI = w.commanders[1]
 		for _k in 30:
 			var pick := ai._pick_vehicle()
@@ -1315,17 +1313,17 @@ func verify_task11_countries() -> void:
 		print("COUNTRY|%s|%s|%s" % [country, fac, GameData.country_description(country)])
 	check(c_errors.is_empty(), "11 All countries verified for Player, AI, HUD and captured-factory gating %s" % [c_errors])
 
-	# 11b. Default faction-only skirmish configs assign 美国 / 苏联 properly
+	# 11b. Default faction-only skirmish configs assign 美国 / 俄罗斯 properly
 	var def_ok := true
 	_start_clean({"player_faction": "allied", "enemy_faction": "soviet"})
-	if w.team_state[0].country != "美国" or w.team_state[1].country != "苏联":
+	if w.team_state[0].country != "美国" or w.team_state[1].country != "俄罗斯":
 		def_ok = false
 	_start_clean({"player_faction": "soviet", "enemy_faction": "allied"})
 	w.place_building(0, "war_factory", _find_spot(0, "war_factory"), true)
 	w.place_building(0, "tech_center", _find_spot(0, "tech_center"), true)
-	if w.team_state[0].country != "苏联" or w.team_state[1].country != "美国" or not w.can_queue_item(0, "tesla_tank"):
+	if w.team_state[0].country != "俄罗斯" or w.team_state[1].country != "美国" or not w.can_queue_item(0, "tesla_tank"):
 		def_ok = false
-	check(def_ok, "11 Default faction skirmish configs assign 美国/苏联 and unlock Soviet tesla_tank cleanly")
+	check(def_ok, "11 Default faction skirmish configs assign 美国/俄罗斯 and unlock Soviet tesla_tank cleanly")
 
 	# 11c. Save/Load & Restart persistence across 8 distinct non-default countries + legacy fallback
 	var multi_seats := [
@@ -1336,7 +1334,7 @@ func verify_task11_countries() -> void:
 		{"country": "英国", "faction": "allied", "side": 0, "spawn": 4},
 		{"country": "利比亚", "faction": "soviet", "side": 1, "spawn": 5},
 		{"country": "法国", "faction": "allied", "side": 0, "spawn": 6},
-		{"country": "苏联", "faction": "soviet", "side": 1, "spawn": 7},
+		{"country": "俄罗斯", "faction": "soviet", "side": 1, "spawn": 7},
 	]
 	_start_clean({"seats": multi_seats})
 	w.spawn_unit(2, "wing", w.battle_map.cell_to_world(w.spawn_points[2])) # Korean AI Black Eagle
@@ -1355,7 +1353,7 @@ func verify_task11_countries() -> void:
 			persist_ok = false
 	check(persist_ok, "11 All 8 distinct countries and Korean Black Eagle name survive save/load and restart")
 
-	# Legacy save without country field defaults to 美国 / 苏联
+	# Legacy save without country field defaults to 美国 / 俄罗斯
 	w.save_match()
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(w.SAVE_PATH))
 	for k in raw.team_state:
@@ -1366,7 +1364,7 @@ func verify_task11_countries() -> void:
 	w.load_match()
 	var fallback_ok := true
 	for i in multi_seats.size():
-		var exp_c := "美国" if multi_seats[i].faction == "allied" else "苏联"
+		var exp_c := "美国" if multi_seats[i].faction == "allied" else "俄罗斯"
 		if w.team_state[i].country != exp_c:
 			fallback_ok = false
-	check(fallback_ok, "11 Legacy save missing country defaults cleanly to 美国 / 苏联 by faction")
+	check(fallback_ok, "11 Legacy save missing country defaults cleanly to 美国 / 俄罗斯 by faction")

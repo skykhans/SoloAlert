@@ -245,7 +245,7 @@ func _on_destroyed(_attacker_team: int) -> void:
 	pass
 
 func _draw_flag(half_height: float, color: Color) -> void:
-	var flag := Rect2(-6, -half_height - 14, 12, 4)
+	var flag := Rect2(-5, -half_height - 12, 10, 3)
 	draw_rect(flag.grow(1), Color("11151c"))
 	draw_rect(flag, color)
 
@@ -256,7 +256,7 @@ func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
 		draw_circle(center, 6.0, Color("29191b"))
 		draw_arc(center, 5.0, -PI / 2, TAU * remaining - PI / 2, 22, Color("ff713d"), 2.0)
 		draw_circle(center, 1.5, Color.WHITE)
-	_draw_flag(half_size.y, get_team_color())
+	if team != GameData.Team.NEUTRAL: _draw_flag(half_size.y, get_team_color())
 	var ratio: float = get_hp_ratio()
 	var show_hp: bool = selected or ratio < 0.999 or vet_rank > 0
 	if selected:

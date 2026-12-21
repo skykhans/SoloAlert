@@ -27,6 +27,8 @@ enum Team {
 const TileType := WorldDefs.TileType
 
 const COUNTRIES: Dictionary = WorldDefs.COUNTRIES
+const ALL_COUNTRIES := COUNTRIES.china + COUNTRIES.allied + COUNTRIES.soviet
+const UAVS := ["wing_loong", "mq9", "okhotnik"]
 const RIFLEMEN := ["gi", "conscript", "pla"]
 const FIGHTERS := ["wing", "j20"]
 const AIR_SLOTS: int = WorldDefs.AIR_SLOTS
@@ -59,27 +61,28 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	_faction_item_cache.clear()
 
+static func country_faction(country: String) -> String:
+	for faction in COUNTRIES:
+		if country in COUNTRIES[faction]: return faction
+	return ""
+
 static func country_description(country: String) -> String:
-	var side := "盟军" if country in COUNTRIES.allied else "苏军"
-	if country == "美国": return "盟军 · 空指部提供空降部队"
+	var side: String = FACTIONS[country_faction(country)].short_name
+	if country == "美国": return "盟军 · 空指部提供空降部队，MQ-9 无人机精确打击"
+	if country == "俄罗斯": return "俄军 · 磁暴坦克与猎人重型无人机，擅长压制密集目标"
 	if country == "韩国": return "盟军 · 黑鹰战机配备重型空地导弹"
-	if country == "中国": return "苏军 · 解放军三人协同，99式行进射击，卫士五发齐射\n红旗-9 远程防空，歼-20 隐身突袭，可训练间谍和建造航母"
+	if country == "中国": return "解放军 · 三人协同，99式行进射击，卫士五发齐射\n翼龙侦察，红旗-9 拦截，歼-20 隐身突袭，福建舰与海南舰支援登陆"
 	for item in UNITS.values():
 		if item.get("country") == country: return side + " · " + item.name
 	for item in BUILDINGS.values():
 		if item.get("country") == country: return side + " · " + item.name
 	return side
 
-static func rifleman(faction: String, country: String) -> String:
-	if faction == "allied": return "gi"
-	return "pla" if country == "中国" else "conscript"
-
 static func country_allows(item: Dictionary, country: String) -> bool:
-	if item.id == "conscript": return country != "中国"
 	return not item.has("country") or item.country == country
 
 static func producer_faction(item: Dictionary, country: String) -> String:
-	if country == "中国" and item.id in ["spy", "carrier"]: return "both"
+	if country == "中国" and item.id in ["spy", "carrier"]: return "china"
 	return item.faction
 
 static func faction_item(item: Dictionary, faction: String, country: String) -> Dictionary:
@@ -90,23 +93,35 @@ static func faction_item(item: Dictionary, faction: String, country: String) -> 
 		return _faction_item_cache[cache_key]
 
 	var allied := faction == "allied"
+	var china := faction == "china"
 	var d := item.duplicate()
 	match item_id:
+		"tech_center":
+			if china: d.desc = "解锁卫士火箭炮、歼-20、福建舰和远程反装甲导弹阵地。"
 		"harvester":
-			d.name = "超时空采矿车" if allied else "武装采矿车"
+			d.name = "超时空采矿车" if allied else ("护卫采矿车" if china else "武装采矿车")
 			d.desc = "采满后传送回精炼厂卸矿。" if allied else "运矿时自动防卫，沿地面路线返回精炼厂。"
 			if not allied:
 				d.has_turret = true
-				d.weapon = UNITS.conscript.weapon.duplicate()
+				d.weapon = UNITS[FACTIONS[faction].rifleman].weapon.duplicate()
 				d.weapon.erase("can_hit_air")
-		"mcv": d.name = "盟军基地车" if allied else "苏军基地车"
-		"power_plant": d.name = "发电厂" if allied else "磁能反应炉"
-		"service": d.name = "盟军维修厂" if allied else "苏军维修厂"
-		"dock": d.name = "盟军船厂" if allied else "苏军船厂"
-		"ferry": d.name = "盟军两栖运输艇" if allied else "苏军两栖运输艇"
+		"mcv": d.name = FACTIONS[faction].short_name + "基地车"
+		"service", "dock", "ferry":
+			d.name = FACTIONS[faction].short_name + item.name
+		"power_plant": d.name = "发电厂" if allied else ("综合能源站" if china else "磁能反应炉")
+		"carrier":
+			if china:
+				d.name = "福建舰"
+				d.squad_size = 4
+				d.weapon = item.weapon.merged({"speed":235.0, "cooldown":3.0, "splash":20.0, "damage":180}, true)
+				d.desc = "平直甲板航母，电磁弹射 4 架歼-35 隐身舰载机。出击时近距可被发现，投弹或召回后显形。"
 		"cutter":
-			d.name = "驱逐舰" if allied else "海蝎"
-			if not allied:
+			if china:
+				d.name = "导弹护卫舰"
+				d.weapon = {"damage": 58, "cooldown": 1.0, "range": 220.0, "damage_type":"rocket", "proj_type":"rocket", "speed":460.0, "can_hit_air":true}
+				d.desc = "导弹兼顾海面、岸上和空中目标，近程深弹反潜。"
+			elif not allied:
+				d.name = "海蝎"
 				d.erase("sonar")
 				d.erase("depth_charge")
 				d.weapon = UNITS.flak_track.weapon
@@ -116,7 +131,7 @@ static func faction_item(item: Dictionary, faction: String, country: String) -> 
 				d.name = "黑鹰战机"
 				d.weapon = item.weapon.merged({"damage": 75}, true)
 				d.desc = "重型空地导弹基础伤害75。发射后返航，通电补给后继续任务。"
-	if item_id == "flak_track" or item_id == "flak_trooper" or (item_id == "cutter" and not allied):
+	if item_id == "flak_track" or item_id == "flak_trooper" or (item_id == "cutter" and faction == "soviet"):
 		d.anti_air_weapon = d.weapon.merged({"proj_type": "flak", "can_hit_air": true, "air_only": true}, true)
 	_faction_item_cache[cache_key] = d
 	return d

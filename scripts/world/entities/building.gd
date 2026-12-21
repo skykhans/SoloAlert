@@ -77,6 +77,7 @@ func setup(b_id: String, b_team: int, b_faction: String, origin: Vector2i, world
 	_reset_rally_point()
 
 	_sprite = Sprite2D.new()
+	_sprite.modulate = world.battle_map.ambient
 	var urban: bool = entity_id == "outpost" and world.battle_map.map_id == "metro"
 	_sprite.texture = SpriteAtlas.city_texture(origin) if urban else SpriteAtlas.get_building_texture(entity_id, faction)
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -88,6 +89,7 @@ func setup(b_id: String, b_team: int, b_faction: String, origin: Vector2i, world
 	add_child(_sprite)
 	if entity_id != "wall":
 		machinery = Visuals.new(self)
+		machinery.modulate = _sprite.modulate
 		add_child(machinery)
 		if entity_id in Visuals.MOUNTS: reveal_construction(0.0)
 
@@ -194,6 +196,14 @@ func activate() -> void:
 			Logistics.unload(self)
 			if entity_id == "outpost" and passengers.is_empty():
 				world_ref.capture_building(self, GameData.Team.NEUTRAL)
+
+func take_damage(amount: float, damage_type: String, attacker_team: int, attacker_ref: EntityBase = null) -> void:
+	var previous := hp
+	super.take_damage(amount, damage_type, attacker_team, attacker_ref)
+	if not is_alive or team != GameData.Team.PLAYER or is_repairing: return
+	var threshold := max_hp * int(Profile.option("repair_threshold", 0)) / 100.0
+	if previous > threshold and hp <= threshold:
+		is_repairing = true
 
 func _process(delta: float) -> void:
 	if is_queued_for_deletion(): return
@@ -354,10 +364,27 @@ func _on_destroyed(attacker_team: int) -> void:
 func _draw() -> void:
 	if is_queued_for_deletion(): return
 	var hs: Vector2 = get_pixel_half_size()
-	var ground := Transform2D(Vector2.RIGHT, Vector2(-0.48, 0.38), Vector2(0, hs.y))
+	# The sprite's bottom vertex sits on the near corner of its projected base.
+	var foot := Vector2(0, hs.y - _visual_size.x * 0.31)
+	if entity_id != "wall":
+		var palette: Array = GameData.WorldDefs.LANDSCAPES[world_ref.battle_map.map_id]
+		var water := entity_id == "dock"
+		var ground_color: Color = palette[3 if water else 1]
+		var extent := Vector2(0.78, 0.52) * _visual_size.x
+		draw_texture_rect(SpriteAtlas.foundation, Rect2(foot - extent, extent * 2.0), false, Color(ground_color, 0.79))
+		extent *= Vector2(0.84, 0.78)
+		draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(foot - extent, extent * 2.0), false, Color("091219d0"))
+	if entity_id == "war_factory":
+		var exit := machinery.door_exit()
+		for side in [-1, 1]:
+			var start := exit + Vector2(side * 9, 0)
+			var end := Vector2(side * 9, hs.y + 23)
+			draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(end - Vector2(7, 20), Vector2(14, 40)), false, Color("332a1b48"))
+			draw_dashed_line(start, end, Color("28231b59"), 4, 2)
+	var ground := Transform2D(Vector2.RIGHT, Vector2(-0.36, -0.21), foot)
 	draw_set_transform_matrix(ground)
 	var height := _visual_size.y * (1.0 - _build_flash * 1.5)
-	draw_texture_rect(_sprite.texture, Rect2(-_visual_size.x * 0.5, -height, _visual_size.x, height), false, Color(0.03, 0.05, 0.09, 0.47))
+	draw_texture_rect(_sprite.texture, Rect2(-_visual_size.x * 0.5, -height, _visual_size.x, height), false, Color(0.03, 0.05, 0.09, 0.32))
 	draw_set_transform(Vector2.ZERO)
 	var roof := hs.y - _visual_size.y
 	if not is_powered():

@@ -1,10 +1,11 @@
 param(
     [string]$Godot = '',
-    [ValidateSet('bench','stress','checks','simulate','maps','soak','ffa','tournament','render')][string]$Mode = 'bench',
+    [ValidateSet('bench','stress','profile','checks','simulate','maps','soak','ffa','tournament','render')][string]$Mode = 'bench',
     [ValidateRange(1,86400)][int]$Seconds = 3600,
     [ValidatePattern('^[a-z_]+$')][string]$StartMap,
     [ValidateRange(0,999)][int]$Round = 0,
-    [ValidateRange(1,2147483647)][int]$MatchSeed
+    [ValidateRange(1,2147483647)][int]$MatchSeed,
+    [switch]$SwapSpawns
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '_common.ps1')
@@ -26,11 +27,15 @@ try {
         if ($MatchSeed) { $argsList += $MatchSeed }
     }
     if ($StartMap) { $argsList += $StartMap }
+    if ($SwapSpawns) {
+        if ($Mode -ne 'tournament') { throw 'SwapSpawns requires tournament mode' }
+        $argsList += 'swap'
+    }
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $proc = Start-GodotProcess $Godot $argsList $log
     $peak = 0L
     $report = 60
-    $limit = if ($Mode -in 'bench','stress','checks','render') { 180 } elseif ($Mode -in 'maps','tournament') { 8 * $Seconds + 120 } else { $Seconds + 120 }
+    $limit = if ($Mode -in 'bench','stress','profile','checks','render') { 180 } elseif ($Mode -in 'maps','tournament') { 8 * $Seconds + 120 } else { $Seconds + 120 }
     while (-not $proc.WaitForExit(500)) {
         if ($watch.Elapsed.TotalSeconds -gt $limit) { throw 'Scale test timed out' }
         if (Select-String -Path "$log.err" -Pattern 'SCRIPT ERROR|^ERROR: (?!Failed to read the root certificate store)' -Quiet) {

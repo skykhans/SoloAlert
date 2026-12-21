@@ -72,6 +72,12 @@ static func build_end_overlay(hud: BattleHUD) -> void:
 	end_btns.add_theme_constant_override("separation", 14)
 	end_vbox.add_child(end_btns)
 
+	var details := Button.new()
+	details.text = hud.tr("REPORT_TITLE")
+	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	details.pressed.connect(func(): preload("res://scripts/ui/dialogs/match_report.gd").open(hud))
+	end_btns.add_child(details)
+
 	var replay_btn := Button.new()
 	replay_btn.text = hud.tr("MATCH_REPLAY")
 	replay_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -196,7 +202,16 @@ static func build_pause_overlay(hud: BattleHUD) -> void:
 		Profile.put("edge", enabled)
 		AudioSynth.play("click")
 	)
-	pause_vbox.add_child(hud._pause_edge_btn)
+	var preferences := HBoxContainer.new()
+	pause_vbox.add_child(preferences)
+	preferences.add_child(hud._pause_edge_btn)
+	var repair := OptionButton.new()
+	repair.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for threshold in [0, 25, 50, 75]:
+		repair.add_item(hud.tr("MATCH_AUTO_REPAIR") % threshold if threshold else hud.tr("MATCH_MANUAL_REPAIR"), threshold)
+	repair.select(repair.get_item_index(Profile.option("repair_threshold", 0)))
+	repair.item_selected.connect(func(index): Profile.put("repair_threshold", repair.get_item_id(index)))
+	preferences.add_child(repair)
 
 	var sl_row := HBoxContainer.new()
 	sl_row.add_theme_constant_override("separation", 10)
@@ -208,6 +223,7 @@ static func build_pause_overlay(hud: BattleHUD) -> void:
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.custom_minimum_size = Vector2(0, 34)
 		button.pressed.connect(func():
+			hud.world_ref.finish_autosave()
 			preload("res://scripts/ui/dialogs/save_slots.gd").open(hud, saving, func(path):
 				var ok := hud.world_ref.save_match(path) if saving else hud.world_ref.load_match(path)
 				if ok:

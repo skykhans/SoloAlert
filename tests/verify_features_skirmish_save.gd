@@ -4,8 +4,71 @@ func run_suite() -> void:
 	verify_skirmish()
 	verify_legacy_save()
 	verify_time_limit()
-	verify_rules_and_allies()
+	await verify_rules_and_allies()
 	verify_deployment_rules()
+	verify_country_migration()
+	verify_autosave_history()
+
+func verify_autosave_history() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":411, "troops":0})
+	var site := w.place_building(0, "barracks", Vector2i(15, 60), true)
+	var pos := site.position + Vector2(120, 0)
+	var shooter := w.spawn_unit(0, "gi", pos)
+	w.spawn_unit(1, "conscript", pos + Vector2.RIGHT * 60).take_damage(10000, "bullet", 0, shooter)
+	w.fx.launch_weather_storm(Vector2(1200, 1200), 1)
+	var bus := w.spawn_unit(0, "ifv", pos)
+	EntityBase.Logistics.board(w.spawn_unit(0, "gi", pos), bus)
+	var data := MatchPersistence.capture(w)
+	var original: int = w.battle_map.grid[0]
+	w.battle_map.grid[0] = -1
+	bus.passengers.clear()
+	check(data.snapshot.grid[0] == original and data.snapshot.entities.back().passengers.size() == 1, "Captured terrain and passengers stay detached during background saving")
+	w.battle_map.grid[0] = original
+	data.snapshot.world.formation = BattleWorld.FORMATIONS.size()
+	check(not MatchPersistence.Validation.valid_links(data, data.snapshot), "Reject an unknown formation before restoring the world")
+	for i in 4:
+		w.team_state[0].credits = 5000 + i
+		w._next_autosave = 0
+		w._process(0.01)
+		w.team_state[0].credits = 0
+		w.finish_autosave()
+	for i in 3:
+		check(w.load_match(w.AUTO_HISTORY[i]) and w.get_credits(0) == 5003 - i, "Independent autosave generation %d" % i)
+	check(w.report.kills.get(GameData.UNITS.gi.name) == 1 and w.report.destroyed == GameData.UNITS.conscript.cost, "Player combat accounting survives reload")
+	w.fx._update_storms(0.16)
+	var strike: Vector2 = w.fx._storms[0].repeat_at
+	var rolls := [w.ai_rng.randi(), w.battle_map.ore_rng.randi()]
+	check(w.load_match(w.AUTO_PATH), "Restore independent streams")
+	w.fx.spawn_smoke(pos, false)
+	w.fx._update_storms(0.16)
+	check(w.fx._storms[0].repeat_at == strike and rolls == [w.ai_rng.randi(), w.battle_map.ore_rng.randi()], "Cosmetic smoke does not consume simulation rolls")
+
+func verify_country_migration() -> void:
+	var seats := [{"country":"中国", "faction":"china", "side":0, "spawn":0}, {"country":"俄罗斯", "faction":"soviet", "side":1, "spawn":1}]
+	main._start_match({"map_id":"ore_valley", "seed":2026, "seats":seats})
+	w.place_building(0, "war_factory", Vector2i(20, 61), true)
+	w.place_building(0, "joint_command", Vector2i(24, 61), true)
+	w.enqueue_item(0, "type99")
+	w._process_queues(1.0)
+	w.save_match()
+	var old: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(w.SAVE_PATH))
+	old.version = 7
+	old.config.seats[0].faction = "soviet"
+	old.config.seats[1].country = "苏联"
+	old.team_state["0"].faction = "soviet"
+	old.team_state["1"].country = "苏联"
+	var order: Dictionary = old.team_state["0"].queues.vehicle[0]
+	order.faction = "soviet"
+	for record in old.units + old.buildings:
+		if record.team == 0: record.faction = "soviet"
+		if record.id == "joint_command": record.id = "radar"
+	var file := FileAccess.open(w.SAVE_PATH, FileAccess.WRITE)
+	file.store_string(JSON.stringify(old))
+	file.close()
+	check(w.load_match() and w.get_team_faction(0) == "china" and w.team_state[1].country == "俄罗斯" and w.match_config.seats[0].faction == "china", "Version 7 separates China and renames Russia")
+	check(w.can_queue_item(0, "hq9") and not w.can_queue_item(0, "rhino_tank") and w.get_active_queue_entry(0, "vehicle").paid == order.paid, "Legacy radar becomes Chinese command and keeps paid armor orders")
+	w._process_queues(30)
+	check(w.units.back().entity_id == "type99" and w.units.back().faction == "china", "Migrated factory delivers Chinese armor")
 
 func verify_deployment_rules() -> void:
 	var seats := []
@@ -29,10 +92,19 @@ func verify_deployment_rules() -> void:
 func verify_rules_and_allies() -> void:
 	main._show_lobby()
 	var lobby := main._lobby_screen
+	lobby._show_setup(true)
 	_set_opponents(lobby, 7)
 	var rows := lobby._roster.rows
-	_select(rows[0].country, rows[0].country.item_count - 1)
-	_select(rows[1].country, 9)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var popup: PopupMenu = rows[0].country.get_popup()
+	mouse_at_pixel(rows[0].country.get_global_rect().get_center())
+	await get_tree().process_frame
+	check(popup.visible and popup.get_item_text(0) == "解放军 · 中国" and not popup.is_item_disabled(0), "China is the first player country option")
+	mouse_at_pixel(Vector2(popup.position) + Vector2(popup.size.x / 2, 16))
+	await get_tree().process_frame
+	check(rows[0].country.text == "解放军 · 中国" and lobby._roster.seats[0].faction == "china" and rows[0].crest.texture == SpriteAtlas.get_faction_crest("china"), "Selecting China updates the player entry and crest")
+	_select(rows[1].country, rows[1].country.item_count - 1)
 	_select(rows[0].color, 4)
 	_select(rows[1].difficulty, 2)
 	_select(rows[0].spawn, 8)
@@ -41,10 +113,10 @@ func verify_rules_and_allies() -> void:
 	lobby._rules = {"superweapons":false,"crates":false,"repack":false}
 	lobby._start_btn.pressed.emit()
 	var seats: Array = w.match_config.seats.duplicate(true)
-	check(lobby._roster.seats[0].country == "" and seats[1].country == "中国" and seats[1].faction == "soviet" and w.count_unit_type(1, "pla") == 6, "Random remains last and China starts with PLA troops")
+	check(lobby._roster.seats[1].country == "" and seats[0].country == "中国" and seats[0].faction == "china" and w.count_unit_type(0, "pla") == 6, "Random remains last and the player starts with PLA troops")
 	var spawns := {}
 	for seat in seats: spawns[seat.spawn] = true
-	check(spawns.size() == 8 and not spawns.has(8) and seats[1].spawn == 1 and seats[0].country in GameData.COUNTRIES[seats[0].faction], "Mixed fixed and random spawns are unique with a valid country")
+	check(spawns.size() == 8 and not spawns.has(8) and seats[1].spawn == 1 and seats[1].country in GameData.COUNTRIES[seats[1].faction], "Mixed fixed and random spawns are unique with a valid country")
 	check(w.color_index(0) == 4 and w.color_index(4) == 0 and w.commanders[1].difficulty == "brutal" and w.units.size() == 56, "Swapped colors, individual difficulty and six starting troops")
 	check(w.save_match() and w.load_match() and not w.rule_enabled("repack") and not w.rule_enabled("crates") and not w.roster_allows(0, GameData.BUILDINGS.weather_controller) and not w.roster_allows(0, GameData.BUILDINGS.nuclear_silo), "Rule switches survive restore")
 	main._restart_match()

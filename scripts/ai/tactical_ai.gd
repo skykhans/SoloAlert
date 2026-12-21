@@ -260,6 +260,10 @@ func _classify_troops(troops: Array[Unit], intel: Dictionary) -> Dictionary:
 				defenders += 1
 				if u.target_pos != threat: u.order_attack_move(threat)
 				continue
+		# A new structure or a lost bridge may have cut off the previous objective.
+		if om == Unit.OrderMode.ATTACK_MOVE and u.path.is_empty() and u.target_entity == null and not can_reach(u, u.target_pos):
+			u.order_stop()
+			om = Unit.OrderMode.IDLE
 		if om == Unit.OrderMode.IDLE or om == Unit.OrderMode.GUARD: available.append(u)
 		elif om == Unit.OrderMode.ATTACK_MOVE or om == Unit.OrderMode.ATTACK_TARGET:
 			if om == Unit.OrderMode.ATTACK_MOVE: advance = u
@@ -448,8 +452,13 @@ func _dispatch_scouts(available: Array[Unit], aircraft: Array[Unit]) -> void:
 	var air_scouts := mini(aircraft.size(), 3 if w.elapsed_time > 600.0 else 1)
 	var scouts := available.size() if w.elapsed_time > 120 and available.size() >= 3 else mini(1, available.size())
 	if w.elapsed_time > 900:
-		scouts = mini(scouts, 4)
+		scouts = mini(scouts, maxi(4, available.size() / ai._wave_threshold))
 		available.sort_custom(func(a: Unit, b: Unit): return a._is_air_def and not b._is_air_def)
+	for u in available:
+		if u.entity_id in GameData.UAVS:
+			available.erase(u)
+			available.push_front(u)
+			break
 	for i in air_scouts + scouts:
 		var scout := aircraft[i] if i < air_scouts else available[i - air_scouts]
 		var limit := ai._scout_index + destinations.size()
@@ -477,16 +486,21 @@ func _launch_attack_wave(intel: Dictionary, forces: Dictionary) -> void:
 	var late_wave: int = maxi(4 if ai.difficulty == "easy" else 6, ai._wave_threshold)
 	var needed: int = 2 if advance != null else (late_wave if w.elapsed_time > 240.0 else ai._wave_threshold)
 	if w.elapsed_time > 360.0: needed = mini(needed, 3)
-	if w.elapsed_time > 900.0: needed = 1
+	if w.elapsed_time > 900.0:
+		# Regroup while replacements are available, but never strand the last assault.
+		needed = 3 if advance == null and w.get_queue_size(t, "vehicle") > 0 and w.elapsed_time < 2400 else 1
 	if w.elapsed_time > 120.0 and harv_count == 0: needed = 1
 	if available.size() < needed: return
 	if primary != null:
 		var filtered: Array[Unit] = []
 		for u in available:
-			if u.can_target(primary) or (secondary != null and u.can_target(secondary)):
+			if u.can_target(primary) or (secondary != null and u.can_target(secondary)) or u.entity_id in ["hq9", "flak_trooper"]:
 				filtered.append(u)
 		available = filtered
 		if available.size() < needed: return
+	if ai.style == 2 and w.elapsed_time < 900.0 and available.size() > needed:
+		available.sort_custom(func(a, b): return a.position.distance_squared_to(intel.home) > b.position.distance_squared_to(intel.home))
+		available = available.slice(0, maxi(needed, available.size() - 2))
 	var main_force: Array[Unit] = []
 	var flank := 0
 	var siege := w.elapsed_time > 900.0 and available.size() >= ai._wave_threshold and (primary == null or primary is Building)
@@ -504,7 +518,7 @@ func _launch_attack_wave(intel: Dictionary, forces: Dictionary) -> void:
 			else: u.order_attack_move(secondary.position)
 			flank -= 1
 			sent += 1
-		elif primary == null or u.can_target(primary):
+		elif primary == null or u.can_target(primary) or u.entity_id in ["hq9", "flak_trooper"]:
 			main_force.append(u)
 	if not main_force.is_empty() and w.power_ready(t, "chronosphere"):
 		var chrono_squad: Array[Unit] = []
@@ -514,9 +528,15 @@ func _launch_attack_wave(intel: Dictionary, forces: Dictionary) -> void:
 		if chrono_squad.size() >= 3 or (chrono_squad.size() >= 2 and w.elapsed_time > 240.0):
 			w.fire_power(t, "chronosphere", objective, chrono_squad)
 	var focus := primary != null and primary.entity_id in ["harvester", "mcv"]
+	var spearhead: Unit
+	for armor in main_force:
+		if armor.entity_id in ["type99", "grizzly_tank", "rhino_tank", "apocalypse_tank"] and (spearhead == null or armor.position.distance_squared_to(objective) < spearhead.position.distance_squared_to(objective)):
+			spearhead = armor
 	for u in main_force:
 		if not can_reach(u, objective): continue
-		if primary != null and ai.difficulty != "easy" and (focus or u.position.distance_to(objective) < 320.0):
+		if spearhead != null and not focus and ai.difficulty != "easy" and u.entity_id in ["hq9", "flak_track", "ifv", "flak_trooper"]:
+			u.issue(Unit.OrderMode.FOLLOW, spearhead)
+		elif primary != null and u.can_target(primary) and ai.difficulty != "easy" and (focus or u.position.distance_to(objective) < 320.0 or u.entity_id in ["weishi", "v3_launcher", "prism_tank"]):
 			u.issue(Unit.OrderMode.ATTACK_TARGET, primary)
 		else: u.issue(Unit.OrderMode.ATTACK_MOVE, objective)
 		sent += 1
@@ -568,7 +588,7 @@ func capture_target(reserved: Dictionary = {}, engineer: Unit = null) -> Buildin
 		if not site is Building or not site.is_alive or reserved.has(site) or w.allied(t, site.team): continue
 		if GameData.POWER_COOLDOWNS.has(site.entity_id):
 			if w.has_building_type(t, site.entity_id): continue
-		elif site.entity_id == "tech_center" or site.entity_id == "radar":
+		elif site.entity_id in ["tech_center", "radar", "joint_command"]:
 			if w.has_tech_requirements(t, [site.entity_id]): continue
 		elif _PROD_CAP.has(site.entity_id):
 			if w.find_primary_building(t, site.entity_id, site.faction) != null: continue

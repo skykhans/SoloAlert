@@ -4,10 +4,10 @@ extends RefCounted
 
 const Snapshot := preload("res://scripts/world/systems/snapshot.gd")
 
-static func save_match(world: BattleWorld, path: String) -> bool:
-	var dir_path: String = path.get_base_dir()
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir_path))
+const Validation := preload("res://scripts/world/systems/snapshot_validation.gd")
+const Migration := preload("res://scripts/world/systems/save_migration.gd")
 
+static func capture(world: BattleWorld) -> Dictionary:
 	var b_list: Array = []
 	for b in world.buildings:
 		if not is_instance_valid(b) or not b.is_alive:
@@ -57,38 +57,74 @@ static func save_match(world: BattleWorld, path: String) -> bool:
 	for br in world.battle_map.bridges:
 		br_list.append({"id": int(br["id"]), "hp": float(br["hp"]), "intact": bool(br["intact"])})
 
-	var data := {
+	return {
 		"version": Snapshot.VERSION,
-		"config": world.match_config,
-		"snapshot": Marshalls.variant_to_base64(Snapshot.capture(world)),
+		"config": world.match_config.duplicate(true),
+		"snapshot": Snapshot.capture(world),
 		"map_id": world.battle_map.map_id,
 		"seed": world.match_config.seed,
 		"elapsed": world.elapsed_time,
 		"fog_enabled": world.fog_of_war.fog_enabled,
-		"fog_b64": Marshalls.raw_to_base64(world.fog_of_war.state),
+		"fog": world.fog_of_war.state.duplicate(),
 		"cam_x": world.camera.position.x,
 		"cam_y": world.camera.position.y,
 		"cam_zoom": world.camera.zoom.x,
 		"ai_diff": world.ai_commander.difficulty,
-		"team_state": world.team_state,
+		"team_state": world.team_state.duplicate(true),
 		"ore": ore_list,
 		"bridges": br_list,
 		"buildings": b_list,
 		"units": u_list,
 	}
 
+# Only captured values cross the thread boundary.
+static func write_file(data: Dictionary, path: String) -> bool:
+	if DirAccess.make_dir_recursive_absolute(path.get_base_dir()) != OK: return false
+	data.preview = _preview(data)
+	data.fog_b64 = Marshalls.raw_to_base64(data.fog)
+	data.erase("fog")
+	data.snapshot = Marshalls.variant_to_base64(data.snapshot)
 	var f := FileAccess.open(path + ".tmp", FileAccess.WRITE)
 	if f == null:
 		return false
-	f.store_string(JSON.stringify(data, "", true, true))
+	f.store_string(JSON.stringify(data, "", false, true))
 	f.flush()
 	var ok := f.get_error() == OK
 	f.close()
+	if ok and path == BattleWorld.AUTO_PATH: ok = _rotate_history()
 	if not ok or DirAccess.rename_absolute(path + ".tmp", path) != OK:
 		DirAccess.remove_absolute(path + ".tmp")
 		return false
-	world.status_message.emit(world.tr("FILE_SAVED") + world.tr(BattleWorld.SLOTS.get(path, path.get_file())), Color(0.35, 0.95, 0.45))
 	return true
+
+static func _rotate_history() -> bool:
+	var slots := BattleWorld.AUTO_HISTORY
+	if not FileAccess.file_exists(slots[0]): return true
+	# Keep the latest save readable until the replacement is ready.
+	var staging: String = slots[1] + ".tmp"
+	var ok := DirAccess.copy_absolute(slots[0], staging) == OK
+	if ok and FileAccess.file_exists(slots[1]): ok = DirAccess.rename_absolute(slots[1], slots[2]) == OK
+	if ok: ok = DirAccess.rename_absolute(staging, slots[1]) == OK
+	if not ok and FileAccess.file_exists(staging): DirAccess.remove_absolute(staging)
+	return ok
+
+const PREVIEW_SIZE := 48
+
+static func _preview(data: Dictionary) -> String:
+	var side: int = data.config.get("map_size", BattleMap.W)
+	var colors := MinimapView.terrain_colors(data.map_id)
+	var grid: PackedInt32Array = data.snapshot.grid
+	var fog: PackedByteArray = data.fog
+	var pixels := PackedByteArray()
+	pixels.resize(PREVIEW_SIZE * PREVIEW_SIZE * 4)
+	for y in PREVIEW_SIZE:
+		for x in PREVIEW_SIZE:
+			var i := (y * side / PREVIEW_SIZE) * side + x * side / PREVIEW_SIZE
+			var color := colors[grid[i]]
+			if data.fog_enabled and fog[i] == FogOfWar.Vis.UNEXPLORED: color = MinimapView._UNEXPLORED_COLOR
+			elif data.fog_enabled and fog[i] == FogOfWar.Vis.SHROUD: color = color.darkened(0.48)
+			pixels.encode_u32((y * PREVIEW_SIZE + x) * 4, color.to_abgr32())
+	return Marshalls.raw_to_base64(pixels)
 
 static func valid_origin(record: Dictionary, item: Dictionary, state: Dictionary) -> bool:
 	if item.is_empty() or state.is_empty(): return false
@@ -124,7 +160,7 @@ static func known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
 	var used_spawns := {}
 	var colors := {}
 	var troops = cfg.get("troops", 3)
-	if not Snapshot._finite_number(troops) or troops != int(troops) or int(troops) not in [0, 3, 6]: return false
+	if not Validation._finite_number(troops) or troops != int(troops) or int(troops) not in [0, 3, 6]: return false
 	if not cfg.get("rules", {}) is Dictionary: return false
 	for enabled in cfg.get("rules", {}).values():
 		if not enabled is bool: return false
@@ -133,11 +169,11 @@ static func known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
 		if not state is Dictionary: return false
 		if not GameData.COUNTRIES.has(state.get("faction", "")): return false
 		for timer in ["blackout", "radar_jam"]:
-			if not Snapshot._finite_number(state.get(timer, -1)) or state[timer] < 0 or state[timer] > GameData.SABOTAGE_DURATION: return false
+			if not Validation._finite_number(state.get(timer, -1)) or state[timer] < 0 or state[timer] > GameData.SABOTAGE_DURATION: return false
 		if not state.get("power_timers") is Dictionary: return false
 		for id in state.power_timers:
 			var left = state.power_timers[id]
-			if id not in GameData.POWER_COOLDOWNS or not Snapshot._finite_number(left) or left < 0 or left > GameData.POWER_COOLDOWNS[id]: return false
+			if id not in GameData.POWER_COOLDOWNS or not Validation._finite_number(left) or left < 0 or left > GameData.POWER_COOLDOWNS[id]: return false
 		var cooldown = state.get("national_drop", GameData.SUPPORT_COOLDOWN)
 		if not (cooldown is float or cooldown is int) or not is_finite(cooldown) or cooldown < 0 or cooldown > GameData.SUPPORT_COOLDOWN: return false
 		if not state.get("stolen_plans") is Array: return false
@@ -155,17 +191,17 @@ static func known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
 			if seat.get("faction", "") != state.faction or (state.has("country") and seat.get("country", state.country) != state.country): return false
 			if seat.get("difficulty", "normal") not in ["easy", "normal", "brutal"]: return false
 			var color = seat.get("color", idx)
-			if not Snapshot._finite_number(color) or color != int(color) or color < 0 or color >= 8 or colors.has(int(color)): return false
+			if not Validation._finite_number(color) or color != int(color) or color < 0 or color >= 8 or colors.has(int(color)): return false
 			colors[int(color)] = true
 			var spawn = seat.get("spawn")
-			if not Snapshot._finite_number(spawn) or spawn < 0 or spawn >= GameData.Team.NEUTRAL or spawn != int(spawn): return false
+			if not Validation._finite_number(spawn) or spawn < 0 or spawn >= GameData.Team.NEUTRAL or spawn != int(spawn): return false
 			if used_spawns.has(int(spawn)): return false
 			used_spawns[int(spawn)] = true
 		if not state.get("queues") is Dictionary: return false
 		var priority = state.get("priority_track", "")
 		if priority != "" and priority not in GameData.TRACKS: return false
 		var cursor = state.get("funding_cursor", 0)
-		if not Snapshot._finite_number(cursor) or cursor != int(cursor) or cursor < 0 or cursor >= GameData.TRACKS.size(): return false
+		if not Validation._finite_number(cursor) or cursor != int(cursor) or cursor < 0 or cursor >= GameData.TRACKS.size(): return false
 		for track in GameData.TRACKS:
 			if not state.queues.get(track) is Array: return false
 			var structure: bool = track in GameData.STRUCTURE_TRACKS
@@ -230,7 +266,7 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return false
 	var data: Dictionary = parsed
-	if not data.has_all(["version", "map_id", "team_state", "units", "buildings", "seed"]) or int(data.version) not in [1, 2, 3, 4, 5, 6, Snapshot.VERSION]:
+	if not data.has_all(["version", "map_id", "team_state", "units", "buildings", "seed"]) or int(data.version) not in [1, 2, 3, 4, 5, 6, 7, Snapshot.VERSION]:
 		return false
 	if not is_skirmish_save(data):
 		world.load_error = world.tr("FILE_SKIRMISH")
@@ -242,11 +278,11 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 	var snapshot: Dictionary = {}
 	if data.version >= 2:
 		var saved = Marshalls.base64_to_variant(data.get("snapshot", ""))
-		if not saved is Dictionary or not Snapshot.valid_links(data, saved):
+		if not saved is Dictionary or not Validation.valid_links(data, saved):
 			world.load_error = world.tr("FILE_CORRUPT")
 			return false
 		snapshot = saved
-	var returned := Snapshot.migrate(data, snapshot)
+	var returned := Migration.migrate(data, snapshot)
 	if returned < 0 or not known_roster(data, snapshot):
 		world.load_error = world.tr("FILE_INCOMPATIBLE")
 		return false
@@ -265,7 +301,7 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 	world.match_config.erase("mode")
 	world.match_config.erase("mission_id")
 	world._next_autosave = (floorf(world.elapsed_time / BattleWorld.AUTOSAVE_INTERVAL) + 1.0) * BattleWorld.AUTOSAVE_INTERVAL
-	world.events.reset(int(data.seed))
+	world.reset_streams(int(data.seed))
 	var has_snapshot := not snapshot.is_empty()
 	world.battle_map.setup_map(data.map_id, int(data.seed), false, map_size)
 	world.spawn_points = world.battle_map.prepare_spawns(world.match_config.get("seats", [{"spawn":0}, {"spawn":1}]), int(data.seed), false)

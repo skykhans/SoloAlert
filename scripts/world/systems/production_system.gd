@@ -59,7 +59,7 @@ func can_infiltrate(t: int, site: Building) -> bool:
 	if bid == "tech_center": return GameData.LAB_BLUEPRINTS[world.get_team_faction(t)][site.faction] not in world.team_state[t].stolen_plans
 	if GameData.TRAINING_SITES.has(bid): return bid not in world.team_state[t].training_sites
 	if bid == "power_plant" or bid == "nuclear_reactor": return world.team_state[site.team].blackout <= 0.0
-	if bid == "radar" or bid == "airfield": return world.is_radar_online(site.team)
+	if site._provides == "radar": return world.is_radar_online(site.team)
 	if GameData.POWER_COOLDOWNS.has(bid):
 		return world.team_state[site.team].power_timers[bid] < GameData.POWER_COOLDOWNS[bid]
 	return bid == "refinery" and world.get_credits(site.team) > 0
@@ -81,7 +81,7 @@ func infiltrate(spy: Unit, site: Building) -> void:
 		recompute_power(site.team)
 		world._update_fog()
 		report = world.tr("PRODUCTION_BLACKOUT") % GameData.SABOTAGE_DURATION
-	elif bid == "radar" or bid == "airfield":
+	elif site._provides == "radar":
 		world.team_state[site.team].radar_jam = GameData.SABOTAGE_DURATION
 		if site.team == GameData.Team.PLAYER:
 			world.team_state[site.team].radar_was_online = false
@@ -394,6 +394,7 @@ func spawn_produced_unit(t: int, u_id: String, fac_b: Building) -> bool:
 	if u_id in world.team_state[t].stolen_plans or prod_b_id in world.team_state[t].training_sites:
 		u.gain_xp(GameData.VETERAN_XP)
 	world.team_state[t].stats.units_built += 1
+	if t == 0: world.report.investment += int(GameData.UNITS[u_id].cost)
 	if prod_b_id == "barracks": clone_infantry(u)
 	if u._is_wing:
 		fac_b = u.airfield
@@ -402,7 +403,7 @@ func spawn_produced_unit(t: int, u_id: String, fac_b: Building) -> bool:
 	var rally := fac_b.rally_point
 	if prod_b_id == "dock" and not u.can_travel_to(rally): return true
 	if prod_b_id == "barracks" or prod_b_id == "war_factory":
-		rally += Vector2(randf_range(-24.0, 24.0), randf_range(-24.0, 24.0))
+		rally += Vector2(world.combat_rng.randf_range(-24.0, 24.0), world.combat_rng.randf_range(-24.0, 24.0))
 	u.order_move(rally)
 	return true
 
@@ -477,6 +478,7 @@ func place_building(t: int, b_id: String, origin: Vector2i, is_free_spawn: bool 
 		world.team_state[t]["stats"]["buildings_built"] = int(world.team_state[t]["stats"]["buildings_built"]) + 1
 		clear_ready_building(t, track)
 		if t == GameData.Team.PLAYER:
+			world.report.investment += b.cost
 			AudioSynth.play("place")
 
 	if BattleWorld.PRIMARY_BUILDINGS.has(b_id) and world.count_building_type(t, b_id) == 1:
@@ -596,7 +598,7 @@ func launch_airdrop(site: Building, target: Vector2) -> bool:
 	if not is_instance_valid(site) or not site.is_alive or site.is_queued_for_deletion() or not site.drop_ready(): return false
 	var zone := EntityBase.Logistics.drop_zone(world, world.battle_map.world_to_cell(target))
 	if zone.is_empty(): return false
-	var infantry := GameData.rifleman(world.get_team_faction(site.team), world.team_state[site.team].country)
+	var infantry: String = GameData.FACTIONS[world.get_team_faction(site.team)].rifleman
 	if site.entity_id == "airfield":
 		world.team_state[site.team].national_drop = GameData.SUPPORT_COOLDOWN
 	else:

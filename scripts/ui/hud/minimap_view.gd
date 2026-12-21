@@ -167,7 +167,7 @@ func _draw() -> void:
 		for y in range(0, int(size.y), 3): draw_line(Vector2(0,y), Vector2(size.x,y), Color("01070841"))
 		draw_rect(Rect2(0, center.y+8, size.x, 55), Color("061014df"))
 		draw_string(UITheme.get_bold_font(), Vector2(0,center.y+30), tr("RADAR_UNAVAILABLE"), HORIZONTAL_ALIGNMENT_CENTER, size.x, 16, Color("ffbc62"))
-		var source := tr("RADAR_AIRFIELD") if world_ref.get_team_faction(0) == "allied" else tr("RADAR_STATION")
+		var source: String = GameData.BUILDINGS[GameData.FACTIONS[world_ref.get_team_faction(0)].radar].name
 		var hint := tr("RADAR_LOW_POWER") if world_ref.has_tech_requirements(0, ["radar"]) else tr("RADAR_BUILD") % source
 		if world_ref.team_state[0].blackout > 0.0:
 			hint = tr("RADAR_BLACKOUT") % ceili(world_ref.team_state[0].blackout)
@@ -200,7 +200,7 @@ func _draw() -> void:
 		draw_rect(r, b.get_team_color())
 
 	# Draw units
-	var dot_size := Vector2(3.0, 3.0)
+	var scale_to_map := Vector2(sx, sy)
 	var dot_colors := _unit_dot_colors
 	var dot_n := dot_colors.size()
 	for u in world_ref.units:
@@ -211,8 +211,14 @@ func _draw() -> void:
 			if u.disguise.is_empty(): continue
 			team_idx = int(u.disguise.team)
 		var dot_col: Color = dot_colors[world_ref.color_index(team_idx)] if (team_idx >= 0 and team_idx < dot_n) else u.get_team_color().lightened(0.28)
-		var upos := u.position
-		draw_rect(Rect2(Vector2(upos.x * sx - 1.5, upos.y * sy - 1.5), dot_size), dot_col)
+		var point := u.position * scale_to_map
+		if u.is_air:
+			draw_line(point + Vector2(-3, 2), point + Vector2(0, -2), dot_col, 1.6)
+			draw_line(point + Vector2(3, 2), point + Vector2(0, -2), dot_col, 1.6)
+		elif u._is_naval:
+			draw_rect(Rect2(point - Vector2(3, 1), Vector2(6, 2)), dot_col)
+		else:
+			draw_circle(point, 1.65, dot_col)
 
 	for item in world_ref.events.crates:
 		draw_circle(Vector2(item.pos.x * sx, item.pos.y * sy), 2.5, Color.GOLD)

@@ -22,8 +22,8 @@ func _ready() -> void:
 		title.custom_minimum_size.x = WIDTHS[header.get_child_count()]
 		title.add_theme_color_override("font_color", Color("e6c38a"))
 		header.add_child(title)
-	var countries: Array = GameData.COUNTRIES.allied + GameData.COUNTRIES.soviet
-	var names := countries.map(func(c): return (tr("SEAT_ALLIED") if c in GameData.COUNTRIES.allied else tr("SEAT_SOVIET")) + c)
+	var countries: Array = GameData.ALL_COUNTRIES
+	var names := countries.map(func(c): return GameData.FACTIONS[GameData.country_faction(c)].short_name + " · " + c)
 	for i in 8:
 		var row := HBoxContainer.new()
 		add_child(row)
@@ -100,11 +100,11 @@ func _exchange(slot: int, index: int, field: String, values: Array) -> void:
 	_update_seats()
 
 func restore(saved: Array) -> void:
-	var countries: Array = GameData.COUNTRIES.allied + GameData.COUNTRIES.soviet
+	var countries: Array = GameData.ALL_COUNTRIES
 	for i in saved.size():
 		var seat: Dictionary = saved[i]
 		var row := rows[i]
-		row.country.select(countries.size() if seat.country == "" else countries.find(seat.country))
+		row.country.select(countries.size() if seat.country == "" else countries.find("俄罗斯" if seat.country == "苏联" else seat.country))
 		row.team.select(seat.side)
 		row.style.select(seat.style)
 		if i: row.difficulty.select(DIFFICULTIES.find(seat.difficulty))
@@ -122,8 +122,8 @@ func resolved_seats() -> Array[Dictionary]:
 	for seat in result:
 		if seat.spawn == RANDOM_SPAWN: seat.spawn = free.pop_back()
 		if seat.country == "":
-			seat.country = (GameData.COUNTRIES.allied + GameData.COUNTRIES.soviet).pick_random()
-			seat.faction = "allied" if seat.country in GameData.COUNTRIES.allied else "soviet"
+			seat.country = GameData.ALL_COUNTRIES.pick_random()
+			seat.faction = GameData.country_faction(seat.country)
 	return result
 
 func _update_seats() -> void:
@@ -131,7 +131,7 @@ func _update_seats() -> void:
 	for i in _count:
 		var row := rows[i]
 		var country: String = row.country.get_selected_metadata() if row.country.selected < row.country.item_count - 1 else ""
-		var faction := "allied" if country in GameData.COUNTRIES.allied else "soviet"
+		var faction := GameData.country_faction(country)
 		row.country.tooltip_text = GameData.country_description(country) if country else tr("SEAT_RANDOM_HINT")
 		row.crest.texture = SpriteAtlas.get_faction_crest(faction) if country else null
 		row.crest.tooltip_text = GameData.FACTIONS[faction].desc if country else ""

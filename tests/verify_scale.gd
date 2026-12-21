@@ -25,6 +25,10 @@ func run() -> void:
 			await get_tree().process_frame
 	elif args[0] == "render":
 		await verify_rendering()
+	elif args[0] == "profile":
+		for size in [200, 500, 1000]:
+			profile_battle(size)
+			await get_tree().process_frame
 	elif args[0] == "stress":
 		for size in [500, 1000]:
 			stress(size)
@@ -83,7 +87,7 @@ func benchmark(size: int) -> void:
 func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -> bool:
 	var seats := []
 	for i in 8:
-		seats.append({"side": i if free_for_all else i % 2, "spawn": i, "faction": "allied" if i in [0, 1, 4, 5] else "soviet", "style": i % 3})
+		seats.append({"side": i if free_for_all else i % 2, "spawn": i, "style": i % 3})
 	var start := Time.get_ticks_msec()
 	var rounds := 0
 	var resumed := 0
@@ -99,6 +103,8 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 	var games := 0
 	var args := OS.get_cmdline_user_args()
 	var tournament := per_map and free_for_all
+	var swapped := args[-1] == "swap"
+	if swapped: args.remove_at(args.size() - 1)
 	var series := int(args[2]) if tournament else 0
 	var start_map := args.size() > (3 if tournament else 2)
 	if start_map:
@@ -109,20 +115,14 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 	var last := games + 1 if start_map else maps.size()
 	while (games < last if per_map else clock < seconds):
 		var map_id: String = maps[games % maps.size()].id
-		if tournament:
-			var countries_by_seat: Array = GameData.COUNTRIES.allied + GameData.COUNTRIES.soviet
-			for i in seats.size():
-				var nation: String = countries_by_seat[(i + games + series) % countries_by_seat.size()]
-				seats[i].faction = "allied" if nation in GameData.COUNTRIES.allied else "soviet"
-				seats[i].country = nation
-				seats[i].spawn = (i + 3 * games + 4 * series) % seats.size()
+		for i in seats.size():
+			var nation: String = GameData.ALL_COUNTRIES[(i + games + series) % GameData.ALL_COUNTRIES.size()]
+			seats[i].faction = GameData.country_faction(nation)
+			seats[i].country = nation
+			countries[nation] = true
+			if tournament:
+				seats[i].spawn = (i + 3 * games + 4 * series + (4 if swapped else 0)) % seats.size()
 				seats[i].style = (i + games + series * (games + 2)) % 3
-		var faction_index := {"allied":games, "soviet":games}
-		for seat in seats:
-			var roster: Array = GameData.COUNTRIES[seat.faction]
-			if not tournament: seat.country = roster[faction_index[seat.faction] % roster.size()]
-			countries[seat.country] = true
-			faction_index[seat.faction] += 1
 		var match_seed := 3026 + games + series * maps.size()
 		if tournament and args.size() == 5: match_seed = int(args[3])
 		seed(match_seed)
@@ -141,7 +141,7 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 				await get_tree().process_frame
 			else:
 				step(0.1)
-				if ticks % 10 == 0: await get_tree().process_frame
+				if ticks % (60 if tournament else 10) == 0: await get_tree().process_frame
 			ticks += 1
 			peak = maxi(peak, world.units.size())
 			if not world.match_ended and world.elapsed_time >= next_load:
@@ -207,9 +207,10 @@ func simulate(realtime: bool, seconds: int, per_map: bool, free_for_all: bool) -
 		if world.match_ended:
 			rounds += 1
 			var survivors := world.team_state.keys().filter(func(t): return world.remaining_bases(t) > 0)
+			print("FINISH swapped=", swapped, " natural=",world.surviving_sides().size() <= 1, " winner=", world.leading_side(world.surviving_sides()))
 			print("RESULT map=%s time=%.1f winner=%d survivors=%s allies=%s enemies=%s" % [map_id,world.elapsed_time,world.leading_side(world.surviving_sides()),survivors,world._sum_alliance_stats(true),world._sum_alliance_stats(false)])
 	print("OBSERVED ", observed, " reloads=", reloads, " countries=", countries.keys())
-	if ((per_map and not start_map) or (realtime and seconds >= 3600)) and countries.size() != GameData.COUNTRIES.allied.size() + GameData.COUNTRIES.soviet.size(): return false
+	if ((per_map and not start_map) or (realtime and seconds >= 3600)) and countries.size() != GameData.ALL_COUNTRIES.size(): return false
 	print("RUN mode=%s elapsed=%.1f simulated=%.1f rounds=%d resumed=%d peak_units=%d ticks=%d" % ["realtime" if realtime else "accelerated",clock,simulated,rounds,resumed,peak,ticks])
 	return ticks > 0 and peak >= 8 and (seconds < 100 or resumed > 0) and (seconds < 900 or rounds > 0)
 
@@ -234,16 +235,19 @@ func valid_economy() -> bool:
 				if entry.paid < 0 or entry.paid > entry.cost or entry.progress < 0 or entry.progress > 1: return false
 	return true
 
-func step(dt: float) -> void:
+func step(dt: float, profile_units := false) -> int:
 	world._process(dt)
 	world.battle_map._process(dt)
+	var started := Time.get_ticks_usec() if profile_units else 0
 	for u in world.units.duplicate():
 		u._physics_process(dt)
-		u._process(dt)
+		if not profile_units or u.is_processing(): u._process(dt)
+	var unit_time := Time.get_ticks_usec() - started if profile_units else 0
 	for b in world.buildings.duplicate(): b._process(dt)
 	world.fx._process(dt)
 	for node in world.get_children():
 		if node is SkirmishAI: node._process(dt)
+	return unit_time
 
 func index_valid() -> bool:
 	var indexed := 0
@@ -529,12 +533,12 @@ func verify_rendering() -> void:
 					palette[image.get_pixel(x, y).to_rgba32()] = true
 			check(palette.size() > 100 and hud._sidebar.get_global_rect().end.x <= hud.size.x, "Battlefield is populated and sidebar fits the viewport")
 
-func spawn_stress(size: int) -> float:
+func spawn_stress(size: int, three_factions := false) -> float:
 	seed(20261218 + size)
 	var seats := [
 		{"side": 0, "spawn": 0, "faction": "allied", "style": 0},
 		{"side": 1, "spawn": 1, "faction": "soviet", "style": 1},
-		{"side": 0, "spawn": 2, "faction": "allied", "style": 2},
+		{"side": 0, "spawn": 2, "faction": "china" if three_factions else "allied", "style": 2},
 		{"side": 1, "spawn": 3, "faction": "soviet", "style": 0},
 	]
 	world.start_match({"map_id": "tidal_bay", "seed": 20261218, "seats": seats, "fog_enabled": true})
@@ -573,6 +577,7 @@ func spawn_stress(size: int) -> float:
 	var allied_nav := ["cutter", "aa_cruiser", "dolphin"]
 	var soviet_nav := ["cutter", "submarine", "missile_ship", "squid"]
 
+	var china := [["pla", "pathfinder"], ["type99", "weishi", "hq9"], ["wing_loong"], ["cutter", "carrier", "hainan"]]
 	var spawn_start := Time.get_ticks_usec()
 	var spawned := 0
 	for i in size:
@@ -607,6 +612,9 @@ func spawn_stress(size: int) -> float:
 			var cells := water_west if is_west else water_east
 			pos = map.cell_to_world(cells[(i * 13) % cells.size()])
 			goal = water_center_e if is_west else water_center_w
+		if three_factions and team == 2:
+			var pool: Array = china[0 if bucket < 8 else 1 if bucket < 14 else 2 if bucket < 17 else 3]
+			uid = pool[(i / 4) % pool.size()]
 		var u := world.spawn_unit(team, uid, pos)
 		if u != null:
 			u.order_attack_move(goal)
@@ -628,3 +636,28 @@ func stress(size: int) -> void:
 	print("STRESS units=%d end_units=%d avg_ms=%.3f p95_ms=%.3f max_ms=%.3f spawn_ms=%.1f" % [
 		size, world.units.size(), total / 120000.0, times[113] / 1000.0, times[-1] / 1000.0, spawn_ms])
 	check(index_valid(), "Spatial index valid after %d-unit mixed stress" % size)
+
+# Headless game-rate simulation. Record both main-thread capture and end-to-end file latency.
+func profile_battle(size: int) -> void:
+	spawn_stress(size, true)
+	var times := PackedInt64Array()
+	var units_us := 0
+	var dt := 1.0 / Engine.physics_ticks_per_second
+	for frame in 180:
+		var start := Time.get_ticks_usec()
+		units_us += step(dt, true)
+		times.append(Time.get_ticks_usec() - start)
+	times.sort()
+	var capture := PackedInt64Array()
+	var latency := PackedInt64Array()
+	for i in 5:
+		var start := Time.get_ticks_usec()
+		world._start_autosave()
+		capture.append(Time.get_ticks_usec() - start)
+		var ok := world.finish_autosave()
+		latency.append(Time.get_ticks_usec() - start)
+		check(ok, "Write sample %d" % i)
+	capture.sort()
+	latency.sort()
+	print("PROFILE hz=%d count=%d end=%d median_ms=%.3f p95_ms=%.3f units_avg_ms=%.3f main_ms=%.3f save_ms=%.3f" % [Engine.physics_ticks_per_second, size, world.units.size(), times[89] / 1000.0, times[170] / 1000.0, units_us / 180000.0, capture[2] / 1000.0, latency[2] / 1000.0])
+	check(world.load_match(world.AUTO_PATH) and index_valid(), "Mixed three-faction battle reloads")

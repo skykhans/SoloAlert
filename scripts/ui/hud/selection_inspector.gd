@@ -63,7 +63,8 @@ static func _refresh_single(world_ref: BattleWorld, e: EntityBase, title_lbl: La
 				counts[label] = counts.get(label, 0) + 1
 			var manifest := PackedStringArray()
 			for label in counts: manifest.append("%s×%d" % [label, counts[label]])
-			detail_lbl.text = "、".join(manifest) + world_ref.tr("SELECTION_UNLOAD")
+			var cargo := "、".join(manifest) + world_ref.tr("SELECTION_UNLOAD")
+			detail_lbl.text = detail_lbl.text + "\n" + cargo if e is Unit and e._aw_is_air_strike and world_ref.fx.has_sortie(e) else cargo
 
 static func _refresh_unit(world_ref: BattleWorld, u: Unit, detail_lbl: Label, deploy_btn: Button) -> void:
 	if u.controlled_unit != null:
@@ -100,7 +101,7 @@ static func _refresh_unit(world_ref: BattleWorld, u: Unit, detail_lbl: Label, de
 	elif u._is_submerged:
 		var exposed := u._fire_cd > 0.0 or u.sonar_mark > 0.0
 		detail_lbl.text = (world_ref.tr("SELECTION_REVEALED") if exposed else world_ref.tr("SELECTION_SUBMERGED")) + " · " + u.def_data.desc
-	elif u.entity_id == "carrier" or (u._is_cutter and u.faction == "allied"):
+	elif u._aw_is_air_strike or (u._is_cutter and not u._depth_weapon.is_empty()):
 		var airborne := world_ref.fx.planes.filter(func(p): return p.carrier == u).size()
 		match world_ref.fx.sortie_phase(u):
 			"air_patrol": detail_lbl.text = world_ref.tr("SELECTION_ASW_PATROL")

@@ -13,7 +13,7 @@ static func open(parent: Control, saving: bool, action: Callable) -> void:
 	var rows := VBoxContainer.new()
 	dialog.add_child(rows)
 	for path in BattleWorld.SLOTS:
-		if saving and path == BattleWorld.AUTO_PATH:
+		if saving and path in BattleWorld.AUTO_HISTORY:
 			continue
 		var button := Button.new()
 		button.custom_minimum_size = Vector2(520, 52)
@@ -29,8 +29,17 @@ static func open(parent: Control, saving: bool, action: Callable) -> void:
 				for item in GameData.MAPS:
 					if item.id == d.map_id:
 						title = item.name.split(" (")[0]
+				var player: Dictionary = d.team_state["0"]
+				if GameData.FACTIONS.has(player.get("faction")):
+					title += " · " + GameData.FACTIONS[player.faction].short_name
+					if player.has("country"): title += " / " + player.country
+				if d.has("preview") and d.preview is String:
+					var pixels := Marshalls.base64_to_raw(d.preview)
+					var size := MatchPersistence.PREVIEW_SIZE
+					if pixels.size() == size * size * 4:
+						button.icon = ImageTexture.create_from_image(Image.create_from_data(size, size, false, Image.FORMAT_RGBA8, pixels))
 				var stamp := Time.get_datetime_string_from_unix_time(FileAccess.get_modified_time(path) + int(Time.get_time_zone_from_system().bias) * 60, true)
-				preview = "%s  %02d:%02d  $%d  ·  %s" % [title, int(d.elapsed) / 60, int(d.elapsed) % 60, d.team_state["0"].credits, stamp]
+				preview = "%s  %02d:%02d  $%d  ·  %s" % [title, int(d.elapsed) / 60, int(d.elapsed) % 60, player.credits, stamp]
 			else:
 				preview = parent.tr("SAVE_UNREADABLE")
 				exists = false

@@ -87,6 +87,7 @@ var _harvest_tick: float = 0.0
 var _unload_tick: float = 0.0
 const UNLOAD_SECONDS := 0.35
 var unload_since := -1.0
+var boarding_since := -1.0
 
 var path: PackedVector2Array = PackedVector2Array()
 var path_idx: int = 0
@@ -502,7 +503,7 @@ func harvest_status() -> String:
 	return UnitHarvester.harvest_status(self)
 
 func order_stop() -> void:
-	if entity_id in ["carrier", "cutter"]: world_ref.fx.recall_sortie(self)
+	if _aw_is_air_strike or _is_cutter: world_ref.fx.recall_sortie(self)
 	orders.clear()
 	_clear_current_order()
 
@@ -680,6 +681,8 @@ func _run_order(delta: float) -> bool:
 	elif order_mode == OrderMode.BOARD:
 		return UnitTransport.process_board(self, delta)
 	elif order_mode == OrderMode.FOLLOW:
+		if _has_aa_intercept or _aw_can_air:
+			_cover_leader(delta)
 		return UnitTransport.process_follow(self, delta)
 	elif can_harvest and (order_mode == OrderMode.IDLE or order_mode == OrderMode.HARVEST or order_mode == OrderMode.RETURN_ORE):
 		return _process_harvester(delta)
@@ -726,7 +729,9 @@ func _update_facing(delta: float, moved: bool) -> void:
 			_hull_sprite.position.y = -air_altitude
 		if _hull_angle != _last_hull_angle:
 			_last_hull_angle = _hull_angle
+			var old_frame := _hull_sprite.frame
 			_face_sprite(_hull_sprite, _hull_angle)
+			if old_frame != _hull_sprite.frame: queue_redraw()
 	if _turret_sprite != null and _turret_angle != _last_turret_angle:
 		_last_turret_angle = _turret_angle
 		_face_sprite(_turret_sprite, _turret_angle)
@@ -815,6 +820,24 @@ func _back_away(point: Vector2, delta: float) -> bool:
 	for offset in _BACK_OFFSETS:
 		if _move_direct(away.rotated(offset), delta): return true
 	return false
+
+func _cover_leader(delta: float) -> void:
+	if _fire_cd > 0.0: return
+	var weapon := _aa_weapon if not _aa_weapon.is_empty() else _active_weapon
+	if _has_aa_intercept and _fx.has_interceptables() and _fx.intercept(self, weapon):
+		_fire_cd += float(weapon.cooldown) * _vet_cd_mult
+		return
+	var reach := field_range(weapon.range)
+	if is_instance_valid(target_entity) and target_entity is Unit and target_entity.is_air and can_target(target_entity) and position.distance_squared_to(target_entity.position) <= reach * reach and world_ref.spotted(target_entity, team):
+		_aim_and_fire(target_entity, weapon, delta)
+		return
+	target_entity = null
+	if _scan_timer > 0.0: return
+	_scan_timer = _scan_interval
+	for enemy in _spatial.nearby_units(position, reach):
+		if enemy.is_air and can_target(enemy) and position.distance_squared_to(enemy.position) <= reach * reach and world_ref.spotted(enemy, team):
+			target_entity = enemy
+			break
 
 func _process_combat_and_move(delta: float) -> bool:
 	var can_fire_now := not (is_air and _is_para_type) and not landed and not returning
@@ -1006,6 +1029,9 @@ func has_squad_support() -> bool:
 		if nearby == 2: return true
 	return false
 
+func muzzle_height() -> float:
+	return -_turret_rest.y if has_turret else _sprite_lift
+
 func _aim_and_fire(enemy: EntityBase, w: Dictionary, delta: float) -> void:
 	_aim_and_fire_pos(enemy.position, w, delta, enemy)
 
@@ -1039,7 +1065,7 @@ func _aim_and_fire_pos(aim_pos: Vector2, w: Dictionary, delta: float, target: En
 			if visible and is_infantry and not is_air: _recoil = 0.16
 			if visible and not is_air and not _is_fleet and w.proj_type in ["bullet", "shell", "dual_shell"]:
 				if _turret_sprite != null: _recoil = 0.16
-				var tip := muzzle - Vector2(0, _sprite_lift)
+				var tip := muzzle - Vector2(0, muzzle_height())
 				var axis := Vector2.from_angle(active_ang)
 				_fx.spawn_beam(tip, tip + axis * (6.0 + 2.0 * vet_rank), ProjectileFX.TRACERS[vet_rank], 3.0)
 				if is_infantry and vet_rank >= 2:
@@ -1080,6 +1106,8 @@ func _step_along_path(delta: float) -> bool:
 				var offset := front.position - pos
 				var max_d := radius + front.radius + 10.0
 				if offset.dot(forward) <= 0.0 or offset.length_squared() > max_d * max_d: continue
+				# Adjacent lanes and units already beyond the turn must not stop this column.
+				if absf(offset.cross(forward)) >= radius + front.radius or offset.dot(forward) > rem + front.radius: continue
 				if forward.dot(front.position.direction_to(front.path[front.path_idx])) > 0.5:
 					return false
 		if not _map.is_walkable_xy(floori(waypoint.x * BattleMap.INV_TS), floori(waypoint.y * BattleMap.INV_TS)) or not _move_direct(forward, delta, rem):

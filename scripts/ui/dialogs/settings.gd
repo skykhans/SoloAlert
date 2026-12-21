@@ -32,7 +32,7 @@ func _ready() -> void:
 	for action in Profile.COMMANDS:
 		var button := Button.new()
 		button.set_meta("action", action)
-		button.custom_minimum_size = Vector2(178, 40)
+		button.custom_minimum_size = Vector2(178, 34)
 		button.text = tr(Profile.COMMANDS[action]) + "    " + Profile.key_name(action)
 		button.focus_mode = Control.FOCUS_NONE
 		button.toggle_mode = true
@@ -63,7 +63,7 @@ func _input(event: InputEvent) -> void:
 	if waiting == null or not event is InputEventKey or not event.pressed or event.echo:
 		return
 	var key: int = event.keycode
-	if key != KEY_SPACE and (key < KEY_A or key > KEY_Z):
+	if key != KEY_SPACE and (key < KEY_A or key > KEY_Z) and (key < KEY_F1 or key > KEY_F3):
 		return
 	get_viewport().set_input_as_handled()
 	var action: int = waiting.get_meta("action")

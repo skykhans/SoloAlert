@@ -255,7 +255,7 @@ class TargetSearch:
 					best = b
 
 static func specialist_detects(world: BattleWorld, target: Unit, observer: int, sensor: String) -> bool:
-	var radius: float = float(GameData.UNITS.pulse_scout.sight if sensor == "detect_spy" else GameData.UNITS.dolphin.sight) * GameData.TILE_SIZE
+	var radius: float = float(GameData.UNITS.wing_loong.sight if sensor == "detect_spy" else GameData.UNITS.dolphin.sight) * GameData.TILE_SIZE
 	var my_side: int = world.team_side(observer)
 	var tpos: Vector2 = target.position
 	var spatial := world.spatial
@@ -463,7 +463,7 @@ static func _launch_rounds(world: BattleWorld, attacker: EntityBase, target: Ent
 		if not world.fx.has_sortie(attacker): world.fx.launch_sortie(attacker, muzzle, target, point, damage, false)
 		return
 	if proj_type in ["shell", "dual_shell"] and attacker is Unit and not attacker._is_naval and attacker.visible:
-		world.fx.cannon_blast(attacker.position, muzzle.direction_to(point), proj_type == "dual_shell")
+		world.fx.cannon_blast(muzzle, muzzle.direction_to(point), attacker.muzzle_height(), proj_type == "dual_shell")
 	if attacker.entity_id == "weishi":
 		# Resolve the footprint at launch. Each rocket flies and can be intercepted independently.
 		var axis := attacker.position.direction_to(point)

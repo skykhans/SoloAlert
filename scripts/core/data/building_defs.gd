@@ -79,10 +79,31 @@ const BUILDINGS := {
 		"requires": ["con_yard", "refinery", "barracks"],
 		"desc": "提供雷达和4个战机机位，停电时雷达与补给暂停。",
 	},
+	"joint_command": {
+		"id": "joint_command", "name": "联合作战中心", "faction": "china", "tab": "main",
+		"size": Vector2i(2, 2), "cost": 800, "build_time": 7.0, "hp": 950, "power": -45,
+		"sight": 13, "armor": "building", "provides": "radar", "requires_power": true,
+		"requires": ["con_yard", "refinery", "barracks"],
+		"desc": "提供雷达，解锁间谍、翼龙、红旗-9、海南舰、空军基地和作战实验室。停电时雷达离线。",
+	},
+	"guard_post": {
+		"id": "guard_post", "name": "机炮哨所", "faction": "china", "tab": "defense",
+		"size": Vector2i.ONE, "cost": 450, "build_time": 4.0, "hp": 660, "power": -15,
+		"sight": 8, "armor": "building", "requires": ["con_yard", "barracks"],
+		"weapon": {"damage": 22, "cooldown": 0.27, "range": 205.0, "damage_type": "bullet", "proj_type": "bullet", "speed": 640.0, "can_hit_air": true},
+		"desc": "近程速射机炮，压制步兵并驱离低空目标。",
+	},
+	"missile_battery": {
+		"id": "missile_battery", "name": "反装甲导弹阵地", "faction": "china", "tab": "defense",
+		"size": Vector2i(2, 2), "cost": 1150, "build_time": 9.0, "hp": 950, "power": -45,
+		"sight": 10, "armor": "building", "requires": ["con_yard", "tech_center"], "requires_power": true,
+		"weapon": {"damage": 155, "cooldown": 1.65, "range": 310.0, "min_range": 64.0, "damage_type": "rocket", "proj_type": "rocket", "speed": 510.0, "splash": 27.0, "prefer_vehicles": true},
+		"desc": "优先打击地面装甲集群，近距离由机炮哨所掩护。需要供电。",
+	},
 	"air_base": {
-		"id": "air_base", "name": "空军基地", "country": "中国", "faction": "soviet", "tab": "main",
+		"id": "air_base", "name": "空军基地", "country": "中国", "faction": "china", "tab": "main",
 		"size": Vector2i(3, 3), "cost": 950, "build_time": 8.5, "hp": 950, "power": -30,
-		"sight": 6, "armor": "building", "requires": ["radar"], "requires_power": true,
+		"sight": 6, "armor": "building", "requires": ["joint_command"], "requires_power": true,
 		"desc": "中国专属机场，提供 4 个歼-20 机位。建成作战实验室后可生产战机，停电时暂停补给。",
 	},
 	"airstrip": {
@@ -367,7 +388,7 @@ const BUILDINGS := {
 			"speed": 640.0,
 			"splash": 0.0,
 		},
-		"desc": "苏军装甲防御机枪塔，耐久度高于盟军碉堡。",
+		"desc": "俄军装甲防御机枪塔，耐久度高于盟军碉堡。",
 	},
 	"patriot": {
 		"id": "patriot",
@@ -421,7 +442,7 @@ const BUILDINGS := {
 			"can_hit_air": true,
 			"air_only": true,
 		},
-		"desc": "苏军高射防空炮，高爆溅射有效清剿成群飞行兵与空袭部队。",
+		"desc": "俄军高射防空炮，高爆溅射有效清剿成群飞行兵与空袭部队。",
 	},
 	"grand_cannon": {
 		"id": "grand_cannon", "name": "巨炮", "country": "法国", "faction": "allied", "tab": "defense",

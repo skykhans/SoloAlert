@@ -58,6 +58,9 @@ func handle_hotkey(ev: InputEventKey) -> void:
 		else:
 			select_control_group(grp, ev.shift_pressed)
 		return
+	if ev.ctrl_pressed and kc in [KEY_F1, KEY_F2, KEY_F3]:
+		production_template(kc, true)
+		return
 	command(kc)
 
 func command(kc: int) -> void:
@@ -92,6 +95,10 @@ func command(kc: int) -> void:
 			scatter_selected_units()
 		KEY_B:
 			select_combat_army()
+		KEY_I:
+			cycle_idle()
+		KEY_F1, KEY_F2, KEY_F3:
+			production_template(kc, false)
 		KEY_N:
 			cycle_harvester()
 		KEY_S, KEY_G:
@@ -177,6 +184,46 @@ func select_combat_army() -> int:
 	world.status_message.emit(world.tr("ORDER_ARMY") % combat.size(), Color(0.55, 0.88, 1.0))
 	world.hud_dirty.emit()
 	return combat.size()
+
+func cycle_idle() -> void:
+	var idle: Array[Unit] = []
+	for u in world._team_units_ref(0):
+		if not u.is_alive or u.order_mode != Unit.OrderMode.IDLE or not u.orders.is_empty() or is_instance_valid(u.target_entity): continue
+		if u.can_harvest or u.deployed or u.chrono_lock > 0 or u.controller != null or u.controlled_unit != null: continue
+		if u._is_wing:
+			if u.ready_for_orders(): idle.append(u)
+		elif not u.get_active_weapon().is_empty(): idle.append(u)
+	if idle.is_empty():
+		world.status_message.emit(world.tr("ORDER_NO_IDLE"), Color.SKY_BLUE)
+		return
+	var index := idle.find(world.selected_entities[0]) + 1 if world.selected_entities.size() == 1 and world.selected_entities[0] is Unit else 0
+	var next := idle[index % idle.size()]
+	clear_selection()
+	add_to_selection(next)
+	world.camera.jump_to(next.position)
+	world.hud_dirty.emit()
+
+func production_template(key: int, store: bool) -> void:
+	var label := Profile.key_name(key)
+	var slot := "batch_%s_%d" % [world.get_team_faction(0), key - KEY_F1]
+	if store:
+		var items := []
+		for track in GameData.UNIT_TRACKS:
+			for entry in world.get_queue(0, track): items.append(entry.id)
+		if items.is_empty():
+			world.status_message.emit(world.tr("ORDER_BATCH_EMPTY"), Color.ORANGE)
+			return
+		Profile.put(slot, items)
+		world.status_message.emit(world.tr("ORDER_BATCH_SAVED") % [label, items.size()], Color.LIGHT_GREEN)
+		return
+	var items: Array = Profile.option(slot, [])
+	if items.is_empty():
+		world.status_message.emit(world.tr("ORDER_BATCH_HINT") % label, Color.SKY_BLUE)
+		return
+	var queued := 0
+	for id in items:
+		if world.enqueue_item(0, id): queued += 1
+	world.status_message.emit(world.tr("ORDER_BATCH") % [label, queued, items.size()], Color.LIGHT_GREEN if queued == items.size() else Color.ORANGE)
 
 func cycle_harvester() -> Unit:
 	var idle_h: Array[Unit] = []
@@ -766,6 +813,10 @@ func formation_order(squad: Array[Unit], center: Vector2, mode: int, append: boo
 		var u := squad[i]
 		var off := Vector2(i % cols - (cols - 1) * 0.5, i / cols - ((n - 1) / cols) * 0.5) * 34.0
 		if world.formation == 3: off = u.position - origin
+		elif world.formation == 4:
+			var row := (i + 1) / 2
+			var wing := -1 if i % 2 else 1
+			off = Vector2(n / 4.0 - row, wing * row).rotated((center - origin).angle()) * 30.0
 		var dest := (center + off).clamp(Vector2.ONE * 16, world.battle_map.get_world_size() - Vector2.ONE * 16)
 		if not u.uses_water_paths() and not u._is_air_def:
 			dest = _ground_formation_slot(u, dest, reserved)

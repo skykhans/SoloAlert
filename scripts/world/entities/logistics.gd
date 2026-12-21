@@ -13,7 +13,7 @@ const PASSENGER_TIMERS := ["iron_curtain_timer", "chrono_slow_timer", "_blink_cd
 static func can_carry(host_id: String, rider: Dictionary) -> bool:
 	if host_id == "outpost": return rider.id in GameData.RIFLEMEN
 	if rider.get("is_air", false) or rider.get("capacity", 0) > 0: return false
-	return rider.tab == "infantry" or (host_id == "ferry" and rider.id != "mcv" and rider.get("producer") != "dock")
+	return rider.tab == "infantry" or (host_id in ["ferry", "hainan"] and rider.id != "mcv" and rider.get("producer") != "dock")
 
 static func accepts(host: EntityBase, unit: Unit) -> bool:
 	return host.passengers.size() < host.capacity and compatible(host, unit)
@@ -140,7 +140,7 @@ static func unload(host: EntityBase, destination := Vector2.ZERO) -> void:
 	var goal := map.find_nearest_walkable(map.world_to_cell(destination)) if destination != Vector2.ZERO else Vector2i(-1, -1)
 	var aboard := host.passengers.size()
 	var shore := center if host is Unit and map.is_walkable_tile(center) else goal
-	if host.entity_id == "ferry":
+	if host.entity_id in ["ferry", "hainan"]:
 		shore = ferry_shore(world, center, goal, GameData.UNITS[host.passengers[0].id].radius)
 		if shore.x < 0:
 			if host.team == GameData.Team.PLAYER: world.status_message.emit(world.tr("UNLOAD_COAST"), Color.ORANGE)

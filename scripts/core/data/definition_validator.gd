@@ -30,7 +30,6 @@ const WEAPON_FIELDS := {
 	"infantry_only": TYPE_BOOL, "vehicle_only": TYPE_BOOL, "naval_only": TYPE_BOOL, "anti_sub": TYPE_BOOL,
 	"prefer_vehicles": TYPE_BOOL, "chain_splits": TYPE_INT, "fuse": TYPE_FLOAT, "reveal_time": TYPE_FLOAT,
 }
-const FACTIONS := ["allied", "soviet", "both"]
 const UNIT_TABS := ["infantry", "vehicle", "none"]
 const BUILDING_TABS := ["main", "defense", "neutral", "none"]
 const ARMORS := ["light", "medium", "heavy", "building"]
@@ -47,7 +46,7 @@ func validate() -> void:
 		known_requires[id] = true
 		var provides = GameData.BUILDINGS[id].get("provides")
 		if provides is String: known_requires[provides] = true
-	var all_countries: Array = GameData.COUNTRIES.allied + GameData.COUNTRIES.soviet
+	var all_countries: Array = GameData.ALL_COUNTRIES
 
 	for id in GameData.UNITS:
 		var d: Dictionary = GameData.UNITS[id]
@@ -73,7 +72,7 @@ func validate() -> void:
 	if not failures.is_empty(): return
 	# Faction variants produced at runtime must remain internally consistent too.
 	for id in GameData.UNITS:
-		for faction in ["allied", "soviet"]:
+		for faction in GameData.FACTIONS:
 			for country in GameData.COUNTRIES[faction]:
 				var v: Dictionary = GameData.faction_item(GameData.UNITS[id], faction, country)
 				if v.get("weapon") is Dictionary: _check_weapon("variant.%s.%s" % [id, country], v.weapon)
@@ -91,10 +90,10 @@ func _check_common(w: String, id: String, d: Dictionary, fields: Dictionary, tab
 		if not d.has(key): fail(w, "missing required field '%s'" % key)
 	if failures.size() != before: return false
 	if d.id != id: fail(w, "id '%s' does not match dictionary key" % d.get("id"))
-	if not FACTIONS.has(d.get("faction")): fail(w, "invalid faction '%s'" % d.get("faction"))
+	if d.faction != "both" and not GameData.FACTIONS.has(d.faction): fail(w, "invalid faction '%s'" % d.get("faction"))
 	if not tabs.has(d.get("tab")): fail(w, "invalid tab '%s'" % d.get("tab"))
 	if not ARMORS.has(d.get("armor")): fail(w, "invalid armor '%s'" % d.get("armor"))
-	if d.has("country") and not countries.has(d.country): fail(w, "invalid country '%s'" % d.country)
+	if d.has("country") and (not countries.has(d.country) or GameData.country_faction(d.country) != d.faction): fail(w, "invalid country '%s'" % d.country)
 	if float(d.get("cost", -1)) < 0: fail(w, "cost must be >= 0")
 	_positive(w, d, ["build_time", "hp", "sight"])
 	for req in d.requires:

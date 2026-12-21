@@ -44,12 +44,14 @@ enum TileType {
 
 const COUNTRIES := {
 	"allied": ["美国", "英国", "法国", "德国", "韩国"],
-	"soviet": ["苏联", "伊拉克", "古巴", "利比亚", "中国"]
+	"soviet": ["俄罗斯", "伊拉克", "古巴", "利比亚"],
+	"china": ["中国"],
 }
 const AIR_SLOTS := 4
 const LAB_BLUEPRINTS := {
-	"allied": {"allied":"phase_ranger", "soviet":"pulse_scout"},
-	"soviet": {"allied":"sky_lancer", "soviet":"arc_guard"},
+	"allied": {"allied":"phase_ranger", "soviet":"pulse_scout", "china":"pathfinder"},
+	"soviet": {"allied":"sky_lancer", "soviet":"arc_guard", "china":"pathfinder"},
+	"china": {"allied":"sky_lancer", "soviet":"arc_guard", "china":"pathfinder"},
 }
 const TRAINING_SITES := {"barracks": "步兵", "war_factory": "战车"}
 const SABOTAGE_DURATION := 14.0
@@ -58,6 +60,7 @@ const VETERAN_XP := 350.0
 const FACTIONS := {
 	"allied": {
 		"id": "allied",
+		"radar": "airfield", "rifleman": "gi",
 		"name": "盟军 · 蓝鹰",
 		"short_name": "盟军",
 		"color": Color(0.22, 0.56, 0.98),
@@ -66,11 +69,18 @@ const FACTIONS := {
 	},
 	"soviet": {
 		"id": "soviet",
-		"name": "苏军 · 红星",
-		"short_name": "苏军",
+		"radar": "radar", "rifleman": "conscript",
+		"name": "俄军 · 红星",
+		"short_name": "俄军",
 		"color": Color(0.92, 0.22, 0.22),
 		"accent": Color(1.0, 0.56, 0.36),
 		"desc": "重装火力与磁暴科技，拥有V3远程火箭、磁暴线圈、天启坦克与战术核弹。",
+	},
+	"china": {
+		"id": "china", "name": "解放军 · 中国", "short_name": "解放军",
+		"radar": "joint_command", "rifleman": "pla",
+		"color": Color("287546"), "accent": Color("ffd478"),
+		"desc": "三人步兵协同，99式行进射击。联合作战中心解锁侦察、防空与航空兵，实验室解锁远程打击。",
 	},
 }
 

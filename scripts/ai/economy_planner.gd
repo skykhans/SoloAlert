@@ -2,9 +2,17 @@ extends RefCounted
 ## AI economy recovery, building tech progression, unit composition, placement scoring, and MCV expansion.
 
 const _EXPANSION_DIRS := [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.UP]
-const _ALLIED_UPGRADES := ["ore_purifier", "spy_satellite", "shroud_generator"]
-const _SOVIET_UPGRADES := ["air_base", "cloning_center", "sensor"]
-const _SELL_FALLBACK := {"tech_center": true, "service": true, "shroud_generator": true, "sensor": true, "ore_purifier": true, "cloning_center": true, "spy_satellite": true, "radar": true, "airfield": true, "air_base": true}
+const DEFENSES := {
+	"allied": ["pillbox", "patriot", "prism_tower"],
+	"soviet": ["sentry_gun", "flak_cannon", "tesla_coil"],
+	"china": ["guard_post", "guard_post", "missile_battery"],
+}
+const UPGRADES := {
+	"allied": ["ore_purifier", "spy_satellite", "shroud_generator"],
+	"soviet": ["cloning_center", "sensor"],
+	"china": ["air_base"],
+}
+const _SELL_FALLBACK := {"tech_center": true, "service": true, "shroud_generator": true, "sensor": true, "ore_purifier": true, "cloning_center": true, "spy_satellite": true, "radar": true, "airfield": true, "air_base": true, "joint_command": true}
 const _ALLIED_POWERS := ["chronosphere", "weather_controller"]
 const _SOVIET_POWERS := ["iron_curtain", "nuclear_silo"]
 
@@ -63,7 +71,7 @@ func plan_buildings() -> void:
 	var credits: int = w.get_credits(t)
 	if w.get_queue_size(t, "building") > 0 or w.get_ready_building(t) != "":
 		if credits >= 1600 and w.get_queue_size(t, "defense") == 0 and w.get_ready_building(t, "defense").is_empty():
-			var turret := "pillbox" if yard.faction == "allied" else "sentry_gun"
+			var turret: String = DEFENSES[yard.faction][0]
 			if not w.has_building_type(t, turret): w.enqueue_item(t, turret)
 		return
 	if _plan_power(yard, credits): return
@@ -91,7 +99,7 @@ func _plan_core_tech(yard: Building, credits: int) -> bool:
 	var w: BattleWorld = ai.world_ref
 	var t: int = ai.team
 	var ref_count: int = w.count_building_type(t, "refinery")
-	var radar_id := "airfield" if yard.faction == "allied" else "radar"
+	var radar_id: String = GameData.FACTIONS[yard.faction].radar
 	if ref_count == 0 and w.can_queue_item(t, "refinery"):
 		w.enqueue_item(t, "refinery")
 		return true
@@ -115,7 +123,7 @@ func _plan_core_tech(yard: Building, credits: int) -> bool:
 	if (ref_count < 2 or unserved_yard() != null) and credits >= 700 and w.can_queue_item(t, "refinery"):
 		w.enqueue_item(t, "refinery")
 		return true
-	if not w.has_tech_requirements(t, ["radar"]) and w.can_queue_item(t, radar_id):
+	if not w.has_building_type(t, radar_id) and w.can_queue_item(t, radar_id):
 		w.enqueue_item(t, radar_id)
 		return true
 	return false
@@ -124,9 +132,9 @@ func _plan_defenses_and_tech(yard: Building, credits: int) -> bool:
 	var w: BattleWorld = ai.world_ref
 	var t: int = ai.team
 	var tech_count: int = w.count_building_type(t, "tech_center")
-	var low_def_id: String = "pillbox" if yard.faction == "allied" else "sentry_gun"
-	var aa_def_id: String = "patriot" if yard.faction == "allied" else "flak_cannon"
-	var hi_def_id: String = "prism_tower" if yard.faction == "allied" else "tesla_coil"
+	var low_def_id: String = DEFENSES[yard.faction][0]
+	var aa_def_id: String = DEFENSES[yard.faction][1]
+	var hi_def_id: String = DEFENSES[yard.faction][2]
 	if w.can_queue_item(t, "grand_cannon") and not w.has_building_type(t, "grand_cannon"):
 		hi_def_id = "grand_cannon"
 	var max_low_def: int = maxi(1, (2 if ai.difficulty == "easy" else 3) + [0, -1, 1][ai.style])
@@ -159,8 +167,7 @@ func _plan_defenses_and_tech(yard: Building, credits: int) -> bool:
 		w.enqueue_item(t, "tech_center")
 		return true
 	if tech_count > 0 and credits >= 1600:
-		var upgrades := _ALLIED_UPGRADES if yard.faction == "allied" else _SOVIET_UPGRADES
-		for id in upgrades:
+		for id in UPGRADES[yard.faction]:
 			if not w.has_building_type(t, id) and w.can_queue_item(t, id):
 				w.enqueue_item(t, id)
 				return true
@@ -174,8 +181,7 @@ func _plan_late_buildings(yard: Building, credits: int) -> void:
 		return
 	var w: BattleWorld = ai.world_ref
 	var t: int = ai.team
-	for origin in [yard.faction, "soviet" if yard.faction == "allied" else "allied"]:
-		var powers := _ALLIED_POWERS if origin == "allied" else _SOVIET_POWERS
+	for powers in ([_SOVIET_POWERS, _ALLIED_POWERS] if yard.faction == "soviet" else [_ALLIED_POWERS, _SOVIET_POWERS]):
 		for id in powers:
 			if GameData.BUILDINGS[id].has("support"):
 				if credits < 1300: continue
@@ -223,6 +229,11 @@ func plan_units() -> void:
 			if veh_choice != "" and w.get_queue_size(t, GameData.production_track(veh_choice)) < 2 and w.can_queue_item(t, veh_choice):
 				w.enqueue_item(t, veh_choice)
 
+	if credits >= 1600 and harv_count >= desired_harv and w.get_queue_size(t, "air") == 0:
+		for id in GameData.UAVS:
+			if needs_unit(id):
+				w.enqueue_item(t, id)
+				break
 	if credits > 2500 and ai.difficulty != "easy" and harv_count >= desired_harv:
 		for id in ["j20", "wing", "cutter"]:
 			if w.get_queue_size(t, GameData.production_track(id)) == 0 and w.count_unit_type(t, id) < 2 and w.can_queue_item(t, id):
@@ -234,10 +245,21 @@ func plan_units() -> void:
 			w.enqueue_item(t, "guard_dog")
 		elif ai.difficulty != "easy" and credits >= GameData.UNITS.spy.cost and needs_unit("spy") and ai._spy_target(w.find_primary_building(t, "barracks").position) != null:
 			w.enqueue_item(t, "spy")
-		else:
+		elif not _infantry_backlog(troops):
 			var inf_choice := pick_infantry(troops)
 			if inf_choice != "" and w.can_queue_item(t, inf_choice):
 				w.enqueue_item(t, inf_choice)
+
+# When several waves are still marching, fund armor and air support first.
+func _infantry_backlog(troops: Array[Unit]) -> bool:
+	var limit := ai._wave_threshold * 4
+	if troops.size() < limit or not ai.world_ref.has_building_type(ai.team, "war_factory"): return false
+	var marching := 0
+	for unit in troops:
+		if unit.is_infantry and unit.order_mode == Unit.OrderMode.ATTACK_MOVE and unit.target_entity == null:
+			marching += 1
+			if marching >= limit: return true
+	return false
 
 func needs_unit(id: String) -> bool:
 	var w: BattleWorld = ai.world_ref
@@ -260,7 +282,9 @@ func counter_unit(ids: Array, threats: int, air_target: Unit = null, troops: Arr
 	for id in ids:
 		fielded += w.get_item_queue_count(t, id)
 		if choice.is_empty() and w.can_queue_item(t, id): choice = id
-	return choice if fielded * 2 < threats else ""
+	# A defensive commander builds enough escorts for each sighted aircraft.
+	var coverage := 1 if air_target != null and ai.style == 2 else 2
+	return choice if fielded * coverage < threats else ""
 
 func pick_infantry(troops: Array[Unit] = []) -> String:
 	var w: BattleWorld = ai.world_ref
@@ -279,16 +303,17 @@ func pick_infantry(troops: Array[Unit] = []) -> String:
 	if producer.faction == "soviet" and air_count > 0:
 		if not counter_unit(["flak_trooper", "flak_track", "hq9"], air_count, first_air, troops).is_empty():
 			if w.can_queue_item(t, "flak_trooper"): return "flak_trooper"
-	var rifleman := GameData.rifleman(producer.faction, w.team_state[t].country)
+	var rifleman: String = GameData.FACTIONS[producer.faction].rifleman
 	if rifleman == "pla" and w.count_unit_type(t, rifleman) + w.get_item_queue_count(t, rifleman) < 3:
 		return rifleman
 	var specialist := counter_unit(["sniper", "desolator"], infantry, null, troops)
 	if not specialist.is_empty(): return specialist
-	var r: float = randf()
+	var r: float = ai.world_ref.ai_rng.randf()
 	for id in ["sniper", "desolator", "terrorist"]:
 		if needs_unit(id): return id
 	for unlocked in w.team_state[t].stolen_plans:
 		if needs_unit(unlocked): return unlocked
+	if producer.faction == "china": return rifleman
 	if producer.faction == "allied":
 		if ai.difficulty != "easy" and needs_unit("chrono_legion"): return "chrono_legion"
 		if w.can_queue_item(t, "sky_trooper") and r < 0.34:
@@ -322,7 +347,7 @@ func pick_vehicle(troops: Array[Unit] = []) -> String:
 		elif not enemy.is_infantry and not enemy._is_naval and not enemy.can_harvest and enemy.def_data.has("weapon"): armor += 1
 	var counter := counter_unit(["hq9", "ifv", "flak_track"], aircraft, air_target, troops)
 	if not counter.is_empty(): return counter
-	var has_lift: bool = not ai._crossing.is_empty() and not ai._crossing.get("blocked", false) and w.count_unit_type(t, "ferry") > 0
+	var has_lift: bool = not ai._crossing.is_empty() and not ai._crossing.get("blocked", false) and (w.count_unit_type(t, "ferry") > 0 or w.count_unit_type(t, "hainan") > 0)
 	if w.elapsed_time > 900.0 and ai.difficulty != "easy" and (ai._crossing.is_empty() or has_lift):
 		# One siege vehicle per two known sites, up to two including queued orders.
 		counter = counter_unit(["weishi", "prism_tank", "v3_launcher"], mini(4, ai._known_bases.size()))
@@ -331,7 +356,7 @@ func pick_vehicle(troops: Array[Unit] = []) -> String:
 		var list: Array[Unit] = troops if not troops.is_empty() else w._team_units_ref(t)
 		var has_rider := false
 		for u in list:
-			if ai._naval.can_embark(u, "ferry", ai._crossing.pickup) or u.order_mode == Unit.OrderMode.BOARD or (u.entity_id == "ferry" and not u.passengers.is_empty()):
+			if ai._naval.can_embark(u, "ferry", ai._crossing.pickup) or u.order_mode == Unit.OrderMode.BOARD or (u.entity_id in ["ferry", "hainan"] and not u.passengers.is_empty()):
 				has_rider = true
 				break
 		if not has_rider:
@@ -339,7 +364,7 @@ func pick_vehicle(troops: Array[Unit] = []) -> String:
 				if w.can_queue_item(t, id): return id
 	counter = counter_unit(["type99", "tank_destroyer", "tesla_tank", "terror_drone"], armor, null, troops)
 	if not counter.is_empty(): return counter
-	var r: float = randf()
+	var r: float = ai.world_ref.ai_rng.randf()
 	for id in ["type99", "weishi", "tank_destroyer", "demo_truck"]:
 		if needs_unit(id): return id
 	if ai.difficulty != "easy":
@@ -357,6 +382,7 @@ func pick_vehicle(troops: Array[Unit] = []) -> String:
 				var cnt: int = w.count_unit_type(t, id) + w.get_item_queue_count(t, id)
 				if w.can_queue_item(t, id) and cnt < (2 if sea_focus and w.get_credits(t) >= 1800 else 1): return id
 		if w.has_building_type(t, "dock") and w.count_unit_type(t, "cutter") > 0:
+			if sea_focus and w.get_credits(t) >= GameData.UNITS.hainan.cost and needs_unit("hainan"): return "hainan"
 			for ship in ["carrier", "missile_ship"]:
 				var cnt: int = w.count_unit_type(t, ship) + w.get_item_queue_count(t, ship)
 				if w.can_queue_item(t, ship) and cnt < cap_ship_limit and w.get_credits(t) >= GameData.UNITS[ship].cost: return ship
@@ -370,6 +396,10 @@ func pick_vehicle(troops: Array[Unit] = []) -> String:
 	var factory: Building = w.find_primary_building(t, "war_factory")
 	if factory == null: return ""
 	var enemy_air := aircraft > 0
+	if factory.faction == "china":
+		if r < 0.24 and w.can_queue_item(t, "hq9"): return "hq9"
+		if r < 0.48 and w.can_queue_item(t, "weishi"): return "weishi"
+		return "type99"
 	if factory.faction == "allied":
 		if enemy_air and r < 0.42 and w.can_queue_item(t, "ifv"):
 			return "ifv"
@@ -387,12 +417,8 @@ func pick_vehicle(troops: Array[Unit] = []) -> String:
 			return "kirov"
 		if w.can_queue_item(t, "apocalypse_tank") and r < 0.48:
 			return "apocalypse_tank"
-		if w.can_queue_item(t, "type99") and r < 0.64:
-			return "type99"
 		if w.can_queue_item(t, "tesla_tank") and r < 0.64:
 			return "tesla_tank"
-		if w.can_queue_item(t, "weishi") and r < 0.78:
-			return "weishi"
 		if w.can_queue_item(t, "v3_launcher") and r < 0.78:
 			return "v3_launcher"
 		return "flak_track" if r < 0.88 else "rhino_tank"

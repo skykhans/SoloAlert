@@ -40,6 +40,8 @@ var _pow_cons: int = 0
 
 # Selection and orders
 var _selection_panel: PanelContainer
+var _selection_portrait: Button
+var _portrait_overlay: ColorRect
 var _selection_title: Label
 var _selection_detail: Label
 var _cmd_deploy_btn: Button
@@ -80,6 +82,7 @@ func _disable_button_focus(root: Node) -> void:
 		_disable_button_focus(ch)
 
 func bind_world(w: BattleWorld) -> void:
+	if _portrait_overlay: _close_portrait()
 	world_ref = w
 	_ambient_timer = 0.0
 	if not world_ref.hud_dirty.is_connected(_on_hud_dirty):
@@ -138,7 +141,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var kc: int = Profile.command(event.keycode)
 		if get_tree().paused:
-			if kc == KEY_ESCAPE and _pause_overlay.visible:
+			if kc == KEY_ESCAPE and _portrait_overlay:
+				_close_portrait()
+				get_viewport().set_input_as_handled()
+			elif kc == KEY_ESCAPE and _pause_overlay.visible:
 				_set_paused(false)
 				get_viewport().set_input_as_handled()
 			return
@@ -370,6 +376,17 @@ func _build_readouts(readouts: MarginContainer) -> void:
 	row.add_theme_constant_override("separation", 16)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_selection_panel.add_child(row)
+	_selection_portrait = Button.new()
+	_selection_portrait.custom_minimum_size = Vector2(88, 52)
+	_selection_portrait.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_selection_portrait.expand_icon = true
+	_selection_portrait.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_selection_portrait.tooltip_text = tr("SELECTION_INSPECT")
+	_selection_portrait.pressed.connect(func():
+		var unit := world_ref.selected_entities[0]
+		show_portrait(unit.def_data, SpriteAtlas.portrait_key(unit.entity_id, unit.faction))
+	)
+	row.add_child(_selection_portrait)
 	var info := VBoxContainer.new()
 	info.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	info.custom_maximum_size.x = 340
@@ -566,3 +583,48 @@ func _refresh_hud() -> void:
 func _refresh_selection_panel() -> void:
 	_selection_panel.visible = SelectionInspector.refresh(world_ref, _selection_title, _selection_detail, _cmd_deploy_btn)
 	_cmd_deploy_btn.visible = not _cmd_deploy_btn.disabled
+	var selected := world_ref.selected_entities
+	_selection_portrait.visible = _selection_panel.visible and selected.size() == 1 and SpriteAtlas.portrait_key(selected[0].entity_id, selected[0].faction) in SpriteAtlas.PORTRAITS
+	if _selection_portrait.visible:
+		_selection_portrait.icon = SpriteAtlas.get_icon(selected[0].entity_id, selected[0].faction)
+
+func show_portrait(item: Dictionary, portrait: String) -> void:
+	_tooltip_label.hide()
+	get_tree().paused = true
+	_portrait_overlay = ColorRect.new()
+	_portrait_overlay.color = Color("091017f5")
+	_portrait_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(_portrait_overlay)
+	var layout := VBoxContainer.new()
+	layout.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 24)
+	layout.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_portrait_overlay.add_child(layout)
+	var title := Label.new()
+	title.text = item.name
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 28)
+	title.add_theme_color_override("font_color", Color("ffda86"))
+	layout.add_child(title)
+	var image := TextureRect.new()
+	image.texture = ImageTexture.create_from_image(SpriteAtlas.portrait_image(portrait))
+	image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	image.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	image.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	image.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layout.add_child(image)
+	var detail := Label.new()
+	detail.text = item.desc + "\n" + tr("INSPECT_CLOSE")
+	detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	layout.add_child(detail)
+	_portrait_overlay.gui_input.connect(func(event: InputEvent):
+		if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+			_close_portrait()
+	)
+
+func _close_portrait() -> void:
+	_portrait_overlay.hide()
+	_portrait_overlay.queue_free()
+	_portrait_overlay = null
+	get_tree().paused = false

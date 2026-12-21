@@ -5,7 +5,7 @@ static func refresh_ifv_mount(u: Unit) -> void:
 	u._rider_arms = {}
 	var rider_id: String = "" if u.passengers.is_empty() else u.passengers[0].id
 	u.sight_range = u.def_data.sight + (3 if rider_id == "spy" else 0)
-	u.def_data.detect_spy = rider_id in ["guard_dog", "pulse_scout"]
+	u.def_data.detect_spy = rider_id != "" and GameData.UNITS[rider_id].get("detect_spy", false)
 	if rider_id != "" and rider_id != "guard_dog" and rider_id != "spy":
 		var rider: Dictionary = GameData.UNITS[rider_id]
 		u._rider_arms = GameData.faction_item(rider, rider.faction, "")

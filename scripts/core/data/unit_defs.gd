@@ -2,6 +2,34 @@ extends RefCounted
 ## Catalog of all infantry, armor, naval, and air units.
 
 const UNITS := {
+	"pathfinder": {
+		"id":"pathfinder", "name":"前线引导员", "faction":"china", "tab":"infantry", "requires_plan":true,
+		"cost":650, "build_time":6.0, "hp":145, "speed":94.0, "sight":12, "armor":"light", "radius":9.0,
+		"detect_spy":true, "crushable":true, "requires":["barracks"],
+		"weapon":{"damage":70, "cooldown":1.5, "range":230.0, "damage_type":"rocket", "proj_type":"rocket", "speed":520.0, "can_hit_air":true},
+		"desc":"远距侦察，识破伪装，以便携导弹支援地面部队和防空。",
+	},
+	"wing_loong": {
+		"id":"wing_loong", "name":"翼龙察打一体无人机", "faction":"china", "country":"中国", "tab":"vehicle",
+		"cost":850, "build_time":7.5, "hp":185, "speed":170.0, "sight":14, "armor":"light", "radius":10.0,
+		"is_air":true, "detect_spy":true, "requires":["war_factory", "joint_command"],
+		"weapon":{"damage":52, "cooldown":1.6, "range":205.0, "damage_type":"rocket", "proj_type":"rocket", "speed":510.0},
+		"desc":"双尾撑侦察机，视野 14 格，能识破间谍并持续对地攻击。不占战机机位。",
+	},
+	"mq9": {
+		"id":"mq9", "name":"MQ-9 死神无人机", "faction":"allied", "country":"美国", "tab":"vehicle",
+		"cost":1100, "build_time":9.0, "hp":195, "speed":158.0, "sight":10, "armor":"light", "radius":10.0,
+		"is_air":true, "requires":["war_factory", "tech_center"],
+		"weapon":{"damage":118, "cooldown":2.0, "range":270.0, "damage_type":"rocket", "proj_type":"rocket", "speed":670.0, "prefer_vehicles":true},
+		"desc":"长直翼精确打击无人机，远距离以高速导弹优先攻击装甲。不占战机机位。",
+	},
+	"okhotnik": {
+		"id":"okhotnik", "name":"猎人重型无人机", "faction":"soviet", "country":"俄罗斯", "tab":"vehicle",
+		"cost":1250, "build_time":10.0, "hp":355, "speed":132.0, "sight":9, "armor":"medium", "radius":13.0,
+		"is_air":true, "requires":["war_factory", "tech_center"],
+		"weapon":{"damage":105, "cooldown":2.6, "range":180.0, "damage_type":"siege", "proj_type":"rocket", "speed":365.0, "splash":44.0},
+		"desc":"重装飞翼，近距离以高爆弹头压制密集地面部队和建筑。不占战机机位。",
+	},
 	"phase_ranger": {
 		"id":"phase_ranger", "name":"跃迁游骑兵", "faction":"allied", "tab":"infantry", "requires_plan":true,
 		"cost":950, "build_time":8.0, "hp":180, "speed":92.0, "sight":9, "armor":"light", "radius":9.0,
@@ -89,6 +117,14 @@ const UNITS := {
 		"armor": "heavy", "radius": 20.0, "producer": "dock", "requires": ["dock", "tech_center"],
 		"weapon": {"damage": 195, "cooldown": 3.4, "range": 355.0, "min_range": 95.0, "damage_type": "siege", "proj_type": "air_strike", "speed": 195.0, "splash": 30.0},
 		"desc": "三架舰载机编队投弹，回收后才能再次出击。需要护航舰保护近程盲区。",
+	},
+	"hainan": {
+		"id": "hainan", "name": "海南舰", "country": "中国", "faction": "china", "tab": "vehicle",
+		"cost": 1600, "build_time": 12.0, "hp": 1200, "speed": 62.0, "sight": 9,
+		"armor": "heavy", "radius": 20.0, "producer": "dock", "requires": ["dock", "joint_command"],
+		"capacity": 6, "squad_size": 2,
+		"weapon": {"damage": 96, "cooldown": 2.8, "range": 265.0, "damage_type": "rocket", "proj_type": "air_strike", "speed": 165.0, "splash": 32.0},
+		"desc": "075 型两栖攻击舰。两架直升机支援登陆，可搭载 6 名步兵或地面载具。靠岸后按部署键卸载。",
 	},
 	"missile_ship": {
 		"id": "missile_ship", "name": "导弹战舰", "faction": "soviet", "tab": "vehicle",
@@ -296,10 +332,10 @@ const UNITS := {
 			"splash": 0.0,
 			"can_hit_air": true,
 		},
-		"desc": "廉价高效的苏军步兵，适合快速铺量压制与协同冲锋。",
+		"desc": "廉价高效的俄军步兵，适合快速铺量压制与协同冲锋。",
 	},
 	"pla": {
-		"id": "pla", "name": "解放军", "country": "中国", "faction": "soviet", "tab": "infantry",
+		"id": "pla", "name": "解放军", "country": "中国", "faction": "china", "tab": "infantry",
 		"cost": 100, "build_time": 2.0, "hp": 130, "speed": 66.0, "sight": 6,
 		"armor": "light", "radius": 9.0, "crushable": true, "requires": ["barracks"],
 		"weapon": {"damage": 14, "cooldown": 0.48, "range": 138.0, "damage_type": "bullet",
@@ -645,13 +681,13 @@ const UNITS := {
 			"speed": 450.0,
 			"splash": 12.0,
 		},
-		"desc": "苏军重型主力坦克，装甲厚重、单发威力压过盟军灰熊坦克。",
+		"desc": "俄军重型主力坦克，装甲厚重、单发威力压过盟军灰熊坦克。",
 	},
 	"type99": {
-		"id": "type99", "name": "99式主战坦克", "country": "中国", "faction": "soviet", "tab": "vehicle",
+		"id": "type99", "name": "99式主战坦克", "country": "中国", "faction": "china", "tab": "vehicle",
 		"cost": 1150, "build_time": 8.0, "hp": 720, "speed": 94.0, "sight": 9,
 		"armor": "heavy", "radius": 15.0, "has_turret": true, "can_crush": true,
-		"requires": ["war_factory", "radar"],
+		"requires": ["war_factory"],
 		"weapon": {"damage": 108, "cooldown": 1.35, "range": 215.0, "damage_type": "cannon",
 			"proj_type": "shell", "speed": 540.0, "splash": 14.0, "prefer_vehicles": true},
 		"desc": "中国专属重型坦克。普通移动时可边走边打，优先攻击车辆，不追离路线。可碾压步兵。",
@@ -683,15 +719,15 @@ const UNITS := {
 		"desc": "超远射程战略攻城导弹车，大范围爆炸专门摧毁防御塔与基地群。",
 	},
 	"hq9": {
-		"id": "hq9", "name": "红旗-9 防空系统", "country": "中国", "faction": "soviet", "tab": "vehicle",
+		"id": "hq9", "name": "红旗-9 防空系统", "country": "中国", "faction": "china", "tab": "vehicle",
 		"cost": 1050, "build_time": 8.0, "hp": 390, "speed": 74.0, "sight": 11,
-		"armor": "medium", "radius": 14.0, "has_turret": true, "requires": ["war_factory", "radar"],
+		"armor": "medium", "radius": 14.0, "has_turret": true, "requires": ["war_factory", "joint_command"],
 		"weapon": {"damage": 105, "cooldown": 1.1, "range": 352.0, "damage_type": "rocket",
 			"proj_type": "rocket", "speed": 610.0, "can_hit_air": true, "air_only": true},
 		"desc": "中国专属机动防空车。射程 11 格，可逐枚拦截来袭火箭和舰射导弹，无法攻击地面目标。",
 	},
 	"j20": {
-		"id": "j20", "name": "歼-20 战斗机", "country": "中国", "faction": "soviet", "tab": "vehicle",
+		"id": "j20", "name": "歼-20 隐身战斗机", "country": "中国", "faction": "china", "tab": "vehicle",
 		"cost": 1500, "build_time": 12.0, "hp": 300, "speed": 235.0, "sight": 9,
 		"armor": "medium", "radius": 14.0, "is_air": true, "producer": "air_base",
 		"requires": ["air_base", "tech_center"],
@@ -700,7 +736,7 @@ const UNITS := {
 		"desc": "中国专属隐身战机。出击时可被近距离发现，发射单枚精确空地导弹后显形返航。部署键提前返航。",
 	},
 	"weishi": {
-		"id": "weishi", "name": "卫士火箭炮", "country": "中国", "faction": "soviet", "tab": "vehicle",
+		"id": "weishi", "name": "卫士火箭炮", "country": "中国", "faction": "china", "tab": "vehicle",
 		"cost": 1350, "build_time": 10.0, "hp": 350, "speed": 67.0, "sight": 10,
 		"armor": "medium", "radius": 14.0, "requires": ["war_factory", "tech_center"],
 		"weapon": {"damage": 62, "cooldown": 4.6, "range": 400.0, "min_range": 128.0,
@@ -709,7 +745,7 @@ const UNITS := {
 	},
 	"tesla_tank": {
 		"id": "tesla_tank",
-		"country": "苏联",
+		"country": "俄罗斯",
 		"name": "磁暴坦克",
 		"faction": "soviet",
 		"tab": "vehicle",
@@ -787,6 +823,6 @@ const UNITS := {
 			"splash": 62.0,
 			"can_hit_air": false,
 		},
-		"desc": "苏联空中巨无霸！极厚装甲无视地形直扑敌阵，投下毁灭性高爆炸弹！",
+		"desc": "俄军空中巨无霸！极厚装甲无视地形直扑敌阵，投下毁灭性高爆炸弹！",
 	},
 }

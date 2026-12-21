@@ -3,7 +3,7 @@ extends RefCounted
 
 const BUILD_ORDER := {
 	"power_plant": 0, "refinery": 1, "barracks": 2, "war_factory": 3,
-	"airfield": 4, "radar": 4, "dock": 5, "tech_center": 6, "air_base": 7,
+	"airfield": 4, "radar": 4, "joint_command": 4, "dock": 5, "tech_center": 6, "air_base": 7,
 }
 
 static func building_hint(w: BattleWorld, item_id: String) -> String:
@@ -15,47 +15,47 @@ static func building_hint(w: BattleWorld, item_id: String) -> String:
 	var missing := PackedStringArray()
 	for tag in item.requires:
 		if w.has_tech_requirements(0, [tag]): continue
-		var id: String = "airfield" if tag == "radar" and yard.faction == "allied" else tag
+		var id: String = GameData.FACTIONS[yard.faction].radar if tag == "radar" else tag
 		missing.append(GameData.faction_item(GameData.BUILDINGS[id], yard.faction, w.team_state[0].country).name)
 	return w.tr("BUILD_REQUIRES") % "、".join(missing)
 
-static func plate(x: int, y: int, width: int, height: int) -> StyleBoxTexture:
+static func plate(faction: String, x: int, y: int, width: int, height: int) -> StyleBoxTexture:
 	var box := StyleBoxTexture.new()
-	box.texture = UITheme.COMMAND
+	box.texture = SpriteAtlas.command_texture(faction)
 	box.region_rect = Rect2(x, y, width, height)
 	box.set_content_margin_all(0)
 	return box
 
 static func apply_livery(hud: BattleHUD, faction: String) -> void:
 	var x := 0 if faction == "allied" else 304
-	var body := plate(x, 304, 304, 56)
+	var body := plate(faction, x, 304, 304, 56)
 	body.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_TILE_FIT
 	hud._sidebar.add_theme_stylebox_override("panel", body)
-	var header := plate(x, 240, 304, 64)
+	var header := plate(faction, x, 240, 304, 64)
 	header.content_margin_left = 9
 	header.content_margin_right = 21
 	header.content_margin_top = 10
 	header.content_margin_bottom = 10
 	hud._header.add_theme_stylebox_override("panel", header)
-	var radar := plate(x, 0, 304, 240)
+	var radar := plate(faction, x, 0, 304, 240)
 	radar.content_margin_left = 40
 	radar.content_margin_right = 40
 	radar.content_margin_top = 14
 	radar.content_margin_bottom = 14
 	hud._radar_frame.add_theme_stylebox_override("panel", radar)
-	var face := plate(x + 128,396,68,36)
-	var paint := plate(x + 128,360,68,36)
+	var face := plate(faction, x + 128,396,68,36)
+	var paint := plate(faction, x + 128,360,68,36)
 	for button: Button in hud._tab_buttons.values():
 		button.add_theme_stylebox_override("normal", face)
 		button.add_theme_stylebox_override("pressed", paint)
 		button.add_theme_stylebox_override("hover_pressed", paint)
-	var tools := plate(x + 196,360,108,36)
-	var active := plate(x + 196,396,108,36)
+	var tools := plate(faction, x + 196,360,108,36)
+	var active := plate(faction, x + 196,396,108,36)
 	for button in [hud._repair_btn, hud._sell_btn]:
 		button.add_theme_stylebox_override("normal", tools)
 		button.add_theme_stylebox_override("pressed", active)
 		button.add_theme_stylebox_override("hover_pressed", active)
-	hud._country_label.add_theme_color_override("font_color", Color("8ed3ff") if x == 0 else Color("ff9675"))
+	hud._country_label.add_theme_color_override("font_color", GameData.FACTIONS[faction].accent)
 
 # The brass pointer and the 25 illuminated cells share a scale, even during an overload.
 static func draw_power_meter(hud: BattleHUD) -> void:
@@ -102,6 +102,7 @@ static func rebuild_grid_slots(hud: BattleHUD, roster: Dictionary) -> void:
 
 static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) -> Dictionary:
 	var item_id: String = str(item_def["id"])
+	var portrait := SpriteAtlas.portrait_key(item_id, fac)
 	var btn := Button.new()
 	UITheme.setup_button(btn)
 	btn.custom_minimum_size = Vector2(112, 89)
@@ -192,6 +193,8 @@ static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) 
 				hud._on_slot_left_click(item_id, mb.shift_pressed)
 			elif mb.button_index == MOUSE_BUTTON_RIGHT:
 				hud._on_slot_right_click(item_id, mb.shift_pressed)
+			elif mb.button_index == MOUSE_BUTTON_MIDDLE and portrait in SpriteAtlas.PORTRAITS:
+				hud.show_portrait(item_def, portrait)
 	)
 	btn.mouse_exited.connect(hud._tooltip_label.hide)
 	btn.mouse_entered.connect(func() -> void:
@@ -209,6 +212,8 @@ static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) 
 			hud._tooltip_label.text += "\n" + hud.tr("BUILD_LINE_" + GameData.production_track(item_id).to_upper())
 		if item_id in hud.world_ref.team_state[0].stolen_plans:
 			hud._tooltip_label.text += hud.tr("BUILD_BLUEPRINT_HINT")
+		if portrait in SpriteAtlas.PORTRAITS:
+			hud._tooltip_label.text += "\n" + hud.tr("BUILD_INSPECT")
 	)
 
 	return slot_state
@@ -252,6 +257,11 @@ static func vehicle_group_hint(w: BattleWorld, track: String) -> String:
 		if not w.battle_map.has_water(): return w.tr("BUILD_NO_WATER")
 		return w.tr("BUILD_REQUIRES") % GameData.BUILDINGS.dock.name
 	if track == "vehicle": return w.tr("BUILD_REQUIRES") % GameData.BUILDINGS.war_factory.name
+	if w.get_team_faction(0) == "china":
+		var needs := PackedStringArray()
+		for id in GameData.UNITS.wing_loong.requires:
+			if not w.has_building_type(0, id): needs.append(GameData.BUILDINGS[id].name)
+		return w.tr("BUILD_REQUIRES") % "、".join(needs)
 	if w.get_team_faction(0) == "allied": return w.tr("BUILD_REQUIRES") % GameData.BUILDINGS.airfield.name
 	var missing := PackedStringArray()
 	for id in GameData.UNITS.kirov.requires:

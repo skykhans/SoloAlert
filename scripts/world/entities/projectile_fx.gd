@@ -7,95 +7,7 @@ const TRACERS := [Color("ffce66"), Color("ff863c"), Color("71e6ff")]
 
 var world_ref: Node = null
 
-class DeckPlane extends Node2D:
-	var carrier: Unit
-	var target: EntityBase
-	var destination: Vector2
-	var returning := false
-	var patrol_time := 0.0
-	var force_fire := false
-	var damage: float
-	var hp := float(GameData.UNITS.carrier.plane_hp)
-	var heading: int
-	var altitude: float
-	var jet: Texture2D
-
-	func update_pose() -> void:
-		heading = SpriteAtlas.heading(position.angle_to_point(destination))
-		altitude = lerpf(21.0, 46.0, smoothstep(20.0, 94.0, position.distance_to(carrier.position)))
-		queue_redraw()
-
-	func air_position() -> Vector2:
-		return position + Vector2.UP * altitude
-
-	func sweep(delta: float) -> void:
-		if carrier.order_mode != Unit.OrderMode.PATROL or carrier.chrono_lock > 0.0:
-			recall()
-			return
-		patrol_time += delta
-		destination = carrier.position + Vector2.from_angle(patrol_time * 1.6) * 148.0
-		if floori(patrol_time * 5.0) == floori((patrol_time - delta) * 5.0): return
-		var nearest := 112.0 * 112.0
-		var contact: Unit
-		for u: Unit in carrier.world_ref.nearby_units(position, 112.0):
-			if not u._is_submerged or not u.is_alive or u._side == carrier._side: continue
-			var d := position.distance_squared_to(u.position)
-			if d >= nearest or not carrier.world_ref.battle_map.clear_water_line(position, u.position, u): continue
-			nearest = d
-			contact = u
-		if contact != null:
-			contact.sonar_mark = maxf(contact.sonar_mark, 1.6)
-			target = contact
-			patrol_time = 0.0
-			destination = contact.position
-			carrier._fire_cd = maxf(carrier._fire_cd, weapon_data().cooldown * carrier.get_cooldown_mult())
-
-	func recall() -> void:
-		patrol_time = 0.0
-		returning = true
-		target = carrier
-		destination = carrier.position
-
-	func track() -> void:
-		if patrol_time > 0.0: return
-		if returning:
-			destination = carrier.position
-		elif not force_fire:
-			if not is_instance_valid(target) or not target.is_alive or target.is_queued_for_deletion() or carrier.world_ref.allied(carrier.team, target.team) or not target.can_be_hit_by(weapon_data()) or (target is Unit and target.hidden_from(carrier.team)):
-				recall()
-			else:
-				destination = target.position
-
-	func weapon_data() -> Dictionary:
-		return carrier.def_data.depth_charge if carrier._is_cutter else carrier.def_data.weapon
-
-	func advance(delta: float) -> bool:
-		if patrol_time > 0.0: sweep(delta)
-		track()
-		var weapon := weapon_data()
-		update_pose()
-		position = position.move_toward(destination, weapon.speed * delta)
-		visible = carrier.world_ref.allied(carrier.team, 0) or carrier.world_ref.fog_of_war.is_world_visible(position)
-		if patrol_time > 0.0 or position != destination: return false
-		if returning: return true
-		if carrier._is_cutter:
-			carrier.world_ref.fx.spawn_projectile(position, target, position, weapon, carrier.team, damage, carrier)
-		else:
-			carrier.world_ref.apply_area_damage(position, weapon.splash, damage, weapon.damage_type, carrier.team, carrier, false, force_fire)
-			carrier.world_ref.fx.spawn_explosion(position, 32.0, true)
-		recall()
-		return false
-
-	func _draw() -> void:
-		var frame := SpriteAtlas.fleet_frame(heading, jet.get_width() / 8)
-		var size := Vector2(32.0, 32.0 / RTSCamera.DEPTH)
-		if altitude > 25.0:
-			draw_texture_rect_region(jet, Rect2(Vector2(6, 2) - size * 0.5, size), frame, Color(0.01, 0.02, 0.035, 0.36))
-		draw_set_transform(Vector2.UP * altitude)
-		draw_texture_rect_region(jet, Rect2(-size * 0.5, size), frame)
-		if hp < GameData.UNITS.carrier.plane_hp:
-			draw_rect(Rect2(-9,-14,18,2), Color("273338"))
-			draw_rect(Rect2(-9,-14,18 * hp / GameData.UNITS.carrier.plane_hp,2), Color("f3b044"))
+const DeckPlane := preload("res://scripts/world/entities/deck_plane.gd")
 
 var planes: Array[DeckPlane] = []
 var _projectiles: Array[Dictionary] = []
@@ -254,6 +166,9 @@ func spawn_projectile(from_pos: Vector2, target: EntityBase, target_pos: Vector2
 			_spawn_burst(muzzle, 26.0, 0.32, false)
 	elif attacker_ref is Unit and attacker_ref.is_air and proj_type != "bomb":
 		shot.deck_offset = Vector2.UP * attacker_ref.air_altitude
+	elif attacker_ref is Unit and not attacker_ref._is_naval and proj_type in ["shell", "dual_shell", "bullet", "rocket"]:
+		shot.deck_offset = Vector2.UP * attacker_ref.muzzle_height()
+		shot.pos += shot.deck_offset
 	elif attacker_ref is Building and attacker_ref._has_weapon and attacker_ref.entity_id in Building.Visuals.MOUNTS:
 		shot.pos = attacker_ref.visual_muzzle()
 		shot.deck_offset = shot.pos - from_pos
@@ -269,9 +184,14 @@ func launch_sortie(carrier: Unit, start: Vector2, target: EntityBase, goal: Vect
 	plane.destination = goal
 	plane.damage = damage
 	plane.force_fire = forced
-	plane.jet = SpriteAtlas.get_unit_hull("transport_heli" if carrier._is_cutter else "wing", carrier.faction)
+	plane.stealth = carrier.entity_id == "carrier" and carrier.faction == "china"
+	if carrier._is_cutter or carrier.entity_id == "hainan":
+		plane.jet = SpriteAtlas.get_unit_hull("transport_heli", carrier.faction)
+		plane.rotor = SpriteAtlas.get_misc("rotor")
+	else:
+		plane.jet = SpriteAtlas.get_unit_hull("j35" if plane.stealth else "wing", carrier.faction)
 	plane.update_pose()
-	plane.visible = world_ref.allied(carrier.team, 0) or world_ref.fog_of_war.is_world_visible(start)
+	plane.update_visibility()
 	planes.append(plane)
 	add_child(plane)
 	return plane
@@ -338,6 +258,7 @@ func _intercept_one(defender: EntityBase, weapon: Dictionary) -> bool:
 	for plane in planes:
 		if world_ref.allied(plane.carrier.team, defender.team) or dpos.distance_squared_to(plane.position) > w_range2: continue
 		plane.track()
+		if plane.hidden_from(defender.team): continue
 		var eta: float = plane.position.distance_to(plane.destination) / plane.weapon_data().speed
 		var recovery := aircraft != null and aircraft.returning
 		if plane.returning and (best >= 0 or (aircraft != null and not recovery)): continue
@@ -407,10 +328,9 @@ func _over_water(pos: Vector2) -> bool:
 	var map: BattleMap = world_ref.battle_map
 	return map.get_tile(map.world_to_cell(pos)) in [GameData.TileType.WATER, GameData.TileType.POOL]
 
-func cannon_blast(origin: Vector2, direction: Vector2, heavy: bool) -> void:
-	if not _visible_rect().has_point(origin) or _tracks.size() >= 318: return
-	var muzzle := origin + direction * (30 if heavy else 24)
-	_spawn_burst(muzzle + Vector2.UP * 6, 34 if heavy else 24, 0.16, false)
+func cannon_blast(muzzle: Vector2, direction: Vector2, height: float, heavy: bool) -> void:
+	if not _visible_rect().has_point(muzzle) or _tracks.size() >= 318: return
+	_spawn_burst(muzzle + Vector2.UP * height, 28 if heavy else 19, 0.14, false)
 	for side in [-1, 1]:
 		var spread: Vector2 = (direction.orthogonal() * side - direction * 0.4) * (32 if heavy else 22)
 		_tracks.append({"pos":muzzle, "dust":spread, "life":0.46, "heavy":false})
@@ -673,7 +593,7 @@ func _update_projectiles(delta: float) -> void:
 		var base_pos: Vector2 = (p["start"] as Vector2).lerp(p["end"] as Vector2, frac)
 		if p.has("deck_offset"):
 			base_pos += p.deck_offset * (1.0 - frac)
-			if pt == "shell": base_pos.y -= sin(frac * PI) * 9.0
+			if pt == "shell" or pt == "dual_shell": base_pos.y -= sin(frac * PI) * 9.0
 		if is_ballistic:
 			p["pos"] = base_pos - Vector2(0.0, sin(frac * PI) * 85.0)
 			var tt: float = float(p["trail_timer"]) + delta
@@ -771,7 +691,7 @@ func _update_storms(delta: float) -> void:
 				s.bolt_timer += 0.34
 			else:
 				var spread := 52.0 if s.duration - s.bolt_timer > 3.2 else 120.0
-				strike_pos = cloud + Vector2.from_angle(randf() * TAU) * sqrt(randf()) * spread
+				strike_pos = cloud + Vector2.from_angle(world_ref.combat_rng.randf() * TAU) * sqrt(world_ref.combat_rng.randf()) * spread
 				s.repeat_at = strike_pos
 				s.bolt_timer += 0.10
 			spawn_tesla_arc(cloud + Vector2(randf_range(-40.0, 40.0), -145.0), strike_pos, 4.0)
@@ -862,6 +782,9 @@ func _visible_rect(margin: float = 220.0) -> Rect2:
 
 func _draw_surface() -> void:
 	var vis := _visible_rect(220.0)
+	var soil: Color = GameData.WorldDefs.LANDSCAPES[world_ref.battle_map.map_id][1]
+	var dust := soil.lerp(Color("f9e4c1"), 0.44)
+	var track := soil.darkened(0.68)
 	for zone in _fallout:
 		if not vis.has_point(zone.center): continue
 		var strength: float = zone.left / FALLOUT_SECONDS
@@ -887,9 +810,9 @@ func _draw_surface() -> void:
 			if mark.has("dust"):
 				center += mark.dust * (1.0 - (1.0 - t) * (1.0 - t))
 				size *= 1.55
-			_surface.draw_texture_rect_region(NAVAL_FX, Rect2(center - size * 0.5, size), Rect2(640,800,160,160), Color(0.82,0.69,0.47,0.58 * (1 - t)))
+			_surface.draw_texture_rect_region(NAVAL_FX, Rect2(center - size * 0.5, size), Rect2(640,800,160,160), Color(dust, 0.58 * (1 - t)))
 		if not mark.heavy: continue
-		var tint := Color(0.10, 0.07, 0.04, mark.life * 0.075)
+		var tint := Color(track, mark.life * 0.085)
 		_surface.draw_line(mark.pos + mark.offset, mark.end + mark.offset, tint, 4.0)
 		_surface.draw_line(mark.pos - mark.offset, mark.end - mark.offset, tint, 4.0)
 	for wreck in _wrecks:
@@ -905,11 +828,20 @@ func _draw_surface() -> void:
 		_surface.draw_texture_rect_region(wreck.texture, wreck.dest, wreck.src, Color(0.38, 0.30, 0.25, minf(1, wreck.life)))
 		_surface.draw_set_transform(Vector2.ZERO)
 	for e in _explosions:
-		if e.water and vis.has_point(e.pos):
-			var frac: float = 1.0 - e.life / e.max_life
+		if not vis.has_point(e.pos): continue
+		var frac: float = 1.0 - e.life / e.max_life
+		if not e.water and frac < 0.38:
+			var extent := Vector2(1.22, 1.05) * float(e.size)
+			_surface.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(e.pos - extent, extent * 2.0), false, Color(1, 0.58, 0.17, 0.52 * (1.0 - frac / 0.38)))
+		if e.water:
 			_draw_frame(_surface, e.pos, e.size, int(frac * 24), 1.0 - smoothstep(0.46, 1.0, frac))
 	for p in _projectiles:
-		if (p.type == "torpedo" or p.type == "depth_charge") and vis.has_point(p.pos):
+		if p.type == "v3_missile" or p.type == "salvo" or p.type == "bomb":
+			var ground: Vector2 = p.start.lerp(p.end, p.t)
+			ground.x += (ground.y - p.pos.y) * 0.39
+			if vis.has_point(ground):
+				_surface.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(ground - Vector2(9, 5), Vector2(18, 10)), false, Color("0b172575"))
+		elif (p.type == "torpedo" or p.type == "depth_charge") and vis.has_point(p.pos):
 			_surface.draw_set_transform(p.pos, (p.start as Vector2).angle_to_point(p.end))
 			var width := 54.0 if p.type == "torpedo" else 35.0
 			_surface.draw_texture_rect_region(NAVAL_FX, Rect2(-Vector2.ONE * width * 0.5, Vector2.ONE * width), Rect2(160, 800, 160, 160))
@@ -975,15 +907,15 @@ func _draw() -> void:
 				tangent.y -= 85.0 * PI * cos(PI * p.t)
 			elif is_instance_valid(p.target) and p.target is Unit and (p.target.is_air or p.target.is_parachuting()):
 				tangent.y -= p.target.air_altitude
-			var width := 25.0 if pt == "rocket" else 42.0
+			var width := 17.0 if pt == "rocket" else 31.0
 			_draw_ordnance(pos, tangent.angle(), width, false)
 		elif pt == "bomb":
 			var tangent: Vector2 = p.end - p.start + Vector2.DOWN * 92.0 * p.t
 			_draw_ordnance(pos, tangent.angle(), 23.0, true)
 		elif pt == "shell" or pt == "dual_shell":
-			draw_line(pos - dir * 5.0, pos + dir * 5.0, Color(1.0, 0.88, 0.40), 2.6)
+			draw_line(pos - dir * 6.0, pos + dir * 1.5, Color("ffd784ed"), 2.0, true)
 		else:
-			draw_line(pos - dir * 4.0, pos + dir * 4.0, Color(1.0, 0.96, 0.65), 1.6)
+			draw_line(pos - dir * 5.0, pos, Color("ffe8adcf"), 1.3, true)
 
 	for b in _beams:
 		var from_p: Vector2 = b["from"]

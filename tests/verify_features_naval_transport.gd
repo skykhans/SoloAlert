@@ -61,6 +61,16 @@ func verify_patrol_plane() -> void:
 	ship._physics_process(0.05)
 	ship.order_stop()
 	check(w.fx.sortie_phase(ship) == "air_return", "Stop recalls the patrol plane")
+	main._start_match({"map_id":"split_coast", "seed":2026, "player_faction":"china", "fog_enabled":false})
+	ship = w.spawn_unit(0, "cutter", sea)
+	ship.issue(Unit.OrderMode.PATROL, sea + Vector2(288, 0))
+	ship._physics_process(0.05)
+	w.fx._update_projectiles(0.35)
+	for phase in ["air_patrol", "air_return"]:
+		check(w.save_match() and w.load_match(), "Chinese frigate reloads during " + phase)
+		ship = w.get_team_units(0).filter(func(u): return u.entity_id == "cutter")[0]
+		check(w.fx.sortie_phase(ship) == phase, "Restored Chinese helicopter phase " + phase)
+		ship.order_stop()
 
 func verify_naval_weapons() -> void:
 	main._start_match({"map_id":"split_coast", "seed":2026, "fog_enabled":false})

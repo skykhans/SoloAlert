@@ -58,6 +58,7 @@ var astar: AStarGrid2D = AStarGrid2D.new()
 var player_spawn: Vector2i = Vector2i(11, 71)
 var enemy_spawn: Vector2i = Vector2i(72, 12)
 var map_id: String = "twin_bridges"
+var ambient := Color.WHITE
 var version: int = 0
 var _nav_version: int = 0
 var _path_cache: Dictionary = {}
@@ -89,8 +90,15 @@ func advance_water_and_wind(seconds: float) -> void:
 	material.set_shader_parameter("field_time", seconds)
 	tile_layer.material.set_shader_parameter("field_time", seconds)
 
+var ore_rng := RandomNumberGenerator.new()
+
 func setup_map(selected_map_id: String, seed_val: int = 1337, build_nav := true, map_size := 0) -> void:
 	map_id = selected_map_id
+	var ground: Color = GameData.WorldDefs.LANDSCAPES[map_id][0]
+	# A restrained reflected tint keeps team flags and damage flashes legible.
+	ambient = Color.WHITE.lerp(ground / ground.get_luminance(), 0.19)
+	ambient.a = 1.0
+	ore_rng.seed = seed_val ^ 0x38DA
 	side = map_size if map_size > 0 else size_for(map_id, 2)
 	if tile_layer != null and (_surface == null or _surface.get_width() != side):
 		_surface = Image.create(side, side, true, Image.FORMAT_RGBA8)
@@ -524,7 +532,7 @@ func _regrow_ore() -> void:
 			for dx in range(-2, 3):
 				var c := spawner + Vector2i(dx, dy)
 				if in_bounds(c) and building_occ[c.y * side + c.x] == 0:
-					if grid[c.y * side + c.x] == GameData.TileType.DIRT and randf() < 0.16:
+					if grid[c.y * side + c.x] == GameData.TileType.DIRT and ore_rng.randf() < 0.16:
 						set_tile(c, GameData.TileType.ORE)
 						ore_amounts[c] = 8
 						regrown = true
@@ -672,9 +680,15 @@ func _draw_shore_overlay() -> void:
 				if get_tile(c + direction) != GameData.TileType.WATER: continue
 				var edge := cell_to_world(c) + Vector2(direction) * (TS / 2 - 2)
 				var along := Vector2(direction).orthogonal()
-				_shore_overlay.draw_line(edge - along * 16, edge + along * 16, Color("242b31"), 5)
-				for i in range(-16, 16, 8):
-					_shore_overlay.draw_line(edge + along * i, edge + along * (i + 4), Color("ffc44e"), 4)
+				var start := edge - along * TS * 0.5
+				var end := edge + along * TS * 0.5
+				var normal := Vector2(direction)
+				if direction == Vector2i.DOWN or direction == Vector2i.RIGHT:
+					_shore_overlay.draw_line(start + normal * 9, end + normal * 9, Color("16283163"), 10)
+					_shore_overlay.draw_line(start + normal * 4, end + normal * 4, Color("374045"), 7)
+				_shore_overlay.draw_line(start, end, Color("434744"), 5)
+				_shore_overlay.draw_line(start - normal, end - normal, Color("b8b09a"), 2)
+				_shore_overlay.draw_line(edge - along * 3, edge + along * 3, Color("d3a652"), 4)
 		if float(br["hp"]) < float(br["max_hp"]) * 0.75:
 			var cp: Vector2 = br["center"]
 			_shore_overlay.draw_line(cp - Vector2(22, 8), cp + Vector2(18, 12), Color(0.10, 0.08, 0.08, 0.75), 3.0)
