@@ -24,7 +24,8 @@ var _map_seed: int
 var _load_save_btn: Button
 @onready var _backdrop: TextureRect = %Backdrop
 
-const _BACKDROP_PATH := "res://art/armored_dawn.png"
+const _MENU_BACKDROP := "res://art/armored_sunset.png"
+const _SETUP_BACKDROP := "res://art/armored_dawn.png"
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -45,7 +46,7 @@ func set_backdrop_active(active: bool) -> void:
 	if active:
 		if _backdrop.texture == null:
 			_map_seed = randi()
-			_backdrop.texture = ResourceLoader.load(_BACKDROP_PATH, "", ResourceLoader.CACHE_MODE_IGNORE)
+			_refresh_backdrop()
 	else:
 		_backdrop.texture = null
 		_map_preview_cache.clear()
@@ -244,10 +245,14 @@ func _menu_button(parent: Container, caption: String, action: Callable, emblem :
 	parent.add_child(button)
 	return button
 
+func _refresh_backdrop() -> void:
+	_backdrop.texture = load(_SETUP_BACKDROP if _setup.visible else _MENU_BACKDROP)
+	_backdrop.self_modulate = Color("a6b1bb") if _setup.visible else Color.WHITE
+
 func _show_setup(open: bool) -> void:
-	_backdrop.self_modulate = Color("a6b1bb") if open else Color.WHITE
 	_menu.visible = not open
 	_setup.visible = open
+	_refresh_backdrop()
 	UITheme.reveal_panel(_setup if open else _menu)
 
 func _unhandled_key_input(event: InputEvent) -> void:

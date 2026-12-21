@@ -68,7 +68,6 @@ static func capture(world: BattleWorld) -> Dictionary:
 		"fog": world.fog_of_war.state.duplicate(),
 		"cam_x": world.camera.position.x,
 		"cam_y": world.camera.position.y,
-		"cam_zoom": world.camera.zoom.x,
 		"ai_diff": world.ai_commander.difficulty,
 		"team_state": world.team_state.duplicate(true),
 		"ore": ore_list,
@@ -408,8 +407,6 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 		world._recompute_power(t)
 	world._update_fog()
 
-	var z: float = clampf(float(data.get("cam_zoom", 1.0)), RTSCamera.MIN_ZOOM, RTSCamera.MAX_ZOOM)
-	world.camera.zoom = Vector2(z, z * RTSCamera.DEPTH)
 	world.camera.jump_to(Vector2(float(data.get("cam_x", 500.0)), float(data.get("cam_y", 500.0))))
 	world.hud_dirty.emit()
 	var message := world.tr("FILE_REFUND") % returned if returned > 0 else world.tr("FILE_LOADED")

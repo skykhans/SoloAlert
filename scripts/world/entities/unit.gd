@@ -1176,6 +1176,8 @@ func _move_direct(dir: Vector2, delta: float, remaining := INF) -> bool:
 	next_pos.y = clampf(next_pos.y, 12.0, _world_limit)
 	if next_pos == cur_pos: return false
 	position = next_pos
+	if selected and team == GameData.Team.PLAYER:
+		world_ref.camera.track_movement(cur_pos, next_pos)
 	_hull_angle = rotate_toward(_hull_angle, move_dir.angle(), delta * 9.0)
 	return true
 

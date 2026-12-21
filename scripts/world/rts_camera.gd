@@ -1,13 +1,12 @@
 class_name RTSCamera
 extends Camera2D
-## Smooth RTS camera supporting Arrow panning, middle-drag, edge scroll, zoom, and screen shake.
+## Fixed-scale battlefield camera with manual panning and edge scrolling.
 
-const MIN_ZOOM: float = 0.55
-const MAX_ZOOM: float = 2.6
 const DEPTH := 0.72
 const FIELD_ZOOM := Vector2(1.32, 1.32 * DEPTH)
 const PAN_SPEED: float = 820.0
 const EDGE_MARGIN: float = 14.0
+const FOLLOW_MARGIN := Vector2(180, 140)
 const SIDEBAR_WIDTH: float = 304.0
 
 var world_bounds: Vector2 = Vector2.ONE * GameData.MAP_WIDTH * GameData.TILE_SIZE
@@ -17,6 +16,7 @@ var _right_down := false
 var _right_dragging := false
 var _right_origin := Vector2.ZERO
 var _shake_strength: float = 0.0
+var _follow_offset := Vector2.ZERO
 
 func _ready() -> void:
 	make_current()
@@ -24,7 +24,8 @@ func _ready() -> void:
 
 func configure_bounds(size: Vector2) -> void:
 	world_bounds = size
-	zoom = Vector2.ONE
+	zoom = FIELD_ZOOM
+	_follow_offset = Vector2.ZERO
 	_middle_dragging = false
 	_right_down = false
 	_shake_strength = 0.0
@@ -32,6 +33,7 @@ func configure_bounds(size: Vector2) -> void:
 	_clamp_position()
 
 func jump_to(world_pos: Vector2) -> void:
+	_follow_offset = Vector2.ZERO
 	position = world_pos
 	_clamp_position()
 	force_update_scroll()
@@ -50,10 +52,6 @@ func handle_camera_input(event: InputEvent) -> bool:
 			return click
 		elif mb.button_index == MOUSE_BUTTON_MIDDLE:
 			_middle_dragging = mb.pressed
-		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
-			_zoom_at_cursor(1.12, mb.position)
-		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			_zoom_at_cursor(1.0 / 1.12, mb.position)
 	elif event is InputEventMouseMotion and (_middle_dragging or _right_down):
 		var movement: Vector2 = event.relative
 		if _right_down and not _right_dragging:
@@ -75,42 +73,36 @@ func _input(event: InputEvent) -> void:
 		if mb.button_index == MOUSE_BUTTON_MIDDLE and not mb.pressed:
 			_middle_dragging = false
 
-func _zoom_at_cursor(factor: float, cursor: Vector2) -> void:
-	var old_zoom := zoom.x
-	var new_zoom := clampf(old_zoom * factor, MIN_ZOOM, MAX_ZOOM)
-	if is_equal_approx(old_zoom, new_zoom): return
-	var target := zoom * (new_zoom / old_zoom)
-	position += (cursor - get_viewport_rect().get_center()) * (Vector2.ONE / zoom - Vector2.ONE / target)
-	zoom = target
-	_clamp_position()
-	force_update_scroll()
+func track_movement(origin: Vector2, dest: Vector2) -> void:
+	if not edge_scroll_enabled: return
+	var size := get_viewport_rect().size
+	var field := size - Vector2(SIDEBAR_WIDTH, 0)
+	var pixel := (origin - position) * zoom + size * 0.5
+	if not Rect2(Vector2.ZERO, field).has_point(pixel): return
+	var movement := dest - origin
+	pixel += movement * zoom
+	var outwards := pixel - pixel.clamp(FOLLOW_MARGIN, field - FOLLOW_MARGIN)
+	# Use the leading unit on each axis, so larger groups don't scroll faster.
+	if movement.x * outwards.x > 0 and absf(outwards.x) > absf(_follow_offset.x):
+		_follow_offset.x = outwards.x
+	if movement.y * outwards.y > 0 and absf(outwards.y) > absf(_follow_offset.y):
+		_follow_offset.y = outwards.y
 
 static func edge_direction(pixel: Vector2, size: Vector2) -> Vector2:
 	if pixel.x < 0 or pixel.y < 0 or pixel.x > size.x or pixel.y > size.y: return Vector2.ZERO
 	var direction := Vector2.ZERO
+	var field_right := size.x - SIDEBAR_WIDTH
 	if pixel.x < EDGE_MARGIN: direction.x = -1
-	elif pixel.x > size.x - EDGE_MARGIN: direction.x = 1
+	elif pixel.x > size.x - EDGE_MARGIN or (pixel.x <= field_right and pixel.x > field_right - EDGE_MARGIN): direction.x = 1
 	if pixel.y < EDGE_MARGIN: direction.y = -1
 	elif pixel.y > size.y - EDGE_MARGIN: direction.y = 1
 	return direction
 
 func _process(delta: float) -> void:
-	var move_vec := Vector2.ZERO
-	if Input.is_action_pressed("cam_left"):
-		move_vec.x -= 1.0
-	if Input.is_action_pressed("cam_right"):
-		move_vec.x += 1.0
-	if Input.is_action_pressed("cam_up"):
-		move_vec.y -= 1.0
-	if Input.is_action_pressed("cam_down"):
-		move_vec.y += 1.0
-
+	var move_vec := Input.get_vector("cam_left", "cam_right", "cam_up", "cam_down")
 	if edge_scroll_enabled and not _middle_dragging and not _right_down and DisplayServer.window_is_focused():
 		move_vec += edge_direction(get_viewport().get_mouse_position(), get_viewport_rect().size)
-
-	if move_vec != Vector2.ZERO:
-		position += move_vec.normalized() * PAN_SPEED / zoom * (delta / Engine.time_scale)
-		_clamp_position()
+	_pan(move_vec, delta / Engine.time_scale)
 
 	if _shake_strength > 0.1:
 		offset = Vector2(randf_range(-_shake_strength, _shake_strength), randf_range(-_shake_strength, _shake_strength))
@@ -118,6 +110,14 @@ func _process(delta: float) -> void:
 	else:
 		_shake_strength = 0.0
 		offset = Vector2.ZERO
+
+func _pan(direction: Vector2, seconds: float) -> void:
+	var pan := direction.normalized() * PAN_SPEED * seconds
+	if pan == Vector2.ZERO and not _middle_dragging and not _right_down and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		pan = (_follow_offset * minf(1.0, seconds * 8.0)).limit_length(PAN_SPEED * seconds)
+	_follow_offset = Vector2.ZERO
+	if pan != Vector2.ZERO:
+		jump_to(position + pan / zoom)
 
 func _clamp_position() -> void:
 	var vp_size: Vector2 = get_viewport_rect().size / zoom

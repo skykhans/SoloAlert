@@ -9,6 +9,7 @@ func run_suite() -> void:
 	await verify_portraits()
 	verify_battlefield_cursor()
 	await verify_controls()
+	verify_edge_follow()
 	await verify_shortcuts()
 	await verify_frame_input()
 	verify_timing()
@@ -209,9 +210,11 @@ func verify_lobby_and_hud() -> void:
 	var lobby := main._lobby_screen
 	await get_tree().process_frame
 	check(controls_fit(lobby), "Lobby fits design viewport")
+	check(lobby._backdrop.texture.resource_path == "res://art/armored_sunset.png", "Main menu shows the red tank")
 	click_menu(lobby._menu, tr("MENU_SKIRMISH"))
 	await get_tree().process_frame
 	check(lobby._setup.visible and not lobby._menu.visible, "Skirmish button opens setup")
+	check(lobby._backdrop.texture.resource_path == "res://art/armored_dawn.png", "Skirmish setup shows the blue harbor")
 	var roster := lobby._roster
 	var rows := roster.rows
 	await get_tree().process_frame
@@ -256,6 +259,7 @@ func verify_lobby_and_hud() -> void:
 	_set_opponents(lobby, 1)
 	click_menu(lobby._setup, tr("MENU_BACK"))
 	check(lobby._menu.visible and not lobby._setup.visible, "Back returns to the main menu")
+	check(lobby._backdrop.texture.resource_path == "res://art/armored_sunset.png", "Back restores the red tank")
 	var dialog := preload("res://scripts/ui/dialogs/settings.gd").new()
 	lobby.add_child(dialog)
 	dialog.popup_centered()
@@ -749,14 +753,14 @@ func verify_controls() -> void:
 	var cam := w.camera
 	cam.jump_to(center)
 	var anchor := center + Vector2(-180, 80)
-	var pixel := w.get_canvas_transform() * anchor
-	mouse_order(anchor, MOUSE_BUTTON_WHEEL_UP)
-	check(cam.zoom.x > 1 and pixel.distance_to(w.get_canvas_transform() * anchor) < 0.1, "Zoom holds cursor anchor")
+	for wheel in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		mouse_order(anchor, wheel)
+		check(cam.zoom == RTSCamera.FIELD_ZOOM and cam.position == center, "Wheel %d keeps the battlefield scale and position fixed" % wheel)
 	var a := w.spawn_unit(0, "gi", center)
 	var b := w.spawn_unit(0, "gi", center + Vector2(60, 0))
 	var remote := w.spawn_unit(0, "gi", Vector2(120, 120))
 	mouse_order(a.position)
-	check(w.selected_entities == [a], "Mouse event position selects one unit after zoom")
+	check(w.selected_entities == [a], "Mouse event position selects one unit")
 	mouse_order(a.position)
 	check(w.selected_entities.size() == 2 and b.selected and not remote.selected, "Double click selects only on-screen peers")
 	mouse_order(b.position, MOUSE_BUTTON_LEFT, Vector2.ZERO, true)
@@ -920,6 +924,8 @@ func verify_controls() -> void:
 		for dir in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN, Vector2.ONE]:
 			var border: Vector2 = mid + dir * mid
 			valid = valid and RTSCamera.edge_direction(border, size) == dir and RTSCamera.edge_direction(border + dir, size) == Vector2.ZERO and RTSCamera.edge_direction(border - dir * RTSCamera.EDGE_MARGIN, size) == Vector2.ZERO
+		var seam := Vector2(size.x - RTSCamera.SIDEBAR_WIDTH, mid.y)
+		valid = valid and RTSCamera.edge_direction(seam - Vector2.RIGHT, size) == Vector2.RIGHT and RTSCamera.edge_direction(seam + Vector2.RIGHT, size) == Vector2.ZERO
 		var view := SubViewport.new()
 		view.size = Vector2i(size)
 		add_child(view)
@@ -927,16 +933,39 @@ func verify_controls() -> void:
 		view.add_child(camera)
 		camera.configure_bounds(w.battle_map.get_world_size())
 		camera.jump_to(Vector2.ZERO)
-		valid = valid and camera.position.is_equal_approx(mid)
+		valid = valid and camera.position.is_equal_approx(mid / RTSCamera.FIELD_ZOOM)
 		camera.jump_to(camera.world_bounds)
 		valid = valid and (view.canvas_transform * camera.world_bounds).is_equal_approx(size - Vector2(RTSCamera.SIDEBAR_WIDTH, 0))
-		camera.zoom = Vector2.ONE * RTSCamera.MIN_ZOOM
-		camera.jump_to(Vector2.ZERO)
-		if size.x - RTSCamera.SIDEBAR_WIDTH > camera.world_bounds.x * camera.zoom.x:
-			valid = valid and is_equal_approx((view.canvas_transform * (camera.world_bounds / 2)).x, (size.x - RTSCamera.SIDEBAR_WIDTH) / 2)
 		view.free()
-		check(valid, "Scroll margins, map corners and zoom bounds at %s" % size)
+		check(valid, "Window and sidebar scroll margins and fixed-scale map corners at %s" % size)
 	_check_move_timing()
+
+func verify_edge_follow() -> void:
+	main._start_match({"map_id":"split_coast", "seed":2026, "fog_enabled":false})
+	var cam := w.camera
+	var width := w.get_viewport_rect().size.x
+	var right := width - RTSCamera.SIDEBAR_WIDTH
+	for id in ["grizzly_tank", "cutter"]:
+		var row := 42 if id == "cutter" else 60
+		var edge := w.battle_map.cell_to_world(Vector2i(46, row))
+		var start := edge - Vector2(256, 0)
+		var beyond := edge + Vector2(96, 0)
+		cam.jump_to(edge - Vector2((right - 32 - width / 2) / cam.zoom.x, 0))
+		var unit := w.spawn_unit(0, id, start)
+		w._clear_selection()
+		mouse_order(start)
+		check(unit.selected and (w.get_canvas_transform() * beyond).x > right, "%s starts with next destination hidden by the sidebar" % id)
+		for target: Vector2 in [edge, beyond]:
+			check((w.get_canvas_transform() * target).x < right, "%s can see the next destination at %s" % [id, target])
+			mouse_order(target)
+			for step in 240:
+				unit._physics_process(0.05)
+				cam._pan(Vector2.ZERO, 0.05)
+				if unit.order_mode == Unit.OrderMode.IDLE: break
+			check(unit.position.distance_to(target) < 12 and unit.selected, "%s reaches %s and stays selected" % [id, target])
+	var saved := MatchPersistence.capture(w)
+	saved.cam_zoom = 0.55
+	check(MatchPersistence.write_file(saved, w.SAVE_PATH) and w.load_match() and cam.zoom == RTSCamera.FIELD_ZOOM, "Legacy save cannot change battlefield scale")
 
 func _check_move_timing() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})

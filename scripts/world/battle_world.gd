@@ -188,7 +188,6 @@ func start_match(config: Dictionary) -> void:
 	battle_map.setup_map(map_id, seed_val, false, match_config.map_size)
 	fog_of_war.set_fog_enabled(fog_on, battle_map.side)
 	camera.configure_bounds(battle_map.get_world_size())
-	camera.zoom = RTSCamera.FIELD_ZOOM
 
 	var seats: Array = config.get("seats", [{"faction":p_fac, "side":0, "spawn":0}, {"faction":e_fac, "side":1, "spawn":1}])
 	spawn_points = battle_map.prepare_spawns(seats, seed_val, true)

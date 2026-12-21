@@ -526,7 +526,7 @@ msgid "MENU_GUIDE_BOARD"
 msgstr "• 左键上车或驻军。工程师占领敌方生产设施，可使用该设施的生产选项。\n"
 
 msgid "MENU_GUIDE_CAMERA"
-msgstr "• 方向键、贴边、中键或右键拖动平移视角，滚轮缩放\n"
+msgstr "• 方向键、鼠标贴边、中键或右键拖动平移视角。选中部队靠近边缘时自动滚屏。\n"
 
 msgid "MENU_GUIDE_DEPLOY"
 msgstr "1. 选中基地车，再点车身或按 D 展开，然后建造发电设施。\n"
