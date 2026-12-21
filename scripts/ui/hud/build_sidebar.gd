@@ -226,6 +226,13 @@ static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) 
 	badge_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	btn.add_child(badge_lbl)
 	slot_state["badge"] = badge_lbl
+	var eta := badge_lbl.duplicate() as Label
+	eta.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	eta.offset_top = -44
+	eta.offset_bottom = -22
+	eta.add_theme_color_override("font_color", Color("b7ffce"))
+	btn.add_child(eta)
+	slot_state["eta"] = eta
 
 	btn.gui_input.connect(func(ev: InputEvent) -> void:
 		if ev is InputEventMouseButton and ev.pressed:
@@ -347,6 +354,7 @@ static func refresh_slots(hud: BattleHUD) -> void:
 	var ready_b: String = w.get_ready_building(t, "defense" if hud.active_tab == "defense" else "building")
 	var stolen: Array = w.team_state[t].stolen_plans
 	var sites: Array = w.team_state[t].training_sites
+	var times := {}
 	for slot in hud._item_slots:
 		var item_id: String = str(slot["id"])
 		var btn: Button = slot["btn"]
@@ -356,6 +364,9 @@ static func refresh_slots(hud: BattleHUD) -> void:
 		var q_cnt: int = w.get_item_queue_count(t, item_id)
 		var track: String = w.get_track_for_item(item_id)
 		var active_entry: Dictionary = w.get_active_queue_entry(t, track)
+		if q_cnt > 0 and not times.has(track): times[track] = w.production.completion_times(t, track)
+		var eta: int = times[track].get(item_id, 0) if times.has(track) else 0
+		slot.eta.text = "~%ds" % eta if eta > 0 else ""
 
 		var prev_ready: bool = bool(slot["ready"])
 		var prev_active: bool = bool(slot["active"])

@@ -245,6 +245,7 @@ static func build_pause_overlay(hud: BattleHUD) -> void:
 		var dialog := preload("res://scripts/ui/dialogs/settings.gd").new()
 		dialog.confirmed.connect(hud._refresh_hud)
 		UITheme.attach_dialog(hud, dialog)
+		dialog.popup_centered()
 		AudioSynth.play("click")
 	)
 	sl_row.add_child(settings_btn)

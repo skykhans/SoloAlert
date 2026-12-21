@@ -19,7 +19,7 @@ static func _valid_order(cmd: Dictionary, buildings: Array, total: int) -> bool:
 	if not cmd.get("mode") is int or not _finite_number(cmd.get("speed")) or cmd.speed < 0: return false
 	var value = cmd.get("value")
 	match cmd.mode:
-		Unit.OrderMode.MOVE, Unit.OrderMode.ATTACK_MOVE, Unit.OrderMode.ATTACK_GROUND, Unit.OrderMode.PATROL:
+		Unit.OrderMode.MOVE, Unit.OrderMode.ATTACK_MOVE, Unit.OrderMode.ATTACK_GROUND, Unit.OrderMode.PATROL, Unit.OrderMode.GUARD:
 			return value is Vector2 and value.is_finite() and not cmd.has("ref")
 		Unit.OrderMode.HARVEST: return value is Vector2i and not cmd.has("ref")
 		Unit.OrderMode.REPAIR_BRIDGE: return value is int and not cmd.has("ref")

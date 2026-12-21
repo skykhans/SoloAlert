@@ -151,6 +151,22 @@ void fragment() {
 			ground = mix(ground, earth.rgb * (0.82 + grit * 0.17), 0.65 * smoothstep(0.04,0.28,shoulder));
 			ground = mix(ground, pavement, smoothstep(0.16,0.48,shoulder));
 		}
+		if (road > 0.4) {
+			vec2 offset_uv = TEXTURE_PIXEL_SIZE * 0.85;
+			float dx = texture(TEXTURE, UV + vec2(offset_uv.x, 0.0)).g + texture(TEXTURE, UV - vec2(offset_uv.x, 0.0)).g;
+			float dy = texture(TEXTURE, UV + vec2(0.0, offset_uv.y)).g + texture(TEXTURE, UV - vec2(0.0, offset_uv.y)).g;
+			float side = dx > dy ? p.y : p.x;
+			float groove = abs(abs(mod(side + tuft, 32.0) - 16.0) - 8.0);
+			float crack = abs(tuft + 0.16 * grit + 0.035 * speck);
+			ground *= 1.0 - (1.0 - smoothstep(1.1, 3.4, groove)) * (0.08 + 0.10 * broad);
+			ground -= (1.0 - smoothstep(0.0, 0.025, crack)) * smoothstep(0.05, 0.22, grit) * 0.12;
+		} else if (climate == 0 && mask.b < 0.1) {
+			float scatter = smoothstep(0.11, 0.32, tuft + broad * 0.65);
+			float blades = noise_at(p / vec2(53.0, 180.0) + tuft * 0.01);
+			ground += vec3(0.13, 0.21, 0.05) * blades * scatter;
+			ground = mix(ground, earth.rgb, smoothstep(0.32, 0.57, -tuft + grit * 0.2) * 0.48);
+			ground = mix(ground, vec3(0.54,0.51,0.39) + speck * 0.23, smoothstep(0.39,0.48, grit + 0.22 * speck) * 0.7);
+		}
 		// A displaced shadow below the ledge, with a striated face and sunlit rim.
 		float cliff = 1.0 - mask.a;
 		float ledge = 1.0 - texture(TEXTURE, uv + TEXTURE_PIXEL_SIZE * vec2(0.0,0.96)).a;
@@ -197,6 +213,8 @@ void fragment() {
 			sand = mix(sand,vec3(0.34,0.50,0.21),0.62);
 		}
 		ground = mix(ground,sand,smoothstep(0.035,0.32,shore));
+		float reef = smoothstep(0.19,0.32,tuft + grit * 0.25) * smoothstep(0.52,0.72,shore) * (1.0 - smoothstep(0.75,0.98,mask.b));
+		sea = mix(sea, vec3(0.27,0.32,0.32) + grit * 0.30 + chop * 0.12, reef * 0.86);
 		ground = mix(ground,sea,smoothstep(0.27,0.76,shore));
 		float foam = 1.0 - smoothstep(0.01,0.14,abs(shore - tide));
 		float breaker = 0.30 + 0.075 * sin(field_time * 2.3 + broad * 9.0 + tuft * 2.1);

@@ -42,6 +42,9 @@ var _groups := {}
 var _stances := {}
 var _selection_panel: PanelContainer
 var _selection_portrait: Button
+var _types := GridContainer.new()
+var _type_counts := {}
+var _assignment := Label.new()
 var _portrait_overlay: ColorRect
 var _selection_title: Label
 var _selection_detail: Label
@@ -348,6 +351,9 @@ func _build_readouts(readouts: MarginContainer) -> void:
 	bottom.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	bottom.size_flags_vertical = Control.SIZE_SHRINK_END
 	readouts.add_child(bottom)
+	_types.columns = 8
+	_types.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bottom.add_child(_types)
 	bottom.add_child(_selection_panel)
 	var controls := HBoxContainer.new()
 	controls.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -390,7 +396,7 @@ func _build_readouts(readouts: MarginContainer) -> void:
 	_selection_portrait.tooltip_text = tr("SELECTION_INSPECT")
 	_selection_portrait.pressed.connect(func():
 		var unit := world_ref.selected_entities[0]
-		show_portrait(unit.def_data, SpriteAtlas.portrait_key(unit.entity_id, unit.faction))
+		show_portrait(unit.def_data, SpriteAtlas.portrait_key(unit.entity_id, unit.faction), unit.faction)
 	)
 	row.add_child(_selection_portrait)
 	var info := VBoxContainer.new()
@@ -405,6 +411,8 @@ func _build_readouts(readouts: MarginContainer) -> void:
 	info.add_child(_selection_title)
 	_selection_detail = Label.new()
 	info.add_child(_selection_detail)
+	_assignment.add_theme_color_override("font_color", Color("99dbc9"))
+	info.add_child(_assignment)
 	_cmd_deploy_btn = Button.new()
 	_cmd_deploy_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_cmd_deploy_btn.custom_minimum_size = Vector2(82, 36)
@@ -416,7 +424,7 @@ func _build_readouts(readouts: MarginContainer) -> void:
 	_tooltip_label.custom_maximum_size.x = 310
 	_tooltip_label.add_theme_stylebox_override("normal", UITheme.plate(UITheme.Plate.READOUT))
 	readouts.add_child(_tooltip_label)
-	for label in [_alert_label, _selection_title, _selection_detail, _tooltip_label]:
+	for label in [_alert_label, _selection_title, _selection_detail, _assignment, _tooltip_label]:
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		label.add_theme_font_size_override("font_size", 14)
@@ -615,11 +623,46 @@ func _refresh_selection_panel() -> void:
 	_selection_panel.visible = SelectionInspector.refresh(world_ref, _selection_title, _selection_detail, _cmd_deploy_btn)
 	_cmd_deploy_btn.visible = not _cmd_deploy_btn.disabled
 	var selected := world_ref.selected_entities
-	_selection_portrait.visible = _selection_panel.visible and selected.size() == 1 and SpriteAtlas.portrait_key(selected[0].entity_id, selected[0].faction) in SpriteAtlas.PORTRAITS
+	_selection_portrait.visible = _selection_panel.visible and selected.size() == 1 and (selected[0] is Unit or SpriteAtlas.portrait_key(selected[0].entity_id, selected[0].faction) in SpriteAtlas.PORTRAITS)
 	if _selection_portrait.visible:
 		_selection_portrait.icon = SpriteAtlas.get_icon(selected[0].entity_id, selected[0].faction)
 
-func show_portrait(item: Dictionary, portrait: String) -> void:
+	_assignment.visible = squad.size() == 1 and selected.size() == 1
+	if _assignment.visible: _assignment.text = SelectionInspector.assignment(squad[0])
+	_refresh_types(squad)
+
+func _refresh_types(squad: Array[Unit]) -> void:
+	var counts := {}
+	for u in squad:
+		var id := u.entity_id + "/" + u.faction
+		counts[id] = counts.get(id, 0) + 1
+	if counts == _type_counts: return
+	_type_counts = counts
+	_types.visible = counts.size() > 1
+	for button in _types.get_children():
+		_types.remove_child(button)
+		button.queue_free()
+	if not _types.visible: return
+	for key: String in counts:
+		var id := key.get_slice("/", 0)
+		var faction := key.get_slice("/", 1)
+		var button := Button.new()
+		button.custom_minimum_size = Vector2(85, 40)
+		button.expand_icon = true
+		button.icon = SpriteAtlas.get_icon(id, faction, world_ref.team_state[0].country)
+		button.text = str(counts[key])
+		button.tooltip_text = GameData.faction_item(GameData.UNITS[id], faction, world_ref.team_state[0].country).name
+		button.pressed.connect(_filter_type.bind(id, faction))
+		_types.add_child(button)
+
+func _filter_type(id: String, faction: String) -> void:
+	var members := world_ref._get_selected_units().filter(func(u: Unit): return u.entity_id == id and u.faction == faction)
+	if members.is_empty(): return
+	world_ref._clear_selection()
+	for member in members: world_ref._add_to_selection(member)
+	world_ref.hud_dirty.emit()
+
+func show_portrait(item: Dictionary, portrait: String, faction := "") -> void:
 	_tooltip_label.hide()
 	get_tree().paused = true
 	_portrait_overlay = ColorRect.new()
@@ -637,7 +680,7 @@ func show_portrait(item: Dictionary, portrait: String) -> void:
 	title.add_theme_color_override("font_color", Color("ffda86"))
 	layout.add_child(title)
 	var image := TextureRect.new()
-	image.texture = ImageTexture.create_from_image(SpriteAtlas.portrait_image(portrait))
+	image.texture = ImageTexture.create_from_image(SpriteAtlas.inspection_image(portrait, item.id, faction, world_ref.team_state[0].country))
 	image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	image.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
@@ -645,7 +688,7 @@ func show_portrait(item: Dictionary, portrait: String) -> void:
 	image.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layout.add_child(image)
 	var detail := Label.new()
-	detail.text = item.desc + "\n" + tr("INSPECT_CLOSE")
+	detail.text = item.get("desc", "") + "\n" + tr("INSPECT_CLOSE")
 	detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	layout.add_child(detail)

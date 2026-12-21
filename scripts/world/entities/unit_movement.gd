@@ -21,37 +21,45 @@ static func step_along_path(u: Unit, delta: float) -> bool:
 		u._repath_timer = u._repath_interval
 		if u._map.can_straighten_path(pos, u.path, u.path_idx): u.path_idx = psz - 1
 	var waypoint := u.path[u.path_idx]
-	var dx := waypoint.x - pos.x
-	var dy := waypoint.y - pos.y
-	var rem := sqrt(dx * dx + dy * dy)
-	var forward := Vector2(dx / rem, dy / rem) if rem > 0.00001 else Vector2.ZERO
-	var ground_route := not u.is_air and not u.uses_water_paths()
-	if ground_route:
-		var sx := -forward.y * 32.0
-		var sy := forward.x * 32.0
-		if not u._map.is_walkable_xy(floori((waypoint.x + sx) * BattleMap.INV_TS), floori((waypoint.y + sy) * BattleMap.INV_TS)) and not u._map.is_walkable_xy(floori((waypoint.x - sx) * BattleMap.INV_TS), floori((waypoint.y - sy) * BattleMap.INV_TS)):
-			var scan_r := u.radius + u._spatial.max_unit_radius + 10.0
-			var x0 := maxi(0, floori((pos.x - scan_r) * SpatialIndex.INV_BUCKET))
-			var y0 := maxi(0, floori((pos.y - scan_r) * SpatialIndex.INV_BUCKET))
-			var x1 := mini(SpatialIndex.GRID_W - 1, floori((pos.x + scan_r) * SpatialIndex.INV_BUCKET))
-			var y1 := mini(SpatialIndex.GRID_H - 1, floori((pos.y + scan_r) * SpatialIndex.INV_BUCKET))
-			var grid := u._spatial.grid
-			var my_bit := SpatialIndex._side_bit(u._side)
-			for y in range(y0, y1 + 1):
-				var row := y * SpatialIndex.GRID_W
-				for x in range(x0, x1 + 1):
-					var gi := row + x
-					if (u._spatial.side_mask[gi] & my_bit) == 0: continue
-					for front: Unit in grid[gi]:
-						if front == u or not front.is_alive or front.is_air or front.path_idx >= front.path.size() or front._side != u._side: continue
-						var offset := front.position - pos
-						var max_d := u.radius + front.radius + 10.0
-						if offset.dot(forward) <= 0.0 or offset.length_squared() > max_d * max_d: continue
-						# Adjacent lanes and units already beyond the turn must not stop this column.
-						if absf(offset.cross(forward)) >= u.radius + front.radius or offset.dot(forward) > rem + front.radius: continue
-						if forward.dot(front.position.direction_to(front.path[front.path_idx])) > 0.5:
-							return false
-	if not passable(u, waypoint) or not move_direct(u, forward, delta, rem, ground_route):
+	var offset_to_next := waypoint - pos
+	var rem := offset_to_next.length()
+	var forward := offset_to_next.normalized()
+	var ground_route := not u.is_air and not u._is_naval and not u._is_tanya
+	# A waypoint's tile and corridor only change on a turn or a navigation edit.
+	if u._lane_waypoint != waypoint or u._lane_version != u._map._nav_version:
+		if not passable(u, waypoint):
+			u.path.clear()
+			u._repath_timer = 0.25
+			return false
+		u._lane_waypoint = waypoint
+		u._lane_version = u._map._nav_version
+		u._narrow = false
+		if ground_route:
+			var side := forward.orthogonal() * BattleMap.TS
+			u._narrow = not u._map.is_walkable_tile(u._map.world_to_cell(waypoint + side)) and not u._map.is_walkable_tile(u._map.world_to_cell(waypoint - side))
+	if u._narrow:
+		var scan_r := u.radius + u._spatial.max_unit_radius + 10.0
+		var x0 := maxi(0, floori((pos.x - scan_r) * SpatialIndex.INV_BUCKET))
+		var y0 := maxi(0, floori((pos.y - scan_r) * SpatialIndex.INV_BUCKET))
+		var x1 := mini(SpatialIndex.GRID_W - 1, floori((pos.x + scan_r) * SpatialIndex.INV_BUCKET))
+		var y1 := mini(SpatialIndex.GRID_H - 1, floori((pos.y + scan_r) * SpatialIndex.INV_BUCKET))
+		var grid := u._spatial.grid
+		var my_bit := SpatialIndex._side_bit(u._side)
+		for y in range(y0, y1 + 1):
+			var row := y * SpatialIndex.GRID_W
+			for x in range(x0, x1 + 1):
+				var gi := row + x
+				if (u._spatial.side_mask[gi] & my_bit) == 0: continue
+				for front: Unit in grid[gi]:
+					if front == u or not front.is_alive or front.is_air or front.path_idx >= front.path.size() or front._side != u._side: continue
+					var offset := front.position - pos
+					var max_d := u.radius + front.radius + 10.0
+					if offset.dot(forward) <= 0.0 or offset.length_squared() > max_d * max_d: continue
+					# Adjacent lanes and units already beyond the turn must not stop this column.
+					if absf(offset.cross(forward)) >= u.radius + front.radius or offset.dot(forward) > rem + front.radius: continue
+					if forward.dot(front.position.direction_to(front.path[front.path_idx])) > 0.5:
+						return false
+	if not move_direct(u, forward, delta, rem, ground_route):
 		# The route changed under this unit (bridge, new building).
 		u.path.clear()
 		u._repath_timer = 0.25
@@ -81,10 +89,16 @@ static func yield_lane(u: Unit, forward: Vector2, offset: Vector2) -> void:
 		return
 
 static func move_direct(u: Unit, dir: Vector2, delta: float, remaining := INF, ground_route := false) -> bool:
-	var sep: Vector2 = u._spatial.compute_separation_force(u, dir if ground_route else Vector2.ZERO)
+	# Integrate every tick, resampling neighbors after at most 8 px or 100 ms.
+	u._steer_left -= delta
+	if u._steer_left <= 0.0 or u.position.distance_squared_to(u._steer_origin) >= 64.0:
+		u._steer_origin = u.position
+		u._steer_force = u._spatial.compute_separation_force(u, dir if ground_route else Vector2.ZERO)
+		u._steer_left = 0.10 if u._steer_force.is_zero_approx() else 0.07
+	var sep := u._steer_force
 	if sep.dot(dir) < 0.0 and is_zero_approx(sep.cross(dir)):
 		sep = dir.orthogonal() * sep.length()
-	var move_dir: Vector2 = (dir + sep.limit_length() * 0.65).normalized()
+	var move_dir := dir if sep == Vector2.ZERO else (dir + sep.limit_length() * 0.65).normalized()
 	if move_dir == Vector2.ZERO:
 		return false
 	if u.can_chrono_blink and u._blink_cd <= 0.0 and (u.order_mode == Unit.OrderMode.MOVE or u.order_mode == Unit.OrderMode.ATTACK_MOVE):
@@ -106,10 +120,10 @@ static func move_direct(u: Unit, dir: Vector2, delta: float, remaining := INF, g
 	var cur_speed: float = u.move_speed * spd_mult * (0.45 if u.chrono_slow_timer > 0.0 else 1.0)
 	if u.pace > 0.0:
 		cur_speed = minf(cur_speed, u.pace)
-	if u.swimming():
+	if u._is_tanya and u.swimming():
 		cur_speed *= 0.7
 	elif not u.is_air and not u._is_naval:
-		cur_speed *= BattleMap.SPEED[u._map.get_tile(u._map.world_to_cell(u.position))]
+		cur_speed *= BattleMap.SPEED[u.terrain_tile()]
 	if ground_route:
 		# Ease into the next leg, without braking at each grid point.
 		if u.path_idx + 1 < u.path.size() and remaining < 24.0:
@@ -128,13 +142,12 @@ static func move_direct(u: Unit, dir: Vector2, delta: float, remaining := INF, g
 			cur_speed = minf(cur_speed, remaining * (13.0 if u.is_infantry else 7.5))
 	var step := minf(cur_speed * delta, remaining)
 	var cur_pos := u.position
-	var next_pos := Vector2(cur_pos.x + move_dir.x * step, cur_pos.y + move_dir.y * step)
-	if not passable(u, next_pos):
+	var next_pos := cur_pos + move_dir * step
+	if not u.is_air and not passable(u, next_pos):
 		move_dir = dir
-		next_pos = Vector2(cur_pos.x + dir.x * step, cur_pos.y + dir.y * step)
+		next_pos = cur_pos + dir * step
 		if not passable(u, next_pos): return false
-	next_pos.x = clampf(next_pos.x, 12.0, u._world_limit)
-	next_pos.y = clampf(next_pos.y, 12.0, u._world_limit)
+	next_pos = next_pos.clampf(12.0, u._world_limit)
 	if next_pos == cur_pos: return false
 	u.position = next_pos
 	if u.selected and u.team == GameData.Team.PLAYER:

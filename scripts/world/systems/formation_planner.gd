@@ -35,7 +35,7 @@ static func _ground_formation_slot(world, u: Unit, dest: Vector2, reserved: Dict
 
 # Front ranks face the destination. A retained formation keeps its exact offsets.
 static func rank_of(unit: Unit) -> int:
-	if unit._aw_min_range > 0.0 or unit.can_harvest or not unit._aw_valid: return 2
+	if unit._aw_range >= 280.0 or unit._aw_min_range > 0.0 or unit.can_harvest or not unit._aw_valid: return 2
 	return 1 if unit.is_infantry else 0
 
 static func formation_slots(world, squad: Array[Unit], center: Vector2, preview := false) -> Dictionary:
@@ -55,29 +55,39 @@ static func formation_slots(world, squad: Array[Unit], center: Vector2, preview 
 		origin += u.position / n
 		pitch = maxf(pitch, u._visual_width * (0.92 if u._is_naval else 0.81) + 3.0)
 	var heading := (center - origin).angle()
-	if world.formation == 0 and n > 1:
-		var ranks := [[], [], []]
+	var ranks := [[], [], []]
+	var rows := 0
+	if world.formation == 0:
 		for u in squad: ranks[rank_of(u)].append(u)
 		squad = []
-		for group in ranks: squad.append_array(group)
+		for group in ranks:
+			rows += (group.size() + cols - 1) / cols
+			squad.append_array(group)
+	var row_start := 0
+	var rank_start := 0
 	var destinations := {}
 	var reserved := {}
 	for i in n:
 		var u := squad[i]
-		if known and not u._is_air_def:
-			if u.uses_water_paths():
-				if not map.water_passable(center_cell, u.amphibious()): continue
-			elif not ground_allowed or (n > 1 and map.is_walkable_tile(center_cell) and not u.can_travel_to(center)):
-				continue
 		var off := Vector2(i % cols - (cols - 1) * 0.5, i / cols - ((n - 1) / cols) * 0.5) * pitch
 		if world.formation == 0:
-			if i / cols == (n - 1) / cols: off.x += ((cols - n % cols) % cols) * 0.5 * pitch
-			off = Vector2(-off.y, off.x).rotated(heading)
+			var count: int = ranks[rank_of(u)].size()
+			var index := i - rank_start
+			var width := mini(cols, count - index / cols * cols)
+			off = Vector2((rows - 1) * 0.5 - row_start - index / cols, index % cols - (width - 1) * 0.5).rotated(heading) * pitch
+			if index == count - 1:
+				rank_start += count
+				row_start += (count + cols - 1) / cols
 		elif world.formation == 3: off = u.position - origin
 		elif world.formation == 4:
 			var row := (i + 1) / 2
 			var wing := -1 if i % 2 else 1
 			off = Vector2(n / 4.0 - row, wing * row).rotated(heading) * pitch
+		if known and not u._is_air_def:
+			if u.uses_water_paths():
+				if not map.water_passable(center_cell, u.amphibious()): continue
+			elif not ground_allowed or (n > 1 and map.is_walkable_tile(center_cell) and not u.can_travel_to(center)):
+				continue
 		var dest := (center + off).clamp(Vector2.ONE * 16, map.get_world_size() - Vector2.ONE * 16)
 		if preview and not world.fog_of_war.is_world_visible(dest):
 			destinations[u] = dest

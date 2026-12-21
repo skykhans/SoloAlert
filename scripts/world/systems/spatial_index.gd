@@ -227,8 +227,7 @@ func compute_separation_force(u: Unit, forward := Vector2.ZERO) -> Vector2:
 	var y0: int = maxi(0, floori((uy - search_r) * INV_BUCKET))
 	var x1: int = mini(GRID_W - 1, floori((ux + search_r) * INV_BUCKET))
 	var y1: int = mini(GRID_H - 1, floori((uy + search_r) * INV_BUCKET))
-	var px: float = 0.0
-	var py: float = 0.0
+	var force := Vector2.ZERO
 
 	var ur_pad: float = ur * 1.1
 	for y in range(y0, y1 + 1):
@@ -248,20 +247,17 @@ func compute_separation_force(u: Unit, forward := Vector2.ZERO) -> Vector2:
 			for other: Unit in arr:
 				if other == u or other.is_air != uair or not other.is_alive:
 					continue
-				var op: Vector2 = other.position
-				var ox: float = ux - op.x
-				var oy: float = uy - op.y
+				var offset := upos - other.position
 				var check_r: float = ur_pad + other.radius * 1.1
-				var d2: float = ox * ox + oy * oy
+				var d2 := offset.length_squared()
 				if d2 >= check_r * check_r:
 					continue
 				if forward != Vector2.ZERO and other.team == u.team and other.order_mode == Unit.OrderMode.IDLE:
-					UnitMovement.yield_lane(other, forward, op - upos)
+					UnitMovement.yield_lane(other, forward, -offset)
 				if d2 <= 0.01:
-					px += 1.0 if u.get_instance_id() < other.get_instance_id() else -1.0
+					force.x += 1.0 if u.get_instance_id() < other.get_instance_id() else -1.0
 				else:
 					var d: float = sqrt(d2)
 					var inv: float = (check_r - d) / (check_r * d)
-					px += ox * inv
-					py += oy * inv
-	return Vector2(px, py)
+					force += offset * inv
+	return force

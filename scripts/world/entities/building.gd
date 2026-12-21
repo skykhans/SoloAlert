@@ -23,6 +23,8 @@ var is_repairing: bool = false:
 		if is_repairing == value: return
 		is_repairing = value
 		queue_redraw()
+var _cover_tick := 0.0
+var _cutaway: ShaderMaterial
 var rally_point: Vector2 = Vector2.ZERO
 var def_data: Dictionary = {}
 
@@ -294,7 +296,30 @@ func _process(delta: float) -> void:
 		if _power_blink_cd > 0.0: queue_redraw()
 		_power_blink_cd = 0.0
 
+func _reveal_behind() -> void:
+	var bounds := get_selection_rect()
+	var opening := Rect2()
+	for unit: Unit in world_ref.nearby_units(position, _visual_size.y + 32.0):
+		if not unit.visible or unit.is_air or not unit.is_alive or unit.position.y >= position.y: continue
+		if not world_ref.allied(0, unit.team) and not world_ref.spotted(unit, 0): continue
+		var rect := unit.get_selection_rect()
+		if not bounds.intersects(rect): continue
+		opening = rect if not opening.has_area() else opening.merge(rect)
+	if not opening.has_area():
+		if _cutaway != null: _sprite.material = SpriteAtlas.detail_material
+		return
+	if _cutaway == null: _cutaway = SpriteAtlas.detail_material.duplicate()
+	_sprite.material = _cutaway
+	var mid := opening.get_center()
+	var reach := opening.size * 0.68 + Vector2(7, 8)
+	_cutaway.set_shader_parameter("cutaway", Vector4(mid.x, mid.y, reach.x, reach.y))
+
 func _update_damage(delta: float) -> void:
+	if visible and machinery != null and world_ref.animation_bounds.has_point(position):
+		_cover_tick -= delta
+		if _cover_tick <= 0:
+			_cover_tick = 0.085
+			_reveal_behind()
 	var health := get_hp_ratio()
 	var stage := 3 if health < 0.25 else 2 if health < 0.55 else 1 if health < 0.8 else 0
 	var tint := Color("906958") if stage == 3 else Color("c3b8a9") if stage == 2 else Color.WHITE

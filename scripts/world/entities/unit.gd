@@ -83,6 +83,10 @@ var drive_weight := 1.0
 var _drive_load := 0.0
 var _bank_heading := 0.0
 var _pose_time := 0.0
+var _light_tile := -1
+var _surface_version := -1
+var _surface_cell := Vector2i.MIN
+var _surface_tile := 0
 var impact_mark := Vector2.INF
 var yield_until := 0.0
 var order_mode: int = OrderMode.IDLE
@@ -109,6 +113,12 @@ var path: PackedVector2Array = PackedVector2Array()
 var path_idx: int = 0
 var _path_goal := Vector2.INF
 var _repath_timer: float = 0.0
+var _steer_left := 0.0
+var _steer_origin := Vector2.INF
+var _steer_force := Vector2.ZERO
+var _lane_waypoint := Vector2.INF
+var _lane_version := -1
+var _narrow := false
 var _scan_timer: float = 0.0
 var _scan_interval: float = 0.25
 var _repath_interval: float = 0.5
@@ -136,6 +146,7 @@ var _turret_sprite: Sprite2D
 var _turret_rest := Vector2.ZERO
 var _recoil := 0.0
 const BURST_INTERVAL := 0.14
+var _last_reload := 0.0
 var _burst_delay := 0.0
 var _prone := 0.0
 var _stride := 0.0
@@ -497,8 +508,16 @@ func can_target(enemy: EntityBase) -> bool:
 func order_attack(enemy: EntityBase) -> void:
 	UnitOrders.order_attack(self, enemy)
 
+func terrain_tile() -> int:
+	var cell := Vector2i((position * BattleMap.INV_TS).floor())
+	if cell != _surface_cell or _surface_version != _map.version:
+		_surface_cell = cell
+		_surface_version = _map.version
+		_surface_tile = _map.get_tile(cell)
+	return _surface_tile
+
 func on_highland() -> bool:
-	return not _is_air_def and not _is_naval and _map.get_tile(_map.world_to_cell(position)) == GameData.TileType.HIGHLAND
+	return not _is_air_def and not _is_naval and terrain_tile() == GameData.TileType.HIGHLAND
 
 func field_sight() -> int:
 	return sight_range + (2 if on_highland() else 0)
@@ -567,6 +586,7 @@ func trigger_deploy() -> bool:
 	return UnitOrders.trigger_deploy(self)
 
 func _request_path(dest: Vector2) -> void:
+	_steer_left = 0.0
 	_path_goal = dest
 	_repath_timer = _repath_interval
 	path_idx = 0
@@ -591,7 +611,7 @@ func _request_path(dest: Vector2) -> void:
 func _follow_route(dest: Vector2, delta: float, moving_target := false) -> bool:
 	if (_path_goal != dest and not moving_target) or (_repath_timer <= 0.0 and (_path_goal != dest or path.is_empty())):
 		_request_path(dest)
-	return _step_along_path(delta)
+	return UnitMovement.step_along_path(self, delta)
 
 func _arrived() -> bool:
 	return not path.is_empty() and path_idx == path.size()
@@ -599,17 +619,14 @@ func _arrived() -> bool:
 func is_parachuting() -> bool:
 	return is_air and _is_para_type
 
-func _face_sprite(sprite: Sprite2D, angle: float) -> void:
-	UnitVisuals.face_sprite(sprite, angle)
-
 func _draw_rotor() -> void:
 	UnitVisuals.draw_rotor(_rotor)
 
 func deck_muzzle(origin: Vector2) -> Vector2:
 	return UnitVisuals.deck_muzzle(self, origin)
 
-func _update_fleet(delta: float, moved: bool) -> void:
-	UnitVisuals.update_fleet(self, delta, moved)
+func is_batched_aircraft() -> bool:
+	return entity_id == "sky_trooper" or entity_id == "kirov"
 
 func hits_hull(world_pos: Vector2) -> bool:
 	for sprite: Sprite2D in [_hull_sprite, _turret_sprite]:
@@ -666,27 +683,32 @@ func _physics_process(delta: float) -> void:
 		return
 	delta = _advance_status(delta)
 	if delta <= 0.0: return
-	_resume_orders(delta)
+	if order_mode == OrderMode.IDLE or order_mode == OrderMode.ATTACK_TARGET or not passengers.is_empty():
+		_resume_orders(delta)
 	var pending := _burst_delay > 0.0
 	var previous_speed := _ground_speed
 	var moved := _run_order(delta)
-	if can_crush and visible and not is_air and not _is_naval and not cloaked:
-		if previous_speed == 0.0 and moved and _exit_time <= 0.0 and _fx._visible_rect().has_point(position):
+	if can_crush or can_cloak: _apply_movement_effects(delta, moved)
+	if _side != _player_side or can_cloak or not visible: _update_visibility(delta)
+	var on_screen := visible and world_ref.animation_bounds.has_point(position)
+	if on_screen and can_crush and not is_air and not _is_naval and not cloaked:
+		if previous_speed == 0.0 and moved and _exit_time <= 0.0:
 			_fx.spawn_smoke(position - Vector2.from_angle(_hull_angle) * radius, false, false, 4.0, 0.52)
 		elif previous_speed > move_speed * 0.42 and (not moved or _ground_speed <= move_speed * 0.42):
 			_fx.brake_dust(position, Vector2.from_angle(_hull_angle))
-	if not moved: _ground_speed = 0.0
+	if not moved:
+		_ground_speed = 0.0
+		_steer_left = 0.0
 	if pending: _burst_delay = maxf(0.0, _burst_delay - delta)
-	_apply_movement_effects(delta, moved)
-	_update_visibility(delta)
 	_pose_time += delta
-	if selected or _exit_time > 0 or _pose_time >= 0.24 or (visible and world_ref.animation_bounds.has_point(position)):
+	if _exit_time > 0 or _pose_time >= 0.48 or on_screen:
 		_update_facing(_pose_time, moved)
 		_pose_time = 0.0
 
 func _advance_status(delta: float) -> float:
-	_prone = maxf(0.0, _prone - delta)
-	if not _is_wing: advance_cooldown(delta)
+	if _prone > 0: _prone = maxf(0.0, _prone - delta)
+	if not _is_wing:
+		if _fire_cd != 0: advance_cooldown(delta)
 	elif not landed and _fire_cd > 0.0: _begin_return(true)
 	if controlled_unit != null: check_control_link()
 	if _repath_timer > 0.0: _repath_timer = maxf(0.0, _repath_timer - delta)
@@ -741,7 +763,7 @@ func _resume_orders(delta: float) -> void:
 	if is_repair_vehicle(): Logistics.service(self, delta)
 
 func _run_order(delta: float) -> bool:
-	if is_parachuting():
+	if is_air and _is_para_type:
 		_descend(delta)
 	elif _is_wing and _flight(delta):
 		if not landed or fuel < MAX_FUEL or _fire_cd > 0.0:
@@ -788,6 +810,14 @@ func _apply_movement_effects(delta: float, moved: bool) -> void:
 			_crush_cd = 0.0
 
 func _update_facing(delta: float, moved: bool) -> void:
+	if not is_air:
+		var tile := terrain_tile()
+		if tile != _light_tile:
+			_light_tile = tile
+			_hull_sprite.modulate = _map.reflected_light(_surface_cell)
+			if not is_infantry and not _is_drone:
+				_hull_sprite.modulate *= Color.WHITE.lerp(get_team_color(), 0.085)
+			if _turret_sprite: _turret_sprite.modulate = _hull_sprite.modulate
 	if _deploy_progress != float(deployed):
 		_deploy_progress = move_toward(_deploy_progress, float(deployed), delta / (0.7 if deployed else 0.5))
 		queue_redraw()
@@ -795,7 +825,7 @@ func _update_facing(delta: float, moved: bool) -> void:
 		_weld_left = maxf(0.0, _weld_left - delta)
 		queue_redraw()
 	if _is_fleet:
-		_update_fleet(delta, moved)
+		UnitVisuals.update_fleet(self, delta, moved)
 	else:
 		if _exit_time > 0.0: UnitVisuals.advance_exit(self, delta)
 		if not is_air and visible:
@@ -806,11 +836,11 @@ func _update_facing(delta: float, moved: bool) -> void:
 			_last_hull_angle = _hull_angle
 			var old_frame := _hull_sprite.frame
 			var old_flip := _hull_sprite.flip_h
-			_face_sprite(_hull_sprite, _hull_angle)
+			UnitVisuals.face_sprite(_hull_sprite, _hull_angle)
 			if old_frame != _hull_sprite.frame or old_flip != _hull_sprite.flip_h: queue_redraw()
 	if _turret_sprite != null and _turret_angle != _last_turret_angle:
 		_last_turret_angle = _turret_angle
-		_face_sprite(_turret_sprite, _turret_angle)
+		UnitVisuals.face_sprite(_turret_sprite, _turret_angle)
 
 func _update_visibility(delta: float) -> void:
 	if _side != _player_side:
@@ -938,7 +968,7 @@ func _process_combat_and_move(delta: float) -> bool:
 		if _is_cutter and order_mode == OrderMode.PATROL and not _depth_weapon.is_empty() and _fire_cd <= 0.0 and not _fx.has_sortie(self):
 			var plane := _fx.launch_sortie(self, position, self, position, _depth_weapon.damage * _vet_dmg_mult, false)
 			plane.patrol_time = 0.001
-		_acquire_enemy(w)
+		if target_entity != null or _scan_timer <= 0.0: _acquire_enemy(w)
 		if target_entity != null: return _engage_enemy(w, delta)
 	return _advance_route(delta)
 
@@ -1027,8 +1057,7 @@ func _acquire_enemy(w: Dictionary) -> void:
 			_scan_timer = 0.0
 	if target_entity == null and _scan_timer <= 0.0:
 		_scan_timer = _scan_interval * (1.4 if order_mode == OrderMode.IDLE and not selected else 1.0)
-		var scan_r := field_range(maxf(_aw_range, _aa_range))
-		if order_mode not in [OrderMode.IDLE, OrderMode.MOVE]: scan_r = guard_radius()
+		var scan_r := field_range(maxf(_aw_range, _aa_range)) if order_mode == OrderMode.IDLE or order_mode == OrderMode.MOVE or order_mode == OrderMode.FOLLOW else guard_radius()
 		target_entity = world_ref.find_best_target(position, scan_r, team, false, w, self)
 		focus_armor = ""
 		if target_entity != null: _repath_timer = 0.0
@@ -1070,7 +1099,7 @@ func _engage_enemy(w: Dictionary, delta: float) -> bool:
 func _advance_route(delta: float) -> bool:
 	if order_mode == OrderMode.MOVE or order_mode == OrderMode.ATTACK_MOVE or order_mode == OrderMode.PATROL:
 		var moved := _follow_route(target_pos, delta)
-		if _arrived():
+		if path_idx > 0 and path_idx == path.size():
 			if order_mode == OrderMode.PATROL and orders.is_empty():
 				var prev := target_pos
 				target_pos = patrol_end
@@ -1153,7 +1182,8 @@ func _aim_and_fire_pos(aim_pos: Vector2, w: Dictionary, delta: float, target: En
 			if follow_up:
 				base_dmg *= 0.35
 			else:
-				_fire_cd += cd * _vet_cd_mult
+				_last_reload = cd * _vet_cd_mult
+				_fire_cd += _last_reload
 				if vet_rank >= 2 and w.proj_type in ["shell", "dual_shell"] and entity_id in ["grizzly_tank", "rhino_tank", "type99", "apocalypse_tank", "tank_destroyer"]:
 					_burst_delay = BURST_INTERVAL
 			var muzzle: Vector2 = position + Vector2.from_angle(active_ang) * (radius + 2.0)

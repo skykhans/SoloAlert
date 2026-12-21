@@ -6,7 +6,7 @@ const NAVAL_FX := preload("res://art/naval_fx.png")
 const TRACERS := [Color("ffce66"), Color("ff863c"), Color("71e6ff")]
 const FXRenderer := preload("res://scripts/world/entities/fx_renderer.gd")
 
-var world_ref: Node = null
+var world_ref: BattleWorld
 
 const DeckPlane := preload("res://scripts/world/entities/deck_plane.gd")
 
@@ -357,10 +357,11 @@ func _over_water(pos: Vector2) -> bool:
 	return map.get_tile(map.world_to_cell(pos)) in [GameData.TileType.WATER, GameData.TileType.POOL]
 
 func cannon_blast(muzzle: Vector2, direction: Vector2, height: float, heavy: bool) -> void:
-	if not _visible_rect().has_point(muzzle) or _tracks.size() >= 318: return
+	if not _visible_rect().has_point(muzzle): return
 	_spawn_burst(muzzle + Vector2.UP * height, 28 if heavy else 19, 0.14, false)
 	spawn_smoke(muzzle + Vector2.UP * height + direction * 6.0, false, false, 6.0 if heavy else 4.0, 0.56)
 	_smokes.back().vel += direction * 28.0
+	if _tracks.size() >= 318: return
 	for side in [-1, 1]:
 		var spread: Vector2 = (direction.orthogonal() * side - direction * 0.4) * (32 if heavy else 22)
 		_tracks.append({"pos":muzzle, "dust":spread, "life":0.46, "heavy":false})
@@ -386,7 +387,7 @@ func phase_shift(u: Unit, departure: Vector2, arrival: Vector2) -> void:
 	for point: Vector2 in [departure, arrival]:
 		if not world_ref.fog_of_war.is_world_visible(point): continue
 		_echoes.append({"pos":point, "arrival":point == arrival, "texture":sprite.texture,
-			"src":Rect2(Vector2(sprite.frame_coords) * size, size), "dest":sprite.get_rect(),
+			"src":sprite.region_rect if sprite.region_enabled else Rect2(Vector2(sprite.frame_coords) * size, size), "dest":sprite.get_rect(),
 			"scale":sprite.scale * Vector2(-1 if sprite.flip_h else 1, 1), "life":0.42})
 
 func armor_hit(unit: Unit, impact: Vector2) -> void:
@@ -417,7 +418,7 @@ func leave_wreck(u: Unit) -> void:
 	var sprite := u._hull_sprite
 	var size := sprite.texture.get_size() / Vector2(sprite.hframes, sprite.vframes)
 	var scale := sprite.scale * Vector2(-1 if sprite.flip_h else 1, 1)
-	_wrecks.append({"pos":u.position, "texture":sprite.texture, "src":Rect2(Vector2(sprite.frame_coords) * size, size),
+	_wrecks.append({"pos":u.position, "texture":sprite.texture, "src":sprite.region_rect if sprite.region_enabled else Rect2(Vector2(sprite.frame_coords) * size, size),
 		"scale":scale, "dest":sprite.get_rect(), "infantry":u.is_infantry, "life":2.0 if u.is_infantry else 7.0})
 
 func lose_hull(u: Unit) -> void:

@@ -537,8 +537,7 @@ func on_left_press(mb: InputEventMouseButton) -> void:
 				var squad := get_selected_units()
 				var slots := formation_slots(squad, center)
 				for unit: Unit in slots:
-					unit.stance = Unit.Stance.GUARD
-					unit.issue(Unit.OrderMode.ATTACK_MOVE, slots[unit], mb.shift_pressed)
+					unit.issue(Unit.OrderMode.GUARD, slots[unit], mb.shift_pressed)
 				order_feedback(center, squad.size(), slots.size(), squad.size() - slots.size())
 			else:
 				follow_order(post as Unit, mb.shift_pressed)

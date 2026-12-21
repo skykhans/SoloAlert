@@ -14,6 +14,18 @@ const _WEAPON_NAMES := {
 }
 const _POWERED_TECH := {"sensor": true, "shroud_generator": true, "cloning_center": true, "ore_purifier": true}
 
+static func assignment(u: Unit) -> String:
+	var task := u.tr("TASK_" + Unit.OrderMode.keys()[u.order_mode])
+	if u.returning: task = u.tr("TASK_RETURN")
+	var target := u.target_entity
+	if is_instance_valid(target) and target.is_alive and target.visible and not u.world_ref.allied(target.team, u.team) and u.world_ref.spotted(target, u.team):
+		task += "  ▸  " + target.display_name
+	if u._aw_valid:
+		var duration := u._last_reload if u._last_reload > 0.0 else u._aw_cooldown * u._vet_cd_mult
+		var loaded := clampi(floori(100.0 * (1.0 - u._fire_cd / duration)), 0, 100)
+		task += u.tr("TASK_RELOAD") % loaded
+	return task
+
 static func refresh(world_ref: BattleWorld, title_lbl: Label, detail_lbl: Label, deploy_btn: Button) -> bool:
 	var sel: Array[EntityBase] = []
 	for e in world_ref.selected_entities:

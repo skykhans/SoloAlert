@@ -15,6 +15,12 @@ func _ready() -> void:
 	if FileAccess.file_exists(FILE):
 		config.load(FILE)
 	bindings = option("keys", {})
+	# An older custom binding may already use a new command's default key.
+	for action in [KEY_M, KEY_Y, KEY_F4]:
+		if bindings.has(action) or not bindings.values().has(action): continue
+		var free_key: int = bindings.find_key(action)
+		while bindings.values().has(free_key): free_key = bindings.find_key(free_key)
+		bindings[action] = free_key
 	if config.has_section_key("options", "volume"):
 		var volume: float = config.get_value("options", "volume")
 		config.set_value("options", "sfx_volume", volume)

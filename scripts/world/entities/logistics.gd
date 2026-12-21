@@ -59,30 +59,33 @@ static func board(unit: Unit, host: EntityBase) -> bool:
 	host.queue_redraw()
 	return true
 
-static func has_space(world: BattleWorld, cell: Vector2i, radius := 0.0) -> bool:
+static func has_space(world: BattleWorld, cell: Vector2i, radius := 0.0, preview := false) -> bool:
 	if not world.battle_map.is_walkable_tile(cell): return false
 	var pos := world.battle_map.cell_to_world(cell)
 	for unit in world.nearby_units(pos, maxf(24.0, radius + world.spatial.max_unit_radius)):
 		if unit.is_air and not unit.is_parachuting(): continue
+		if preview and not world.spotted(unit, 0): continue
 		var clearance := radius + unit.radius if radius > 0.0 else 24.0
 		if unit.position.distance_squared_to(pos) < clearance * clearance: return false
 	return true
 
 static func exit_cells(building: Building) -> Array[Vector2i]:
+	return footprint_exits(building.grid_origin, building.grid_size)
+
+static func footprint_exits(origin: Vector2i, size: Vector2i) -> Array[Vector2i]:
 	var cells: Array[Vector2i] = []
-	for x in building.grid_size.x:
-		cells.append(building.grid_origin + Vector2i(x, building.grid_size.y))
-		cells.append(building.grid_origin + Vector2i(x, -1))
-	for y in building.grid_size.y:
-		cells.append(building.grid_origin + Vector2i(building.grid_size.x, y))
-		cells.append(building.grid_origin + Vector2i(-1, y))
+	for x in size.x:
+		cells.append(origin + Vector2i(x, size.y))
+		cells.append(origin + Vector2i(x, -1))
+	for y in size.y:
+		cells.append(origin + Vector2i(size.x, y))
+		cells.append(origin + Vector2i(-1, y))
 	return cells
 
-static func launch_position(dock: Building, radius: float) -> Vector2:
-	var world: BattleWorld = dock.world_ref
+static func launch_position(world: BattleWorld, origin: Vector2i, size: Vector2i, radius: float, preview := false) -> Vector2:
 	var map := world.battle_map
 	var cells: Array[Vector2i] = []
-	for cell in exit_cells(dock):
+	for cell in footprint_exits(origin, size):
 		if map.water_passable(cell, false): cells.append(cell)
 	var start := 0
 	for layer in 3:
@@ -91,7 +94,8 @@ static func launch_position(dock: Building, radius: float) -> Vector2:
 			var pos := map.cell_to_world(cells[i])
 			var free := true
 			for ship in world.nearby_units(pos, radius + world.spatial.max_unit_radius):
-				if ship.is_naval() and ship.position.distance_squared_to(pos) < (radius + ship.radius) * (radius + ship.radius):
+				if not ship.is_naval() or (preview and not world.spotted(ship, 0)): continue
+				if ship.position.distance_squared_to(pos) < (radius + ship.radius) * (radius + ship.radius):
 					free = false
 					break
 			if free: return pos

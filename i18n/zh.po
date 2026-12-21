@@ -634,7 +634,7 @@ msgid "MENU_TROOPS"
 msgstr "初始步兵"
 
 msgid "ORDER_ALLY_REQUIRED"
-msgstr "请选择己方或盟友的单位作为跟随目标"
+msgstr "点击友军单位护送，或点击友方建筑、地面驻防"
 
 msgid "ORDER_ARMY"
 msgstr "全军集结: %d 个作战单位 (再按聚焦镜头)"
@@ -1327,7 +1327,7 @@ msgid "SETTINGS_FULLSCREEN"
 msgstr "全屏显示"
 
 msgid "SETTINGS_KEY_HINT"
-msgstr "可绑定字母、空格、F1–F3。Ctrl + 模板键保存当前部队生产队列。"
+msgstr "可绑定字母、空格、F1–F6。Ctrl + 模板键保存当前部队生产队列。"
 
 msgid "SETTINGS_KEY_PROMPT"
 msgstr "请按新键 · "
@@ -1508,3 +1508,57 @@ msgstr "自动撤修血量"
 
 msgid "NO_ATTENTION"
 msgstr "没有符合条件的目标"
+
+msgid "TASK_IDLE"
+msgstr "待命"
+
+msgid "TASK_MOVE"
+msgstr "移动"
+
+msgid "TASK_ATTACK_MOVE"
+msgstr "强攻前进"
+
+msgid "TASK_ATTACK_TARGET"
+msgstr "集火"
+
+msgid "TASK_HARVEST"
+msgstr "采矿"
+
+msgid "TASK_RETURN_ORE"
+msgstr "交矿"
+
+msgid "TASK_CAPTURE_OR_REPAIR"
+msgstr "进驻"
+
+msgid "TASK_REPAIR_BRIDGE"
+msgstr "修桥"
+
+msgid "TASK_GUARD"
+msgstr "驻防"
+
+msgid "TASK_FOLLOW"
+msgstr "护送"
+
+msgid "TASK_BOARD"
+msgstr "登乘"
+
+msgid "TASK_PATROL"
+msgstr "巡逻"
+
+msgid "TASK_ATTACK_GROUND"
+msgstr "对地攻击"
+
+msgid "TASK_CHARGE"
+msgstr "供电"
+
+msgid "TASK_SERVICE"
+msgstr "抢修"
+
+msgid "TASK_SEEK_SERVICE"
+msgstr "撤修"
+
+msgid "TASK_RETURN"
+msgstr "返航"
+
+msgid "TASK_RELOAD"
+msgstr "   ·   装填 %d%%"

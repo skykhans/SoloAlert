@@ -47,6 +47,9 @@ static func build_sprites(u: Unit, world: Node) -> void:
 	if not u.is_infantry and not u._is_drone and not u._is_fleet:
 		u._hull_sprite.material = SpriteAtlas.drive_materials[SpriteAtlas.DRIVE_FRAMES if u._wheels else 0]
 	u.add_child(u._hull_sprite)
+	if u.is_batched_aircraft():
+		# Keep the sprite transform and alpha mask for pixel picking.
+		u._hull_sprite.self_modulate.a = 0.0
 	if u.entity_id == "transport_heli":
 		u._rotor = Node2D.new()
 		u._rotor.draw.connect(u._draw_rotor)
@@ -74,6 +77,7 @@ static func build_sprites(u: Unit, world: Node) -> void:
 		u.add_child(u._disguise_sprite)
 
 static func face_sprite(sprite: Sprite2D, angle: float) -> void:
+	if sprite.region_enabled: return
 	if sprite.hframes == 8:
 		sprite.frame = SpriteAtlas.heading(angle)
 		return
@@ -165,18 +169,23 @@ static func advance_exit(u: Unit, delta: float) -> void:
 static func update_ground(u: Unit, delta: float, moved: bool) -> void:
 	var travel := (u.move_speed if u._exit_time > 0 else u._ground_speed) * delta
 	if u.is_infantry:
-		if u.swimming():
+		if u._is_tanya and u.swimming():
 			u._stride = fposmod(u._stride + delta * 6.0, TAU)
-			u._hull_sprite.frame = 0
+			u._hull_sprite.hframes = 1
+			u._hull_sprite.vframes = 1
 			u._hull_sprite.rotation = 0.0
 			u._hull_sprite.position.y = 6.0 + sin(u._stride)
 			u._hull_sprite.region_enabled = true
-			var sheet := u._hull_sprite.texture.get_size()
-			u._hull_sprite.region_rect = Rect2(Vector2.ZERO, Vector2(sheet.x, sheet.y * 0.62))
+			var frame := u._hull_sprite.texture.get_size() / Vector2(SpriteAtlas.POSES, 8)
+			var row := posmod(roundi(u._hull_angle * 8.0 / TAU), 8)
+			u._hull_sprite.region_rect = Rect2(Vector2(0, row * frame.y), frame * Vector2(1, 0.62))
 			u.queue_redraw()
 			return
 		if u._is_tanya and u._hull_sprite.region_enabled:
 			u._hull_sprite.region_enabled = false
+			u._hull_sprite.hframes = SpriteAtlas.POSES
+			u._hull_sprite.vframes = 8
+			u._last_hull_angle = NAN
 			u._hull_sprite.position = Vector2.ZERO
 			u.queue_redraw()
 		var pose := 0
@@ -191,7 +200,8 @@ static func update_ground(u: Unit, delta: float, moved: bool) -> void:
 		if u._hull_sprite.frame_coords.x != pose:
 			u._hull_sprite.frame_coords = Vector2i(pose, u._hull_sprite.frame_coords.y)
 		var breath := sin(u.world_ref.elapsed_time * 2.8 + float(u.get_instance_id() % 13)) * 0.34 if pose == 0 else 0.0
-		u._hull_sprite.position = u._exit_offset + Vector2(-cos(u._hull_angle) * u._recoil * 10.0, breath)
+		if u._recoil > 0 or pose == 0 or u._hull_sprite.position != u._exit_offset:
+			u._hull_sprite.position = u._exit_offset + Vector2(-cos(u._hull_angle) * u._recoil * 10.0, breath)
 	elif not u._is_drone and not u.cloaked:
 		var speed := u._ground_speed / maxf(1, u.move_speed) if moved else 0.0
 		var pitch := clampf((u._drive_load - speed) * 0.16, -0.054, 0.054)
@@ -272,10 +282,6 @@ static func draw_unit(u: Unit) -> void:
 		u.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(-extent, extent * 2.0), false, Color("0a1016ac"))
 		u.draw_set_transform(Vector2.ZERO)
 
-	if u.impact_mark != Vector2.INF and u.hp < u.max_hp and not u.cloaked:
-		var dent := u.impact_mark.rotated(u._hull_angle) - Vector2(0, u._sprite_lift)
-		u.draw_circle(dent + Vector2.DOWN, 2.1, Color("fdc893ad"))
-		u.draw_circle(dent, 1.9, Color("100d0cde"))
 	if u._deploy_progress > 0:
 		var t := smoothstep(0, 1, u._deploy_progress)
 		var anchor := Vector2.ZERO if u.deployed else u._deploy_origin - u.position

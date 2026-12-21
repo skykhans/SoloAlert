@@ -38,6 +38,7 @@ class TargetSearch:
 	var unit_weight: float
 	var pref_veh: bool
 	var min_score_factor: float
+	var can_reverse: bool
 	var shooter_idle: bool
 	var multi_weapon: bool
 	var fog_on: bool
@@ -75,7 +76,8 @@ class TargetSearch:
 		unit_weight = 0.75 if prefer_units else 0.90
 		pref_veh = bool(weapon.get("prefer_vehicles", false))
 		min_score_factor = unit_weight * (0.25 if pref_veh else 1.0)
-		shooter_idle = shooter != null and shooter.order_mode == Unit.OrderMode.IDLE
+		shooter_idle = shooter != null and shooter.order_mode in [Unit.OrderMode.IDLE, Unit.OrderMode.FOLLOW]
+		can_reverse = shooter != null and shooter._aw_min_range > 0 and not shooter._is_naval and shooter.order_mode in [Unit.OrderMode.GUARD, Unit.OrderMode.PATROL, Unit.OrderMode.ATTACK_MOVE]
 		multi_weapon = shooter != null and shooter._has_alt_weapon
 		fog_on = world.fog_of_war.fog_enabled
 		obs_is_player_ally = world.allied(my_team, 0)
@@ -149,9 +151,7 @@ class TargetSearch:
 			if u._side == my_side or not u.is_alive or u.incoming_damage >= u.hp:
 				continue
 			var upos: Vector2 = u.position
-			var ox: float = fx - upos.x
-			var oy: float = fy - upos.y
-			var d2: float = ox * ox + oy * oy
+			var d2 := from_pos.distance_squared_to(upos)
 			if d2 > r2:
 				continue
 			if d2 * min_score_factor >= best_score:
@@ -161,7 +161,7 @@ class TargetSearch:
 			if multi_weapon:
 				var active := shooter.get_active_weapon(u)
 				var active_min: float = active.get("min_range", 0.0)
-				if d2 < active_min * active_min:
+				if d2 < active_min * active_min and not can_reverse:
 					continue
 				var reach := shooter.field_range(active.get("range", max_range))
 				needs_chase = d2 > reach * reach
@@ -170,7 +170,7 @@ class TargetSearch:
 				if not u.can_be_hit_by(active) or not shooter.has_firing_line(u, active):
 					continue
 			else:
-				if d2 < w_min2:
+				if d2 < w_min2 and not can_reverse:
 					continue
 				needs_chase = shooter != null and d2 > w_reach2
 				if needs_chase and shooter_idle:
@@ -235,15 +235,13 @@ class TargetSearch:
 					if not b.can_be_hit_by(weapon):
 						continue
 					var bpos: Vector2 = b.position
-					var bx_d: float = fx - bpos.x
-					var by_d: float = fy - bpos.y
-					var cd2: float = bx_d * bx_d + by_d * by_d
+					var cd2 := from_pos.distance_squared_to(bpos)
 					var max_bd: float = max_range + b.radius
 					if cd2 > max_bd * max_bd:
 						continue
 					var center_dist: float = sqrt(cd2)
 					var dist: float = maxf(0.0, center_dist - b.radius)
-					if w_min > 0.0 and center_dist < w_min:
+					if w_min > 0.0 and center_dist < w_min and not can_reverse:
 						continue
 					var needs_chase: bool = shooter != null and dist > w_reach
 					if needs_chase and shooter_idle:

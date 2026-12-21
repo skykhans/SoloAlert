@@ -107,6 +107,8 @@ static func draw_surface(fx: Node2D) -> void:
 		var alpha := smoothstep(0.0, 5.0, c.life)
 		var size := Vector2.ONE * float(c.radius) * 3.2
 		surface.draw_texture_rect(fx._crater_tex, Rect2(c.pos - size * 0.5, size), false, Color(Color.WHITE, alpha))
+	var treads := PackedVector2Array()
+	var colors := PackedColorArray()
 	for mark in fx._tracks:
 		if not vis.has_point(mark.pos): continue
 		var age: float = (3.0 if mark.heavy else 0.46) - mark.life
@@ -120,8 +122,13 @@ static func draw_surface(fx: Node2D) -> void:
 			surface.draw_texture_rect_region(NAVAL_FX, Rect2(center - size * 0.5, size), Rect2(640,800,160,160), Color(dust, 0.58 * (1 - t)))
 		if not mark.heavy: continue
 		var tint := Color(track, mark.life * 0.085)
-		surface.draw_line(mark.pos + mark.offset, mark.end + mark.offset, tint, 4.0)
-		surface.draw_line(mark.pos - mark.offset, mark.end - mark.offset, tint, 4.0)
+		treads.append(mark.pos + mark.offset)
+		treads.append(mark.end + mark.offset)
+		treads.append(mark.pos - mark.offset)
+		treads.append(mark.end - mark.offset)
+		colors.append(tint)
+		colors.append(tint)
+	if not treads.is_empty(): surface.draw_multiline_colors(treads, colors, 4.0)
 	for wreck in fx._wrecks:
 		if not vis.has_point(wreck.pos): continue
 		if wreck.has("heading"):

@@ -22,6 +22,7 @@ var _pixels: PackedByteArray
 var _last_map_ver: int = -1
 var _last_fog_ver: int = -1
 var _last_fog_enabled: bool = true
+var _radar_tick := 0.0
 var _refresh_timer: float = 0.0
 var _sweep_angle: float = 0.0
 var _dragging: bool = false
@@ -68,7 +69,10 @@ func _process(delta: float) -> void:
 		_refresh_timer = 0.0
 		if world_ref != null and not world_ref.team_state.is_empty() and (world_ref.spectating or world_ref.is_radar_online(GameData.Team.PLAYER)):
 			_refresh_pixels()
-	queue_redraw()
+	_radar_tick += delta
+	if _radar_tick >= 1.0 / 15.0:
+		_radar_tick = fmod(_radar_tick, 1.0 / 15.0)
+		queue_redraw()
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
@@ -203,6 +207,7 @@ func _draw() -> void:
 	var scale_to_map := Vector2(sx, sy)
 	var dot_colors := _unit_dot_colors
 	var dot_n := dot_colors.size()
+	var battles := {}
 	for u in world_ref.units:
 		if not u.is_alive or not u.visible:
 			continue
@@ -212,13 +217,22 @@ func _draw() -> void:
 			team_idx = int(u.disguise.team)
 		var dot_col: Color = dot_colors[world_ref.color_index(team_idx)] if (team_idx >= 0 and team_idx < dot_n) else u.get_team_color().lightened(0.28)
 		var point := u.position * scale_to_map
+		if u._hit_flash > 0.0 and team_idx == u.team:
+			var zone := Vector2i(point / 15.0)
+			if not battles.has(zone): battles[zone] = point
 		if u.is_air:
 			draw_line(point + Vector2(-3, 2), point + Vector2(0, -2), dot_col, 1.6)
 			draw_line(point + Vector2(3, 2), point + Vector2(0, -2), dot_col, 1.6)
 		elif u._is_naval:
 			draw_rect(Rect2(point - Vector2(3, 1), Vector2(6, 2)), dot_col)
+		elif u.is_infantry:
+			draw_circle(point, 1.35, dot_col)
+		elif u.can_harvest:
+			draw_arc(point, 2.5, 0, TAU, 4, dot_col, 1.6)
 		else:
-			draw_circle(point, 1.65, dot_col)
+			draw_rect(Rect2(point - Vector2(2, 2), Vector2(4, 4)), dot_col)
+	for center: Vector2 in battles.values():
+		draw_arc(center, 7.0, 0, TAU, 16, Color("ffb04dc4"), 1.6)
 
 	for item in world_ref.events.crates:
 		draw_circle(Vector2(item.pos.x * sx, item.pos.y * sy), 2.5, Color.GOLD)

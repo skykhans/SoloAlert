@@ -38,7 +38,7 @@ var is_alive: bool = true:
 		if prev and not value and _registered and world_ref != null:
 			world_ref._unregister_entity(self)
 var radius: float = 16.0
-var world_ref: Node = null
+var world_ref: BattleWorld
 
 var vet_rank: int = 0:
 	set(value):
@@ -321,36 +321,8 @@ func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
 		draw_line(Vector2(x1, y1), Vector2(x1 - l, y1), col, 2.0)
 		draw_line(Vector2(x1, y1), Vector2(x1, y1 - l), col, 2.0)
 
-	if show_hp:
-		var compact := is_unit() and not highlighted
-		var bw: float = clampf(bar_width, 13.0, 18.0) if compact else maxf(20.0, bar_width)
-		var bh: float = 2.5 if compact else 4.0
-		var bx: float = -bw * 0.5
-		var by: float = -half_size.y - 8.0
-		if compact and (self as Unit).is_air:
-			by -= float(get_instance_id() % 3) * 3.5
-		draw_rect(Rect2(bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0), Color(0.05, 0.06, 0.08, 0.85))
-		if team != GameData.Team.NEUTRAL:
-			draw_rect(Rect2(bx - 4.0, by - 1.0, 3, bh + 2.0), get_team_color())
-		var hp_col := Color(0.22, 0.92, 0.30)
-		if ratio < 0.30:
-			hp_col = Color(0.96, 0.22, 0.18)
-		elif ratio < 0.60:
-			hp_col = Color(0.98, 0.78, 0.16)
-		draw_rect(Rect2(bx, by, bw * ratio, bh), hp_col)
-		if highlighted or bw >= 32.0:
-			var segments := clampi(roundi(bw / 6.0), 2, 12)
-			for i in range(1, segments):
-				draw_rect(Rect2(bx + roundf(bw * i / segments), by, 1, bh), Color(0, 0, 0, 0.55))
-
-		if vet_rank > 0:
-			var star_count: int = 1 if vet_rank == 1 else 3
-			var star_col := Color(1.0, 0.88, 0.22) if vet_rank == 1 else Color(1.0, 0.48, 0.16)
-			for i in range(star_count):
-				var sx: float = bx + 3.0 + float(i) * 6.0
-				var sy: float = by - 10.0
-				draw_circle(Vector2(sx, sy), 2.3, Color(0.08, 0.06, 0.02))
-				draw_circle(Vector2(sx, sy), 1.6, star_col)
+	if show_hp and not is_unit():
+		draw_health(self, Vector2(0, -half_size.y - 8.0), maxf(20.0, bar_width), highlighted)
 
 	if iron_curtain_timer > 0.0:
 		var pulse: float = 0.55 + 0.35 * sin(Time.get_ticks_msec() * 0.015)
@@ -370,3 +342,31 @@ func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
 			var pip_pos := Vector2(start_x + float(i) * step, py)
 			var filled: bool = i < passengers.size()
 			draw_rect(Rect2(pip_pos - Vector2(2.0, 2.0), Vector2(4.0, 4.0)), Color(0.18, 0.96, 0.55) if filled else Color(0.22, 0.30, 0.38, 0.75), filled)
+
+func draw_health(layer: Node2D, anchor: Vector2, bw: float, highlighted: bool) -> void:
+	var ratio := get_hp_ratio()
+	var bx := anchor.x - bw * 0.5
+	var by := anchor.y
+	var bh := 2.5 if is_unit() and not highlighted else 4.0
+	layer.draw_rect(Rect2(bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0), Color(0.05, 0.06, 0.08, 0.85))
+	if team != GameData.Team.NEUTRAL:
+		layer.draw_rect(Rect2(bx - 4.0, by - 1.0, 3, bh + 2.0), get_team_color())
+	var hp_col := Color(0.22, 0.92, 0.30)
+	if ratio < 0.30:
+		hp_col = Color(0.96, 0.22, 0.18)
+	elif ratio < 0.60:
+		hp_col = Color(0.98, 0.78, 0.16)
+	layer.draw_rect(Rect2(bx, by, bw * ratio, bh), hp_col)
+	if highlighted or bw >= 32.0:
+		var segments := clampi(roundi(bw / 6.0), 2, 12)
+		for i in range(1, segments):
+			layer.draw_rect(Rect2(bx + roundf(bw * i / segments), by, 1, bh), Color(0, 0, 0, 0.55))
+
+	if vet_rank > 0:
+		var star_count: int = 1 if vet_rank == 1 else 3
+		var star_col := Color(1.0, 0.88, 0.22) if vet_rank == 1 else Color(1.0, 0.48, 0.16)
+		for i in range(star_count):
+			var sx: float = bx + 3.0 + float(i) * 6.0
+			var sy: float = by - 10.0
+			layer.draw_circle(Vector2(sx, sy), 2.3, Color(0.08, 0.06, 0.02))
+			layer.draw_circle(Vector2(sx, sy), 1.6, star_col)

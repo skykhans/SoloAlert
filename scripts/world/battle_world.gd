@@ -58,6 +58,7 @@ var spawn_points: Array[Vector2i] = []
 
 var ground_entities: Node2D
 var animation_bounds := Rect2()
+var unit_layer := preload("res://scripts/world/systems/unit_layer.gd").new()
 var tactical_overlay: TacticalOverlay
 var _sensor_warnings := {}
 
@@ -144,6 +145,8 @@ func _ready() -> void:
 	ground_entities.z_index = 10
 	ground_entities.y_sort_enabled = true
 	add_child(ground_entities)
+	battle_map.tile_layer.reparent(ground_entities)
+	battle_map.tile_layer.y_sort_enabled = true
 
 	fx = ProjectileFX.new()
 	fx.z_index = 30
@@ -153,6 +156,10 @@ func _ready() -> void:
 	fog_of_war = FogOfWar.new()
 	fog_of_war.z_index = 40
 	add_child(fog_of_war)
+
+	unit_layer.world = self
+	unit_layer.z_index = 36
+	add_child(unit_layer)
 
 	tactical_overlay = TacticalOverlay.new()
 	tactical_overlay.z_index = 50
@@ -426,6 +433,7 @@ func _clear_world() -> void:
 	_site_agents.clear()
 	_ai_obs_cache.clear()
 	spatial.clear()
+	unit_layer.reset()
 	selected_entities.clear()
 	control_groups.clear()
 
@@ -610,6 +618,7 @@ func _on_entity_team_changed(ent: EntityBase, old_t: int, new_t: int) -> void:
 		_register_building(b)
 	else:
 		var u := ent as Unit
+		u._light_tile = -1
 		_unregister_unit_from(u, old_t)
 		_register_unit(u)
 
@@ -808,7 +817,7 @@ func spawn_unit(t: int, u_id: String, pos: Vector2, origin_faction := "") -> Uni
 	u.died.connect(_on_entity_died)
 	ground_entities.add_child(u)
 	var phase: int = units.size() & 3
-	u._scan_interval = 0.205 + float(phase) * 0.015
+	u._scan_interval = 0.20 + float((units.size() * 5) % 13) * 0.0125
 	u._repath_interval = 0.41 + float(phase) * 0.03
 	u._scan_timer = (units.size() & 7) * 0.03125
 	units.append(u)
@@ -1177,6 +1186,8 @@ func _process(delta: float) -> void:
 		return
 	elapsed_time += delta
 	animation_bounds = fx._visible_rect(105.0)
+	animation_bounds.size.x -= RTSCamera.SIDEBAR_WIDTH / camera.zoom.x
+	unit_layer.refresh()
 	_ai_obs_cache.clear()
 	report.sample(self)
 	battle_map.advance_water_and_wind(elapsed_time)

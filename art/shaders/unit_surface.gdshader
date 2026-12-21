@@ -3,10 +3,15 @@ shader_type canvas_item;
 uniform float phase = 0.0;
 uniform bool wheels = false;
 uniform bool chassis = false;
+uniform bool instanced = false;
+uniform vec4 cutaway = vec4(0.0);
+varying vec2 world_pos;
 varying vec4 tint;
 
 void vertex() {
+	if (instanced) UV = INSTANCE_CUSTOM.xy + UV * INSTANCE_CUSTOM.zw;
 	tint = COLOR;
+	world_pos = (MODEL_MATRIX * vec4(VERTEX, 0.0, 1.0)).xy;
 }
 
 // Use the same orthographic projection as the 32-heading vehicle renders.
@@ -58,5 +63,9 @@ void fragment() {
 	}
 	vec3 detail = clamp(base.rgb - broad.rgb, vec3(-0.14), vec3(0.18));
 	paint += detail * (0.56 * broad.a);
+	if (cutaway.z > 0.0) {
+		vec2 d = (world_pos - cutaway.xy) / cutaway.zw;
+		base.a *= 0.26 + 0.74 * smoothstep(0.46, 1.0, dot(d,d));
+	}
 	COLOR = vec4(clamp(paint, vec3(0.0), vec3(1.0)), base.a) * tint;
 }

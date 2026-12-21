@@ -3,6 +3,7 @@ render_mode unshaded;
 
 uniform float field_time;
 uniform int climate;
+uniform sampler2D stock : filter_nearest, repeat_disable;
 varying float phase;
 
 // Ore, gems and trees in SpriteAtlas.TERRAIN_OBJECTS.
@@ -19,6 +20,8 @@ void vertex() {
 	} else {
 		// Anchor the scatter to the map, independent of camera and game RNG.
 		vec2 cell = floor(center / 32.0);
+		float fullness = textureLod(stock, (cell + vec2(1.5)) / vec2(textureSize(stock, 0)), 0.0).r;
+		VERTEX -= (local - 0.5) * 64.0 * 0.56 * (1.0 - fullness);
 		vec3 jitter = fract(sin(vec3(dot(cell, vec2(12.3, 45.1)), dot(cell, vec2(34.7, 8.9)), dot(cell, vec2(9.3, 27.5)))) * 4375.8) - 0.5;
 		VERTEX += jitter.xy * 10.0 + (local - 0.5) * 64.0 * jitter.z * 0.38;
 	}

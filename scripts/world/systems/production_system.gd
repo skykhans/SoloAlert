@@ -358,6 +358,20 @@ func production_speed(t: int, count: int) -> float:
 	var power_mult := 1.0 if world.has_sufficient_power(t) else 0.45
 	return (1.0 + (count - 1) * 0.25) * power_mult
 
+func order_speed(t: int, track: String, entry: Dictionary) -> float:
+	var producer := "con_yard" if track in GameData.STRUCTURE_TRACKS else GameData.producer_for(GameData.UNITS[entry.id])
+	var origin: String = "both" if entry.id in world.team_state[t].stolen_plans else entry.faction
+	return production_speed(t, world.count_building_type(t, producer, origin))
+
+func completion_times(t: int, track: String) -> Dictionary:
+	var estimates := {}
+	var seconds := 0.0
+	for entry in get_queue(t, track):
+		if entry.paused or (entry.paid < entry.cost and world.get_credits(t) == 0): break
+		seconds += (1.0 - entry.progress) * maxf(0.5, entry.duration) / order_speed(t, track, entry)
+		if not estimates.has(entry.id): estimates[entry.id] = ceili(seconds)
+	return estimates
+
 func process_queues(delta: float) -> void:
 	for t in world.team_state:
 		var state: Dictionary = world.team_state[t]
@@ -374,12 +388,8 @@ func process_queues(delta: float) -> void:
 			var q: Array = state.queues[track]
 			if q.is_empty() or q[0].paused: continue
 			var entry: Dictionary = q[0]
-			var producer := "con_yard" if track in GameData.STRUCTURE_TRACKS else GameData.producer_for(GameData.UNITS[entry.id])
-			var origin: String = "both" if entry.id in state.stolen_plans else entry.faction
-			if producer == "war_factory":
-				var factory: Building = factories[entry.factory] if entry.has("factory") else world.find_primary_building(t, producer, origin)
-				factory.producing = true
-			var speed := production_speed(t, world.count_building_type(t, producer, origin))
+			if entry.has("factory"): factories[entry.factory].producing = true
+			var speed := order_speed(t, track, entry)
 			var next := minf(1.0, entry.progress + delta * speed / maxf(0.5, entry.duration))
 			progress[track] = next
 			due[track] = maxi(0, floori(next * entry.cost) - int(entry.paid))
@@ -448,22 +458,37 @@ func _finish_order(t: int, track: String, q: Array, factory: Building) -> void:
 		world.hud_dirty.emit()
 
 func ground_exit(factory: Building, radius: float) -> Vector2:
-	var front := factory.position + Vector2(0.0, factory.get_pixel_half_size().y + 20.0)
+	return footprint_exit(factory.grid_origin, factory.grid_size, radius)
+
+func footprint_exit(origin: Vector2i, size: Vector2i, radius: float, preview := false) -> Vector2:
+	var front := (Vector2(origin) + Vector2(size.x * 0.5, size.y)) * BattleMap.TS + Vector2(0, 20)
 	var best := Vector2.INF
 	var distance := INF
-	for cell in EntityBase.Logistics.exit_cells(factory):
+	for cell in EntityBase.Logistics.footprint_exits(origin, size):
 		var point := world.battle_map.cell_to_world(cell)
 		var d := point.distance_squared_to(front)
-		if d >= distance or not EntityBase.Logistics.has_space(world, cell, radius): continue
+		if d >= distance or (preview and not world.fog_of_war.is_world_visible(point)): continue
+		if not EntityBase.Logistics.has_space(world, cell, radius, preview): continue
 		distance = d
 		best = point
 	return best
+
+func exit_lane(center: Vector2, start: Vector2, radius: float, preview := false) -> Vector2:
+	var forward := center.direction_to(start)
+	var map := world.battle_map
+	for angle in [0.0, 0.56, -0.56, 1.12, -1.12]:
+		var cell := map.world_to_cell(start + forward.rotated(angle) * 64.0)
+		var point := map.cell_to_world(cell)
+		if preview and not world.fog_of_war.is_world_visible(point): continue
+		if not EntityBase.Logistics.has_space(world, cell, radius, preview): continue
+		if map.can_walk_between(map.world_to_cell(start), cell): return point
+	return Vector2.INF
 
 func spawn_produced_unit(t: int, u_id: String, fac_b: Building) -> bool:
 	var prod_b_id := fac_b.entity_id
 	var spawn_world := fac_b.position
 	if prod_b_id == "dock":
-		spawn_world = EntityBase.Logistics.launch_position(fac_b, GameData.UNITS[u_id].radius)
+		spawn_world = EntityBase.Logistics.launch_position(world, fac_b.grid_origin, fac_b.grid_size, GameData.UNITS[u_id].radius)
 		if spawn_world == Vector2.INF: return false
 	elif not GameData.UNITS[u_id].get("is_air", false):
 		spawn_world = ground_exit(fac_b, GameData.UNITS[u_id].radius)
@@ -481,12 +506,8 @@ func spawn_produced_unit(t: int, u_id: String, fac_b: Building) -> bool:
 		u.position = u.parking_position()
 	if u.can_harvest: return true
 	if prod_b_id in ["war_factory", "barracks"] and not u.is_air and fac_b.rally_point == fac_b.default_rally_point():
-		var forward := fac_b.position.direction_to(spawn_world)
-		for angle in [0.0, 0.56, -0.56, 1.12, -1.12]:
-			var cell := world.battle_map.world_to_cell(spawn_world + forward.rotated(angle) * 64.0)
-			if not EntityBase.Logistics.has_space(world, cell, u.radius): continue
-			var point := world.battle_map.cell_to_world(cell)
-			if not u.can_travel_to(point): continue
+		var point := exit_lane(fac_b.position, spawn_world, u.radius)
+		if point != Vector2.INF:
 			u.order_move(point)
 			return true
 	if fac_b.rally_point == fac_b.position: return true

@@ -201,6 +201,18 @@ func portrait_image(id: String) -> Image:
 	var index: int = entry[1]
 	return sheet.get_region(Rect2i(Vector2i(index % 2, index / 2) * cell, cell))
 
+func inspection_image(portrait: String, id: String, faction: String, country: String) -> Image:
+	if portrait in PORTRAITS: return portrait_image(portrait)
+	if id in CREW or id in SUPPORT: return crew_portrait(id, faction)
+	if id in TRUCK_WIDTH: return _scaled_region(_get_sheet_image("field_units"), _truck_frame(TRUCK_WIDTH.keys().find(id), 1), faction, 314)
+	if id in FLEET_WIDTH:
+		var img := _fleet_portrait_image(_fleet_model(id, faction, id == "wing" and country == "韩国"))
+		return _paint_faction(img, faction) if faction == "china" else img
+	return vehicle_portrait(VEHICLE_ICONS.find(id))
+
+func vehicle_portrait(index: int) -> Image:
+	return _get_sheet_image("ground").get_region(Rect2i(1024 + index * 192, 3584, 192, 192))
+
 func get_icon(item_id: String, faction: String, country := "") -> Texture2D:
 	var black_eagle := item_id == "wing" and country == "韩国"
 	var key := item_id + "_" + faction + ("_black_eagle" if black_eagle else "")
@@ -210,7 +222,7 @@ func get_icon(item_id: String, faction: String, country := "") -> Texture2D:
 	var portrait := portrait_key(item_id, faction)
 	var index := VEHICLE_ICONS.find(item_id)
 	if index >= 0:
-		var icon := _get_sheet_image("ground").get_region(Rect2i(1024 + index * 192, 3584, 192, 192))
+		var icon := vehicle_portrait(index)
 		tex = _make_cameo_icon_from_images(icon, null, faction)
 	elif portrait in PORTRAITS and portrait not in FLEET_ICONS:
 		tex = _make_cameo_icon_from_images(portrait_image(portrait), null, faction)
@@ -452,11 +464,13 @@ const TRUCK_PX := 192
 # The side-view shovel crosses the regular first column boundary in field_units.
 const TRUCK_COLUMNS := [0, 320, 627, 940, 1254]
 
+func _truck_frame(row: int, column: int) -> Rect2i:
+	return Rect2i(TRUCK_COLUMNS[column], row * 314, TRUCK_COLUMNS[column + 1] - TRUCK_COLUMNS[column], 313).grow(-2)
+
 func _direction_strip(sheet: Image, row: int, faction: String) -> ImageTexture:
 	var strip := Image.create(4 * TRUCK_PX, TRUCK_PX, false, Image.FORMAT_RGBA8)
 	for i in 4:
-		var region := Rect2i(TRUCK_COLUMNS[i], row * 314, TRUCK_COLUMNS[i + 1] - TRUCK_COLUMNS[i], 313)
-		var img := _scaled_region(sheet, region.grow(-2), faction, TRUCK_PX)
+		var img := _scaled_region(sheet, _truck_frame(row, i), faction, TRUCK_PX)
 		strip.blit_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), Vector2i(i * TRUCK_PX, 0))
 	strip.generate_mipmaps()
 	return ImageTexture.create_from_image(strip)

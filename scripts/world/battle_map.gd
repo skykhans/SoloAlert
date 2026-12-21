@@ -40,10 +40,14 @@ const WATER_EXIT_OFFSETS := [Vector2i(0,-1), Vector2i(1,-1), Vector2i(2,0), Vect
 
 var _terrain_mask: Image
 var _terrain_texture: ImageTexture
+var _ore_stock: Image
+var _stock_texture: ImageTexture
+var _stock_dirty := false
 var _surface: Image
 var _ground: ImageTexture
 var tile_layer: TileMapLayer
 var _shore_overlay: Node2D
+var _streets := Node2D.new()
 var grid: PackedInt32Array = PackedInt32Array()
 var building_occ: PackedInt32Array = PackedInt32Array()
 var ore_amounts: Dictionary = {} # Vector2i -> int
@@ -85,6 +89,9 @@ func _ready() -> void:
 	_shore_overlay.z_index = 1
 	_shore_overlay.draw.connect(_draw_shore_overlay)
 	add_child(_shore_overlay)
+	_streets.hide()
+	_streets.draw.connect(_draw_district)
+	add_child(_streets)
 
 func advance_water_and_wind(seconds: float) -> void:
 	material.set_shader_parameter("field_time", seconds)
@@ -101,6 +108,9 @@ func setup_map(selected_map_id: String, seed_val: int = 1337, build_nav := true,
 	ore_rng.seed = seed_val ^ 0x38DA
 	side = map_size if map_size > 0 else size_for(map_id, 2)
 	if tile_layer != null and (_surface == null or _surface.get_width() != side):
+		_ore_stock = Image.create(side, side, false, Image.FORMAT_R8)
+		_stock_texture = ImageTexture.create_from_image(_ore_stock)
+		tile_layer.material.set_shader_parameter("stock", _stock_texture)
 		_surface = Image.create(side, side, true, Image.FORMAT_RGBA8)
 		_ground = ImageTexture.create_from_image(_surface)
 		_terrain_mask = Image.create(side, side, false, Image.FORMAT_RGBA8)
@@ -198,6 +208,25 @@ func set_tile(c: Vector2i, t: int) -> void:
 		ore_amounts[c] = 12
 	else:
 		ore_amounts.erase(c)
+	if tile_layer != null and t in [GameData.TileType.ORE, GameData.TileType.GEM]: _update_stock(c)
+
+func _update_stock(c: Vector2i) -> void:
+	if not _stock_dirty:
+		_stock_dirty = true
+		_upload_stock.call_deferred()
+	_ore_stock.set_pixelv(c, Color(float(ore_amounts[c]) / (12.0 if get_tile(c) == GameData.TileType.GEM else 14.0), 0, 0))
+
+func _upload_stock() -> void:
+	_stock_texture.update(_ore_stock)
+	_stock_dirty = false
+
+func reflected_light(cell: Vector2i) -> Color:
+	match get_tile(cell):
+		GameData.TileType.SNOW, GameData.TileType.ICE: return ambient * Color(0.97, 1.04, 1.13)
+		GameData.TileType.DUNE, GameData.TileType.DIRT: return ambient * Color(1.09, 1.01, 0.91)
+		GameData.TileType.GRASS, GameData.TileType.MARSH: return ambient * Color(0.97, 1.045, 0.96)
+		GameData.TileType.WATER: return ambient * Color(0.93, 1.01, 1.09)
+	return ambient
 
 func is_walkable_xy(x: int, y: int) -> bool:
 	if x < 0 or x >= side or y < 0 or y >= side:
@@ -461,6 +490,8 @@ func harvest_cell(c: Vector2i) -> int:
 	var val: int = GameData.GEM_UNIT_VALUE if t == GameData.TileType.GEM else GameData.ORE_UNIT_VALUE
 	var rem := int(ore_amounts[c]) - 1
 	ore_amounts[c] = rem
+	if rem > 0 and tile_layer != null:
+		_update_stock(c)
 	if rem <= 0:
 		set_tile(c, GameData.TileType.DIRT)
 	return val
@@ -542,6 +573,7 @@ func _regrow_ore() -> void:
 			if building_occ[spawner.y * side + spawner.x] == 0:
 				set_tile(spawner, GameData.TileType.ORE)
 				ore_amounts[spawner] = 8
+				if tile_layer: _update_stock(spawner)
 				continue
 		var regrown := false
 		for dy in range(-2, 3):
@@ -552,6 +584,7 @@ func _regrow_ore() -> void:
 					if grid[c.y * side + c.x] == GameData.TileType.DIRT and ore_rng.randf() < 0.16:
 						set_tile(c, GameData.TileType.ORE)
 						ore_amounts[c] = 8
+						if tile_layer: _update_stock(c)
 						regrown = true
 						break
 
@@ -664,6 +697,9 @@ func _sync_all_tiles() -> void:
 	terrain.set_shader_parameter("climate", climate)
 	tile_layer.material.set_shader_parameter("climate", climate)
 	_terrain_mask.fill(Color(0,0,0,0))
+	_streets.visible = map_id == "metro"
+	_streets.queue_redraw()
+	for deposit: Vector2i in ore_amounts: _update_stock(deposit)
 	tile_layer.clear()
 	for y in side:
 		var row := y * side
@@ -735,3 +771,40 @@ func _draw_shore_overlay() -> void:
 				layer.draw_rect(Rect2(post - Vector2(4, 4), Vector2(9, 12)), Color("242d32"))
 				layer.draw_rect(Rect2(post - Vector2(3, 5), Vector2(7, 6)), Color("b2b3a4"))
 			layer.draw_line(Vector2(-half.x, edge * TS * 2), Vector2(half.x, edge * TS * 2), Color("d9d2bca6"), 2)
+
+# Street furniture is anchored on the sidewalk so it never blocks navigation.
+func _draw_district() -> void:
+	var pen := _streets
+	var steel := Color("45505a")
+	var asphalt := Color("282e32")
+	for y in range(-2, 2):
+		for x in range(-2, 2):
+			var corner := Vector2(side * 0.5, side * 0.5) + Vector2(x, y) * (side / 8.4)
+			var p := (corner + Vector2(1.85, 1.85)) * TS
+			if not is_walkable_tile(world_to_cell(p)): continue
+			pen.draw_line(p, p + Vector2(22, 13), Color("0b151c5a"), 3)
+			pen.draw_rect(Rect2(p - Vector2(4, 5), Vector2(8, 8)), asphalt)
+			pen.draw_line(p, p + Vector2.UP * 36, steel, 4)
+			pen.draw_line(p - Vector2(1,0), p - Vector2(1,36), Color("a3aeae"), 1)
+			pen.draw_line(p - Vector2(0,36), p - Vector2(14,33), steel, 3)
+			pen.draw_rect(Rect2(p - Vector2(18,35), Vector2(9,5)), Color("ffe09c"))
+			pen.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(p - Vector2(30,48), Vector2(32,32)), false, Color("ffcb683f"))
+			for i in 2:
+				var a := p + Vector2(14, 10 - i * 6)
+				pen.draw_line(a, a + Vector2(69, 0), steel, 2)
+			for i in 6:
+				var post := p + Vector2(14 + i * 14, 0)
+				pen.draw_line(post, post + Vector2(0, 15), asphalt, 3)
+				pen.draw_circle(post, 1.6, Color("f0ae44"))
+			if (x+y) % 2 == 0: continue
+			var car := p + Vector2(40, 38)
+			pen.draw_set_transform(car, 0.14 * (y + 1))
+			pen.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(-24,-10,52,26), false, Color("101419d1"))
+			for wheel in [-12, 12]: pen.draw_rect(Rect2(wheel - 3, -8, 7, 18), asphalt)
+			pen.draw_rect(Rect2(-19,-9,38,16), Color("844c34"))
+			pen.draw_rect(Rect2(-18,-10,34,12), Color("bd8155"))
+			pen.draw_rect(Rect2(-13,-12,23,12), Color("23383f"))
+			pen.draw_rect(Rect2(-9,-13,13,11), Color("955738"))
+			pen.draw_line(Vector2(7,-11), Vector2(4,-5), Color("aac8ca"))
+			pen.draw_rect(Rect2(12,-9,6,10), steel)
+			pen.draw_set_transform(Vector2.ZERO)

@@ -147,6 +147,8 @@ func _draw() -> void:
 		for dy in range(sz.y):
 			for dx in range(sz.x):
 				_draw_placement_tile(origin + Vector2i(dx, dy), overall_ok)
+		if pending_build_id in ["war_factory", "barracks", "dock", "refinery", "service"] and world.fog_of_war.is_world_visible(center):
+			_draw_exit(pending_build_id, origin, sz, center)
 	elif cm == BattleWorld.CursorMode.SUPERWEAPON:
 		var nuke := world.selected_power == "nuclear_silo"
 		var col := Color(1.0, 0.30, 0.15) if nuke else Color(0.35, 0.85, 1.0)
@@ -178,6 +180,36 @@ func _draw() -> void:
 		draw_arc(mouse_world, BattleWorld.SUPPORT_RADIUS, 0.0, TAU, 36, Color(scol.r, scol.g, scol.b, 0.72), 2.2)
 		draw_circle(mouse_world, 10.0, Color(scol.r, scol.g, scol.b, 0.45))
 
+func _draw_exit(id: String, origin: Vector2i, size: Vector2i, center: Vector2) -> void:
+	var extent := Vector2(size) * BattleMap.TS
+	var start := center + Vector2.DOWN * extent.y * 0.32
+	var radius := float(GameData.UNITS.gi.radius if id == "barracks" else GameData.UNITS.grizzly_tank.radius)
+	var outlet := Vector2.INF
+	var end := Vector2.INF
+	if id == "dock":
+		start = center
+		radius = GameData.UNITS.cutter.radius
+		outlet = EntityBase.Logistics.launch_position(world, origin, size, radius, true)
+		if outlet != Vector2.INF and not world.fog_of_war.is_world_visible(outlet): return
+		end = outlet
+	else:
+		if id in ["war_factory", "barracks"]:
+			var door := Building.Visuals.FACTORY_DOOR if id == "war_factory" else Building.Visuals.BARRACKS_DOOR
+			start = center + extent * Vector2(door.get_center().x / 100.0 - 0.5, 0.5 + (door.end.y / 100.0 - 1.0) / RTSCamera.DEPTH)
+		outlet = world.production.footprint_exit(origin, size, radius, true)
+		if outlet != Vector2.INF: end = world.production.exit_lane(center, outlet, radius, true)
+	var color := Color("ff6651") if end == Vector2.INF else Color("80edff")
+	if outlet == Vector2.INF: outlet = center + Vector2.DOWN * (extent.y * 0.5 + 16.0)
+	if end == Vector2.INF: end = outlet + center.direction_to(outlet) * 34.0
+	var route := PackedVector2Array([start, outlet])
+	if end != outlet: route.append(end)
+	draw_polyline(route, Color(color, 0.22), radius * 2.0)
+	draw_polyline(route, Color("10252a"), 4.0)
+	draw_polyline(route, color, 2.0)
+	var forward := route[-2].direction_to(end)
+	for angle in [-0.6, 0.6]: draw_line(end, end - forward.rotated(angle) * 11.0, color, 3.0)
+	draw_circle(start, 3.5, color)
+
 func _draw_placement_tile(cell: Vector2i, valid: bool) -> void:
 	var col := Color(0.20, 0.95, 0.35, 0.42) if valid else Color(0.98, 0.20, 0.20, 0.48)
 	var rect := Rect2(Vector2(cell * GameData.TILE_SIZE), Vector2.ONE * GameData.TILE_SIZE)
@@ -206,7 +238,7 @@ func _draw_unit_orders() -> void:
 				draw_dashed_line(u.patrol_end, u.target_pos, Color(1.0, 0.86, 0.24, 0.45), 1.5, 6.0)
 				draw_circle(u.patrol_end, 3.0, Color(1.0, 0.86, 0.24, 0.65))
 			Unit.OrderMode.ATTACK_TARGET, Unit.OrderMode.CAPTURE_OR_REPAIR, Unit.OrderMode.BOARD, Unit.OrderMode.CHARGE, Unit.OrderMode.SERVICE, Unit.OrderMode.SEEK_SERVICE:
-				if is_instance_valid(u.target_entity) and u.target_entity.is_alive:
+				if is_instance_valid(u.target_entity) and u.target_entity.is_alive and world.spotted(u.target_entity, 0):
 					dest = u.target_entity.position
 					mode_col = Color(1.0, 0.22, 0.20, 0.86) if not world.allied(u.target_entity.team, u.team) else Color(0.38, 0.95, 0.55, 0.78)
 			Unit.OrderMode.FOLLOW:
@@ -229,7 +261,13 @@ func _draw_unit_orders() -> void:
 						mode_col = Color(0.35, 0.95, 0.55, 0.78)
 		if dest is Vector2:
 			var dpos := dest as Vector2
-			draw_dashed_line(prev_pt, dpos, mode_col, 1.5, 6.0)
+			if world.selected_entities.size() <= 24 and u.order_mode in [Unit.OrderMode.MOVE, Unit.OrderMode.ATTACK_MOVE, Unit.OrderMode.PATROL, Unit.OrderMode.ATTACK_TARGET]:
+				for i in range(u.path_idx, u.path.size()):
+					var point := u.path[i]
+					if not world.fog_of_war.is_world_visible(point): break
+					draw_dashed_line(prev_pt, point, mode_col, 1.5, 6.0)
+					prev_pt = point
+			if prev_pt != dpos: draw_dashed_line(prev_pt, dpos, mode_col, 1.5, 6.0)
 			draw_circle(dpos, 3.5, mode_col)
 			if u.order_mode == Unit.OrderMode.ATTACK_GROUND:
 				draw_arc(dpos, 10.0, 0.0, TAU, 16, mode_col, 1.5)
@@ -244,12 +282,16 @@ func _draw_unit_orders() -> void:
 			elif cmd.mode == Unit.OrderMode.REPAIR_BRIDGE:
 				var bridge := bmap.get_bridge_by_id(val)
 				if not bridge.is_empty(): q_pt = bridge.center
-			elif is_instance_valid(val):
-				q_pt = (val as Node2D).position
+			elif is_instance_valid(val) and val is EntityBase and world.spotted(val, 0):
+				q_pt = val.position
 			if q_pt is Vector2:
 				var qp := q_pt as Vector2
 				var cmode := int(cmd.get("mode", 0))
-				var q_col := Color(1.0, 0.58, 0.18, 0.78) if (cmode == Unit.OrderMode.ATTACK_MOVE or cmode == Unit.OrderMode.ATTACK_TARGET or cmode == Unit.OrderMode.ATTACK_GROUND) else Color(0.45, 0.92, 1.0, 0.72)
+				var q_col := Color("71e598ba")
+				match cmode:
+					Unit.OrderMode.ATTACK_MOVE, Unit.OrderMode.ATTACK_TARGET, Unit.OrderMode.ATTACK_GROUND: q_col = Color("ff574ac7")
+					Unit.OrderMode.PATROL: q_col = Color("ffdb3dc2")
+					Unit.OrderMode.GUARD, Unit.OrderMode.FOLLOW: q_col = Color("73e1ffba")
 				draw_dashed_line(prev_pt, qp, q_col, 1.3, 5.0)
 				draw_rect(Rect2(qp - Vector2(3, 3), Vector2(6, 6)), q_col)
 				prev_pt = qp

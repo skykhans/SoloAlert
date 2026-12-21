@@ -23,6 +23,9 @@ static func execute(u: Unit, cmd: Dictionary) -> void:
 	u.leader = null
 	var arg = cmd.value
 	match cmd.mode:
+		Unit.OrderMode.GUARD:
+			u.stance = Unit.Stance.GUARD
+			u.order_attack_move(arg)
 		Unit.OrderMode.MOVE: u.order_move(arg)
 		Unit.OrderMode.ATTACK_MOVE: u.order_attack_move(arg)
 		Unit.OrderMode.ATTACK_TARGET:
