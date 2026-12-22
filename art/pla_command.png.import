@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://dxby7x471vla3"
+path="res://.godot/imported/pla_command.png-66ce89dcb8223da4516fa2ca8e1ff769.image"
 
 [deps]
 
 source_file="res://art/pla_command.png"
+dest_files=["res://.godot/imported/pla_command.png-66ce89dcb8223da4516fa2ca8e1ff769.image"]
 
 [params]
+

@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://b2d2r508p3436"
+path="res://.godot/imported/pla_icons.png-113f21c9510da1748c5dc26fcde9b8d0.image"
 
 [deps]
 
 source_file="res://art/pla_icons.png"
+dest_files=["res://.godot/imported/pla_icons.png-113f21c9510da1748c5dc26fcde9b8d0.image"]
 
 [params]
+

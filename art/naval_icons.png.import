@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://bmyg28klc76fb"
+path="res://.godot/imported/naval_icons.png-6f50c9a75940076be9cc12b74c4acb2f.image"
 
 [deps]
 
 source_file="res://art/naval_icons.png"
+dest_files=["res://.godot/imported/naval_icons.png-6f50c9a75940076be9cc12b74c4acb2f.image"]
 
 [params]
+

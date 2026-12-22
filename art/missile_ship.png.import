@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://gko7bug7gvkn"
+path="res://.godot/imported/missile_ship.png-796bbf3707ac8d4b5d245c72ca122c32.image"
 
 [deps]
 
 source_file="res://art/missile_ship.png"
+dest_files=["res://.godot/imported/missile_ship.png-796bbf3707ac8d4b5d245c72ca122c32.image"]
 
 [params]
+

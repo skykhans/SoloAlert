@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://bvgy2rgrul2mn"
+path="res://.godot/imported/df5c.png-1048c77b9a7b6992f071265c4f90873c.image"
 
 [deps]
 
 source_file="res://art/df5c.png"
+dest_files=["res://.godot/imported/df5c.png-1048c77b9a7b6992f071265c4f90873c.image"]
 
 [params]
+

@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://denqta70brkb6"
+path="res://.godot/imported/hainan.png-a1b25008ba73658e8b7d4116e2a224bb.image"
 
 [deps]
 
 source_file="res://art/hainan.png"
+dest_files=["res://.godot/imported/hainan.png-a1b25008ba73658e8b7d4116e2a224bb.image"]
 
 [params]
+

@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://calkildymow65"
+path="res://.godot/imported/armor_field.png-6782982c1100dc6919348da2f5c0a42a.image"
 
 [deps]
 
 source_file="res://art/armor_field.png"
+dest_files=["res://.godot/imported/armor_field.png-6782982c1100dc6919348da2f5c0a42a.image"]
 
 [params]
+

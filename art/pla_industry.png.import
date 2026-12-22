@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://3knnomopiuyo"
+path="res://.godot/imported/pla_industry.png-183d41d1d3663bb8a3528bba352743d8.image"
 
 [deps]
 
 source_file="res://art/pla_industry.png"
+dest_files=["res://.godot/imported/pla_industry.png-183d41d1d3663bb8a3528bba352743d8.image"]
 
 [params]
+

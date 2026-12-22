@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://7ihrddy8byue"
+path="res://.godot/imported/city.png-a997f26a76cc883515966747d47b18ad.image"
 
 [deps]
 
 source_file="res://art/city.png"
+dest_files=["res://.godot/imported/city.png-a997f26a76cc883515966747d47b18ad.image"]
 
 [params]
+

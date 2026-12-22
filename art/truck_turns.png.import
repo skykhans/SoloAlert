@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://2ih647yg32m1"
+path="res://.godot/imported/truck_turns.png-c402101173cc8afd2c7281b1c0f3b98c.image"
 
 [deps]
 
 source_file="res://art/truck_turns.png"
+dest_files=["res://.godot/imported/truck_turns.png-c402101173cc8afd2c7281b1c0f3b98c.image"]
 
 [params]
+

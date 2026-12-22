@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://bqo036x36idch"
+path="res://.godot/imported/strike_units.png-0ab36bf2177b8f5e85237f36b9d1844e.image"
 
 [deps]
 
 source_file="res://art/strike_units.png"
+dest_files=["res://.godot/imported/strike_units.png-0ab36bf2177b8f5e85237f36b9d1844e.image"]
 
 [params]
+

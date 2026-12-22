@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://0kooj7slxrfb"
+path="res://.godot/imported/strike_icons.png-2f0340d335a4c9a95b8336d1639f9e07.image"
 
 [deps]
 
 source_file="res://art/strike_icons.png"
+dest_files=["res://.godot/imported/strike_icons.png-2f0340d335a4c9a95b8336d1639f9e07.image"]
 
 [params]
+

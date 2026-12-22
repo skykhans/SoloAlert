@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://chhpq413mjvl0"
+path="res://.godot/imported/pla_roster.png-77ef9eb0394165b02a4c7519c0e64a29.image"
 
 [deps]
 
 source_file="res://art/pla_roster.png"
+dest_files=["res://.godot/imported/pla_roster.png-77ef9eb0394165b02a4c7519c0e64a29.image"]
 
 [params]
+

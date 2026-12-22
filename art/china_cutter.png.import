@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://c2wm60ro8d0ea"
+path="res://.godot/imported/china_cutter.png-3f469005815062e155465ae0b8195cab.image"
 
 [deps]
 
 source_file="res://art/china_cutter.png"
+dest_files=["res://.godot/imported/china_cutter.png-3f469005815062e155465ae0b8195cab.image"]
 
 [params]
+

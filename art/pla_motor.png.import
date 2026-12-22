@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://bofc3h3ndqthp"
+path="res://.godot/imported/pla_motor.png-da6daabb0c5726dc10b285caf622ea54.image"
 
 [deps]
 
 source_file="res://art/pla_motor.png"
+dest_files=["res://.godot/imported/pla_motor.png-da6daabb0c5726dc10b285caf622ea54.image"]
 
 [params]
+

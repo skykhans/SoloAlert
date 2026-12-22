@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://dywyutm2wmb60"
+path="res://.godot/imported/facilities.png-5d262408c11fb63dd8dfe315e0f127dc.image"
 
 [deps]
 
 source_file="res://art/facilities.png"
+dest_files=["res://.godot/imported/facilities.png-5d262408c11fb63dd8dfe315e0f127dc.image"]
 
 [params]
+

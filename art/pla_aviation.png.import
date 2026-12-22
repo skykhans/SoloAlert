@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://dtvivtqyonixi"
+path="res://.godot/imported/pla_aviation.png-e2a0210f6c596dcb71d936a0d11dbd18.image"
 
 [deps]
 
 source_file="res://art/pla_aviation.png"
+dest_files=["res://.godot/imported/pla_aviation.png-e2a0210f6c596dcb71d936a0d11dbd18.image"]
 
 [params]
+

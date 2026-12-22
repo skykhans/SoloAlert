@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://de1qimvmxies"
+path="res://.godot/imported/industry.png-e3032269ade1a821c005708ef20e2397.image"
 
 [deps]
 
 source_file="res://art/industry.png"
+dest_files=["res://.godot/imported/industry.png-e3032269ade1a821c005708ef20e2397.image"]
 
 [params]
+

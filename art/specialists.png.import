@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://njua2kcb2v52"
+path="res://.godot/imported/specialists.png-5c6aa42152730ce497a21b935c41b618.image"
 
 [deps]
 
 source_file="res://art/specialists.png"
+dest_files=["res://.godot/imported/specialists.png-5c6aa42152730ce497a21b935c41b618.image"]
 
 [params]
+

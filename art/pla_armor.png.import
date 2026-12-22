@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://5h7mgc13yj33"
+path="res://.godot/imported/pla_armor.png-bb292797f13e42b2e26dff784c81bb6c.image"
 
 [deps]
 
 source_file="res://art/pla_armor.png"
+dest_files=["res://.godot/imported/pla_armor.png-bb292797f13e42b2e26dff784c81bb6c.image"]
 
 [params]
+

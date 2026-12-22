@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://c2fni4ol6l03t"
+path="res://.godot/imported/pla_fleet.png-29921e849c9901cd59cd1709fbf91525.image"
 
 [deps]
 
 source_file="res://art/pla_fleet.png"
+dest_files=["res://.godot/imported/pla_fleet.png-29921e849c9901cd59cd1709fbf91525.image"]
 
 [params]
+

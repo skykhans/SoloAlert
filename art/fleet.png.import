@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://bripg2lobfefq"
+path="res://.godot/imported/fleet.png-ea5d8d9abba4ed1e664135bef816ba86.image"
 
 [deps]
 
 source_file="res://art/fleet.png"
+dest_files=["res://.godot/imported/fleet.png-ea5d8d9abba4ed1e664135bef816ba86.image"]
 
 [params]
+

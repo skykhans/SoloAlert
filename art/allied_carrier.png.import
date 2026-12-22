@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://bpr4ibl78rm7e"
+path="res://.godot/imported/allied_carrier.png-3d29f10752363572669c61185d1cf0d2.image"
 
 [deps]
 
 source_file="res://art/allied_carrier.png"
+dest_files=["res://.godot/imported/allied_carrier.png-3d29f10752363572669c61185d1cf0d2.image"]
 
 [params]
+

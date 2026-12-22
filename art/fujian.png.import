@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://dst8p5ddhjwnm"
+path="res://.godot/imported/fujian.png-ab896f0eb68f411b503d51cfea2168dd.image"
 
 [deps]
 
 source_file="res://art/fujian.png"
+dest_files=["res://.godot/imported/fujian.png-ab896f0eb68f411b503d51cfea2168dd.image"]
 
 [params]
+

@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://divn6igoeodrc"
+path="res://.godot/imported/crew_1.png-697f79b640b1fc5d922c28860a142381.image"
 
 [deps]
 
 source_file="res://art/crew_1.png"
+dest_files=["res://.godot/imported/crew_1.png-697f79b640b1fc5d922c28860a142381.image"]
 
 [params]
+

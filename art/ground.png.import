@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://bpnobpl78gvcm"
+path="res://.godot/imported/ground.png-77eedf8c56542cfd8dbbf4f34cb28f45.image"
 
 [deps]
 
 source_file="res://art/ground.png"
+dest_files=["res://.godot/imported/ground.png-77eedf8c56542cfd8dbbf4f34cb28f45.image"]
 
 [params]
+

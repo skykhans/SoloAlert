@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://cr0w1tjhfhs8a"
+path="res://.godot/imported/pla_personnel.png-eb742c3b20ebac9d53e7e889aeb4ff42.image"
 
 [deps]
 
 source_file="res://art/pla_personnel.png"
+dest_files=["res://.godot/imported/pla_personnel.png-eb742c3b20ebac9d53e7e889aeb4ff42.image"]
 
 [params]
+

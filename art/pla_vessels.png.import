@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://bke2bctlg8j1t"
+path="res://.godot/imported/pla_vessels.png-193832033848c21419d67e1443196f05.image"
 
 [deps]
 
 source_file="res://art/pla_vessels.png"
+dest_files=["res://.godot/imported/pla_vessels.png-193832033848c21419d67e1443196f05.image"]
 
 [params]
+

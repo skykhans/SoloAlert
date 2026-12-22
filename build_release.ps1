@@ -26,6 +26,16 @@ Write-Host "=== [1/4] 检查 Godot 4.7.2 环境 · 构建版本 $BuildLabel ==="
 . (Join-Path $ProjectRoot 'tests\_common.ps1')
 $GodotExe = Resolve-GodotExe $GodotExe
 
+$ClientPath = Join-Path $BuildDir "SoloAlert.exe"
+if (Test-Path -LiteralPath $ClientPath) {
+    try {
+        [IO.File]::Open($ClientPath, 'Open', 'Write', 'Read').Dispose()
+    } catch [IO.IOException] {
+        if (($_.Exception.GetBaseException().HResult -band 0xffff) -ne 32) { throw }
+        throw "无法覆盖 $ClientPath，请先退出正在运行的游戏或关闭占用该文件的程序，再重新打包。"
+    }
+}
+
 if (-not $SkipTests) {
     Write-Host "=== [2/4] 运行后台自动化测试 (Headless) ===" -ForegroundColor Cyan
     & (Join-Path $ProjectRoot "tests\verify_features.ps1") -Godot $GodotExe
@@ -61,7 +71,7 @@ try {
     }
     $ExeSizeMB = [Math]::Round((Get-Item -LiteralPath $ExePath).Length / 1MB, 2)
 
-    Copy-Item -LiteralPath $ExePath -Destination $BuildDir -Force
+    Copy-Item -LiteralPath $ExePath -Destination $ClientPath -Force
 
     if (-not $SkipInstaller) {
         $Iscc = Get-Command "iscc.exe" -ErrorAction SilentlyContinue

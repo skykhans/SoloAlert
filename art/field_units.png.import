@@ -3,9 +3,12 @@
 importer="image"
 type="Image"
 uid="uid://biy18sjyhvfus"
+path="res://.godot/imported/field_units.png-d6466acefa104674ff29ec5040bc81b3.image"
 
 [deps]
 
 source_file="res://art/field_units.png"
+dest_files=["res://.godot/imported/field_units.png-d6466acefa104674ff29ec5040bc81b3.image"]
 
 [params]
+
