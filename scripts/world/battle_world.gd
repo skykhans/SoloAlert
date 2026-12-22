@@ -68,6 +68,7 @@ var _sensor_warnings := {}
 var buildings: Array[Building] = []
 var units: Array[Unit] = []
 var _units_by_team: Dictionary = {} # int -> Array[Unit]
+var _harvesters_by_team: Dictionary = {} # int -> Array[Unit]
 var _buildings_by_team: Dictionary = {} # int -> Array[Building]
 var _unit_counts: Dictionary = {} # int -> Dictionary[String, int]
 var _bldg_counts: Dictionary = {} # int -> Dictionary[String, int]
@@ -113,6 +114,9 @@ var _harvest_warning := ""
 
 var _fog_timer: float = 0.0
 var _fog_specials: Array[Building] = []
+var _bldg_vis_fog_ver: int = -1
+var _bldg_vis_dirty: bool = true
+var _bldg_vis_had_zones: bool = false
 var _victory_timer: float = 0.0
 var _low_power_warned: bool = false
 var base_alerts := {}
@@ -309,11 +313,31 @@ func _register_unit(u: Unit) -> void:
 	counts[u.entity_id] = int(counts.get(u.entity_id, 0)) + 1
 	if (u.entity_id == "spy" or u.can_capture or u.entity_id == "tesla_trooper") and not _site_agents.has(u):
 		_site_agents.append(u)
+	if u.can_harvest:
+		var harvs: Array[Unit]
+		if _harvesters_by_team.has(t):
+			harvs = _harvesters_by_team[t]
+		else:
+			harvs = [] as Array[Unit]
+			_harvesters_by_team[t] = harvs
+		u._harv_idx = harvs.size()
+		harvs.append(u)
 	u._registered = true
 
 func _unregister_unit_from(u: Unit, t: int) -> void:
 	if u.entity_id == "spy" or u.can_capture or u.entity_id == "tesla_trooper":
 		_site_agents.erase(u)
+	if u.can_harvest and _harvesters_by_team.has(t):
+		var harvs: Array[Unit] = _harvesters_by_team[t]
+		var hidx := u._harv_idx
+		if hidx >= 0 and hidx < harvs.size() and harvs[hidx] == u:
+			var hlast := harvs.size() - 1
+			if hidx != hlast:
+				var hswapped := harvs[hlast]
+				harvs[hidx] = hswapped
+				hswapped._harv_idx = hidx
+			harvs.pop_back()
+		u._harv_idx = -1
 	if _units_by_team.has(t):
 		var arr: Array[Unit] = _units_by_team[t]
 		var idx := u._team_idx
@@ -353,12 +377,18 @@ func _register_building(b: Building) -> void:
 		_bldg_counts[t] = counts
 	counts[b.entity_id] = int(counts.get(b.entity_id, 0)) + 1
 	b._registered = true
+	_bldg_vis_dirty = true
+	if unit_layer != null:
+		unit_layer.field.mark_lanes_dirty()
 	if b.entity_id in ["spy_satellite", "shroud_generator", "sensor"]:
 		_fog_specials.append(b)
 	if b._b_bucket < 0:
 		spatial.index_building(b)
 
 func _unregister_building_from(b: Building, t: int) -> void:
+	_bldg_vis_dirty = true
+	if unit_layer != null:
+		unit_layer.field.mark_lanes_dirty()
 	if b.entity_id in ["spy_satellite", "shroud_generator", "sensor"]:
 		_fog_specials.erase(b)
 	if _buildings_by_team.has(t):
@@ -404,9 +434,18 @@ func _on_entity_team_changed(ent: EntityBase, old_t: int, new_t: int) -> void:
 		u._light_tile = -1
 		_unregister_unit_from(u, old_t)
 		_register_unit(u)
+		if unit_layer != null:
+			unit_layer.mark_groups_dirty()
 
 func _team_units_ref(t: int) -> Array[Unit]:
 	return _units_by_team[t] if _units_by_team.has(t) else _empty_units
+
+func _team_harvesters_ref(t: int) -> Array[Unit]:
+	return _harvesters_by_team[t] if _harvesters_by_team.has(t) else _empty_units
+
+func _append_building(b: Building) -> void:
+	b._world_idx = buildings.size()
+	buildings.append(b)
 
 func _team_buildings_ref(t: int) -> Array[Building]:
 	return _buildings_by_team[t] if _buildings_by_team.has(t) else _empty_buildings
@@ -477,7 +516,7 @@ func find_nearest_refinery(t: int, from_pos: Vector2, teleport := false, speed :
 				var wait := 0.0 if queue.is_empty() else queue.size() * Unit.UNLOAD_SECONDS - queue[0]._unload_tick
 				# Trucks already on approach occupy the next unloading slots.
 				var arrivals: Array[float] = []
-				for truck in _team_units_ref(t):
+				for truck in _team_harvesters_ref(t):
 					if truck.order_mode != Unit.OrderMode.RETURN_ORE or truck.target_refinery != b or truck.unload_since >= 0 or truck.cargo <= 0: continue
 					var arrival := 0.0 if truck.faction == "allied" else maxf(0.0, truck.position.distance_to(b.position) - b.radius - 32.0) / (truck.move_speed * truck.get_speed_mult())
 					if arrival <= travel: arrivals.append(arrival)
@@ -603,6 +642,7 @@ func spawn_unit(t: int, u_id: String, pos: Vector2, origin_faction := "") -> Uni
 	u._scan_interval = 0.20 + float((units.size() * 5) % 13) * 0.0125
 	u._repath_interval = 0.41 + float(phase) * 0.03
 	u._scan_timer = (units.size() & 7) * 0.03125
+	u._world_idx = units.size()
 	units.append(u)
 	_register_unit(u)
 	if u._is_wing: reserve_air_slot(u)
@@ -859,7 +899,7 @@ func _check_harvesters() -> void:
 	var reason := ""
 	var point := Vector2.ZERO
 	if count_unit_type(0, "harvester") > 0:
-		for u in _team_units_ref(0):
+		for u in _team_harvesters_ref(0):
 			if not u.can_harvest: continue
 			if u.order_mode == Unit.OrderMode.IDLE:
 				reason = "HARVEST_PAUSED"
@@ -936,10 +976,16 @@ func _forget_entity(ent: EntityBase) -> void:
 			set_cursor_mode(CursorMode.NORMAL)
 		ent.set_selected(false)
 		selected_entities.erase(ent)
+	var groups_changed := false
 	for g in control_groups:
 		var grp: Array = control_groups[g]
 		if not grp.is_empty():
+			var prev_sz := grp.size()
 			grp.erase(ent)
+			if grp.size() != prev_sz:
+				groups_changed = true
+	if groups_changed and unit_layer != null:
+		unit_layer.mark_groups_dirty()
 
 func _remove_entity(ent: EntityBase) -> void:
 	ent.is_alive = false
@@ -947,7 +993,17 @@ func _remove_entity(ent: EntityBase) -> void:
 	_unregister_entity(ent)
 	if ent.is_building():
 		var b := ent as Building
-		buildings.erase(b)
+		var bidx := b._world_idx
+		if bidx >= 0 and bidx < buildings.size() and buildings[bidx] == b:
+			var blast := buildings.size() - 1
+			if bidx != blast:
+				var bswapped := buildings[blast]
+				buildings[bidx] = bswapped
+				bswapped._world_idx = bidx
+			buildings.pop_back()
+		else:
+			buildings.erase(b)
+		b._world_idx = -1
 		for agent in _site_agents:
 			if not is_instance_valid(agent) or not agent.is_alive: continue
 			if agent.entity_id == "spy" or agent.can_capture: agent.cancel_site_orders(b)
@@ -963,7 +1019,17 @@ func _remove_entity(ent: EntityBase) -> void:
 		if u.controller != null: u.controller.release_control()
 		u.set_notify_local_transform(false)
 		spatial.remove_unit(u)
-		units.erase(u)
+		var uidx := u._world_idx
+		if uidx >= 0 and uidx < units.size() and units[uidx] == u:
+			var ulast := units.size() - 1
+			if uidx != ulast:
+				var uswapped := units[ulast]
+				units[uidx] = uswapped
+				uswapped._world_idx = uidx
+			units.pop_back()
+		else:
+			units.erase(u)
+		u._world_idx = -1
 	if is_instance_valid(ent):
 		ent.queue_free()
 
@@ -1068,25 +1134,31 @@ func _update_fog() -> void:
 			if is_ally:
 				_sensor_warnings.merge(incoming_orders(b))
 	if fog_on:
-		fog_of_war.recompute_from_entities(buildings, units, self, satellite, zones)
+		fog_of_war.recompute_allied(self, satellite, zones)
 	var has_zones := not zones.is_empty()
-	for b in buildings:
-		var is_ally := allied(b.team, 0)
-		if is_ally:
-			b.visible = true
-			continue
-		if not fog_on:
-			b.visible = true
-			continue
-		b.visible = false
-		if has_zones and not fog_of_war.is_cell_explored(battle_map.world_to_cell(b.position)) and _inside_shroud(b.position, zones):
-			continue
-		for dy in b.grid_size.y:
-			if b.visible: break
-			for dx in b.grid_size.x:
-				if fog_of_war.is_cell_explored(b.grid_origin + Vector2i(dx, dy)):
-					b.visible = true
-					break
+	if _bldg_vis_dirty or fog_of_war.version != _bldg_vis_fog_ver or has_zones or _bldg_vis_had_zones:
+		_bldg_vis_dirty = false
+		_bldg_vis_fog_ver = fog_of_war.version
+		_bldg_vis_had_zones = has_zones
+		var vis_changed := false
+		for b in buildings:
+			var prev_vis := b.visible
+			var is_ally := allied(b.team, 0)
+			if is_ally or not fog_on:
+				b.visible = true
+			else:
+				b.visible = false
+				if not (has_zones and not fog_of_war.is_cell_explored(battle_map.world_to_cell(b.position)) and _inside_shroud(b.position, zones)):
+					for dy in b.grid_size.y:
+						if b.visible: break
+						for dx in b.grid_size.x:
+							if fog_of_war.is_cell_explored(b.grid_origin + Vector2i(dx, dy)):
+								b.visible = true
+								break
+			if b.visible != prev_vis:
+				vis_changed = true
+		if vis_changed and unit_layer != null:
+			unit_layer.field.mark_lanes_dirty()
 	if prev_warn_count > 0 or not _sensor_warnings.is_empty():
 		tactical_overlay.queue_redraw()
 

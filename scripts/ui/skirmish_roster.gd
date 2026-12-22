@@ -57,11 +57,11 @@ func _ready() -> void:
 		team.tooltip_text = tr("SEAT_TEAM_HINT")
 		var spawn := _options(row, _spawn_labels + [tr("SEAT_RANDOM")], i, WIDTHS[3])
 		spawn.tooltip_text = tr("SEAT_SWAP_SPAWN")
-		var style := _options(row, [tr("SEAT_BALANCED"), tr("SEAT_RUSH"), tr("SEAT_DEFEND"), "经济", "装甲", "空袭", "海军", "游击", "科技"] if i else [tr("SEAT_MANUAL")], DEFAULT_STYLES[i - 1] if i else 0, WIDTHS[4])
+		var style := _options(row, [tr("SEAT_BALANCED"), tr("SEAT_RUSH"), tr("SEAT_DEFEND"), tr("SEAT_ECO"), tr("SEAT_ARMOR"), tr("SEAT_AIR"), tr("SEAT_NAVY"), tr("SEAT_RAID"), tr("SEAT_TECH")] if i else [tr("SEAT_MANUAL")], DEFAULT_STYLES[i - 1] if i else 0, WIDTHS[4])
 		style.disabled = i == 0
-		var difficulty := _options(row, [tr("MENU_EASY"), tr("MENU_NORMAL"), tr("MENU_BRUTAL"), "公平困难"] if i else ["—"], 1 if i else 0, WIDTHS[5])
+		var difficulty := _options(row, [tr("MENU_EASY"), tr("MENU_NORMAL"), tr("MENU_BRUTAL"), tr("MENU_FAIR_HARD")] if i else ["—"], 1 if i else 0, WIDTHS[5])
 		difficulty.disabled = i == 0
-		if i: difficulty.get_popup().set_item_tooltip(3, "高频侦察与战术协同，收入倍率 1.00")
+		if i: difficulty.get_popup().set_item_tooltip(3, tr("MENU_FAIR_HARD_HINT"))
 		var color := _options(row, [tr("SEAT_BLUE"), tr("SEAT_RED"), tr("SEAT_GREEN"), tr("SEAT_YELLOW"), tr("SEAT_PURPLE"), tr("SEAT_CYAN"), tr("SEAT_ORANGE"), tr("SEAT_PINK")], i, WIDTHS[6])
 		color.tooltip_text = tr("SEAT_SWAP_COLOR")
 		rows.append({"row":row, "player":player, "difficulty":difficulty, "color":color, "crest":crest, "country":country, "team":team, "spawn":spawn, "style":style})

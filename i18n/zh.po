@@ -1482,21 +1482,6 @@ msgstr "出售%s可收回 $%d，但你将立即灭亡，所有剩余部队都会
 msgid "SALE_LAST_CONFIRM"
 msgstr "确认出售"
 
-msgid "SEED_TITLE"
-msgstr "地图种子"
-
-msgid "SEED_HINT"
-msgstr "输入 0 到 4294967295 的整数，按回车刷新预览。相同地图、尺寸和种子生成相同地形。"
-
-msgid "SEED_COPY"
-msgstr "复制"
-
-msgid "SEED_COPIED"
-msgstr "已复制"
-
-msgid "SEED_REROLL"
-msgstr "重新生成"
-
 msgid "TECH_TITLE"
 msgstr "科技树"
 
@@ -1643,3 +1628,129 @@ msgstr "撤修"
 
 msgid "TASK_RETURN"
 msgstr "返航"
+
+msgid "PRIORITY_AUTO"
+msgstr "自动"
+
+msgid "PRIORITY_AA"
+msgstr "防空"
+
+msgid "PRIORITY_ARTY"
+msgstr "火炮"
+
+msgid "PRIORITY_ARMOR"
+msgstr "装甲"
+
+msgid "PRIORITY_BUILDING"
+msgstr "建筑"
+
+msgid "ORDER_FORMATION_LOCKED"
+msgstr "阵型锁定 · 同速前进"
+
+msgid "ORDER_FORMATION_UNLOCKED"
+msgstr "解除锁定 · 各自全速"
+
+msgid "ORDER_PRIORITY"
+msgstr "集火优先 · %s"
+
+msgid "ORDER_REINFORCE_OFF"
+msgstr "取消自动补员"
+
+msgid "ORDER_REINFORCE_ON"
+msgstr "新单位加入编队 %d"
+
+msgid "MENU_COALITION"
+msgstr "电脑联军"
+
+msgid "MENU_COALITION_HINT"
+msgstr "玩家独占 1 队。电脑统一为 2 队，共享视野、协同进攻。关闭后可为电脑分队。"
+
+msgid "MENU_DYNAMIC_WEATHER"
+msgstr "动态天气"
+
+msgid "MENU_DYNAMIC_WEATHER_HINT"
+msgstr "天气交替影响双方视野和车辆速度。关闭战争迷雾时仅影响机动。"
+
+msgid "SEAT_ECO"
+msgstr "经济"
+
+msgid "SEAT_ARMOR"
+msgstr "装甲"
+
+msgid "SEAT_AIR"
+msgstr "空袭"
+
+msgid "SEAT_NAVY"
+msgstr "海军"
+
+msgid "SEAT_RAID"
+msgstr "游击"
+
+msgid "SEAT_TECH"
+msgstr "科技"
+
+msgid "MENU_FAIR_HARD"
+msgstr "公平困难"
+
+msgid "MENU_FAIR_HARD_HINT"
+msgstr "高频侦察与战术协同，收入倍率 1.00"
+
+msgid "SETTINGS_ATMOSPHERE"
+msgstr "战场氛围 · %s"
+
+msgid "SETTINGS_WEATHER_CLEAR"
+msgstr "晴天"
+
+msgid "SETTINGS_WEATHER_DUSK"
+msgstr "黄昏"
+
+msgid "SETTINGS_WEATHER_NIGHT"
+msgstr "夜战"
+
+msgid "SETTINGS_WEATHER_RAIN"
+msgstr "雨天"
+
+msgid "SETTINGS_WEATHER_SNOW"
+msgstr "雪天"
+
+msgid "SETTINGS_WEATHER_SAND"
+msgstr "沙尘"
+
+msgid "WEATHER_CLEAR"
+msgstr "天气转晴"
+
+msgid "WEATHER_NIGHT"
+msgstr "夜战 · 雷达和侦察单位维持视野"
+
+msgid "WEATHER_RAIN"
+msgstr "暴雨 · 地面部队视野缩短"
+
+msgid "WEATHER_SNOW"
+msgstr "大雪 · 轮式车辆减速"
+
+msgid "WEATHER_SAND"
+msgstr "沙尘暴 · 远程视野受限"
+
+msgid "WEATHER_FOG"
+msgstr "浓雾 · 视野缩短至近距离"
+
+msgid "TERRAIN_HINT_MARSH"
+msgstr "泥沼 · 陆军减速 40% · 禁建"
+
+msgid "TERRAIN_HINT_DUNE"
+msgstr "沙丘 · 陆军减速 20% · 禁建"
+
+msgid "TERRAIN_HINT_SNOW"
+msgstr "深雪 · 陆军减速 25% · 禁建"
+
+msgid "TERRAIN_HINT_ICE"
+msgstr "冰面 · 陆军加速 15% · 禁建"
+
+msgid "TERRAIN_HINT_HIGHLAND"
+msgstr "高地 · 陆军视野 +2 格 · 远程射程 +1 格"
+
+msgid "TERRAIN_HINT_LAVA"
+msgstr "熔岩 · 禁止通行和建造"
+
+msgid "TERRAIN_HINT_POOL"
+msgstr "水潭 · 禁止通行和建造"

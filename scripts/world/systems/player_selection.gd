@@ -139,6 +139,8 @@ func select_control_group(grp: int, additive := false) -> void:
 	for e in arr:
 		if is_instance_valid(e) and e.is_alive and e.team == GameData.Team.PLAYER:
 			alive_list.append(e)
+	if alive_list.size() != arr.size():
+		world.unit_layer.mark_groups_dirty()
 	world.control_groups[grp] = alive_list
 	if alive_list.is_empty():
 		return

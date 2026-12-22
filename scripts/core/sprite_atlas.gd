@@ -140,8 +140,11 @@ func _get_sheet_image(sheet_id: String) -> Image:
 			if decoded.load_png_from_buffer(bytes) == OK:
 				img = decoded
 	if img == null:
-		var tex: Texture2D = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
-		img = tex.get_image()
+		var res := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
+		if res is Image:
+			img = res
+		elif res is Texture2D:
+			img = (res as Texture2D).get_image()
 	_sheet_images[sheet_id] = img
 	if not _purge_scheduled:
 		_purge_scheduled = true

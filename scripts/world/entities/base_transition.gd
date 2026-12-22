@@ -40,6 +40,7 @@ func _init(yard: Building, truck: Unit, unfolding: bool) -> void:
 	source.hide()
 	yard._sprite.hide()
 	yard.machinery.hide()
+	yard.world_ref.unit_layer.field.mark_lanes_dirty()
 	hull.hide()
 	modulate = hull.modulate
 
@@ -54,6 +55,7 @@ func _process(delta: float) -> void:
 		if _unfolding:
 			host._sprite.show()
 			host.machinery.show()
+			host.world_ref.unit_layer.field.mark_lanes_dirty()
 		else:
 			host._hull_sprite.show()
 		host.queue_redraw()

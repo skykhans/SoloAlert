@@ -376,7 +376,7 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 		b.rally_point = Vector2(float(bd.get("rx", b.position.x)), float(bd.get("ry", b.position.y)))
 		b.died.connect(world._on_entity_died)
 		world.ground_entities.add_child(b)
-		world.buildings.append(b)
+		world._append_building(b)
 		world._register_building(b)
 		world.battle_map.set_building_footprint(b.grid_origin, b.grid_size, true)
 

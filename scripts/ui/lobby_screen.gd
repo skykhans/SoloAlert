@@ -21,8 +21,6 @@ var _map_desc := Label.new()
 @onready var _map_preview_rect: TextureRect = %Preview
 var _map_preview_cache: Dictionary = {}
 var _map_seed: int
-var _seed_input := LineEdit.new()
-var _copy_seed := Button.new()
 var _load_save_btn: Button
 @onready var _backdrop: TextureRect = %Backdrop
 
@@ -47,7 +45,7 @@ func _ready() -> void:
 func set_backdrop_active(active: bool) -> void:
 	if active:
 		if _backdrop.texture == null:
-			_set_seed(randi())
+			_map_seed = randi()
 			_refresh_backdrop()
 	else:
 		_backdrop.texture = null
@@ -130,7 +128,7 @@ func _build_rules(rules: VBoxContainer, saved: Array) -> void:
 	rules.add_spacer(false)
 	_choices(_rule_row(rules, tr("MENU_TROOPS")), {0:tr("MENU_NONE"), 3:tr("MENU_THREE"), 6:tr("MENU_SIX")}, _troops, func(n): _troops = n)
 	var toggles := _rule_row(rules, tr("MENU_RULES"))
-	var labels := {"superweapons":tr("MENU_SUPERWEAPONS"), "crates":tr("MENU_CRATES"), "repack":tr("MENU_REPACK"), "coalition":"电脑联军"}
+	var labels := {"superweapons":tr("MENU_SUPERWEAPONS"), "crates":tr("MENU_CRATES"), "repack":tr("MENU_REPACK"), "coalition":tr("MENU_COALITION")}
 	for key in labels:
 		var toggle := CheckBox.new()
 		toggle.text = labels[key]
@@ -138,15 +136,15 @@ func _build_rules(rules: VBoxContainer, saved: Array) -> void:
 		toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		toggle.toggled.connect(func(on): _rules[key] = on)
 		if key == "coalition":
-			toggle.tooltip_text = "玩家独占 1 队。电脑统一为 2 队，共享视野、协同进攻。关闭后可为电脑分队。"
+			toggle.tooltip_text = tr("MENU_COALITION_HINT")
 			toggle.toggled.connect(_roster.set_coalition)
 		toggles.add_child(toggle)
 	_choices(_rule_row(rules, tr("MENU_FUNDS")), {3000:"$3000", 5000:"$5000", 10000:"$10000"}, _credits, func(value): _credits = value)
 	var vision := _rule_row(rules, tr("MENU_FOG"))
 	_choices(vision, {true:tr("MENU_ON"), false:tr("MENU_OFF")}, _fog_enabled, func(enabled): _fog_enabled = enabled)
 	var weather := CheckBox.new()
-	weather.text = "动态天气"
-	weather.tooltip_text = "天气交替影响双方视野和车辆速度。关闭战争迷雾时仅影响机动。"
+	weather.text = tr("MENU_DYNAMIC_WEATHER")
+	weather.tooltip_text = tr("MENU_DYNAMIC_WEATHER_HINT")
 	weather.button_pressed = _rules.weather
 	weather.toggled.connect(func(on): _rules.weather = on)
 	vision.add_child(weather)
@@ -175,50 +173,6 @@ func _build_map_selector(maps: VBoxContainer) -> void:
 	_map_desc.add_theme_color_override("font_color", Color("becdd2"))
 	maps.add_child(_map_desc)
 	maps.add_spacer(false)
-	var row := HBoxContainer.new()
-	maps.add_child(row)
-	var caption := Label.new()
-	caption.text = tr("SEED_TITLE")
-	row.add_child(caption)
-	_seed_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_seed_input.tooltip_text = tr("SEED_HINT")
-	_seed_input.placeholder_text = "0 – 4294967295"
-	_seed_input.text_changed.connect(_validate_seed)
-	_seed_input.text_submitted.connect(func(_text): _seed_input.release_focus())
-	_seed_input.focus_exited.connect(_apply_seed)
-	row.add_child(_seed_input)
-	_copy_seed.text = tr("SEED_COPY")
-	_copy_seed.pressed.connect(func():
-		_apply_seed()
-		DisplayServer.clipboard_set(str(_map_seed))
-		_copy_seed.text = tr("SEED_COPIED")
-	)
-	row.add_child(_copy_seed)
-	var reroll := Button.new()
-	reroll.text = tr("SEED_REROLL")
-	reroll.pressed.connect(func():
-		_set_seed(randi())
-		_refresh_selection_states()
-	)
-	row.add_child(reroll)
-
-func _validate_seed(value: String) -> void:
-	var valid := value.length() <= 10 and value.is_valid_int() and value.to_int() >= 0 and value.to_int() <= 0xffffffff
-	UITheme.set_button_disabled(_start_btn, not valid)
-	UITheme.set_button_disabled(_copy_seed, not valid)
-	_seed_input.self_modulate = Color.WHITE if valid else Color.SALMON
-	_copy_seed.text = tr("SEED_COPY")
-
-func _set_seed(value: int) -> void:
-	_map_seed = value
-	_seed_input.text = str(value)
-	_validate_seed(_seed_input.text)
-	_map_preview_cache.clear()
-
-func _apply_seed() -> void:
-	if _start_btn.disabled or _seed_input.text == str(_map_seed): return
-	_set_seed(_seed_input.text.to_int())
-	_refresh_selection_states()
 
 func _build_manual() -> AcceptDialog:
 	var manual := AcceptDialog.new()
@@ -256,7 +210,6 @@ func _build_actions(rules: VBoxContainer, maps: VBoxContainer, manual: AcceptDia
 	_start_btn.add_theme_font_size_override("font_size", 20)
 	UITheme.style_primary_cta(_start_btn)
 	_start_btn.pressed.connect(func() -> void:
-		_apply_seed()
 		AudioSynth.play("ready")
 		var config := {"seats": _roster.seats, "map_id": _map_id, "mobile_start": true, "troops": _troops,
 			"starting_credits": _credits, "fog_enabled": _fog_enabled, "rules": _rules.duplicate()}

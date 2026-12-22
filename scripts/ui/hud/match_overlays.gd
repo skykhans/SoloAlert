@@ -64,27 +64,11 @@ static func build_pause_overlay(hud: BattleHUD) -> void:
 	pause_vbox.add_theme_constant_override("separation", 8)
 	p_pad.add_child(pause_vbox)
 
-	var header := HBoxContainer.new()
-	pause_vbox.add_child(header)
 	var p_title := Label.new()
 	p_title.text = hud.tr("MATCH_PAUSED")
-	p_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p_title.add_theme_font_size_override("font_size", 22)
 	p_title.add_theme_color_override("font_color", Color("ffe4ac"))
-	header.add_child(p_title)
-	var seed_link := LinkButton.new()
-	seed_link.tooltip_text = hud.tr("SEED_COPY")
-	seed_link.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	header.add_child(seed_link)
-	seed_link.visibility_changed.connect(func():
-		if seed_link.is_visible_in_tree():
-			seed_link.text = "%s  %d" % [hud.tr("SEED_TITLE"), hud.world_ref.match_config.seed]
-	)
-	seed_link.pressed.connect(func():
-		var value := int(hud.world_ref.match_config.seed)
-		DisplayServer.clipboard_set(str(value))
-		seed_link.text = "%s  %d" % [hud.tr("SEED_COPIED"), value]
-	)
+	pause_vbox.add_child(p_title)
 
 	var spd_lbl := Label.new()
 	spd_lbl.text = hud.tr("MATCH_SPEED")

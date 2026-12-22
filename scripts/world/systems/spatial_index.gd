@@ -216,6 +216,46 @@ func nearby_units(pos: Vector2, radius: float) -> Array[Unit]:
 					nearby.append_array(buckets[key])
 	return nearby
 
+func query_rect(rect: Rect2, out: Array[Unit], pad: float = 0.0) -> void:
+	out.clear()
+	var lo_x: int = floori((rect.position.x - pad) * INV_BUCKET)
+	var lo_y: int = floori((rect.position.y - pad) * INV_BUCKET)
+	var hi_x: int = floori((rect.end.x + pad) * INV_BUCKET)
+	var hi_y: int = floori((rect.end.y + pad) * INV_BUCKET)
+	var gx0 := maxi(0, lo_x)
+	var gy0 := maxi(0, lo_y)
+	var gx1 := mini(GRID_W - 1, hi_x)
+	var gy1 := mini(GRID_H - 1, hi_y)
+	for y in range(gy0, gy1 + 1):
+		var row := y * GRID_W
+		for x in range(gx0, gx1 + 1):
+			var arr = grid[row + x]
+			if arr != null:
+				out.append_array(arr)
+	if _oob_count > 0:
+		for y in range(lo_y, hi_y + 1):
+			for x in range(lo_x, hi_x + 1):
+				if x >= 0 and x < GRID_W and y >= 0 and y < GRID_H:
+					continue
+				var key := Vector2i(x, y)
+				if buckets.has(key):
+					out.append_array(buckets[key])
+
+func query_buildings_rect(rect: Rect2, out: Array[Building], pad: float = 0.0) -> void:
+	out.clear()
+	var gx0 := maxi(0, floori((rect.position.x - pad) * INV_BUCKET))
+	var gy0 := maxi(0, floori((rect.position.y - pad) * INV_BUCKET))
+	var gx1 := mini(GRID_W - 1, floori((rect.end.x + pad) * INV_BUCKET))
+	var gy1 := mini(GRID_H - 1, floori((rect.end.y + pad) * INV_BUCKET))
+	for y in range(gy0, gy1 + 1):
+		if building_rows[y] == 0:
+			continue
+		var row := y * GRID_W
+		for x in range(gx0, gx1 + 1):
+			var arr = b_grid[row + x]
+			if arr != null:
+				out.append_array(arr)
+
 func compute_separation_force(u: Unit, forward := Vector2.ZERO) -> Vector2:
 	var upos: Vector2 = u.position
 	var ux: float = upos.x

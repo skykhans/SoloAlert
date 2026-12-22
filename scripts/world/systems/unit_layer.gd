@@ -5,8 +5,11 @@ var world: BattleWorld
 var field := preload("res://scripts/world/systems/field_light.gd").new()
 var _air := Node2D.new()
 var _nearby: Array[Unit] = []
+var _air_groups := {}
 var _meshes := {}
 var _occupied := {}
+var _group_labels := {}
+var _groups_dirty := true
 var _quad := QuadMesh.new()
 
 func _ready() -> void:
@@ -23,28 +26,41 @@ func _ready() -> void:
 
 func reset() -> void:
 	_meshes.clear()
+	_air_groups.clear()
 	_nearby.clear()
+	_group_labels.clear()
+	_groups_dirty = true
 	field.reset()
 	queue_redraw()
 	_air.queue_redraw()
 
+func mark_groups_dirty() -> void:
+	_groups_dirty = true
+
 func refresh() -> void:
-	var bounds := world.animation_bounds
-	_nearby = world.spatial.nearby_units(bounds.get_center(), bounds.size[bounds.size.max_axis_index()] * 0.5)
+	world.spatial.query_rect(world.animation_bounds, _nearby)
 	field.refresh()
 	queue_redraw()
 	_air.queue_redraw()
 
 func _draw_air() -> void:
-	var groups := {}
+	for texture in _air_groups:
+		(_air_groups[texture] as Array).clear()
+	var bounds := world.animation_bounds
 	for unit in _nearby:
 		if not is_instance_valid(unit) or not unit.is_air or not unit.is_batched_aircraft() or not unit.visible or not unit.is_alive: continue
-		if not world.animation_bounds.has_point(unit.position): continue
+		if not bounds.has_point(unit.position): continue
 		var texture := unit._hull_sprite.texture
-		if not groups.has(texture): groups[texture] = []
-		groups[texture].append(unit)
-	for texture in groups:
-		var group: Array = groups[texture]
+		var bucket: Array
+		if _air_groups.has(texture):
+			bucket = _air_groups[texture]
+		else:
+			bucket = []
+			_air_groups[texture] = bucket
+		bucket.append(unit)
+	for texture in _air_groups:
+		var group: Array = _air_groups[texture]
+		if group.is_empty(): continue
 		if not _meshes.has(texture):
 			var mesh := MultiMesh.new()
 			mesh.transform_format = MultiMesh.TRANSFORM_2D
@@ -72,14 +88,16 @@ func _draw_air() -> void:
 
 # Derive labels from the same membership used by recall, reinforcement and saves.
 func group_labels() -> Dictionary:
-	var labels := {}
-	for number in 10:
-		if not world.control_groups.has(number): continue
-		var digit := str(number)
-		for member in world.control_groups[number]:
-			if member is Unit and member.team == GameData.Team.PLAYER and member.is_alive:
-				labels[member] = labels[member] + "·" + digit if labels.has(member) else digit
-	return labels
+	if _groups_dirty:
+		_groups_dirty = false
+		_group_labels.clear()
+		for number in 10:
+			if not world.control_groups.has(number): continue
+			var digit := str(number)
+			for member in world.control_groups[number]:
+				if member is Unit and member.team == GameData.Team.PLAYER and member.is_alive:
+					_group_labels[member] = _group_labels[member] + "·" + digit if _group_labels.has(member) else digit
+	return _group_labels
 
 # Reserve the team stripe on the left and the group badge on the right.
 func reserve(point: Vector2, width: float, veteran: bool, badge := 0.0, rows := 8) -> Vector2:
@@ -91,14 +109,16 @@ func reserve(point: Vector2, width: float, veteran: bool, badge := 0.0, rows := 
 		var first := row - (3 if veteran or badge > 0 else 0)
 		var free := true
 		for y in range(first, row + 1):
+			var row_bits: int = (y + 0x80000) << 21
 			for x in range(x0, x1 + 1):
-				if _occupied.has(Vector2i(x, y)):
+				if _occupied.has(row_bits | ((x + 0x80000) & 0x1FFFFF)):
 					free = false
 					break
 			if not free: break
 		if not free: continue
 		for y in range(first, row + 1):
-			for x in range(x0, x1 + 1): _occupied[Vector2i(x, y)] = true
+			var row_bits: int = (y + 0x80000) << 21
+			for x in range(x0, x1 + 1): _occupied[row_bits | ((x + 0x80000) & 0x1FFFFF)] = true
 		return Vector2(point.x, row * 8.0)
 	return Vector2.INF
 

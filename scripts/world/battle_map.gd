@@ -25,13 +25,13 @@ const TERRAIN_MASK := [Color(0,1,0,0), Color(0,1,0,0), Color(0,1,0,0), Color(0,0
 const SPEED: Array[float] = [1.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0,
 	0.60, 0.80, 0.75, 1.15, 1.0, 0.0, 0.0]
 const TERRAIN_HINTS := {
-	GameData.TileType.MARSH: "泥沼 · 陆军减速 40% · 禁建",
-	GameData.TileType.DUNE: "沙丘 · 陆军减速 20% · 禁建",
-	GameData.TileType.SNOW: "深雪 · 陆军减速 25% · 禁建",
-	GameData.TileType.ICE: "冰面 · 陆军加速 15% · 禁建",
-	GameData.TileType.HIGHLAND: "高地 · 陆军视野 +2 格 · 远程射程 +1 格",
-	GameData.TileType.LAVA: "熔岩 · 禁止通行和建造",
-	GameData.TileType.POOL: "水潭 · 禁止通行和建造",
+	GameData.TileType.MARSH: "TERRAIN_HINT_MARSH",
+	GameData.TileType.DUNE: "TERRAIN_HINT_DUNE",
+	GameData.TileType.SNOW: "TERRAIN_HINT_SNOW",
+	GameData.TileType.ICE: "TERRAIN_HINT_ICE",
+	GameData.TileType.HIGHLAND: "TERRAIN_HINT_HIGHLAND",
+	GameData.TileType.LAVA: "TERRAIN_HINT_LAVA",
+	GameData.TileType.POOL: "TERRAIN_HINT_POOL",
 }
 # Direct TileType -> TileSet column lookup (-1 = no overlay tile).
 const TILE_TO_COL := [-1, -1, -1, -1, -1, -1, 0, 1, 2, -1, -1, -1, -1, -1, -1, -1]
@@ -57,6 +57,8 @@ var ore_spawners: Array[Vector2i] = []
 var bridges: Array[Dictionary] = []
 var _land_regions := PackedInt32Array()
 var _walk_regions := PackedInt32Array()
+var _water_regions := PackedInt32Array()
+var _amphib_regions := PackedInt32Array()
 var water_paths := AStarGrid2D.new()
 var amphibious_paths := AStarGrid2D.new()
 var astar: AStarGrid2D = AStarGrid2D.new()
@@ -69,6 +71,9 @@ var version: int = 0
 var _nav_version: int = 0
 var _path_cache: Dictionary = {}
 var _path_cache_ver: int = -1
+var _water_path_cache: Dictionary = {}
+var _amphib_path_cache: Dictionary = {}
+var _water_cache_ver: int = -1
 var _ore_regen_timer: float = 0.0
 
 func _ready() -> void:
@@ -127,6 +132,8 @@ func setup_map(selected_map_id: String, seed_val: int = 1337, build_nav := true,
 	building_occ.fill(0)
 	_land_regions.clear()
 	_walk_regions.clear()
+	_water_regions.clear()
+	_amphib_regions.clear()
 	ore_amounts.clear()
 	cleared_plants.clear()
 	broken_props = 0
@@ -139,6 +146,8 @@ func setup_map(selected_map_id: String, seed_val: int = 1337, build_nav := true,
 	version += 1
 	_nav_version += 1
 	_path_cache.clear()
+	_water_path_cache.clear()
+	_amphib_path_cache.clear()
 	if build_nav:
 		_sync_all_tiles()
 		_rebuild_astar()
@@ -172,8 +181,12 @@ func prepare_spawns(seats: Array, map_seed: int, build_nav := true) -> Array[Vec
 	version += 1
 	_nav_version += 1
 	_path_cache.clear()
+	_water_path_cache.clear()
+	_amphib_path_cache.clear()
 	_land_regions.clear()
 	_walk_regions.clear()
+	_water_regions.clear()
+	_amphib_regions.clear()
 	if build_nav:
 		_sync_all_tiles()
 		_rebuild_astar()
@@ -195,10 +208,15 @@ func set_tile(c: Vector2i, t: int) -> void:
 		return
 	var idx := c.y * side + c.x
 	var prev := grid[idx]
+	var water_changed := (prev == GameData.TileType.WATER) != (t == GameData.TileType.WATER)
+	if water_changed:
+		_water_regions.clear()
+		_amphib_regions.clear()
 	if (SPEED[prev] > 0.0) != (SPEED[t] > 0.0):
 		_land_regions.clear()
 		_walk_regions.clear()
-	if _path_cost(prev) != _path_cost(t):
+		_amphib_regions.clear()
+	if _path_cost(prev) != _path_cost(t) or water_changed:
 		_nav_version += 1
 	grid[idx] = t
 	cleared_plants.erase(c)
@@ -285,6 +303,7 @@ func nearest_buildable(origin: Vector2i, size: Vector2i, radius: int, occupied: 
 
 func set_building_footprint(origin: Vector2i, size: Vector2i, occupied: bool) -> void:
 	_walk_regions.clear()
+	_amphib_regions.clear()
 	_nav_version += 1
 	var val: int = 1 if occupied else 0
 	var nav_ready := astar.region.size != Vector2i.ZERO
@@ -624,7 +643,84 @@ func water_exit(origin: Vector2i) -> Vector2i:
 		if get_tile(c) == GameData.TileType.WATER: return c
 	return Vector2i(-1, -1)
 
+func can_sail_between(a: Vector2i, b: Vector2i, amphibious: bool) -> bool:
+	if a.x < 0 or a.x >= side or a.y < 0 or a.y >= side or b.x < 0 or b.x >= side or b.y < 0 or b.y >= side:
+		return false
+	var regions := _amphib_regions if amphibious else _water_regions
+	if regions.is_empty():
+		regions = _build_water_regions(amphibious)
+		if amphibious:
+			_amphib_regions = regions
+		else:
+			_water_regions = regions
+	var id := regions[a.y * side + a.x]
+	return id != 0 and id == regions[b.y * side + b.x]
+
+func _build_water_regions(amphibious: bool) -> PackedInt32Array:
+	var total := side * side
+	var regions := PackedInt32Array()
+	regions.resize(total)
+	regions.fill(0)
+	var region := 0
+	var pending := PackedInt32Array()
+	var water_tile := GameData.TileType.WATER
+	for i in total:
+		if regions[i] != 0: continue
+		var gt := grid[i]
+		if gt != water_tile and not (amphibious and building_occ[i] == 0 and SPEED[gt] > 0.0): continue
+		region += 1
+		regions[i] = region
+		pending.clear()
+		pending.append(i)
+		var head := 0
+		while head < pending.size():
+			var cell: int = pending[head]
+			head += 1
+			var cx := cell % side
+			var n := cell - side
+			if n >= 0 and regions[n] == 0:
+				var nt := grid[n]
+				if nt == water_tile or (amphibious and building_occ[n] == 0 and SPEED[nt] > 0.0):
+					regions[n] = region
+					pending.append(n)
+			n = cell + side
+			if n < total and regions[n] == 0:
+				var nt := grid[n]
+				if nt == water_tile or (amphibious and building_occ[n] == 0 and SPEED[nt] > 0.0):
+					regions[n] = region
+					pending.append(n)
+			if cx > 0:
+				n = cell - 1
+				if regions[n] == 0:
+					var nt := grid[n]
+					if nt == water_tile or (amphibious and building_occ[n] == 0 and SPEED[nt] > 0.0):
+						regions[n] = region
+						pending.append(n)
+			if cx < side - 1:
+				n = cell + 1
+				if regions[n] == 0:
+					var nt := grid[n]
+					if nt == water_tile or (amphibious and building_occ[n] == 0 and SPEED[nt] > 0.0):
+						regions[n] = region
+						pending.append(n)
+	return regions
+
 func water_route(start: Vector2, dest: Vector2, amphibious: bool) -> PackedVector2Array:
+	var start_cell := _clamp_cell(world_to_cell(start))
+	if not water_passable(start_cell, amphibious):
+		return PackedVector2Array()
+	var end_cell := _clamp_cell(world_to_cell(dest))
+	if start_cell == end_cell:
+		return PackedVector2Array([cell_to_world(end_cell)])
+	if _water_cache_ver != _nav_version:
+		_water_path_cache.clear()
+		_amphib_path_cache.clear()
+		_water_cache_ver = _nav_version
+	var cache := _amphib_path_cache if amphibious else _water_path_cache
+	var key: int = (start_cell.y * side + start_cell.x) * grid.size() + end_cell.y * side + end_cell.x
+	var cached = cache.get(key)
+	if cached != null:
+		return (cached as PackedVector2Array).duplicate()
 	var graph := amphibious_paths if amphibious else water_paths
 	if graph.region.size == Vector2i.ZERO:
 		graph.region = Rect2i(0, 0, side, side)
@@ -636,7 +732,11 @@ func water_route(start: Vector2, dest: Vector2, amphibious: bool) -> PackedVecto
 			for x in side:
 				var c := Vector2i(x, y)
 				graph.set_point_solid(c, not water_passable(c, amphibious))
-	return graph.get_point_path(_clamp_cell(world_to_cell(start)), _clamp_cell(world_to_cell(dest)), true)
+	var res: PackedVector2Array = graph.get_point_path(start_cell, end_cell, true)
+	if cache.size() >= 1024:
+		cache.clear()
+	cache[key] = res.duplicate()
+	return res
 
 func water_passable(cell: Vector2i, amphibious: bool) -> bool:
 	return get_tile(cell) == GameData.TileType.WATER or (amphibious and is_walkable_tile(cell))
@@ -660,9 +760,14 @@ func _update_path_cell(c: Vector2i) -> void:
 func _rebuild_astar() -> void:
 	_land_regions.clear()
 	_walk_regions.clear()
+	_water_regions.clear()
+	_amphib_regions.clear()
 	_nav_version += 1
 	_path_cache.clear()
+	_water_path_cache.clear()
+	_amphib_path_cache.clear()
 	_path_cache_ver = _nav_version
+	_water_cache_ver = _nav_version
 	astar.clear()
 	water_paths.clear()
 	amphibious_paths.clear()

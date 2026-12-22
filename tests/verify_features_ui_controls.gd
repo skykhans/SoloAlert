@@ -32,18 +32,6 @@ func verify_command_tools() -> void:
 	var lobby := main._lobby_screen
 	lobby._show_setup(true)
 	await get_tree().process_frame
-	var input := lobby._seed_input
-	input.grab_focus()
-	input.text = "4294967296"
-	input.text_changed.emit(input.text)
-	check(lobby._start_btn.disabled and lobby._copy_seed.disabled, "Out-of-range seeds cannot start or copy")
-	var preview := lobby._map_preview_rect.texture
-	input.text = "4294967295"
-	input.text_changed.emit(input.text)
-	input.text_submitted.emit(input.text)
-	check(lobby._map_seed == 4294967295 and preview != lobby._map_preview_rect.texture, "Submitting the full unsigned seed refreshes the preview")
-	click_menu(lobby._setup, tr("SEED_REROLL"))
-	check(input.text == str(lobby._map_seed) and not lobby._start_btn.disabled, "Reroll synchronizes the displayed seed")
 	var old := Profile.bindings
 	Profile.bindings = {KEY_D:KEY_F6, KEY_A:KEY_F7}
 	click_menu(lobby._setup, tr("MENU_GUIDE"))
@@ -71,15 +59,9 @@ func verify_command_tools() -> void:
 					check(tech.details.text.contains("占领盟军") and tech.details.text.contains("解放军作战实验室"), "Blueprint shows how to acquire a spy and the target lab")
 	tech.hide()
 	await get_tree().process_frame
-	input.text = "0"
-	input.text_changed.emit(input.text)
-	lobby._start_btn.pressed.emit()
-	check(w.match_config.seed == 0, "A manually entered zero seed reaches the battle")
 	main._start_match({"map_id":"ore_valley", "seed":411, "troops":0})
 	hud._set_paused(true)
 	await get_tree().process_frame
-	var seed_link := hud._pause_overlay.find_children("*", "LinkButton", true, false)[0] as LinkButton
-	check(seed_link.text.ends_with("411"), "Pause menu exposes the active battle seed")
 	click_menu(hud._pause_overlay, tr("TECH_TITLE"))
 	await get_tree().process_frame
 	tech = hud.get_child(-1) as TechTree

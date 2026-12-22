@@ -37,20 +37,68 @@ func try_fire_superweapon() -> void:
 				disrupt = ready
 		# Also consider dense visible enemy army/base clusters if no high-value known base is found
 		if not disrupt and value < 1400:
+			var use_spatial := ai._contacts.size() > 24
+			var contact_set := ai.get_contact_set() if use_spatial else {}
 			for c in ai._contacts:
 				if c.entity_id == "wall": continue
 				var pos: Vector2 = c.position
 				if pos.distance_squared_to(previous) < 9216.0: continue
-				var cluster_val: int = 0
-				for other in ai._contacts:
-					if other.entity_id != "wall" and pos.distance_squared_to(other.position) <= 22500.0:
-						cluster_val += other.cost if other is Building else int(other.def_data.get("cost", 300))
+				var cluster_val: int = _spatial_cluster_value(w, pos, contact_set) if use_spatial else _linear_cluster_value(pos)
 				if cluster_val >= 1400 and cluster_val > value:
 					best = pos
 					value = cluster_val
 		if best != Vector2.INF and w.fire_power(t, id, best):
 			ai._known_bases.erase(best)
 			previous = best
+
+func _linear_cluster_value(pos: Vector2) -> int:
+	var cluster_val: int = 0
+	for other in ai._contacts:
+		if other.entity_id != "wall" and pos.distance_squared_to(other.position) <= 22500.0:
+			cluster_val += other.cost if other is Building else int(other.def_data.get("cost", 300))
+	return cluster_val
+
+func _spatial_cluster_value(w: BattleWorld, pos: Vector2, contact_set: Dictionary) -> int:
+	var cluster_val: int = 0
+	var sp := w.spatial
+	var lo_x: int = floori((pos.x - 150.0) * SpatialIndex.INV_BUCKET)
+	var lo_y: int = floori((pos.y - 150.0) * SpatialIndex.INV_BUCKET)
+	var hi_x: int = floori((pos.x + 150.0) * SpatialIndex.INV_BUCKET)
+	var hi_y: int = floori((pos.y + 150.0) * SpatialIndex.INV_BUCKET)
+	var gx0 := maxi(0, lo_x)
+	var gy0 := maxi(0, lo_y)
+	var gx1 := mini(SpatialIndex.GRID_W - 1, hi_x)
+	var gy1 := mini(SpatialIndex.GRID_H - 1, hi_y)
+	var grid := sp.grid
+	for y in range(gy0, gy1 + 1):
+		var row := y * SpatialIndex.GRID_W
+		for x in range(gx0, gx1 + 1):
+			var arr = grid[row + x]
+			if arr == null: continue
+			for u: Unit in arr:
+				if contact_set.has(u) and pos.distance_squared_to(u.position) <= 22500.0:
+					cluster_val += int(u.def_data.get("cost", 300))
+	if sp._oob_count > 0:
+		for y in range(lo_y, hi_y + 1):
+			for x in range(lo_x, hi_x + 1):
+				if x >= 0 and x < SpatialIndex.GRID_W and y >= 0 and y < SpatialIndex.GRID_H:
+					continue
+				var key := Vector2i(x, y)
+				if sp.buckets.has(key):
+					for u: Unit in sp.buckets[key]:
+						if contact_set.has(u) and pos.distance_squared_to(u.position) <= 22500.0:
+							cluster_val += int(u.def_data.get("cost", 300))
+	var b_grid := sp.b_grid
+	for y in range(gy0, gy1 + 1):
+		if sp.building_rows[y] == 0: continue
+		var brow := y * SpatialIndex.GRID_W
+		for x in range(gx0, gx1 + 1):
+			var barr = b_grid[brow + x]
+			if barr == null: continue
+			for b: Building in barr:
+				if b.entity_id != "wall" and contact_set.has(b) and pos.distance_squared_to(b.position) <= 22500.0:
+					cluster_val += b.cost
+	return cluster_val
 
 func can_reach(u: Unit, destination: Vector2) -> bool:
 	if u._is_air_def: return true
@@ -423,12 +471,15 @@ func _assess_threats_and_targets(bases: Array[Building], troops: Array[Unit]) ->
 		var value := objective_value(target) - home.distance_to(tpos) * 0.1
 		if ai.coalition_enemy and target.team == GameData.Team.PLAYER and (target is Building or target.can_harvest or target.entity_id == "mcv"):
 			value += 900.0
-		var air_value := value
-		if ai.difficulty != "easy" and (target is Building or target.can_harvest):
-			air_value -= _air_cover(tpos) * (1550.0 if ai.style == Style.AIR else 1050.0)
-		if air_value > best_air:
-			best_air = air_value
-			air_primary = target
+		if value > best_air:
+			var air_value := value
+			if ai.difficulty != "easy" and (target is Building or target.can_harvest):
+				air_value -= _air_cover(tpos) * (1550.0 if ai.style == Style.AIR else 1050.0)
+			if air_value > best_air:
+				best_air = air_value
+				air_primary = target
+		if value <= secondary_value:
+			continue
 		if sample_ground != null and not can_reach(sample_ground, tpos):
 			# The first ground unit can be on the opposite shore from the landing force.
 			if landed == null or not target is Building or target.team != ai._crossing.enemy or not can_reach(landed, tpos): continue

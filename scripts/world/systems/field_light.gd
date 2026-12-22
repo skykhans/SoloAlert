@@ -6,6 +6,8 @@ var water := Node2D.new()
 var lanes := Node2D.new()
 var _sites := PackedVector3Array()
 var _terrain_version := -1
+var _lanes_dirty := true
+var _visible_buildings: Array[Building] = []
 var clouds := Node2D.new()
 var birds := Node2D.new()
 var shore: Array[Vector2] = []
@@ -40,8 +42,13 @@ func reset() -> void:
 	shore.clear()
 	flocks.clear()
 	_sites.clear()
+	_visible_buildings.clear()
 	_terrain_version = -1
+	_lanes_dirty = true
 	hide()
+
+func mark_lanes_dirty() -> void:
+	_lanes_dirty = true
 
 func _coast() -> void:
 	var map := world.battle_map
@@ -72,6 +79,7 @@ func refresh() -> void:
 	clouds.modulate.a = 0.17 if sky <= world.weather.DUSK else 0.095
 	clouds.material.set_shader_parameter("field_time", time)
 	water.material.set_shader_parameter("field_time", time)
+	world.spatial.query_buildings_rect(world.animation_bounds, _visible_buildings)
 	while not flocks.is_empty() and time - flocks[0].start > 4.0: flocks.pop_front()
 	queue_redraw()
 	clouds.queue_redraw()
@@ -123,19 +131,22 @@ func _project(layer: Node2D, sprite: Sprite2D, projection: Transform2D, color: C
 
 func _draw() -> void:
 	var bounds := world.animation_bounds
-	var sites := PackedVector3Array()
-	for site in world.buildings:
-		if not site.visible or not site._sprite.visible: continue
-		if site.team != GameData.Team.NEUTRAL and site.grid_size.x >= 2 and site.entity_id != "dock":
-			sites.append(Vector3(site.position.x, site.position.y + site.get_pixel_half_size().y * 0.46, site.team))
-		if not bounds.has_point(site.position): continue
+	if _lanes_dirty or _terrain_version != world.battle_map._nav_version:
+		_lanes_dirty = false
+		var sites := PackedVector3Array()
+		for site in world.buildings:
+			if not site.visible or not site._sprite.visible: continue
+			if site.team != GameData.Team.NEUTRAL and site.grid_size.x >= 2 and site.entity_id != "dock":
+				sites.append(Vector3(site.position.x, site.position.y + site.get_pixel_half_size().y * 0.46, site.team))
+		if sites != _sites or _terrain_version != world.battle_map._nav_version:
+			_sites = sites
+			_terrain_version = world.battle_map._nav_version
+			lanes.queue_redraw()
+	for site in _visible_buildings:
+		if not is_instance_valid(site) or not site.is_alive or not site.visible or not site._sprite.visible or not bounds.has_point(site.position): continue
 		var foot := site.get_pixel_half_size().y * 0.38
 		var axis := -sun * 1.24
 		_project(self, site._sprite, Transform2D(Vector2.RIGHT, axis, site.position + (Vector2.DOWN - axis) * foot), shade)
-	if sites != _sites or _terrain_version != world.battle_map._nav_version:
-		_sites = sites
-		_terrain_version = world.battle_map._nav_version
-		lanes.queue_redraw()
 	for u in world.unit_layer._nearby:
 		if not is_instance_valid(u) or not u.visible or not u.is_alive or not bounds.has_point(u.position): continue
 		if u.is_air or u._is_fleet or u.cloaked or not u._hull_sprite.visible or u.swimming(): continue
@@ -152,8 +163,8 @@ func _draw_reflections() -> void:
 		if not bounds.has_point(u.position): continue
 		var pose := Transform2D(Vector2.RIGHT, Vector2.UP * 0.82, u.position + Vector2.DOWN * u._visual_width * 0.17)
 		_project(water, u._hull_sprite, pose, Color(0.73,0.86,0.93,0.53))
-	for b in world.buildings:
-		if not b.visible or not b._sprite.visible or not bounds.has_point(b.position): continue
+	for b in _visible_buildings:
+		if not is_instance_valid(b) or not b.is_alive or not b.visible or not b._sprite.visible or not bounds.has_point(b.position): continue
 		var line := b.get_pixel_half_size().y
 		var pose := Transform2D(Vector2.RIGHT, Vector2.UP * 0.72, b.position + Vector2.DOWN * line * 1.5)
 		_project(water, b._sprite, pose, Color(0.75,0.83,0.92,0.46))

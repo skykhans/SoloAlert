@@ -54,7 +54,7 @@ static func build_sprites(u: Unit, world: Node) -> void:
 	if not u.is_infantry and not u._is_drone and not u._is_fleet:
 		u._hull_sprite.material = SpriteAtlas.drive_materials[SpriteAtlas.DRIVE_FRAMES if u._wheels else 0]
 	u.add_child(u._hull_sprite)
-	if u.is_batched_aircraft():
+	if u.is_batched_aircraft() and u.is_air:
 		# Keep the sprite transform and alpha mask for pixel picking.
 		u._hull_sprite.self_modulate.a = 0.0
 	if u.entity_id == "carrier":

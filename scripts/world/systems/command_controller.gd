@@ -82,7 +82,7 @@ func handle_hotkey(ev: InputEventKey) -> void:
 	var kc: int = Profile.command(ev.keycode)
 	if ev.ctrl_pressed and kc == KEY_V:
 		world.formation_locked = not world.formation_locked
-		world.status_message.emit("阵型锁定 · 同速前进" if world.formation_locked else "解除锁定 · 各自全速", Color.SKY_BLUE)
+		world.status_message.emit(world.tr("ORDER_FORMATION_LOCKED" if world.formation_locked else "ORDER_FORMATION_UNLOCKED"), Color.SKY_BLUE)
 		return
 	if ev.ctrl_pressed and kc == KEY_G:
 		var squad := selection.get_selected_units()
@@ -93,7 +93,7 @@ func handle_hotkey(ev: InputEventKey) -> void:
 			if u.order_mode in [Unit.OrderMode.MOVE, Unit.OrderMode.ATTACK_MOVE, Unit.OrderMode.IDLE, Unit.OrderMode.GUARD, Unit.OrderMode.PATROL]:
 				u.target_entity = null
 				u._scan_timer = 0
-		world.status_message.emit("集火优先 · " + Unit.PRIORITIES[priority], Color.SKY_BLUE)
+		world.status_message.emit(world.tr("ORDER_PRIORITY") % world.tr(Unit.PRIORITIES[priority]), Color.SKY_BLUE)
 		return
 	if kc >= KEY_0 and kc <= KEY_9:
 		var grp: int = kc - KEY_0
@@ -101,13 +101,14 @@ func handle_hotkey(ev: InputEventKey) -> void:
 			for e in world.selected_entities:
 				if e is Building and e.team == 0 and e.supports_rally():
 					e.reinforce_group = -1 if e.reinforce_group == grp else grp
-					world.status_message.emit("取消自动补员" if e.reinforce_group < 0 else "新单位加入编队 %d" % grp, Color.SKY_BLUE)
+					world.status_message.emit(world.tr("ORDER_REINFORCE_OFF") if e.reinforce_group < 0 else world.tr("ORDER_REINFORCE_ON") % grp, Color.SKY_BLUE)
 			return
 		if ev.ctrl_pressed:
 			world._last_select_key = -1
 			var members := world.selected_entities.filter(func(e): return e.team == GameData.Team.PLAYER)
 			if members.is_empty(): return
 			world.control_groups[grp] = members
+			world.unit_layer.mark_groups_dirty()
 			world.status_message.emit(world.tr("ORDER_GROUP") % [grp, members.size()], Color(0.55, 0.85, 1.0))
 			AudioSynth.play("click")
 		else:

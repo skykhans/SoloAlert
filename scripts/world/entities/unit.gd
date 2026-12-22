@@ -41,7 +41,11 @@ const DROP_HEIGHT := 2.0 * GameData.TILE_SIZE
 var def_data: Dictionary = {}
 var move_speed: float = 70.0
 var is_infantry: bool = false
-var is_air: bool = false
+var is_air: bool = false:
+	set(value):
+		is_air = value
+		if _is_batched_air and _hull_sprite != null:
+			_hull_sprite.self_modulate.a = 0.0 if value else 1.0
 var fuel := MAX_FUEL
 var airfield: Building
 var air_slot := -1
@@ -82,7 +86,7 @@ var _blink_cd: float = 0.0
 
 var stance := Stance.HOLD
 var offensive_start := -1.0
-const PRIORITIES := ["自动", "防空", "火炮", "装甲", "建筑"]
+const PRIORITIES := ["PRIORITY_AUTO", "PRIORITY_AA", "PRIORITY_ARTY", "PRIORITY_ARMOR", "PRIORITY_BUILDING"]
 var priority := 0
 var maneuver := {}
 var focus_armor := ""
@@ -188,6 +192,7 @@ var _player_side: int = 0
 
 var _is_naval: bool = false
 var _is_air_def: bool = false
+var _is_batched_air: bool = false
 var _is_submerged: bool = false
 var _is_drone: bool = false
 var _self_heal: float = 0.0
@@ -233,6 +238,7 @@ var _last_sub_alpha: int = -1
 
 var bucket := Vector2i.MIN
 var _bucket_idx: int = -1
+var _harv_idx: int = -1
 
 var _world_limit: float
 
@@ -314,6 +320,7 @@ func setup(u_id: String, u_team: int, u_faction: String, spawn_pos: Vector2, wor
 	radius = float(def_data.get("radius", 10.0))
 	is_infantry = str(def_data.get("tab", "vehicle")) == "infantry"
 	_is_air_def = bool(def_data.get("is_air", false))
+	_is_batched_air = _is_air_def and u_id != "transport_heli"
 	_is_naval = str(def_data.get("producer", "")) == "dock"
 	_is_submerged = bool(def_data.get("submerged", false))
 	_is_drone = bool(def_data.get("is_drone", false))
@@ -643,7 +650,7 @@ func deck_muzzle(origin: Vector2) -> Vector2:
 	return UnitVisuals.deck_muzzle(self, origin)
 
 func is_batched_aircraft() -> bool:
-	return entity_id in ["sky_trooper", "kirov", "h6k"]
+	return _is_batched_air
 
 func hits_hull(world_pos: Vector2) -> bool:
 	for sprite: Sprite2D in [_hull_sprite, _turret_sprite]:

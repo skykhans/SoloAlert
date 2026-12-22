@@ -56,8 +56,7 @@ static func can_travel_to(u: Unit, dest: Vector2) -> bool:
 	if not map.in_bounds(cell): return false
 	if u.def_data.get("is_air", false): return true
 	if u.uses_water_paths():
-		var route := map.water_route(u.position, dest, u.amphibious())
-		return not route.is_empty() and map.world_to_cell(route[-1]) == cell
+		return map.can_sail_between(map._clamp_cell(map.world_to_cell(u.position)), cell, u.amphibious())
 	return map.can_walk_between(map.find_nearest_walkable(map.world_to_cell(u.position), 4), cell)
 
 static func can_follow(u: Unit, other: Unit) -> bool:

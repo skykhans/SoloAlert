@@ -181,6 +181,7 @@ static func restore(world: Node, data: Dictionary) -> void:
 			if e.entity_id == "ifv": e.refresh_ifv_mount()
 	for key in data.groups:
 		world.control_groups[key] = data.groups[key].map(func(i): return all[i])
+	world.unit_layer.mark_groups_dirty()
 	for i in data.selected:
 		world._add_to_selection(all[i])
 	for p in data.projectiles:

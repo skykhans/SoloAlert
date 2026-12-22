@@ -21,8 +21,8 @@ func _ready() -> void:
 	box.add_child(display)
 	display.add_child(size_box)
 	var weather := OptionButton.new()
-	for key in ["晴天", "黄昏", "夜战", "雨天", "雪天", "沙尘"]:
-		weather.add_item("战场氛围 · " + key)
+	for key in ["SETTINGS_WEATHER_CLEAR", "SETTINGS_WEATHER_DUSK", "SETTINGS_WEATHER_NIGHT", "SETTINGS_WEATHER_RAIN", "SETTINGS_WEATHER_SNOW", "SETTINGS_WEATHER_SAND"]:
+		weather.add_item(tr("SETTINGS_ATMOSPHERE") % tr(key))
 	weather.select(Profile.option("weather", 0))
 	display.add_child(weather)
 	var fullscreen := CheckButton.new()

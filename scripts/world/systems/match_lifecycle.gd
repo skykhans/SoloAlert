@@ -217,10 +217,14 @@ func clear() -> void:
 	world.units.clear()
 	world.team_state.clear()
 	world._units_by_team.clear()
+	world._harvesters_by_team.clear()
 	world._buildings_by_team.clear()
 	world._unit_counts.clear()
 	world._bldg_counts.clear()
 	world._fog_specials.clear()
+	world._bldg_vis_fog_ver = -1
+	world._bldg_vis_dirty = true
+	world._bldg_vis_had_zones = false
 	world._site_agents.clear()
 	world._ai_obs_cache.clear()
 	world.spatial.clear()

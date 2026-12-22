@@ -27,6 +27,7 @@ var team: int = GameData.Team.PLAYER:
 var _side: int = -1
 var _registered: bool = false
 var _team_idx: int = -1
+var _world_idx: int = -1
 var _obs_stamp: int = 0
 var faction: String = "allied"
 var base_max_hp: float = 100.0

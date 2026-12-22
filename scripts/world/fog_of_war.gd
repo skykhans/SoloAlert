@@ -152,8 +152,52 @@ func recompute(sources: Array, satellite := false, jammers: Array = []) -> void:
 		_reveal_sources()
 	_sync_image()
 
+## Zero-Dictionary fast path scanning only player-allied teams.
+func recompute_allied(world: Node, satellite: bool, jammers: Array) -> void:
+	if not fog_enabled:
+		return
+	_begin_recompute(satellite, jammers)
+	if not satellite or not jammers.is_empty():
+		_active_cells.clear()
+		var player_side: int = world.team_side(0)
+		for t: int in world._buildings_by_team:
+			if t != 0 and world.team_side(t) != player_side:
+				continue
+			for b: Building in world._buildings_by_team[t]:
+				if b.is_alive:
+					var cx := floori(b.position.x * INV_TS)
+					var cy := floori(b.position.y * INV_TS)
+					if cx >= 0 and cx < side and cy >= 0 and cy < side:
+						var idx := cy * side + cx
+						var sight: int = world.weather.sight(b, b.sight_range)
+						if _source_max_sight[idx] == 0:
+							_active_cells.append(idx)
+							_source_max_sight[idx] = sight
+						elif sight > _source_max_sight[idx]:
+							_source_max_sight[idx] = sight
+		for t: int in world._units_by_team:
+			if t != 0 and world.team_side(t) != player_side:
+				continue
+			for u: Unit in world._units_by_team[t]:
+				if u.is_alive:
+					var cx := floori(u.position.x * INV_TS)
+					var cy := floori(u.position.y * INV_TS)
+					if cx >= 0 and cx < side and cy >= 0 and cy < side:
+						var idx := cy * side + cx
+						var sight := u.field_sight()
+						if _source_max_sight[idx] == 0:
+							_active_cells.append(idx)
+							_source_max_sight[idx] = sight
+						elif sight > _source_max_sight[idx]:
+							_source_max_sight[idx] = sight
+		_reveal_sources()
+	_sync_image()
+
 ## Zero-Dictionary fast path used by BattleWorld._update_fog().
 func recompute_from_entities(buildings: Array[Building], units: Array[Unit], world: Node, satellite: bool, jammers: Array) -> void:
+	if buildings == world.buildings and units == world.units:
+		recompute_allied(world, satellite, jammers)
+		return
 	if not fog_enabled:
 		return
 	_begin_recompute(satellite, jammers)

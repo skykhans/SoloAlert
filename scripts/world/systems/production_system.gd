@@ -516,6 +516,7 @@ func spawn_produced_unit(t: int, u_id: String, fac_b: Building) -> bool:
 func _reinforce(site: Building, u: Unit) -> void:
 	if u.team == 0 and site.reinforce_group >= 0:
 		world.control_groups.get_or_add(site.reinforce_group, []).append(u)
+		world.unit_layer.mark_groups_dirty()
 
 func clone_infantry(original: Unit) -> void:
 	if not world.has_building_type(original.team, "cloning_center"):
@@ -552,7 +553,7 @@ func placement_error(t: int, b_id: String, origin: Vector2i) -> String:
 			if not world.battle_map.is_buildable_tile(c):
 				var tile := world.battle_map.get_tile(c)
 				if tile in BattleMap.TERRAIN_HINTS and tile != GameData.TileType.HIGHLAND:
-					return BattleMap.TERRAIN_HINTS[tile]
+					return world.tr(BattleMap.TERRAIN_HINTS[tile])
 				return world.tr("ORDER_TERRAIN")
 			var cell_center: Vector2 = world.battle_map.cell_to_world(c)
 			for u in world.nearby_units(cell_center, world.spatial.max_unit_radius + 14.0):
@@ -580,7 +581,7 @@ func place_building(t: int, b_id: String, origin: Vector2i, is_free_spawn: bool 
 	b.setup(b_id, t, origin_faction, origin, world)
 	b.died.connect(world._on_entity_died)
 	world.ground_entities.add_child(b)
-	world.buildings.append(b)
+	world._append_building(b)
 	world._register_building(b)
 	world.battle_map.set_building_footprint(origin, b.grid_size, true)
 
