@@ -30,8 +30,10 @@ const COUNTRIES: Dictionary = WorldDefs.COUNTRIES
 const ALL_COUNTRIES := COUNTRIES.china + COUNTRIES.allied + COUNTRIES.soviet
 const UAVS := ["wing_loong", "mq9", "okhotnik"]
 const RIFLEMEN := ["gi", "conscript", "pla"]
+const DROP_BASES := {"美国":"airfield", "中国":"air_base"}
 const PARATROOPERS := RIFLEMEN + ["engineer"]
 const FIGHTERS := ["wing", "j20"]
+const WHEELED_UNITS := ["harvester", "ifv", "flak_track", "demo_truck", "v3_launcher", "weishi", "hq9", "type08", "type11"]
 const AIR_SLOTS: int = WorldDefs.AIR_SLOTS
 const LAB_BLUEPRINTS: Dictionary = WorldDefs.LAB_BLUEPRINTS
 const TRAINING_SITES: Dictionary = WorldDefs.TRAINING_SITES
@@ -76,7 +78,7 @@ static func country_description(country: String) -> String:
 	if country == "美国": return "盟军 · 空指部空降老兵，MQ-9 无人机精确打击"
 	if country == "俄罗斯": return "俄军 · 磁暴坦克与猎人重型无人机，擅长压制密集目标"
 	if country == "韩国": return "盟军 · 黑鹰战机配备重型空地导弹"
-	if country == "中国": return "解放军 · 三人协同，99式行进射击，卫士五发齐射\n翼龙无人机、红旗-9、歼-20、基洛夫空艇、福建舰、海南舰和攻击型核潜艇\n联合作战中心解锁间谍卫星与核电厂"
+	if country == "中国": return "解放军 · 三人协同，99式坦克行进射击，卫士五发齐射\n翼龙无人机、红旗-9、歼-20、轰-6K、福建舰和075型两栖攻击舰\n运-20 战略空投，东风-5C 远程打击"
 	for item in UNITS.values():
 		if item.get("country") == country: return side + " · " + item.name
 	for item in BUILDINGS.values():
@@ -86,11 +88,11 @@ static func country_description(country: String) -> String:
 static func country_allows(item: Dictionary, country: String) -> bool:
 	return not item.has("country") or item.country == country
 
-const CHINA_VARIANTS := ["spy", "carrier", "submarine", "kirov", "spy_satellite", "nuclear_reactor"]
+const CHINA_VARIANTS := ["spy", "carrier", "submarine", "transport_heli", "spy_satellite", "nuclear_reactor"]
 
 static func producer_faction(item: Dictionary, country: String, origin := "") -> String:
-	# Preserve airships and orders from captured Soviet factories in existing matches.
-	if item.id == "kirov" and origin == "soviet": return origin
+	# Existing transports from captured Allied factories retain their origin.
+	if item.id == "transport_heli" and origin == "allied": return origin
 	if country == "中国" and item.id in CHINA_VARIANTS: return "china"
 	return item.faction
 
@@ -107,7 +109,7 @@ static func faction_item(item: Dictionary, faction: String, country: String) -> 
 	d.hp = roundi(item.hp * HEALTH_SCALE)
 	match item_id:
 		"tech_center":
-			if china: d.desc = "解锁卫士火箭炮、歼-20、基洛夫空艇、055型驱逐舰、福建舰和远程反装甲导弹阵地。"
+			if china: d.desc = "解锁卫士火箭炮、歼-20、轰-6K、055型驱逐舰、福建舰、反装甲导弹阵地和东风-5C 战略核导弹。"
 		"harvester":
 			d.name = "超时空采矿车" if allied else ("护卫采矿车" if china else "武装采矿车")
 			d.desc = "采满后传送回精炼厂卸矿。" if allied else "运矿时自动防卫，沿地面路线返回精炼厂。"
@@ -118,7 +120,16 @@ static func faction_item(item: Dictionary, faction: String, country: String) -> 
 				if china: d.weapon.cooldown = 0.48
 				d.weapon.erase("can_hit_air")
 		"mcv": d.name = FACTIONS[faction].short_name + "基地车"
-		"service", "dock", "ferry":
+		"transport_heli":
+			if china: d.name = "直-20 运输直升机"
+		"spy":
+			if china: d.name = "情报侦察员"
+		"engineer":
+			if china: d.name = "工程兵"
+		"guard_dog":
+			if china: d.name = "昆明犬"
+		"ferry": d.name = "气垫登陆艇" if china else FACTIONS[faction].short_name + item.name
+		"service", "dock":
 			d.name = FACTIONS[faction].short_name + item.name
 		"power_plant": d.name = "发电厂" if allied else ("综合能源站" if china else "磁能反应炉")
 		"nuclear_reactor":

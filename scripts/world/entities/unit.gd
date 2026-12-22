@@ -301,6 +301,7 @@ func setup(u_id: String, u_team: int, u_faction: String, spawn_pos: Vector2, wor
 
 	var shared_def: Dictionary = GameData.faction_item(GameData.UNITS[u_id], faction, world.team_state[team].country)
 	def_data = shared_def.duplicate() if u_id == "ifv" else shared_def
+	_wheels = u_id in GameData.WHEELED_UNITS or (u_id == "mcv" and faction == "china")
 	capacity = def_data.get("capacity", 0)
 	display_name = str(def_data.get("name", u_id))
 	base_max_hp = float(def_data.get("hp", 120))
@@ -332,7 +333,7 @@ func setup(u_id: String, u_team: int, u_faction: String, spawn_pos: Vector2, wor
 	if _is_wing:
 		landed = true
 		is_air = false
-	air_altitude = 46.0 if entity_id == "kirov" else (18.0 if is_air else 0.0)
+	air_altitude = 46.0 if entity_id in ["kirov", "h6k"] else (18.0 if is_air else 0.0)
 	if is_air:
 		z_index = 25
 	has_turret = bool(def_data.get("has_turret", false))
@@ -642,7 +643,7 @@ func deck_muzzle(origin: Vector2) -> Vector2:
 	return UnitVisuals.deck_muzzle(self, origin)
 
 func is_batched_aircraft() -> bool:
-	return entity_id == "sky_trooper" or entity_id == "kirov"
+	return entity_id in ["sky_trooper", "kirov", "h6k"]
 
 func hits_hull(world_pos: Vector2) -> bool:
 	for sprite: Sprite2D in [_hull_sprite, _turret_sprite]:
@@ -958,15 +959,18 @@ func has_firing_line(target: EntityBase, weapon: Dictionary) -> bool:
 	if not GameData.WATER_LINE_PROJ.has(weapon.get("proj_type", "")): return true
 	return _map.clear_water_line(position, target.position, target)
 
+const SQUAD_REACH := 3.0 * GameData.TILE_SIZE
+
+func supported_by(other: Unit) -> bool:
+	return other != self and other.team == team and other.entity_id == "pla" and other.is_alive and not other.is_air and position.distance_squared_to(other.position) <= SQUAD_REACH * SQUAD_REACH
+
 func has_squad_support() -> bool:
 	if entity_id != "pla" or is_air: return false
-	const REACH := 3.0 * GameData.TILE_SIZE
-	const REACH2 := REACH * REACH
 	var upos := position
-	var x0 := maxi(0, floori((upos.x - REACH) * SpatialIndex.INV_BUCKET))
-	var y0 := maxi(0, floori((upos.y - REACH) * SpatialIndex.INV_BUCKET))
-	var x1 := mini(SpatialIndex.GRID_W - 1, floori((upos.x + REACH) * SpatialIndex.INV_BUCKET))
-	var y1 := mini(SpatialIndex.GRID_H - 1, floori((upos.y + REACH) * SpatialIndex.INV_BUCKET))
+	var x0 := maxi(0, floori((upos.x - SQUAD_REACH) * SpatialIndex.INV_BUCKET))
+	var y0 := maxi(0, floori((upos.y - SQUAD_REACH) * SpatialIndex.INV_BUCKET))
+	var x1 := mini(SpatialIndex.GRID_W - 1, floori((upos.x + SQUAD_REACH) * SpatialIndex.INV_BUCKET))
+	var y1 := mini(SpatialIndex.GRID_H - 1, floori((upos.y + SQUAD_REACH) * SpatialIndex.INV_BUCKET))
 	var grid := _spatial.grid
 	var nearby := 0
 	for y in range(y0, y1 + 1):
@@ -975,8 +979,7 @@ func has_squad_support() -> bool:
 			var arr = grid[row + x]
 			if arr == null: continue
 			for other: Unit in arr:
-				if other == self or other.team != team or other.entity_id != "pla" or not other.is_alive or other.is_air: continue
-				if upos.distance_squared_to(other.position) > REACH2: continue
+				if not supported_by(other): continue
 				nearby += 1
 				if nearby == 2: return true
 	return false

@@ -34,7 +34,7 @@ static func plate(faction: String, x: int, y: int, width: int, height: int) -> S
 	return box
 
 static func apply_livery(hud: BattleHUD, faction: String) -> void:
-	var x := 0 if faction == "allied" else 304
+	var x := 304 if faction == "soviet" else 0
 	var body := plate(faction, x, 304, 304, 56)
 	body.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_TILE_FIT
 	hud._sidebar.add_theme_stylebox_override("panel", body)
@@ -169,7 +169,7 @@ static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) 
 	name_lbl.text = str(item_def["name"])
 	name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	name_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	name_lbl.add_theme_font_size_override("font_size", 15)
+	name_lbl.add_theme_font_size_override("font_size", 13 if name_lbl.text.length() >= 9 else 15)
 	name_lbl.add_theme_constant_override("outline_size", 2)
 	name_lbl.add_theme_color_override("font_outline_color", Color("101719"))
 	name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -207,7 +207,7 @@ static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) 
 	radial_ov.clip_contents = true
 	radial_ov.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	radial_ov.draw.connect(func() -> void:
-		draw_cameo_overlay(radial_ov, slot_state)
+		draw_cameo_overlay(radial_ov, slot_state, hud.world_ref.get_team_faction(0))
 	)
 	btn.add_child(radial_ov)
 	btn.move_child(radial_ov, 1)
@@ -234,8 +234,8 @@ static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) 
 				hud._on_slot_left_click(item_id, mb.shift_pressed)
 			elif mb.button_index == MOUSE_BUTTON_RIGHT:
 				hud._on_slot_right_click(item_id, mb.shift_pressed)
-			elif mb.button_index == MOUSE_BUTTON_MIDDLE and portrait in SpriteAtlas.PORTRAITS:
-				hud.show_portrait(item_def, portrait)
+			elif mb.button_index == MOUSE_BUTTON_MIDDLE and SpriteAtlas.has_portrait(portrait):
+				hud.show_portrait(item_def, portrait, fac)
 	)
 	btn.mouse_exited.connect(hud._tooltip_label.hide)
 	btn.mouse_entered.connect(func() -> void:
@@ -258,13 +258,13 @@ static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) 
 			hud._tooltip_label.text += "\n" + hud.tr("BUILD_LINE_" + GameData.production_track(item_id).to_upper())
 		if item_id in hud.world_ref.team_state[0].stolen_plans:
 			hud._tooltip_label.text += hud.tr("BUILD_BLUEPRINT_HINT")
-		if portrait in SpriteAtlas.PORTRAITS:
+		if SpriteAtlas.has_portrait(portrait):
 			hud._tooltip_label.text += "\n" + hud.tr("BUILD_INSPECT")
 	)
 
 	return slot_state
 
-static func draw_cameo_overlay(ov: Control, st: Dictionary) -> void:
+static func draw_cameo_overlay(ov: Control, st: Dictionary, faction: String) -> void:
 	var s: Vector2 = ov.size
 	if s.x < 4.0 or s.y < 4.0:
 		return
@@ -276,9 +276,22 @@ static func draw_cameo_overlay(ov: Control, st: Dictionary) -> void:
 	if not bool(st["active"]):
 		return
 
-	# Reveal the portrait clockwise while keeping the price and name readable.
+	# Keep the price and name readable over each progress indicator.
 	var prog: float = st.progress
 	var shade_col := Color("211502d1") if st.paused else Color("02060dd1")
+	if faction == "china":
+		var line := prog * s.y
+		var ink := Color.GOLD if st.paused else Color("69ffe0")
+		ov.draw_rect(Rect2(0, 0, s.x, s.y - line), shade_col)
+		ov.draw_rect(Rect2(0, s.y - line, s.x, 2), ink)
+		ov.draw_dashed_line(Vector2(3, s.y - 3), Vector2(s.x - 3, s.y - 3), ink, 2, 4)
+		return
+	if faction == "soviet":
+		ov.draw_rect(Rect2(prog * s.x, 0, (1.0 - prog) * s.x, s.y), shade_col)
+		for i in 10:
+			var ink := Color.GOLD if st.paused else Color("ff9854")
+			ov.draw_rect(Rect2(i * s.x / 10, s.y - 4, s.x / 10 - 2, 3), ink if i < prog * 10 else Color("342728"))
+		return
 	if prog <= 0.0:
 		ov.draw_rect(Rect2(Vector2.ZERO, s), shade_col)
 	elif prog < 1.0:

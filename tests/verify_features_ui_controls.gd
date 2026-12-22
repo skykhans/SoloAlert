@@ -2,6 +2,7 @@ extends "res://tests/lib/feature_test_base.gd"
 
 func run_suite() -> void:
 	await verify_lobby_and_hud()
+	await verify_command_tools()
 	await verify_primary_and_unload()
 	await verify_sidebar()
 	verify_radar_deposits()
@@ -25,6 +26,88 @@ func run_suite() -> void:
 	verify_unit_effects()
 	verify_building_aspect()
 	await verify_battle_presentation()
+
+func verify_command_tools() -> void:
+	main._show_lobby()
+	var lobby := main._lobby_screen
+	lobby._show_setup(true)
+	await get_tree().process_frame
+	var input := lobby._seed_input
+	input.grab_focus()
+	input.text = "4294967296"
+	input.text_changed.emit(input.text)
+	check(lobby._start_btn.disabled and lobby._copy_seed.disabled, "Out-of-range seeds cannot start or copy")
+	var preview := lobby._map_preview_rect.texture
+	input.text = "4294967295"
+	input.text_changed.emit(input.text)
+	input.text_submitted.emit(input.text)
+	check(lobby._map_seed == 4294967295 and preview != lobby._map_preview_rect.texture, "Submitting the full unsigned seed refreshes the preview")
+	click_menu(lobby._setup, tr("SEED_REROLL"))
+	check(input.text == str(lobby._map_seed) and not lobby._start_btn.disabled, "Reroll synchronizes the displayed seed")
+	var old := Profile.bindings
+	Profile.bindings = {KEY_D:KEY_F6, KEY_A:KEY_F7}
+	click_menu(lobby._setup, tr("MENU_GUIDE"))
+	await get_tree().process_frame
+	var guide := lobby.find_children("*", "AcceptDialog", true, false).filter(func(d): return d.visible)[0] as AcceptDialog
+	var text := "".join(guide.find_children("*", "Label", true, false).map(func(label): return label.text))
+	check(text.count("F6") == 3 and text.count("F7") == 2, "Guide uses the latest bindings in instructions and key list")
+	guide.hide()
+	Profile.bindings = old
+	click_menu(lobby._setup, tr("TECH_TITLE"))
+	await get_tree().process_frame
+	const TechTree := preload("res://scripts/ui/dialogs/tech_tree.gd")
+	var tech := lobby.get_child(-1) as TechTree
+	check(tech.visible and tech.size.x < 1280 and tech.size.y < 720, "Technology browser fits minimum resolution")
+	for nation in GameData.ALL_COUNTRIES:
+		_select(tech.countries, GameData.ALL_COUNTRIES.find(nation))
+		for group in tech.catalog.get_root().get_children():
+			for entry in group.get_children():
+				entry.select(0)
+				var id: String = entry.get_metadata(0).id
+				if id == "j20":
+					var path := tech.details.get_parsed_text()
+					check(path.contains("联合作战中心") and path.contains("空军基地") and path.contains("作战实验室") and path.count("建造厂") == 1, "J-20 shows both prerequisite branches without duplicates")
+				if id == "pathfinder" and nation == "俄罗斯":
+					check(tech.details.text.contains("占领盟军") and tech.details.text.contains("解放军作战实验室"), "Blueprint shows how to acquire a spy and the target lab")
+	tech.hide()
+	await get_tree().process_frame
+	input.text = "0"
+	input.text_changed.emit(input.text)
+	lobby._start_btn.pressed.emit()
+	check(w.match_config.seed == 0, "A manually entered zero seed reaches the battle")
+	main._start_match({"map_id":"ore_valley", "seed":411, "troops":0})
+	hud._set_paused(true)
+	await get_tree().process_frame
+	var seed_link := hud._pause_overlay.find_children("*", "LinkButton", true, false)[0] as LinkButton
+	check(seed_link.text.ends_with("411"), "Pause menu exposes the active battle seed")
+	click_menu(hud._pause_overlay, tr("TECH_TITLE"))
+	await get_tree().process_frame
+	tech = hud.get_child(-1) as TechTree
+	check(tech.visible and tech.country == w.team_state[0].country, "Pause menu opens the current country's tree")
+	tech.get_ok_button().pressed.emit()
+	await get_tree().process_frame
+	check(get_tree().paused and hud._pause_overlay.visible, "Closing the tree leaves the battle paused")
+	hud._set_paused(false)
+	var yard := w.find_first_building(0, "con_yard")
+	var power := w.place_building(0, "power_plant", Vector2i(15, 60), true)
+	var mb := InputEventMouseButton.new()
+	mb.position = w.get_canvas_transform() * power.position
+	w.set_cursor_mode(BattleWorld.CursorMode.SELL)
+	w.commands.on_left_press(mb)
+	check(not get_tree().paused and w.remaining_bases(0) == 1, "An ordinary sale completes without prompting")
+	mb.position = w.get_canvas_transform() * yard.position
+	var funds := w.get_credits(0)
+	for confirm in [false, true]:
+		w.set_cursor_mode(BattleWorld.CursorMode.SELL)
+		w.commands.on_left_press(mb)
+		var prompt := hud.get_child(-1) as ConfirmationDialog
+		check(prompt != null and prompt.visible and get_tree().paused and w.get_credits(0) == funds, "Final sale waits for the player's decision")
+		if prompt == null: return
+		if confirm: prompt.get_ok_button().pressed.emit()
+		else: prompt.get_cancel_button().pressed.emit()
+		await get_tree().process_frame
+		check(w.match_ended == confirm and get_tree().paused == confirm and w.remaining_bases(0) == int(not confirm), "Only a confirmed final sale eliminates the player")
+	main._show_lobby()
 
 func verify_portraits() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "player_faction":"china"})

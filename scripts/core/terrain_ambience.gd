@@ -31,7 +31,7 @@ func _exit_tree() -> void:
 		_warm_thread = null
 
 func _prewarm_clips() -> void:
-	for kind in ["field", "water", "marsh", "sand", "snow", "lava", "ridge", "city"]:
+	for kind in ["field", "water", "marsh", "sand", "snow", "lava", "ridge", "city", "allied", "china", "soviet"]:
 		_warm_mutex.lock()
 		var exists := _clips.has(kind)
 		_warm_mutex.unlock()
@@ -47,7 +47,7 @@ func stop() -> void:
 	for voice in _voices: voice.stop()
 	current = ""
 
-func sample(map: BattleMap, point: Vector2) -> void:
+func sample(map: BattleMap, point: Vector2, industrial := "") -> void:
 	var kind: String = CLIMATES.get(map.map_id, "field")
 	match map.get_tile(map.world_to_cell(point)):
 		GameData.TileType.WATER, GameData.TileType.POOL: kind = "water"
@@ -56,6 +56,7 @@ func sample(map: BattleMap, point: Vector2) -> void:
 		GameData.TileType.ICE, GameData.TileType.SNOW: kind = "snow"
 		GameData.TileType.LAVA: kind = "lava"
 		GameData.TileType.HIGHLAND: kind = "ridge"
+	if industrial != "": kind = industrial
 	if kind == current: return
 	current = kind
 	_warm_mutex.lock()
@@ -105,6 +106,9 @@ func _synthesize(kind: String) -> AudioStreamWAV:
 				wave += gust * (mid * 0.14 + 0.048 * sin(TAU * pitch * t + 30 * sin(t * 1.8)))
 			"sand": wave += (noise - mid) * gust * 0.12
 			"lava": wave += 0.08 * sin(TAU * 48 * t + 2 * gust) + (noise if noise > 0.998 else 0.0) * 0.44
+			"allied": wave += 0.05 * sin(TAU * 120 * t) + 0.024 * gust * sin(TAU * 360 * t)
+			"china": wave += 0.05 * sin(TAU * 100 * t) + 0.034 * sin(TAU * 210 * t + 6 * gust) + mid * 0.08
+			"soviet": wave += 0.08 * sin(TAU * 58 * t) + (mid + 0.1) * 0.18 * pow(maxf(0, sin(TAU * t * 2)), 8)
 			"city": wave += 0.05 * sin(TAU * 100 * t) + gust * 0.035 * sin(TAU * 151 * t)
 		raw[i] = wave
 	# Equal-power crossfade from tail into head for a seamless loop without volume dips.

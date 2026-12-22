@@ -10,6 +10,42 @@ func run_suite() -> void:
 	verify_country_migration()
 	verify_health_migration()
 	verify_autosave_history()
+	verify_report_history()
+
+func verify_report_history() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":411, "troops":0, "seats":[
+		{"faction":"allied", "side":0, "spawn":0}, {"faction":"soviet", "side":1, "spawn":1},
+		{"faction":"china", "side":2, "spawn":2}]})
+	var pos := Vector2(1100, 1200)
+	var soldier := w.spawn_unit(0, "gi", pos)
+	var bus := w.spawn_unit(1, "flak_track", pos + Vector2.RIGHT * 90)
+	EntityBase.Logistics.board(w.spawn_unit(1, "conscript", bus.position), bus)
+	w.spawn_unit(2, "pla", pos + Vector2.RIGHT * 240)
+	w.team_state[1].credits = 200
+	w.team_state[2].credits = 700
+	w.elapsed_time = 30
+	w.report.sample(w)
+	check(w.report.enemy_samples[-1] == Vector3(30, 900, 3), "Report aggregates enemy funds and includes passengers")
+	bus.take_damage(100000, "siege", 0, soldier)
+	w.fx.launch_weather_storm(pos, 1)
+	w.elapsed_time = 60
+	w.report.sample(w)
+	w.report.sample(w, true)
+	check(w.report.enemy_samples.size() == 3 and w.report.enemy_samples[-1].z == 1, "An end sample replaces the same timestamp")
+	check(w.report.timeline.size() == 2 and w.report.timeline[0].contains(tr("WARNING_STORM")) and w.report.timeline[1].contains("歼敌 2"), "Timeline includes major events and interval casualties")
+	var expected := w.report.capture()
+	check(w.save_match() and w.load_match() and w.report.capture() == expected, "Both series, combat totals and timeline survive save/load")
+	w.elapsed_time = 90
+	w.report.sample(w)
+	check(w.report.timeline.size() == 2, "Loading does not repeat past combat losses")
+	var data := MatchPersistence.capture(w)
+	data.snapshot.report.enemy_samples = PackedVector3Array([Vector3(NAN, 0, 0)])
+	check(not MatchPersistence.Validation.valid_links(data, data.snapshot), "Reject invalid opposing samples")
+	for key in ["enemy_samples", "timeline", "last_combat"]: data.snapshot.report.erase(key)
+	check(MatchPersistence.write_file(data, w.SAVE_PATH) and w.load_match(), "Load a report saved before enemy data was tracked")
+	w.elapsed_time = 120
+	w.report.sample(w)
+	check(w.report.samples.size() == 5 and w.report.enemy_samples.size() == 1 and w.report.timeline.is_empty(), "Older saves retain personal history without invented enemy data")
 
 func verify_health_migration() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":411, "troops":0, "player_faction":"china"})
@@ -224,7 +260,7 @@ func verify_time_limit() -> void:
 	w.elapsed_time += 1
 	w._check_win_loss()
 	check(w.match_ended and hud._end_overlay.title.text == "积分胜利", "Score combines allies and ranks each opposing side separately")
-	check(hud._end_overlay._backdrop.texture.resource_path == "res://art/victory.png", "Victory uses the advancing armor scene")
+	check(hud._end_overlay._backdrop.texture.region == Rect2(0,472,835,469), "US victory shows the Allied armor scene")
 	main._start_match({"map_id":"ring_road", "seed":3029})
 	check(w.leading_side({0:1, 1:2}) == 1, "More remaining bases break equal scores")
 	w.elapsed_time = BattleWorld.MATCH_LIMIT
@@ -239,7 +275,7 @@ func verify_time_limit() -> void:
 	w.elapsed_time = BattleWorld.MATCH_LIMIT
 	w._check_win_loss()
 	check(w.match_ended and hud._end_overlay.title.text == "积分落败", "Opponent wins on points at time limit")
-	check(hud._end_overlay._backdrop.texture.resource_path == "res://art/defeat.png", "Defeat uses the wrecked armor scene")
+	check(hud._end_overlay._backdrop.texture.region == Rect2(837,472,835,469), "US defeat shows the wrecked Allied armor scene")
 
 func verify_skirmish() -> void:
 	main._show_lobby()

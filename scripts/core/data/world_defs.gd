@@ -11,7 +11,7 @@ const GEM_UNIT_VALUE: int = 58
 const SUPERWEAPON_COOLDOWN: float = 135.0
 const SUPPORT_COOLDOWN: float = 75.0
 const POWER_COOLDOWNS := {
-	"weather_controller": SUPERWEAPON_COOLDOWN, "nuclear_silo": SUPERWEAPON_COOLDOWN,
+	"weather_controller": SUPERWEAPON_COOLDOWN, "nuclear_silo": SUPERWEAPON_COOLDOWN, "df5c": SUPERWEAPON_COOLDOWN,
 	"chronosphere": SUPPORT_COOLDOWN, "iron_curtain": SUPPORT_COOLDOWN,
 }
 
@@ -80,7 +80,7 @@ const FACTIONS := {
 		"id": "china", "name": "解放军 · 中国", "short_name": "解放军",
 		"radar": "joint_command", "rifleman": "pla",
 		"color": Color("287546"), "accent": Color("ffd478"),
-		"desc": "三人步兵协同，99式行进射击。联合作战中心解锁侦察、防空与航空兵，实验室解锁远程打击。",
+		"desc": "三人步兵协同，99式坦克行进射击。联合作战中心解锁侦察、防空与航空兵，实验室解锁远程打击。",
 	},
 }
 

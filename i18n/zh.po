@@ -39,11 +39,17 @@ msgstr "选择落点 · %d/8"
 msgid "BATTLE_COLUMN"
 msgstr "纵队"
 
+msgid "BATTLE_Y20_READY"
+msgstr "运-20 战略空投就绪 · 选中空军基地后按部署键"
+
 msgid "BATTLE_DROP_READY"
 msgstr "空降部队就绪 · 选中空指部后按部署键"
 
 msgid "BATTLE_ENGINEER_BRIDGE"
 msgstr "工程师已修复钢铁大桥，地面通道恢复!"
+
+msgid "BATTLE_H6K"
+msgstr "轰-6K 已就位，等待出击指令。"
 
 msgid "BATTLE_KIROV"
 msgstr "基洛夫空艇已出厂 · Kirov Reporting!"
@@ -541,25 +547,28 @@ msgid "MENU_GUIDE"
 msgstr "操作指南"
 
 msgid "MENU_GUIDE_BOARD"
-msgstr "• 左键登乘，D 卸载。两栖运输艇和海南舰可混装步兵、战车和基地车。运输直升机也能运基地车。\n"
+msgstr "• 左键登乘，%s 卸载。两栖运输艇和075型两栖攻击舰可混装步兵、战车和基地车。运输直升机也能运基地车。\n"
 
 msgid "MENU_GUIDE_CAMERA"
 msgstr "• 方向键、鼠标贴边或中键拖动平移视角。多选后右拖布阵，Ctrl+右键倒车。\n"
 
 msgid "MENU_GUIDE_DEPLOY"
-msgstr "1. 选中基地车，再点车身或按 D 展开，然后建造发电设施。\n"
+msgstr "1. 选中基地车，再点车身或按 %s 展开，然后建造发电设施。\n"
 
 msgid "MENU_GUIDE_GROUPS"
-msgstr "• [K] 维修  [L] 出售  [Ctrl+数字] 编队  [Shift+数字] 加选  [Q/W/E/R] 分页\n• [R] 载具页按陆军、海军、空军分组。悬停灰色按钮可查看缺少的设施。"
+msgstr "• [%s] 维修  [%s] 出售  [Ctrl+数字] 编队  [Shift+数字] 加选  [%s/%s/%s/%s] 分页\n• [%s] 载具页按陆军、海军、空军分组。悬停灰色按钮可查看缺少的设施。"
 
 msgid "MENU_GUIDE_KEYS"
-msgstr "• [A] 强攻  [S] 停止  [D] 部署  [H] 基地  [B] 全军  [N] 矿车  [空格] 警报点\n"
+msgstr "• [%s] 强攻  [%s] 停止  [%s] 部署  [%s] 基地  [%s] 全军  [%s] 矿车  [%s] 警报点\n"
 
 msgid "MENU_GUIDE_MINING"
 msgstr "2. 建矿石精炼厂可获赠采矿车，解锁战车工厂和船厂。船厂放在贴水的 2×2 陆地上。\n"
 
 msgid "MENU_GUIDE_ORDERS"
 msgstr "• 左键移动、攻击、采矿或设集结点，右键取消指令或清除选择\n"
+
+msgid "MENU_GUIDE_RIGHT"
+msgstr "• 选中后右键移动、攻击、采矿或设集结点，Esc 取消指令或清除选择\n"
 
 msgid "MENU_GUIDE_PARASITE"
 msgstr "• [恐怖机器人] 可寄生地面载具，可通过维修厂、科技前哨站或工程师步兵车清除。\n"
@@ -568,13 +577,13 @@ msgid "MENU_GUIDE_PRIMARY"
 msgstr "• 每多一座同阵营的同类生产设施，产速增加基础值的 25%。选中设施可查看倍率。\n• 再点选中的生产设施指定主厂，再点载人运输单位或驻军建筑卸载。\n"
 
 msgid "MENU_GUIDE_QUEUE"
-msgstr "• Shift 追加指令或批量生产，Ctrl+左键强制攻击，X 散开，Esc 取消，点击暂停打开菜单。\n• A 框选区域强攻。Alt+Shift+左键移动最近的后续路径点，加 Ctrl 删除。\n"
+msgstr "• Shift 追加指令或批量生产，Ctrl+左键强制攻击，%s 散开，Esc 取消，点击暂停打开菜单。\n• %s 框选区域强攻。Alt+Shift+左键移动最近的后续路径点，加 Ctrl 删除。\n"
 
 msgid "MENU_GUIDE_RADAR"
 msgstr "• 雷达图左键拖动视角，右键快速下令。瞄准时左键指定位置，右键取消。\n"
 
 msgid "MENU_GUIDE_SELECT"
-msgstr "• 左键框选，Shift 加减选。双击或 T 选屏内同型，连按 T 选全图同型\n"
+msgstr "• 左键框选，Shift 加减选。双击或 %s 选屏内同型，连按 %s 选全图同型\n"
 
 msgid "MENU_GUIDE_TECH"
 msgstr "3. 再建兵营，盟军建空指部，俄军建雷达站，解放军建联合作战中心。配合战车工厂解锁作战实验室。"
@@ -1377,6 +1386,9 @@ msgstr "附近空地已占用"
 msgid "UNLOAD_PARTIAL"
 msgstr "%s · 已卸载 %d，剩余 %d"
 
+msgid "WARNING_DF5C"
+msgstr "警告！东风-5C 战略核导弹来袭！"
+
 msgid "WARNING_NUKE"
 msgstr "警告: 核弹来袭!"
 
@@ -1461,6 +1473,66 @@ msgstr "建筑自动维修 ≤ %d%%"
 msgid "MATCH_MANUAL_REPAIR"
 msgstr "建筑自动维修关闭"
 
+msgid "SALE_LAST_TITLE"
+msgstr "出售最后一座建筑？"
+
+msgid "SALE_LAST_WARNING"
+msgstr "出售%s可收回 $%d，但你将立即灭亡，所有剩余部队都会撤出战场。"
+
+msgid "SALE_LAST_CONFIRM"
+msgstr "确认出售"
+
+msgid "SEED_TITLE"
+msgstr "地图种子"
+
+msgid "SEED_HINT"
+msgstr "输入 0 到 4294967295 的整数，按回车刷新预览。相同地图、尺寸和种子生成相同地形。"
+
+msgid "SEED_COPY"
+msgstr "复制"
+
+msgid "SEED_COPIED"
+msgstr "已复制"
+
+msgid "SEED_REROLL"
+msgstr "重新生成"
+
+msgid "TECH_TITLE"
+msgstr "科技树"
+
+msgid "TECH_CLOSE"
+msgstr "关闭科技树"
+
+msgid "TECH_BROWSE"
+msgstr "选择左侧建筑或兵种，查看完整前置条件。顶部可切换国家，不会改变本局设置。"
+
+msgid "TECH_COST"
+msgstr "造价  $%d      基础用时  %.1f 秒"
+
+msgid "TECH_PATH"
+msgstr "建造顺序"
+
+msgid "TECH_PRODUCER"
+msgstr "生产设施    %s"
+
+msgid "TECH_CAPTURE"
+msgstr "占领%s的%s"
+
+msgid "TECH_PLAN"
+msgstr "训练%s，潜入敌方%s作战实验室窃取蓝图，再由任意己方兵营训练。"
+
+msgid "TECH_DOCK"
+msgstr "船厂需要可通航水域和贴水的陆地。"
+
+msgid "TECH_AIR"
+msgstr "交付时需要空闲机位。"
+
+msgid "TECH_SUPER"
+msgstr "需要开启超级武器规则。"
+
+msgid "TECH_FOREIGN"
+msgstr "占领敌方设施"
+
 msgid "REPORT_TITLE"
 msgstr "个人战报"
 
@@ -1471,10 +1543,28 @@ msgid "REPORT_KILLS"
 msgstr "兵种击杀排行（仅统计可归属的单位击杀）"
 
 msgid "REPORT_CREDITS"
-msgstr "剩余资金  $%d    峰值  $%d"
+msgstr "剩余资金（$）    峰值  %d"
 
 msgid "REPORT_UNITS"
-msgstr "部队数量  %d    峰值  %d"
+msgstr "部队数量    峰值  %d"
+
+msgid "REPORT_OWN"
+msgstr "实线    我方  %d"
+
+msgid "REPORT_ENEMY"
+msgstr "虚线    敌方合计  %d"
+
+msgid "REPORT_EXCHANGE"
+msgstr "部队歼敌  %d     我方损失  %d     战损交换比（歼敌 / 损失）  %s"
+
+msgid "REPORT_TIMELINE"
+msgstr "关键战斗时间轴"
+
+msgid "REPORT_DESTROYED"
+msgstr "我方摧毁 %s 的%s"
+
+msgid "REPORT_ENGAGEMENT"
+msgstr "自 %s 起歼敌 %d，损失 %d"
 
 msgid "REPORT_CLOSE"
 msgstr "关闭战报"

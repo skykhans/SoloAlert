@@ -68,8 +68,11 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 		var report = snapshot.report
 		if not report is Dictionary or not report.get("samples") is PackedVector3Array or not report.get("kills") is Dictionary: return false
 		if not report.get("investment") is int or not report.get("destroyed") is int: return false
-		for point in report.samples:
-			if not point.is_finite(): return false
+		if not report.get("timeline", PackedStringArray()) is PackedStringArray or not report.get("last_combat", Vector2i.ZERO) is Vector2i: return false
+		for series in [report.samples, report.get("enemy_samples", PackedVector3Array())]:
+			if not series is PackedVector3Array: return false
+			for point in series:
+				if not point.is_finite(): return false
 		for key in report.kills:
 			if not key is String or not report.kills[key] is int: return false
 	if snapshot.has("streams") and (not snapshot.streams is Array or snapshot.streams.size() != 3 or not snapshot.streams.all(func(n): return n is int)): return false

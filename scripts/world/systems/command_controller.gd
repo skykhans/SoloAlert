@@ -406,9 +406,12 @@ func on_left_press(mb: InputEventMouseButton) -> void:
 			return
 		BattleWorld.CursorMode.SELL:
 			var b := selection.pick_building_at(world_pos, GameData.Team.PLAYER)
-			if b != null:
-				world.sell_building(b)
+			if b != null and b.def_data.tab != "neutral":
 				set_cursor_mode(BattleWorld.CursorMode.NORMAL)
+				if world.remaining_bases(GameData.Team.PLAYER) == 1:
+					world.last_sale_requested.emit(b)
+				else:
+					world.sell_building(b)
 			return
 
 	# Keep the moving target under the initial press until the gesture becomes a drag.

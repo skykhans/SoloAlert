@@ -9,6 +9,15 @@ const TILE_PX: int = GameData.TILE_SIZE
 const BUILDING_PX := 3 * int(TILE_PX * RTSCamera.FIELD_ZOOM.x * 2)
 
 const SHEET_PATHS := {
+	"df5c": "res://art/df5c.png",
+	"pla_base": "res://art/pla_base.png",
+	"pla_industry": "res://art/pla_industry.png",
+	"pla_personnel": "res://art/pla_personnel.png",
+	"pla_motor": "res://art/pla_motor.png",
+	"pla_vessels": "res://art/pla_vessels.png",
+	"pla_aviation": "res://art/pla_aviation.png",
+	"pla_roster": "res://art/pla_roster.png",
+	"pla_air_icons": "res://art/pla_air_icons.png",
 	"crew_0": "res://art/crew_0.png",
 	"crew_1": "res://art/crew_1.png",
 	"crew_2": "res://art/crew_2.png",
@@ -54,7 +63,6 @@ var _icon_cache: Dictionary = {}
 var _misc_cache: Dictionary = {}
 var _crest_cache: Dictionary = {}
 var _cameo_bg_cache: Dictionary = {}
-var _china_command: Texture2D
 var _sheet_images: Dictionary = {}
 var _purge_scheduled: bool = false
 
@@ -121,7 +129,7 @@ func _get_sheet_image(sheet_id: String) -> Image:
 	if _sheet_images.has(sheet_id):
 		return _sheet_images[sheet_id]
 	# Drop prior sheets before decoding large multi-frame sheets so peak RAM never stacks.
-	if sheet_id in ["fleet", "ground", "pla_armor", "strike_units", "pla_fleet"]:
+	if sheet_id in ["fleet", "ground", "pla_armor", "strike_units", "pla_fleet", "pla_motor", "pla_personnel", "pla_vessels", "pla_aviation"]:
 		_sheet_images.clear()
 	var path: String = SHEET_PATHS[sheet_id]
 	var img: Image
@@ -147,6 +155,15 @@ func get_terrain_grain() -> ImageTexture:
 		_terrain_grain = ImageTexture.create_from_image(noise.get_seamless_image(256, 256))
 	return _terrain_grain
 
+func outcome_texture(country: String, victory: bool) -> Texture2D:
+	if country not in ["中国", "美国"]:
+		return load("res://art/victory.png" if victory else "res://art/defeat.png")
+	var scene := AtlasTexture.new()
+	scene.atlas = load("res://art/faction_outcomes.png")
+	scene.region = Rect2(0 if victory else 837, 0 if country == "中国" else 472, 835, 469)
+	scene.filter_clip = true
+	return scene
+
 func get_faction_crest(faction: String) -> Texture2D:
 	return _crest_cache.get(faction, null)
 
@@ -163,15 +180,12 @@ func city_texture(cell: Vector2i) -> Texture2D:
 	return _building_cache[key]
 
 func get_building_texture(building_id: String, faction: String) -> Texture2D:
-	if building_id == "air_base": building_id = "airfield"
-	if building_id == "guard_post": building_id = "pillbox"
 	var key := building_id + "_" + faction
 	if not _building_cache.has(key):
 		_building_cache[key] = _generate_building_texture(building_id, faction)
 	return _building_cache[key]
 
 func get_unit_hull(unit_id: String, faction: String, black_eagle := false) -> Texture2D:
-	unit_id = PLA_MODEL_SOURCES.get(unit_id, unit_id)
 	var key: String
 	if unit_id in FLEET_WIDTH:
 		key = "_fleet_" + _fleet_model(unit_id, faction, black_eagle)
@@ -188,7 +202,12 @@ func get_unit_turret(unit_id: String, faction: String, mount := "") -> Texture2D
 		_unit_turret_cache[key] = _generate_unit_turret(unit_id, faction, mount)
 	return _unit_turret_cache[key]
 
+const PLA_BASE := ["con_yard", "power_plant", "barracks", "air_base", "dock", "service", "spy_satellite", "guard_post", "wall"]
+const PLA_ROSTER := ["pla_marine", "pla_at", "pla_marksman", "engineer", "spy", "guard_dog", "pla", "pathfinder",
+	"type08", "type11", "mcv", "harvester", "type022", "type055", "submarine", "ferry"]
 const PORTRAITS := {
+	"df5c":["df5c"], "z18":["pla_air_icons", 2], "y20":["pla_air_icons", 3],
+	"china_transport_heli":["pla_air_icons", 0], "h6k":["pla_air_icons", 1],
 	"type99":["pla_icons", 0], "weishi":["pla_icons", 1], "hq9":["pla_icons", 2], "j20":["pla_icons", 3],
 	"grizzly_tank":["strike_icons", 0], "rhino_tank":["strike_icons", 1], "mq9":["strike_icons", 2], "okhotnik":["strike_icons", 3],
 	"wing_loong":["pla_command", 0], "joint_command":["pla_command", 1], "missile_battery":["pla_command", 2], "china":["pla_command", 3],
@@ -196,33 +215,54 @@ const PORTRAITS := {
 }
 
 func portrait_key(id: String, faction: String) -> String:
-	return "china_" + id if faction == "china" and id in ["cutter", "carrier"] else id
+	if id in ["air_base", "guard_post"]: return "china_" + id
+	if faction == "china" and (id in PLA_ROSTER or id in PLA_BASE or id in WIDE or id in ["cutter", "carrier", "transport_heli"]):
+		return "china_" + id
+	return id
 
-func portrait_image(id: String) -> Image:
+func has_portrait(key: String) -> bool:
+	if key in PORTRAITS: return true
+	if not key.begins_with("china_"): return false
+	var model := key.trim_prefix("china_")
+	return model in PLA_ROSTER or model in PLA_BASE or model in WIDE
+
+func portrait_image(id: String, mounted := true) -> Image:
+	if id.begins_with("china_") and id not in PORTRAITS:
+		var model := id.trim_prefix("china_")
+		if model in PLA_ROSTER: return _cell(_get_sheet_image("pla_roster"), PLA_ROSTER.find(model), "", 320)
+		if model in PLA_BASE:
+			var index := PLA_BASE.find(model)
+			# The middle row ends just above the rim of the satellite dish.
+			var rows := [0, 416, 816, 1254]
+			var row := index / 3
+			var base := _get_sheet_image("pla_base").get_region(Rect2i(index % 3 * 418, rows[row], 418, rows[row + 1] - rows[row]))
+			if model == "guard_post" and mounted:
+				var turret := get_unit_turret(model, "china").get_image()
+				var gun := turret.get_region(Rect2i(fleet_frame(3, turret.get_width() / 8)))
+				gun.resize(320, 320, Image.INTERPOLATE_LANCZOS)
+				base.blend_rect(gun, Rect2i(0, 0, 320, 320), Vector2i(49, -61))
+			return base
+		var wide := WIDE.find(model)
+		return _get_sheet_image("pla_industry").get_region(Rect2i(wide % 2 * 768, wide / 2 * 512, 768, 512))
 	var entry: Array = PORTRAITS[id]
 	var sheet := _get_sheet_image(entry[0])
-	if entry.size() == 1: return sheet
+	if entry.size() == 1: return sheet.duplicate()
 	var cell := sheet.get_size() / 2
 	var index: int = entry[1]
 	return sheet.get_region(Rect2i(Vector2i(index % 2, index / 2) * cell, cell))
 
 func inspection_image(portrait: String, id: String, faction: String, country: String) -> Image:
-	if portrait in PORTRAITS: return portrait_image(portrait)
-	id = PLA_MODEL_SOURCES.get(id, id)
+	if has_portrait(portrait): return portrait_image(portrait)
 	if id in CREW or id in SUPPORT: return crew_portrait(id, faction)
 	if id in TRUCK_WIDTH: return _scaled_region(_get_sheet_image("field_units"), _truck_frame(TRUCK_WIDTH.keys().find(id), 1), faction, 314)
 	if id in FLEET_WIDTH:
-		var img := _fleet_portrait_image(_fleet_model(id, faction, id == "wing" and country == "韩国"))
-		return _paint_faction(img, faction) if faction == "china" else img
-	var image := vehicle_portrait(VEHICLE_ICONS.find(id))
-	return _paint_faction(image, faction) if faction == "china" else image
+		return _fleet_portrait_image(_fleet_model(id, faction, id == "wing" and country == "韩国"))
+	return vehicle_portrait(VEHICLE_ICONS.find(id))
 
 func vehicle_portrait(index: int) -> Image:
 	return _get_sheet_image("ground").get_region(Rect2i(1024 + index * 192, 3584, 192, 192))
 
 func get_icon(item_id: String, faction: String, country := "") -> Texture2D:
-	var shared_model := item_id in PLA_MODEL_SOURCES
-	item_id = PLA_MODEL_SOURCES.get(item_id, item_id)
 	var black_eagle := item_id == "wing" and country == "韩国"
 	var key := item_id + "_" + faction + ("_black_eagle" if black_eagle else "")
 	if _icon_cache.has(key):
@@ -230,12 +270,10 @@ func get_icon(item_id: String, faction: String, country := "") -> Texture2D:
 	var tex: Texture2D
 	var portrait := portrait_key(item_id, faction)
 	var index := VEHICLE_ICONS.find(item_id)
-	if index >= 0:
-		var icon := vehicle_portrait(index)
-		if shared_model: icon = _paint_faction(icon, faction)
-		tex = _make_cameo_icon_from_images(icon, null, faction)
-	elif portrait in PORTRAITS and portrait not in FLEET_ICONS:
+	if has_portrait(portrait) and portrait not in FLEET_ICONS and (index < 0 or faction == "china"):
 		tex = _make_cameo_icon_from_images(portrait_image(portrait), null, faction)
+	elif index >= 0:
+		tex = _make_cameo_icon_from_images(vehicle_portrait(index), null, faction)
 	elif GameData.BUILDINGS.has(item_id):
 		var b_img := get_building_texture(item_id, faction).get_image()
 		tex = _make_cameo_icon_from_images(b_img, null, faction)
@@ -244,7 +282,6 @@ func get_icon(item_id: String, faction: String, country := "") -> Texture2D:
 		var turret_img: Image = null
 		if item_id in FLEET_WIDTH:
 			hull_img = _fleet_portrait_image(_fleet_model(item_id, faction, black_eagle))
-			if faction == "china": hull_img = _paint_faction(hull_img, faction)
 		else:
 			if item_id in TRUCK_WIDTH:
 				var hull := get_unit_hull(item_id, faction, black_eagle)
@@ -368,13 +405,16 @@ const GROUND_WIDTH := {"ifv":40.0, "flak_track":42.0, "tank_destroyer":47.0, "de
 	"v3_launcher":52.0, "terror_drone":28.0, "apocalypse_tank":58.0, "prism_tank":46.0,
 	"tesla_tank":48.0, "mirage_tank":45.0, "type99":54.0, "weishi":55.0, "hq9":54.0,
 	"grizzly_tank":48.0, "rhino_tank":53.0, "type08":42.0, "type11":46.0}
-const PLA_MODEL_SOURCES := {"pla_marine":"gi", "pla_at":"flak_trooper", "pla_marksman":"sniper",
-	"type08":"ifv", "type11":"tank_destroyer", "type022":"missile_ship", "type055":"aa_cruiser"}
+const PLA_CREW := ["pla_marine", "pla_at", "pla_marksman", "engineer", "spy", "guard_dog"]
+const PLA_MOTOR := ["type08", "type11", "mcv", "harvester"]
+const PLA_TURRETS := ["type08", "harvester", "cutter", "guard_post"]
+const PLA_SHIPS := ["type022", "type055", "cutter", "submarine", "ferry"]
+const PLA_AIR := ["transport_heli", "z18", "h6k", "y20"]
 const STRIKE_MODELS := {"wing_loong":0, "mq9":1, "okhotnik":2, "grizzly_tank":3, "rhino_tank":5}
 const PLA_FLEET := {"carrier":0, "hainan":1, "j35":2}
 const PLA_MODELS := {"type99":29, "weishi":31, "hq9":32, "j20":34}
 const GROUND_TURRETS := {"ifv":10, "flak_track":11, "apocalypse_tank":12, "prism_tank":13,
-	"tesla_tank":14, "mirage_tank":15, "harvester":16, "type99":30, "hq9":33, "type08":23}
+	"tesla_tank":14, "mirage_tank":15, "harvester":16, "type99":30, "hq9":33}
 const IFV_MOUNTS := {"guard_dog":17, "spy":18, "detonate":19, "charge":20, "control":21,
 	"repair":22, "bullet":23, "sniper":24, "flak_trooper":25, "tesla":26, "chrono_beam":27, "radiation":28}
 
@@ -388,7 +428,7 @@ const SMALL_MODELS := ["cutter", "ferry", "submarine", "dolphin", "squid", "wing
 const HEADINGS := 32
 const FLEET_WIDTH := {"carrier":144.0, "hainan":126.0, "missile_ship":114.0, "aa_cruiser":96.0, "cutter":76.0,
 	"ferry":70.0, "submarine":80.0, "dolphin":44.0, "squid":56.0,
-	"wing":47.0, "j20":54.0, "transport_heli":60.0, "kirov":100.0,
+	"wing":47.0, "j20":54.0, "transport_heli":60.0, "kirov":100.0, "h6k":86.0,
 	"wing_loong":42.0, "mq9":43.0, "okhotnik":48.0, "type022":66.0, "type055":112.0}
 
 func heading(angle: float) -> int:
@@ -438,7 +478,7 @@ func _scaled_region(sheet: Image, region: Rect2i, faction: String, pixels: int) 
 
 func _paint_faction(img: Image, faction: String) -> Image:
 	# Preserve windows and warning lights when changing the enamel.
-	if faction in ["soviet", "china"]:
+	if faction == "soviet":
 		var data := img.get_data()
 		var n := data.size()
 		var i := 0
@@ -447,18 +487,9 @@ func _paint_faction(img: Image, faction: String) -> Image:
 			var g: int = data[i + 1]
 			var b: int = data[i + 2]
 			if g < 161 and b * 100 > g * 118 and b * 100 > r * 135:
-				if faction == "china":
-					data[i] = r
-					data[i + 1] = b * 4 / 5
-					data[i + 2] = (r + g) / 2
-				else:
-					data[i] = b
-					data[i + 1] = r
-					data[i + 2] = (r * 9) / 10
-			elif faction == "china" and r * 10 > g * 12 and r * 10 > b * 12 and g < b * 2:
-				data[i] = b * 4 / 5
-				data[i + 1] = r * 9 / 10
-				data[i + 2] = g
+				data[i] = b
+				data[i + 1] = r
+				data[i + 2] = (r * 9) / 10
 			i += 4
 		img.set_data(img.get_width(), img.get_height(), false, Image.FORMAT_RGBA8, data)
 	img.fix_alpha_edges()
@@ -466,9 +497,12 @@ func _paint_faction(img: Image, faction: String) -> Image:
 
 func _generate_building_texture(building_id: String, faction: String) -> Texture2D:
 	var img: Image
-	if building_id in PORTRAITS:
-		img = portrait_image(building_id)
-		img.resize(BUILDING_PX, BUILDING_PX, Image.INTERPOLATE_LANCZOS)
+	var portrait := portrait_key(building_id, faction)
+	if has_portrait(portrait):
+		img = portrait_image(portrait, false)
+		var height := BUILDING_PX * 2 / 3 if building_id in WIDE else BUILDING_PX
+		img.resize(BUILDING_PX, height, Image.INTERPOLATE_LANCZOS)
+		img.fix_alpha_edges()
 	elif building_id == "wall":
 		img = _paint_faction(_get_sheet_image("ground").get_region(Rect2i(1024, 3840, 112, 112)), faction)
 	elif building_id in WIDE:
@@ -506,23 +540,20 @@ func _direction_strip(sheet: Image, row: int, faction: String) -> ImageTexture:
 	strip.generate_mipmaps()
 	return ImageTexture.create_from_image(strip)
 
-func _fleet_texture(model: String, faction := "") -> Texture2D:
+func _fleet_texture(model: String) -> Texture2D:
 	var sheet := _get_sheet_image("fleet")
 	var rect := _fleet_model_rect(model)
 	var img := sheet.get_region(rect)
-	if faction == "china":
-		img = _paint_faction(img, faction)
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
 # 32 headings per block, 128px per vehicle frame and 160px on the PLA sheet.
-func _ground_texture(index: int, faction := "") -> ImageTexture:
+func _ground_texture(index: int) -> ImageTexture:
 	var img: Image
 	if index >= 29:
 		img = _get_sheet_image("pla_armor").get_region(Rect2i(0, (index - 29) * 640, 1280, 640))
 	else:
 		img = _get_sheet_image("ground").get_region(Rect2i(index % 4 * 1024, index / 4 * 512, 1024, 512))
-		if faction == "china": img = _paint_faction(img, faction)
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
@@ -535,14 +566,18 @@ func _direction_block(sheet: String, index: int) -> ImageTexture:
 
 func _generate_unit_hull(unit_id: String, faction: String, black_eagle: bool) -> Texture2D:
 	if unit_id in STRIKE_MODELS: return _direction_block("strike_units", STRIKE_MODELS[unit_id])
-	if faction == "china" and unit_id in PLA_FLEET:
-		return _direction_block("pla_fleet", PLA_FLEET[unit_id])
+	if faction == "china":
+		if unit_id in PLA_FLEET: return _direction_block("pla_fleet", PLA_FLEET[unit_id])
+		if unit_id in PLA_MOTOR: return _direction_block("pla_motor", PLA_MOTOR.find(unit_id))
+		if unit_id in PLA_SHIPS: return _direction_block("pla_vessels", PLA_SHIPS.find(unit_id))
+		if unit_id in PLA_AIR: return _direction_block("pla_aviation", PLA_AIR.find(unit_id))
+		if unit_id in PLA_CREW: return _direction_block("pla_personnel", PLA_CREW.find(unit_id))
 	if unit_id in PLA_MODELS:
 		return _ground_texture(PLA_MODELS[unit_id])
 	if unit_id in FLEET_WIDTH:
-		return _fleet_texture(_fleet_model(unit_id, faction, black_eagle), faction)
+		return _fleet_texture(_fleet_model(unit_id, faction, black_eagle))
 	if unit_id in GROUND_WIDTH:
-		return _ground_texture(GROUND_WIDTH.keys().find(unit_id), faction)
+		return _ground_texture(GROUND_WIDTH.keys().find(unit_id))
 	if unit_id in TRUCK_WIDTH:
 		return _direction_strip(_get_sheet_image("field_units"), TRUCK_WIDTH.keys().find(unit_id), faction)
 	var img: Image
@@ -553,7 +588,7 @@ func _generate_unit_hull(unit_id: String, faction: String, black_eagle: bool) ->
 		var sheet := _get_sheet_image("crew_%d" % (index / 5))
 		var height := CREW_PX * 8
 		img = sheet.get_region(Rect2i(0, index % 5 * height, POSES * CREW_PX, height))
-		if unit_id in ["spy", "engineer", "guard_dog"] or (faction == "china" and unit_id != "pla"): img = _paint_faction(img, faction)
+		if unit_id in ["spy", "engineer", "guard_dog"]: img = _paint_faction(img, faction)
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
@@ -576,14 +611,16 @@ func crew_portrait(id: String, faction: String) -> Image:
 	return _cell(_get_sheet_image("specialists"), SUPPORT.find(id), faction, 384)
 
 func _generate_unit_turret(unit_id: String, faction: String, mount: String) -> Texture2D:
+	if faction == "china" and unit_id in PLA_TURRETS:
+		return _direction_block("pla_motor", PLA_MOTOR.size() + PLA_TURRETS.find(unit_id))
 	var def := GameData.faction_item(GameData.UNITS[unit_id], faction, "")
 	if not bool(def.get("has_turret", false)):
 		return null
 	if unit_id in STRIKE_MODELS: return _direction_block("strike_units", STRIKE_MODELS[unit_id] + 1)
 	if unit_id == "cutter":
-		return _fleet_texture("red_gun" if faction == "soviet" else "naval_gun", faction)
+		return _fleet_texture("red_gun" if faction == "soviet" else "naval_gun")
 	var index: int = GROUND_TURRETS[unit_id] if mount.is_empty() else IFV_MOUNTS[mount]
-	return _ground_texture(index, faction)
+	return _ground_texture(index)
 
 # -----------------------------------------------------------------------------
 # Sidebar Cameo Icon & Faction Crest Generators
@@ -592,16 +629,11 @@ const CAMEO_W := 128
 const CAMEO_H := 72
 
 func command_texture(faction: String) -> Texture2D:
-	if faction != "china": return UITheme.COMMAND
-	if not _china_command:
-		var image := UITheme.COMMAND.get_image()
-		image.clear_mipmaps()
-		_china_command = ImageTexture.create_from_image(_paint_faction(image, faction))
-	return _china_command
+	return preload("res://art/pla_console.png") if faction == "china" else UITheme.COMMAND
 
 func _get_cameo_bg(faction: String) -> Image:
 	if not _cameo_bg_cache.has(faction):
-		var region := Rect2i(0 if faction == "allied" else 304, 360, CAMEO_W, CAMEO_H)
+		var region := Rect2i(304 if faction == "soviet" else 0, 360, CAMEO_W, CAMEO_H)
 		_cameo_bg_cache[faction] = command_texture(faction).get_image().get_region(region)
 	return _cameo_bg_cache[faction]
 

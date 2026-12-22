@@ -27,6 +27,7 @@ var _sparks: Array[Dictionary] = []
 var _spark_pool: Array[Dictionary] = []
 var _entries: Array[Dictionary] = []
 var _wrecks: Array[Dictionary] = []
+var _airlifts: Array[Dictionary] = []
 var _falling: Array[Dictionary] = []
 var _craters: Array[Dictionary] = []
 var _smokes: Array[Dictionary] = []
@@ -162,6 +163,7 @@ func clear_all() -> void:
 	_spark_pool.clear()
 	_entries.clear()
 	_falling.clear()
+	_airlifts.clear()
 	_craters.clear()
 	_scars.queue_redraw()
 	_smokes.clear()
@@ -233,6 +235,9 @@ func spawn_projectile(from_pos: Vector2, target: EntityBase, target_pos: Vector2
 		_interceptables.append(shot)
 		_salvo_count = _interceptables.size()
 
+func show_airlift(target: Vector2) -> void:
+	_airlifts.append({"pos":target, "life":2.2, "texture":SpriteAtlas.get_unit_hull("y20", "china")})
+
 func launch_sortie(carrier: Unit, start: Vector2, target: EntityBase, goal: Vector2, damage: float, forced: bool) -> DeckPlane:
 	var plane := DeckPlane.new()
 	plane.carrier = carrier
@@ -243,7 +248,7 @@ func launch_sortie(carrier: Unit, start: Vector2, target: EntityBase, goal: Vect
 	plane.force_fire = forced
 	plane.stealth = carrier.entity_id == "carrier" and carrier.faction == "china"
 	if carrier._is_cutter or carrier.entity_id == "hainan":
-		plane.jet = SpriteAtlas.get_unit_hull("transport_heli", carrier.faction)
+		plane.jet = SpriteAtlas.get_unit_hull("z18" if carrier.faction == "china" else "transport_heli", carrier.faction)
 		plane.rotor = SpriteAtlas.get_misc("rotor")
 	else:
 		plane.jet = SpriteAtlas.get_unit_hull("j35" if plane.stealth else "wing", carrier.faction)
@@ -328,21 +333,29 @@ func _intercept_one(defender: EntityBase, weapon: Dictionary) -> bool:
 		best_eta = eta
 	if aircraft == null and best_shot.is_empty(): return false
 	var launch := dpos
-	if defender is Building:
+	var laser := defender.entity_id == "type055"
+	if laser:
+		var heading := SpriteAtlas.heading(defender._hull_angle)
+		var bow := Vector2.from_angle(heading * TAU / SpriteAtlas.HEADINGS)
+		launch += (Vector2.UP * 0.24 - bow * 0.07) * defender._visual_width
+	elif defender is Building:
 		defender.aim_defense(aircraft.air_position() if aircraft != null else best_shot.pos)
 		launch = defender.visual_muzzle()
 	elif defender is Unit and defender.entity_id == "aa_cruiser":
 		launch = defender.deck_muzzle(dpos)
 		_spawn_burst(launch, 22.0, 0.3, false)
+	var hit: Vector2 = aircraft.air_position() if aircraft != null else best_shot.pos
+	if laser:
+		spawn_beam(launch, hit, Color("39eaff"), 3.5, 0.16)
+		_spawn_burst(hit, 10.0, 0.12, false)
+	else:
+		spawn_beam(launch, hit, Color("ffd48a"), 2.0)
 	if aircraft != null:
-		spawn_beam(launch, aircraft.air_position(), Color("ffd48a"), 2.0)
 		hit_plane(aircraft, weapon.damage * defender.get_damage_mult())
 		return true
-	var hit: Vector2 = best_shot.pos
 	var proj_idx := _projectiles.find(best_shot)
 	if proj_idx >= 0:
 		_remove_projectile_at(proj_idx)
-	spawn_beam(launch, hit, Color("ffd48a"), 2.0)
 	spawn_explosion(hit, 12.0, false, true)
 	_spawn_shards(hit, launch.angle_to_point(hit))
 	return true
@@ -635,8 +648,9 @@ func spawn_move_marker(pos: Vector2, is_attack := false, patrol := false) -> voi
 		"max_life": 0.8 if patrol else 0.45,
 	})
 
-func launch_nuke(target_pos: Vector2, attacker_team: int) -> void:
-	world_ref.log_event(tr("WARNING_NUKE"), target_pos, Color.ORANGE_RED)
+func launch_nuke(target_pos: Vector2, attacker_team: int, id := "nuclear_silo") -> void:
+	var warning := tr("WARNING_DF5C" if id == "df5c" else "WARNING_NUKE")
+	world_ref.log_milestone(warning, target_pos, Color.ORANGE_RED)
 	AudioSynth.play("alert", 1.0)
 	AudioSynth.play_eva("nuke_launched", true)
 	_nukes.append({
@@ -644,7 +658,7 @@ func launch_nuke(target_pos: Vector2, attacker_team: int) -> void:
 		"timer": 2.2,
 		"team": attacker_team,
 	})
-	spawn_popup(target_pos, tr("WARNING_NUKE"), Color(1.0, 0.25, 0.20))
+	spawn_popup(target_pos, warning, Color(1.0, 0.25, 0.20))
 
 func spawn_nuke_blast(pos: Vector2, rad: float) -> void:
 	var water := _over_water(pos)
@@ -657,7 +671,7 @@ func spawn_nuke_blast(pos: Vector2, rad: float) -> void:
 	_impact(pos, 18.0, true)
 
 func launch_weather_storm(target_pos: Vector2, attacker_team: int) -> void:
-	world_ref.log_event(tr("WARNING_STORM"), target_pos, Color.SKY_BLUE)
+	world_ref.log_milestone(tr("WARNING_STORM"), target_pos, Color.SKY_BLUE)
 	AudioSynth.play("alert", 1.0)
 	AudioSynth.play_eva("weather_storm", true)
 	_storms.append({
@@ -689,7 +703,7 @@ func _process(delta: float) -> void:
 		not _projectiles.is_empty() or not _beams.is_empty() or not _explosions.is_empty() or not _mushrooms.is_empty()
 		or not _smokes.is_empty() or not _popups.is_empty() or not _tracks.is_empty() or not _wrecks.is_empty()
 		or not _move_markers.is_empty() or not _nukes.is_empty() or not _storms.is_empty() or not _fallout.is_empty()
-		or not _entries.is_empty() or not _sparks.is_empty() or not _transfers.is_empty() or not _echoes.is_empty() or not _falling.is_empty()
+		or not _airlifts.is_empty() or not _entries.is_empty() or not _sparks.is_empty() or not _transfers.is_empty() or not _echoes.is_empty() or not _falling.is_empty()
 	)
 	if has_active or _had_visuals:
 		_had_visuals = has_active
@@ -754,7 +768,8 @@ func _update_projectiles(delta: float) -> void:
 			if p.trail_timer >= interval:
 				p.trail_timer = fmod(p.trail_timer, interval)
 				if vis.has_point(p.pos):
-					spawn_smoke(p.pos, false, false, 4.0 if is_ballistic else 2.2, 1.18 if is_ballistic else 0.72)
+					var plume: Vector2 = p.pos - Vector2.DOWN * FXRenderer.rocket_lift(p) * sin(frac * PI)
+					spawn_smoke(plume, false, false, 4.0 if is_ballistic else 2.2, 1.18 if is_ballistic else 0.72)
 					var smoke: Dictionary = _smokes.back()
 					smoke.trail = true
 					smoke.vel *= 0.26
@@ -900,6 +915,7 @@ func _update_decay_lists(delta: float) -> void:
 	if not _transfers.is_empty(): _decay_simple(_transfers, delta)
 	if not _echoes.is_empty(): _decay_simple(_echoes, delta)
 	if not _wrecks.is_empty(): _decay_simple(_wrecks, delta)
+	if not _airlifts.is_empty(): _decay_simple(_airlifts, delta)
 	if not _entries.is_empty(): _decay_simple(_entries, delta)
 	if not _sparks.is_empty(): _decay_simple(_sparks, delta, _spark_pool)
 	if not _move_markers.is_empty(): _decay_simple(_move_markers, delta / Engine.time_scale)

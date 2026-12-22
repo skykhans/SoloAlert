@@ -4,15 +4,17 @@ func run_suite() -> void:
 	verify_standard_rules()
 	verify_catalog()
 	verify_country_rosters()
+	verify_china_visuals()
 	verify_spy_origin()
 	verify_pla()
 	verify_grand_cannon()
 	verify_pla_specialists()
 	verify_pla_armor()
 	verify_pla_air()
-	verify_china_kirov()
+	verify_china_bomber()
 	verify_pla_spy_carrier()
 	verify_china_technology()
+	verify_china_support()
 	verify_hainan()
 	verify_uavs()
 	verify_national_support()
@@ -160,7 +162,7 @@ func verify_catalog() -> void:
 	const EXPECTED := {
 		"both": {"main":"power_plant refinery barracks war_factory tech_center service dock", "defense":"wall", "none":"con_yard", "neutral":"oil hospital depot outpost airstrip", "infantry":"engineer guard_dog", "vehicle":"harvester mcv ferry cutter"},
 		"allied": {"main":"airfield spy_satellite ore_purifier", "defense":"pillbox patriot prism_tower weather_controller chronosphere shroud_generator grand_cannon", "infantry":"gi spy sky_trooper tanya chrono_legion sniper phase_ranger pulse_scout", "vehicle":"mq9 ifv grizzly_tank mirage_tank prism_tank wing transport_heli aa_cruiser dolphin carrier tank_destroyer"},
-		"china": {"main":"joint_command air_base", "defense":"guard_post missile_battery", "infantry":"pla pathfinder pla_at pla_marine pla_marksman", "vehicle":"type99 type08 type11 weishi hq9 j20 wing_loong hainan type022 type055"},
+		"china": {"main":"joint_command air_base", "defense":"guard_post missile_battery df5c", "infantry":"pla pathfinder pla_at pla_marine pla_marksman", "vehicle":"type99 type08 type11 weishi hq9 j20 wing_loong hainan type022 type055 h6k"},
 		"soviet": {"main":"nuclear_reactor radar cloning_center", "defense":"sentry_gun flak_cannon tesla_coil nuclear_silo iron_curtain sensor", "infantry":"conscript flak_trooper tesla_trooper demolition psion desolator terrorist sky_lancer arc_guard", "vehicle":"terror_drone flak_track rhino_tank okhotnik v3_launcher tesla_tank apocalypse_tank kirov submarine squid missile_ship demo_truck"}
 	}
 	var seen := []
@@ -189,6 +191,28 @@ func verify_catalog() -> void:
 			ranges[item.weapon.range] = item.id
 	check(errors.is_empty(), "Distinct main weapon ranges within units and within defenses %s" % [errors])
 	check(GameData.COUNTRIES == {"allied":["美国", "英国", "法国", "德国", "韩国"], "soviet":["俄罗斯", "伊拉克", "古巴", "利比亚"], "china":["中国"]}, "Ten countries mapped to their factions")
+
+func verify_china_visuals() -> void:
+	var missing := []
+	for item in GameData.BUILDINGS.values() + GameData.UNITS.values():
+		if item.tab == "neutral" or GameData.producer_faction(item, "中国") not in ["china", "both"]: continue
+		var key := SpriteAtlas.portrait_key(item.id, "china")
+		if not SpriteAtlas.has_portrait(key) or not SpriteAtlas.portrait_image(key).get_used_rect().has_area():
+			missing.append(item.id)
+	check(missing.is_empty(), "Every native Chinese design has a portrait %s" % [missing])
+	var shared := []
+	for id in ["engineer", "guard_dog", "spy", "harvester", "mcv", "ferry", "cutter", "submarine", "carrier", "transport_heli"]:
+		var china := SpriteAtlas.get_unit_hull(id, "china").get_image()
+		var origin: String = GameData.UNITS[id].faction
+		for side in (["allied", "soviet"] if origin == "both" else [origin]):
+			var other := SpriteAtlas.get_unit_hull(id, side).get_image()
+			if china.get_size() == other.get_size():
+				var a := BitMap.new()
+				var b := BitMap.new()
+				a.create_from_image_alpha(china)
+				b.create_from_image_alpha(other)
+				if a.convert_to_image().get_data() == b.convert_to_image().get_data(): shared.append(id)
+	check(shared.is_empty(), "Chinese variants have independent silhouettes %s" % [shared])
 
 func verify_country_rosters() -> void:
 	var all_items := GameData.BUILDINGS.values() + GameData.UNITS.values()
@@ -225,7 +249,7 @@ func verify_country_rosters() -> void:
 					shown.append(slot.id)
 			for d in all_items:
 				var allowed: bool = not d.get("requires_plan", false) and d.tab not in ["none", "neutral"] and d.faction in ["both", faction] and d.get("country", country) == country
-				if country == "中国" and d.id in ["spy", "carrier", "submarine", "kirov", "spy_satellite", "nuclear_reactor"]: allowed = true
+				if country == "中国" and d.id in ["spy", "carrier", "submarine", "transport_heli", "spy_satellite", "nuclear_reactor"]: allowed = true
 				if allowed != (d.id in shown) or allowed != w.can_queue_item(0, d.id): errors.append("available " + d.id)
 				if not allowed and w.enqueue_item(0, d.id): errors.append("bypass " + d.id)
 			var ai := SkirmishAI.new()
@@ -364,6 +388,34 @@ func verify_pla_armor() -> void:
 	w.fx._process(2.0)
 	check(defender.hp == before, "A vehicle can evade a salvo after launch")
 
+func verify_china_support() -> void:
+	main._start_match({"map_id":"split_coast", "seed":2026, "player_faction":"china", "troops":0, "fog_enabled":false, "starting_credits":10000})
+	check(GameData.UNITS.type99.name == "99式坦克" and not w.can_queue_item(0, "df5c"), "Type 99 display name and Chinese strategic technology gate")
+	var base := w.place_building(0, "air_base", Vector2i(16, 61), true)
+	var second := w.place_building(0, "air_base", Vector2i(20, 61), true)
+	w.place_building(0, "tech_center", Vector2i(24, 61), true)
+	w.place_building(0, "df5c", Vector2i(28, 61), true)
+	w._process_superweapons(GameData.SUPERWEAPON_COOLDOWN)
+	check(not base.drop_ready() and not w.power_ready(0, "df5c"), "Blackout pauses Y-20 and DF-5C")
+	w.place_building(0, "nuclear_reactor", Vector2i(32, 61), true)
+	check(w.can_queue_item(0, "df5c") and not w.can_queue_item(0, "nuclear_silo"), "Chinese lab unlocks its own strategic missile")
+	w._process_superweapons(GameData.SUPPORT_COOLDOWN)
+	base.activate()
+	var target := w.battle_map.cell_to_world(Vector2i(39, 54))
+	check(w.cursor_mode == BattleWorld.CursorMode.AIRDROP and w.launch_airdrop(base, target) and not second.drop_ready(), "Y-20 launches from Chinese bases with one national cooldown")
+	var squad := w.get_team_units(0).filter(func(u): return u.is_parachuting())
+	check(squad.size() == 4 and squad.all(func(u): return u.entity_id == "pla" and u.vet_rank == 0) and w.fx._airlifts.size() == 1, "Y-20 carries four PLA infantry without US veterancy")
+	w.set_cursor_mode(BattleWorld.CursorMode.NORMAL)
+	check(w.save_match() and w.load_match() and w.team_state[0].power_timers.df5c == GameData.SUPERWEAPON_COOLDOWN - GameData.SUPPORT_COOLDOWN and not w.find_first_building(0, "air_base").drop_ready(), "Chinese strategic and airlift cooldowns survive save and load")
+	w._process_superweapons(GameData.SUPERWEAPON_COOLDOWN)
+	w.select_power("df5c")
+	check(w.selected_power == "df5c" and w.fire_power(0, "df5c", target) and w.fx._nukes.size() == 1 and not w.power_ready(0, "df5c"), "DF-5C launches a nuclear strike and consumes its charge")
+	var destroyer := w.spawn_unit(0, "type055", target)
+	var attacker := w.spawn_unit(1, "missile_ship", target + Vector2.RIGHT * 260)
+	w.fire_weapon(attacker, destroyer, attacker.get_active_weapon(), attacker.position)
+	destroyer._physics_process(0.05)
+	check(w.fx._projectiles.size() == 1 and w.fx._beams.back().color == Color("39eaff") and destroyer._fire_cd > 0.0, "Type 055 laser intercepts one incoming missile per cycle")
+
 func verify_china_technology() -> void:
 	main._start_match({"map_id":"tidal_bay", "seed":2026, "player_faction":"china", "starting_credits":10000})
 	w.place_building(0, "dock", Vector2i(12, 54), true)
@@ -407,6 +459,7 @@ func verify_pla_spy_carrier() -> void:
 	var ship := w.spawn_unit(1, "missile_ship", carrier.position + Vector2.RIGHT * 200)
 	w.fire_weapon(carrier, ship, carrier.get_active_weapon(), carrier.position)
 	check(w.fx.planes.size() == 4 and w.save_match() and w.load_match(), "Fujian launches four J-35s and saves them in flight")
+	check(w.fx.planes.size() == 4 and w.fx.planes.all(func(p): return p.jet == SpriteAtlas.get_unit_hull("j35", "china") and p.carrier._deck_count == 0), "Restored Fujian has four airborne J-35s and an empty deck")
 	var jet := w.fx.planes[0]
 	var aa := w.spawn_unit(1, "flak_track", jet.position + Vector2.RIGHT * 150)
 	check(jet.hidden_from(1) and not jet.hidden_from(0) and not w.fx.intercept(aa, aa.def_data.anti_air_weapon), "Outbound J-35s evade distant interception")
@@ -442,7 +495,7 @@ func verify_hainan() -> void:
 	w.fire_weapon(host, enemy, host.get_active_weapon(), host.position)
 	check(w.fx.planes.size() == 2 and w.save_match() and w.load_match(), "Hainan saves both helicopters and its passengers")
 	host = w.get_team_units(0).filter(func(u): return u.entity_id == "hainan")[0]
-	check(w.fx.planes.all(func(p): return p.carrier == host and p.rotor != null and not p.stealth), "Restored helicopters use Hainan as their home ship")
+	check(w.fx.planes.size() == 2 and w.fx.planes.all(func(p): return p.carrier == host and p.jet == SpriteAtlas.get_unit_hull("z18", "china") and p.rotor != null and not p.stealth), "Both restored Z-18s use Hainan as their home ship")
 	host.order_stop()
 	check(w.fx.sortie_phase(host) == "air_return", "Stop recalls both helicopters")
 	for i in [1, 2]: map.set_tile(cell + Vector2i.RIGHT * i, GameData.TileType.GRASS)
@@ -450,24 +503,38 @@ func verify_hainan() -> void:
 	w._remove_entity(host)
 	check(w.fx.planes.is_empty(), "Losing Hainan removes its air wing")
 
-func verify_china_kirov() -> void:
+func verify_china_bomber() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "player_faction":"china", "troops":0, "starting_credits":10000})
 	w.place_building(0, "war_factory", Vector2i(20, 61), true)
-	check(not w.can_queue_item(0, "kirov"), "Chinese Kirov requires a combat lab")
+	check(not w.can_queue_item(0, "h6k"), "H-6K requires a combat lab")
 	w.place_building(0, "tech_center", Vector2i(24, 61), true)
-	check(w.enqueue_item(0, "kirov") and w.get_active_queue_entry(0, "air").faction == "china", "Chinese factory queues a Kirov without an air base")
+	check(not w.can_queue_item(0, "kirov") and w.enqueue_item(0, "h6k") and w.get_active_queue_entry(0, "air").faction == "china", "Chinese factory queues an H-6K without an air base")
 	w._process_queues(60)
-	var airship: Unit = w.units.back()
-	check(airship.entity_id == "kirov" and airship.is_air and airship.faction == "china" and airship.get_active_weapon().proj_type == "bomb", "China produces a heavy bomber with the Kirov armament")
-	w.spawn_unit(0, "kirov", airship.position + Vector2.RIGHT * 128, "soviet")
-	check(w.save_match() and w.load_match() and w.get_team_units(0).map(func(u): return u.faction) == ["china", "soviet"], "Chinese and captured-factory Kirovs retain their origins on reload")
+	var bomber_unit: Unit = w.units.back()
+	check(bomber_unit.entity_id == "h6k" and bomber_unit.is_air and bomber_unit.faction == "china" and bomber_unit.get_active_weapon().proj_type == "bomb", "China produces a heavy bomber with high explosive bombs")
+	w.spawn_unit(0, "kirov", bomber_unit.position + Vector2.RIGHT * 128, "soviet")
+	check(w.save_match() and w.load_match() and w.get_team_units(0).map(func(u): return u.faction) == ["china", "soviet"], "H-6K and captured-factory Kirov retain their origins on reload")
+	w.enqueue_item(0, "h6k")
+	w._process_queues(1.0)
+	w.save_match()
+	var old: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(w.SAVE_PATH))
+	old.version = 10
+	old.units[0].id = "kirov"
+	var order: Dictionary = old.team_state["0"].queues.air[0]
+	order.id = "kirov"
+	var file := FileAccess.open(w.SAVE_PATH, FileAccess.WRITE)
+	file.store_string(JSON.stringify(old))
+	file.close()
+	check(w.load_match() and w.get_team_units(0).map(func(u): return u.entity_id) == ["h6k", "kirov"], "Version 10 migrates only Chinese bombers")
+	var restored := w.get_active_queue_entry(0, "air")
+	check(restored.id == "h6k" and restored.paid == order.paid, "Version 10 retains the paid Chinese bomber order")
 	var target := w.get_team_buildings(1)[0]
 	for bomber in w.get_team_units(0):
 		bomber.position = target.position + Vector2.LEFT * 48
 		var before := target.hp
 		w.fire_weapon(bomber, target, bomber.get_active_weapon(), bomber.position)
 		w.fx._process(1.0)
-		check(is_equal_approx(before - target.hp, 400.0 * GameData.get_damage_multiplier("siege", target.armor_type)), "%s Kirov deals full bomb damage on a direct hit" % bomber.faction)
+		check(is_equal_approx(before - target.hp, 400.0 * GameData.get_damage_multiplier("siege", target.armor_type)), "%s bomber deals full bomb damage on a direct hit" % bomber.faction)
 
 func verify_pla_air() -> void:
 	var seats := [{"country":"美国", "faction":"allied", "side":0, "spawn":0}, {"country":"中国", "faction":"china", "side":1, "spawn":1}]
@@ -493,11 +560,12 @@ func verify_pla_air() -> void:
 	hq._physics_process(1.2)
 	check(not w.fx.has_interceptables(), "HQ-9 intercepts incoming missiles at long range")
 	var base := w.place_building(1, "air_base", Vector2i(48, 32), true)
-	check(not w.can_queue_item(1, "j20") and not base.offers_drop(), "Chinese air base needs a lab for fighters and does not grant American drops")
+	check(not w.can_queue_item(1, "j20") and base.offers_drop(), "Chinese air base offers Y-20 drops before the lab unlocks fighters")
 	w.place_building(1, "tech_center", Vector2i(61, 20), true)
 	for i in 3: w.place_building(1, "power_plant", Vector2i(61 + 3 * i, 24), true)
 	var foreign := w.place_building(0, "airfield", Vector2i(52, 32), true)
 	w.capture_building(foreign, 1)
+	check(not foreign.offers_drop(), "A captured US base cannot deploy veterans or a Y-20 for China")
 	check(w.enqueue_item(1, "j20", true) and w.get_item_queue_count(1, "j20") == 5 and w.enqueue_item(1, "wing"), "Chinese and captured Allied aircraft share an uncapped queue")
 	w._process_queues(60)
 	var jet: Unit = w.units.back()

@@ -84,7 +84,7 @@ const BUILDINGS := {
 		"size": Vector2i(2, 2), "cost": 800, "build_time": 7.0, "hp": 950, "power": -45,
 		"sight": 13, "armor": "building", "provides": "radar", "requires_power": true,
 		"requires": ["con_yard", "refinery", "barracks"],
-		"desc": "提供雷达，解锁间谍卫星、核电厂、间谍、精确射手、11式突击车、翼龙无人机、红旗-9、海南舰、空军基地和作战实验室。停电时雷达离线。",
+		"desc": "提供雷达，解锁间谍卫星、核电厂、间谍、精确射手、11式突击车、翼龙无人机、红旗-9、075型两栖攻击舰、空军基地和作战实验室。停电时雷达离线。",
 	},
 	"guard_post": {
 		"id": "guard_post", "name": "机炮哨所", "faction": "china", "tab": "defense",
@@ -104,7 +104,7 @@ const BUILDINGS := {
 		"id": "air_base", "name": "空军基地", "country": "中国", "faction": "china", "tab": "main",
 		"size": Vector2i(3, 3), "cost": 950, "build_time": 8.5, "hp": 950, "power": -30,
 		"sight": 6, "armor": "building", "requires": ["joint_command"], "requires_power": true,
-		"desc": "中国专属机场，提供 4 个歼-20 机位。建成作战实验室后可生产战机，停电时暂停补给。",
+		"desc": "运-20 战略运输机可空投 4 名步兵，多座基地共享冷却。作战实验室解锁 4 个歼-20 机位。停电暂停空投和补给。",
 	},
 	"airstrip": {
 		"id": "airstrip",
@@ -518,6 +518,13 @@ const BUILDINGS := {
 		"requires_power": true,
 		"superweapon": "weather_storm",
 		"desc": "移动雷云持续 4 秒，连续两次击中同一位置后再转移，陆地上留下焦痕。",
+	},
+	"df5c": {
+		"id": "df5c", "name": "东风-5C 战略核导弹", "country": "中国", "faction": "china", "tab": "defense",
+		"size": Vector2i(2, 2), "cost": 2200, "build_time": 13.0, "hp": 1500, "power": -100,
+		"sight": 8, "armor": "building", "requires": ["con_yard", "tech_center"], "requires_power": true,
+		"superweapon": "nuke",
+		"desc": "通电充能后对指定区域发起战略打击。核爆留下 12 秒辐射区，持续伤害敌方地面部队。",
 	},
 	"nuclear_silo": {
 		"id": "nuclear_silo",

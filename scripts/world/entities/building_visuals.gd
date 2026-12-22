@@ -2,19 +2,33 @@ extends Node2D
 ## Moving parts use coordinates in the source artwork, normalized to a height of 100.
 
 const MOUNTS := {
-	"guard_post": 0.345, "pillbox": 0.345, "sentry_gun": 0.48, "patriot": 0.49,
+	"guard_post": 0.255, "pillbox": 0.345, "sentry_gun": 0.48, "patriot": 0.49,
 	"flak_cannon": 0.49, "grand_cannon": 0.50, "radar": 0.44, "spy_satellite": 0.435,
+}
+const PLA_LIGHTS := {
+	"con_yard": Vector2(69.5, 3.2), "barracks": Vector2(67, 9), "air_base": Vector2(49.5, 4.5),
+	"dock": Vector2(68, 5), "tech_center": Vector2(115, 24),
 }
 const LIGHTS := {
 	"con_yard": Vector2(52,25), "barracks": Vector2(77,6), "tech_center": Vector2(77,11),
 	"airfield": Vector2(38,4), "air_base": Vector2(38,4), "airstrip": Vector2(25,5), "outpost": Vector2(50,15),
-	"nuclear_silo": Vector2(27,10), "weather_controller": Vector2(74,11),
+	"nuclear_silo": Vector2(27,10), "df5c": Vector2(31,20), "weather_controller": Vector2(74,11),
 	"shroud_generator": Vector2(50,12), "sensor": Vector2(50,18), "cloning_center": Vector2(45,37),
 	"chronosphere": Vector2(50,35), "iron_curtain": Vector2(50,6), "ore_purifier": Vector2(73,70),
 	"dock": Vector2(18,24), "hospital": Vector2(62,64), "depot": Vector2(69,56),
 }
 const FACTORY_DOOR := Rect2(91, 52, 46, 29)
 const BUILD_SECONDS := 0.6
+# Window centres in the Chinese artwork, including the three separate generator bays.
+const PLA_WINDOWS := {
+	"war_factory": [Vector2(39,66), Vector2(42,65), Vector2(45,65), Vector2(52,64), Vector2(56,63), Vector2(59,63)],
+	"refinery": [Vector2(26,58), Vector2(29,57), Vector2(32,57), Vector2(34,56)],
+	"tech_center": [Vector2(39,69), Vector2(43,69), Vector2(47,68), Vector2(51,67), Vector2(55,67)],
+	"barracks": [Vector2(46,71), Vector2(51,69), Vector2(72,65), Vector2(77,63)],
+	"con_yard": [Vector2(71,67), Vector2(74,65), Vector2(78,64), Vector2(82,63), Vector2(86,62)],
+	"power_plant": [Vector2(50,68), Vector2(68,63), Vector2(85,58)],
+	"air_base": [Vector2(44,65), Vector2(48,64), Vector2(81,57.5), Vector2(84,56.5)],
+}
 const WINDOWS := {
 	"war_factory": Vector2(32, 68), "refinery": Vector2(54, 71), "tech_center": Vector2(56, 61),
 	"barracks": Vector2(31, 67), "con_yard": Vector2(42, 65), "power_plant": Vector2(57, 75),
@@ -47,7 +61,8 @@ func _init(building: Building) -> void:
 	position = Vector2(-site._visual_size.x * 0.5, site.get_pixel_half_size().y - site._visual_size.y)
 	clock = fposmod(site.position.x * 0.13 + site.position.y * 0.05, TAU)
 	match site.entity_id:
-		"pillbox", "guard_post": _gun_sheet = SpriteAtlas.get_unit_turret("ifv", site.faction, "flak_trooper")
+		"guard_post": _gun_sheet = SpriteAtlas.get_unit_turret("guard_post", "china")
+		"pillbox": _gun_sheet = SpriteAtlas.get_unit_turret("ifv", site.faction, "flak_trooper")
 		"sentry_gun": _gun_sheet = SpriteAtlas.get_unit_turret("harvester", "soviet")
 		"grand_cannon": _gun_sheet = SpriteAtlas.get_unit_turret("ifv", "allied", "sniper")
 		"patriot": _gun_sheet = SpriteAtlas.get_unit_turret("ifv", "allied")
@@ -196,7 +211,10 @@ func _draw() -> void:
 		draw_dashed_line(Vector2(9, y), Vector2(width - 9, y), Color("ffbf42", frame), 3, 5)
 		weld(self, Vector2(width * (0.5 + 0.37 * sin(t * 17)), maxf(roof, y)), t * BUILD_SECONDS)
 		return
-	if id == "radar" or id == "spy_satellite":
+	var china := site.faction == "china"
+	if china and id == "spy_satellite":
+		if lit: _glow(Vector2(81, 12), WELD, 1.7 + sin(clock * 4))
+	elif id == "radar" or id == "spy_satellite":
 		_dish()
 	elif id in MOUNTS:
 		_gun()
@@ -206,7 +224,7 @@ func _draw() -> void:
 		draw_set_transform(Vector2.ZERO)
 	elif id == "barracks":
 		_door(BARRACKS_DOOR)
-		_draw_flag(Vector2(20,37))
+		_draw_flag(Vector2(34,56) if china else Vector2(20,37))
 	if damage_stage > 0: _draw_damage()
 	if site.is_repairing:
 		var t: float = site.world_ref.elapsed_time
@@ -219,7 +237,10 @@ func _draw() -> void:
 		weld(self, Vector2(x + 9 + 8 * sin(3.3 * t), 63 + 17 * sin(5.1 * t)), t)
 	if not lit: return
 	if site.team != GameData.Team.NEUTRAL and site.world_ref.fx._sky() == site.world_ref.weather.NIGHT and damage_stage < 3 and site.world_ref.fog_of_war.is_world_visible(site.position):
-		if id in WINDOWS:
+		if china and id in PLA_WINDOWS:
+			for pane in PLA_WINDOWS[id]:
+				_glow(pane, Color("ffe4a2"), 1.5)
+		elif id in WINDOWS:
 			var window: Vector2 = WINDOWS[id]
 			draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(window - Vector2(21,12), Vector2(42,24)), false, Color("ffc1577c"))
 			for i in range(-2, 3):
@@ -227,13 +248,32 @@ func _draw() -> void:
 		if id in ["guard_post", "sentry_gun", "radar", "outpost", "pillbox"]:
 			var aim := Vector2.from_angle(1.57 + sin(clock * 0.76) * 1.36)
 			ProjectileFX.FXRenderer.light_cone(self, Vector2(width * 0.5, 42), aim, 165, Color("fff8cc85"))
-	if id in LIGHTS:
+	if china and id in PLA_LIGHTS:
+		_glow(PLA_LIGHTS[id], Color("ff972b"), 1.6 + sin(clock * 4.6))
+	elif id in LIGHTS:
 		_glow(LIGHTS[id], Color("ff972b") if not id in ["sensor", "chronosphere", "weather_controller", "shroud_generator"] else WELD, 1.6 + sin(clock * 4.6))
 	match id:
+		"dock":
+			if china and site.producing:
+				var hook := Vector2(52, 44 + sin(clock * 2.2) * 9)
+				draw_line(Vector2(52, 28), hook, Color("302d2a"), 1.5)
+				draw_arc(hook, 2, 0.0, PI * 1.5, 8, Color("e69531"), 1.5)
+				weld(self, Vector2(56 + 14 * sin(clock), 63), clock)
+		"air_base":
+			for i in 6:
+				var light := Vector2(45 + i * 8, 93 - i * 2.5)
+				_glow(light, WELD, 1.1 + 0.7 * sin(clock * 6 - i))
+		"joint_command":
+			var phase := fposmod(clock * 0.7, 1.0)
+			draw_arc(Vector2(47, 23), 10 + phase * 17, -2.55, -0.65, 18, Color(WELD, 1.0 - phase), 1.6, true)
+		"missile_battery":
+			var armed := site._fire_cd <= 0
+			for x in [31, 72]: _glow(Vector2(x, 57), WELD if armed else Color.ORANGE, 2.0)
 		"power_plant", "nuclear_reactor":
 			var nuclear := id == "nuclear_reactor"
-			for i in 2:
+			for i in (3 if china and not nuclear else 2):
 				var vent := Vector2(49 + i * 54, 12) if nuclear else Vector2(35 + i * 30, 14 - i * 3)
+				if china: vent = Vector2(49 + i * 52, 18) if nuclear else Vector2(32 + i * 17.5, 31 - i * 5)
 				if not nuclear:
 					for blade in 3:
 						var axis := Vector2.from_angle(clock * 5.0 + blade * PI / 3.0) * Vector2(7, 2.7)
@@ -247,6 +287,13 @@ func _draw() -> void:
 					var center := vent + Vector2((18 + 6 * sin(clock + j)) * t * t, (-53 if nuclear else -31) * t)
 					draw_texture_rect_region(ProjectileFX.NAVAL_FX, Rect2(center - size * 0.5, size), Rect2(320 + j * 160, 800, 160, 160), Color(0.88, 0.93, 0.99, 0.68 * pulse * sin(t * PI)))
 		"refinery":
+			if china:
+				_glow(Vector2(104, 62), Color("ff8e19"), 5 + 1.4 * sin(15 * clock))
+				for i in 8:
+					var p := Vector2(29,75).lerp(Vector2(84,41), fposmod((clock + _coast) * 0.24 + i * 0.125, 1.0))
+					draw_line(p, p + Vector2(4,2), Color("a6b0af"), 1.3)
+					if _unloading > 0: draw_circle(p, 2, Color("ffd365"))
+				return
 			_glow(Vector2(104, 50), Color("ff8e19"), 5.0 + 1.4 * sin(15 * clock))
 			var hatch := sin(PI * _unloading / Unit.UNLOAD_SECONDS)
 			draw_line(Vector2(117,57),Vector2(128,68),Color("312d27"),6)
@@ -272,12 +319,15 @@ func _draw() -> void:
 				weld(self, end, clock)
 
 func _draw_flag(pole: Vector2) -> void:
-	draw_line(pole, pole + Vector2.UP * 34, Color("383531"), 2)
+	var china := site.faction == "china"
+	var cloth := Color("ed3224") if china else site.get_team_color()
+	if not china: draw_line(pole, pole + Vector2.UP * 34, Color("383531"), 2)
 	var time := site.world_ref.elapsed_time
-	for i in 9:
+	for i in (6 if china else 9):
 		var wave := sin(time * 4 - i * 0.77)
 		var p := pole + Vector2(i * 2, -33 + wave * i * 0.23)
-		draw_line(p,p + Vector2.DOWN * 10,site.get_team_color().darkened(0.19 + 0.18 * wave),2.3)
+		draw_line(p,p + Vector2.DOWN * 10,cloth.darkened(0.19 + 0.18 * wave),2.3)
+	if china: draw_circle(pole + Vector2(2, -30), 1.5, Color.GOLD)
 
 func _door(rect: Rect2) -> void:
 	var open := smoothstep(0, 0.22, door_time) * (1.0 - smoothstep(0.64, 0.8, door_time))

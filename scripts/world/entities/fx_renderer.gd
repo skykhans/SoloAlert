@@ -323,6 +323,11 @@ static func draw_mushroom(fx: Node2D, cloud: Dictionary) -> void:
 	if age < 0.33 and fx._visible_rect(0.0).has_point(cloud.pos):
 		fx.draw_rect(fx._visible_rect(0.0),Color(1,0.98,0.89,0.82 * (1 - smoothstep(0.03,0.33,age))))
 
+static func rocket_lift(shot: Dictionary) -> float:
+	if shot.type == "rocket" and is_instance_valid(shot.attacker) and shot.attacker.entity_id in ["hq9", "missile_battery", "type022", "type055"]:
+		return 34.0
+	return 0.0
+
 static func draw_overlay(fx: Node2D) -> void:
 	var vis: Rect2 = fx._visible_rect(220.0)
 	for packet in fx._transfers:
@@ -345,6 +350,14 @@ static func draw_overlay(fx: Node2D) -> void:
 			fx.draw_set_transform(echo.pos + Vector2.UP * spread * (i + 1) * 7, 0, echo.scale / Vector2(1, RTSCamera.DEPTH))
 			fx.draw_texture_rect_region(echo.texture, echo.dest, echo.src, Color(0.31,1.65,2.2,alpha * 0.55))
 		fx.draw_set_transform(Vector2.ZERO)
+	for flight in fx._airlifts:
+		var t := 2.2 - float(flight.life)
+		var pos: Vector2 = flight.pos + Vector2((t - 0.35) * 290, -Unit.DROP_HEIGHT)
+		if not vis.has_point(pos): continue
+		var size := Vector2(110, 110 / RTSCamera.DEPTH)
+		var opacity := smoothstep(0, 0.25, t) * smoothstep(0, 0.5, flight.life)
+		var frame := SpriteAtlas.fleet_frame(0, flight.texture.get_width() / 8)
+		fx.draw_texture_rect_region(flight.texture, Rect2(pos - size * 0.5, size), frame, Color(Color.WHITE, opacity))
 	for plane in fx._falling:
 		if vis.has_point(plane.pos): draw_fall(fx, plane)
 
@@ -413,13 +426,21 @@ static func draw_overlay(fx: Node2D) -> void:
 				tangent.y -= 85.0 * PI * cos(PI * p.t)
 			elif is_instance_valid(p.target) and p.target is Unit and (p.target.is_air or p.target.is_parachuting()):
 				tangent.y -= p.target.air_altitude
+			var loft := rocket_lift(p)
+			if loft > 0.0:
+				pos.y -= loft * sin(p.t * PI)
+				tangent.y -= loft * PI * cos(p.t * PI)
+				if p.t < 0.4:
+					var tail := pos - tangent.normalized() * 8
+					fx.draw_line(tail, tail - tangent.normalized() * 13, Color("ff982abe"), 4)
+					fx.draw_circle(tail, 2.4, Color("ffed94"))
 			var width := 20.0 if pt == "rocket" else 34.0
 			var prev := pos
 			for j in range(1, 7):
 				var dt := minf(p.t, j * 0.022 / p.dur)
 				var trail := pos - tangent * dt
-				if pt != "rocket":
-					trail.y += 85 * (sin(PI * p.t) - sin(PI * (p.t - dt)) - dt * PI * cos(PI * p.t))
+				if pt != "rocket" or loft > 0.0:
+					trail.y += (loft if pt == "rocket" else 85.0) * (sin(PI * p.t) - sin(PI * (p.t - dt)) - dt * PI * cos(PI * p.t))
 				fx.draw_line(prev, trail, Color(0.84, 0.82, 0.75, 0.46 - j * 0.07), 2 + j)
 				prev = trail
 				if dt >= p.t: break

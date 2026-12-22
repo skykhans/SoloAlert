@@ -48,6 +48,29 @@ func _process(_delta: float) -> void:
 		if not marked_enemies.has(enemy): enemy.queue_redraw()
 	marked_enemies = targets
 
+func _draw_china_links() -> void:
+	# Draw only the first selected rifleman's actual support links, even during mass selection.
+	for source in world.selected_entities:
+		if source.team != GameData.Team.PLAYER or source.faction != "china": continue
+		if source.entity_id in ["wing_loong", "joint_command", "spy_satellite"] and world.selected_entities.size() == 1:
+			if source is Building and not source.machinery.powered: return
+			var sight: int = source.field_sight() if source is Unit else world.weather.sight(source, source.sight_range)
+			var radius := float(sight * GameData.TILE_SIZE)
+			var angle := world.elapsed_time * 1.8
+			draw_arc(source.position, radius, angle - 0.48, angle, 24, Color("74f6dc88"), 2)
+			draw_line(source.position, source.position + Vector2.from_angle(angle) * radius, Color("74f6dc44"), 1.3)
+			return
+		if source.entity_id != "pla": continue
+		if not source.has_squad_support(): return
+		var count := 0
+		for other: Unit in world.nearby_units(source.position, Unit.SQUAD_REACH):
+			if not source.supported_by(other): continue
+			draw_dashed_line(source.position, other.position, Color("76f9d580"), 1.3, 5)
+			draw_circle(source.position.lerp(other.position, fposmod(world.elapsed_time, 1.0)), 1.9, Color("acffe3"))
+			count += 1
+			if count == 2: break
+		return
+
 func _draw() -> void:
 	if world.rally_seconds > 0:
 		draw_arc(world.rally_ping, 28, 0, TAU, 32, Color.AQUAMARINE, 3)
@@ -82,6 +105,7 @@ func _draw() -> void:
 	# 1b. Selected unit active orders, queued waypoints, and range rings
 	if not world.selected_entities.is_empty():
 		_draw_unit_orders()
+		_draw_china_links()
 		for slot in preview_slots:
 			var color := Color("ff946d") if world.cursor_mode == BattleWorld.CursorMode.ATTACK_MOVE else Color("83ffca")
 			draw_circle(slot, 4.5, Color("0b2428c4"))
@@ -158,7 +182,7 @@ func _draw() -> void:
 		if pending_build_id in ["war_factory", "barracks", "dock", "refinery", "service"] and world.fog_of_war.is_world_visible(center):
 			_draw_exit(pending_build_id, origin, sz, center)
 	elif cm == BattleWorld.CursorMode.SUPERWEAPON:
-		var nuke := world.selected_power == "nuclear_silo"
+		var nuke: bool = GameData.BUILDINGS[world.selected_power].superweapon == "nuke"
 		var col := Color(1.0, 0.30, 0.15) if nuke else Color(0.35, 0.85, 1.0)
 		draw_arc(mouse_world, 210.0 if nuke else 180.0, 0.0, TAU, 40, Color(col.r, col.g, col.b, 0.65), 2.5)
 		draw_arc(mouse_world, 24.0, 0.0, TAU, 20, col, 2.0)

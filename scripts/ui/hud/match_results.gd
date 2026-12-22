@@ -25,6 +25,7 @@ func _ready() -> void:
 	hide()
 	color = Color("08111b")
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	_backdrop.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	add_child(_backdrop)
@@ -205,8 +206,8 @@ func present(victory: bool, summary: Dictionary) -> void:
 	subtitle.text = "DRAW" if draw_match else "VICTORY" if victory else "DEFEAT"
 	subtitle.add_theme_color_override("font_color", _accent)
 	_badge.queue_redraw()
-	var scene := "armored_sunset" if draw_match else "victory" if victory else "defeat"
-	_backdrop.texture = load("res://art/%s.png" % scene)
+	var country: String = hud.world_ref.team_state[0].country
+	_backdrop.texture = load("res://art/armored_sunset.png") if draw_match else SpriteAtlas.outcome_texture(country, victory)
 	_backdrop.self_modulate = Color("8d99a7") if draw_match else Color.WHITE
 	_embers.position = Vector2(size.x * 0.2, size.y)
 	_embers.emission_rect_extents = Vector2(size.x * 0.22, 35)

@@ -5,7 +5,7 @@ const Style := SkirmishAI.Style
 const _KEY_SITES := {"con_yard": true, "refinery": true, "war_factory": true, "airfield": true, "air_base": true, "power_plant": true, "nuclear_reactor": true}
 const _NEUTRAL_CAP := {"oil": true, "depot": true, "hospital": true, "airstrip": true}
 const _PROD_CAP := {"con_yard": true, "barracks": true, "war_factory": true, "dock": true, "airfield": true, "air_base": true}
-const _SUPERWEAPONS := ["weather_controller", "nuclear_silo"]
+const _SUPERWEAPONS := ["weather_controller", "nuclear_silo", "df5c"]
 
 var ai: SkirmishAI
 

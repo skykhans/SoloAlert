@@ -680,9 +680,9 @@ func capture_building(b: Building, new_team: int) -> void:
 				new_access.append(item.id)
 	EntityBase.Logistics.unload(b)
 	if new_team == GameData.Team.PLAYER:
-		world.log_event(world.tr("LOG_CAPTURE") % b.display_name, b.position, Color.LIGHT_GREEN)
+		world.log_milestone(world.tr("LOG_CAPTURE") % b.display_name, b.position, Color.LIGHT_GREEN)
 	elif old_team == GameData.Team.PLAYER and new_team != GameData.Team.NEUTRAL:
-		world.log_event(world.tr("LOG_TAKEN") % b.display_name, b.position, Color.ORANGE)
+		world.log_milestone(world.tr("LOG_TAKEN") % b.display_name, b.position, Color.ORANGE)
 	b.capture_by(new_team)
 	for u in world.units:
 		if b.entity_id == "tesla_coil" and u.entity_id == "tesla_trooper" and u.team == old_team:
@@ -713,10 +713,11 @@ func launch_airdrop(site: Building, target: Vector2, capture: Building = null) -
 	var zone := EntityBase.Logistics.drop_zone(world, world.battle_map.world_to_cell(target))
 	if zone.is_empty(): return false
 	var infantry: String = GameData.FACTIONS[world.get_team_faction(site.team)].rifleman
-	if site.entity_id == "airfield":
+	if site.entity_id != "airstrip":
 		world.team_state[site.team].national_drop = GameData.SUPPORT_COOLDOWN
 	else:
 		site.drop_left = GameData.SUPPORT_COOLDOWN
+	if infantry == "pla" and world.allied(0, site.team): world.fx.show_airlift(target)
 	for cell in zone:
 		var engineer := capture != null and cell == zone[0]
 		var unit := world.spawn_unit(site.team, "engineer" if engineer else infantry, world.battle_map.cell_to_world(cell))

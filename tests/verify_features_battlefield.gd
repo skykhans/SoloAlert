@@ -32,6 +32,7 @@ func verify_weather() -> void:
 	car.order_move(car.position + Vector2.RIGHT * 150)
 	for i in 14: car._physics_process(0.05)
 	check(car._ground_speed > 0 and car._ground_speed <= car.move_speed * 0.73, "Snow slows wheeled vehicles")
+	check(car._wheels and not tank._wheels, "Snow distinguishes wheeled and tracked vehicles")
 	w.elapsed_time = 420
 	w.weather.update(w)
 	w._update_fog()
@@ -52,8 +53,11 @@ func verify_weather() -> void:
 	w.elapsed_time = 600
 	w.weather.update(w)
 	check(w.weather.kind == w.weather.CLEAR, "A clear interval follows each front")
-	field()
+	center = field()
 	check(not w.weather.enabled, "Weather rules are opt in")
+	var wheeled := w.spawn_unit(0, "mcv", center, "china")
+	var tracked := w.spawn_unit(0, "mcv", center + Vector2.RIGHT * 180, "allied")
+	check(wheeled._wheels and not tracked._wheels, "MCV chassis follows the production origin")
 
 func field() -> Vector2:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "player_faction":"allied", "troops":0, "fog_enabled":false})

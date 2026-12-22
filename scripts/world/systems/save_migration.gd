@@ -7,7 +7,7 @@ const OLD_LABS := {"chrono_legion":"allied", "psion":"soviet", "sky_trooper":"al
 # Russian-only equipment stays in the field, and the queue recheck refunds lost access.
 static func _china_origin(record: Dictionary, catalog: Dictionary) -> void:
 	var id: String = record.id
-	if id in GameData.CHINA_VARIANTS:
+	if id in ["spy", "carrier", "submarine", "kirov", "spy_satellite", "nuclear_reactor"]:
 		record.faction = "china"
 	elif record.get("faction") == "soviet":
 		if id == "radar": record.id = "joint_command"
@@ -119,6 +119,15 @@ static func migrate(data: Dictionary, snapshot: Dictionary) -> int:
 		state.credits += refund
 		if int(key) == GameData.Team.PLAYER: returned = refund
 	if data.version < 8: _migrate_countries(data, snapshot)
+	if data.version < 11:
+		for unit in data.units:
+			if not unit is Dictionary or unit.get("id") != "kirov": continue
+			var owner: Dictionary = data.team_state.get(str(unit.get("team")), {})
+			if unit.get("faction", owner.get("faction")) == "china": unit.id = "h6k"
+		for state in data.team_state.values():
+			if not state.get("queues") is Dictionary or not state.queues.get("air") is Array: return -1
+			for order in state.queues.air:
+				if order is Dictionary and order.get("id") == "kirov" and order.get("faction", state.get("faction")) == "china": order.id = "h6k"
 	return returned
 
 static func upgrade_health(data: Dictionary, snapshot: Dictionary) -> void:

@@ -162,9 +162,11 @@ func _draw() -> void:
 	if world_ref == null or world_ref.team_state.is_empty():
 		return
 
+	var faction := world_ref.get_team_faction(0)
+	var scan := Color("72ffcf") if faction == "china" else GameData.FACTIONS[faction].accent as Color
 	if not (world_ref.spectating or world_ref.is_radar_online(GameData.Team.PLAYER)):
 		var center := size * 0.5
-		var ink := Color("62b2a83d")
+		var ink := Color(scan, 0.24)
 		draw_rect(Rect2(Vector2.ZERO, size), Color("0a1c20"))
 		for i in range(-6,7):
 			var offset := i * 18.0
@@ -173,7 +175,7 @@ func _draw() -> void:
 		for radius in [36, 72, 100]: draw_arc(center, radius, 0, TAU, 96, ink, 1.5, true)
 		for i in 60:
 			var ray := Vector2.from_angle(i * TAU / 60)
-			draw_line(center + ray * (92 if i % 5 == 0 else 97), center + ray * 100, Color("85e1c788"), 1, true)
+			draw_line(center + ray * (92 if i % 5 == 0 else 97), center + ray * 100, Color(scan, 0.52), 1, true)
 		var seal := SpriteAtlas.get_faction_crest(world_ref.get_team_faction(0))
 		draw_texture_rect(seal, Rect2(center - Vector2(39,74), Vector2(78,78)), false, Color("ffffffd0"))
 		for y in range(0, int(size.y), 3): draw_line(Vector2(0,y), Vector2(size.x,y), Color("01070841"))
@@ -192,8 +194,8 @@ func _draw() -> void:
 	draw_texture_rect(_map_tex, Rect2(Vector2.ZERO, size), false)
 	for i in range(1, 8):
 		var grid := size * (i / 8.0)
-		draw_line(Vector2(grid.x, 0), Vector2(grid.x, size.y), Color("bcebc018"))
-		draw_line(Vector2(0, grid.y), Vector2(size.x, grid.y), Color("bcebc018"))
+		draw_line(Vector2(grid.x, 0), Vector2(grid.x, size.y), Color(scan, 0.09))
+		draw_line(Vector2(0, grid.y), Vector2(size.x, grid.y), Color(scan, 0.09))
 	var sx: float = size.x / float(world_ref.battle_map.side * GameData.TILE_SIZE)
 	var sy: float = size.y / float(world_ref.battle_map.side * GameData.TILE_SIZE)
 	var tile_sx: float = GameData.TILE_SIZE * sx
@@ -253,13 +255,18 @@ func _draw() -> void:
 		draw_rect(Rect2(crate - Vector2(3, 3), Vector2(7, 7)), _OUTLINE)
 		draw_rect(Rect2(crate - Vector2(2, 0), Vector2(5, 1)), Color.WHITE)
 		draw_rect(Rect2(crate - Vector2(0, 2), Vector2(1, 5)), Color.WHITE)
-	# Subtle rotating radar scan beam
-	var center := size * 0.5
-	var scan_len: float = size.length() * 0.55
-	var beam := Vector2.from_angle(_sweep_angle) * scan_len
-	draw_polygon([center, center + beam, center + beam.rotated(-0.36)],
-			[Color("79ffbc18"), Color("79ffbc26"), Color("79ffbc00")])
-	draw_line(center, center + beam, Color("79ffbc55"), 1.5)
+	if faction == "china":
+		var y := size.y * _sweep_angle / TAU
+		for step in 5:
+			draw_line(Vector2(0,y), Vector2(size.x,y), Color(scan, 0.22 / (step + 1)), 2)
+			y -= 2.0
+	else:
+		var center := size * 0.5
+		var angle := snappedf(_sweep_angle, PI / 36.0) if faction == "soviet" else _sweep_angle
+		var beam := Vector2.from_angle(angle) * size.length() * 0.55
+		draw_polygon([center, center + beam, center + beam.rotated(-0.36)],
+				[Color(scan, 0.09), Color(scan, 0.15), Color(scan, 0.0)])
+		draw_line(center, center + beam, Color(scan, 0.33), 1.5)
 
 	# Under-attack pulsing tactical ping
 	for point: Vector2 in world_ref.base_alerts:

@@ -131,15 +131,15 @@ const UNITS := {
 		"armor": "heavy", "radius": 19.0, "producer": "dock", "requires": ["dock", "tech_center"],
 		"weapon": {"damage": 210, "cooldown": 2.0, "range": 384.0, "damage_type": "cannon", "proj_type": "shell", "speed": 525.0, "splash": 48.0},
 		"anti_air_weapon": {"damage": 160, "cooldown": 1.2, "range": 335.0, "damage_type": "rocket", "proj_type": "rocket", "speed": 600.0, "can_hit_air": true, "air_only": true},
-		"desc": "远程舰炮轰击岸防和水面目标，防空导弹掩护登陆编队。需护卫舰协助反潜。",
+		"desc": "舰炮对岸、对海射击，防空导弹打击飞机，舰载激光武器拦截来袭导弹和舰载机。",
 	},
 	"hainan": {
-		"id": "hainan", "name": "海南舰", "country": "中国", "faction": "china", "tab": "vehicle",
+		"id": "hainan", "name": "075型两栖攻击舰", "country": "中国", "faction": "china", "tab": "vehicle",
 		"cost": 1600, "build_time": 12.0, "hp": 1650, "speed": 62.0, "sight": 9,
 		"armor": "heavy", "radius": 20.0, "producer": "dock", "requires": ["dock", "joint_command"],
 		"capacity": 6, "squad_size": 2,
 		"weapon": {"damage": 205, "cooldown": 2.8, "range": 480.0, "damage_type": "rocket", "proj_type": "air_strike", "speed": 165.0, "splash": 32.0},
-		"desc": "两架直升机支援登陆。6 个舱位可混装步兵、战车和基地车，靠岸后按 D 卸载。",
+		"desc": "海南舰搭载两架直-18，支援登陆。6 个舱位可混装步兵、战车和基地车，靠岸后按 D 卸载。",
 	},
 	"missile_ship": {
 		"id": "missile_ship", "name": "导弹战舰", "faction": "soviet", "tab": "vehicle",
@@ -720,7 +720,7 @@ const UNITS := {
 		"desc": "俄军重型主力坦克，装甲厚重、单发威力压过盟军灰熊坦克。",
 	},
 	"type99": {
-		"id": "type99", "name": "99式主战坦克", "country": "中国", "faction": "china", "tab": "vehicle",
+		"id": "type99", "name": "99式坦克", "country": "中国", "faction": "china", "tab": "vehicle",
 		"cost": 1150, "build_time": 8.0, "hp": 960, "speed": 94.0, "sight": 9,
 		"armor": "heavy", "radius": 15.0, "has_turret": true, "can_crush": true,
 		"requires": ["war_factory"],
@@ -847,6 +847,15 @@ const UNITS := {
 			"splash": 24.0,
 		},
 		"desc": "双管重炮攻击地面与水面目标，防空导弹攻击飞机。可自动修复并碾压步兵。",
+	},
+	"h6k": {
+		"id": "h6k", "name": "轰-6K 轰炸机", "country": "中国", "faction": "china", "tab": "vehicle",
+		"cost": 1800, "build_time": 12.5, "hp": 2200, "speed": 40.0, "sight": 9,
+		"armor": "heavy", "radius": 20.0, "is_air": true, "has_turret": false,
+		"requires": ["war_factory", "tech_center"],
+		"weapon": {"damage": 400, "cooldown": 2.4, "range": 76.0, "damage_type": "siege",
+			"proj_type": "bomb", "speed": 220.0, "splash": 62.0, "can_hit_air": false},
+		"desc": "重型轰炸机，可跨海突袭，以高爆航弹摧毁建筑和密集地面部队。需要防空掩护。",
 	},
 	"kirov": {
 		"id": "kirov",

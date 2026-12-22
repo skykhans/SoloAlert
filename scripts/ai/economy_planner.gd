@@ -111,7 +111,7 @@ func _specialize(yard: Building, credits: int) -> bool:
 			if w.elapsed_time >= ai._dock_retry: counts.dock = 1
 		Style.TECH:
 			counts.tech_center = 1
-			for id in ["nuclear_silo", "weather_controller"]: counts[id] = 1
+			for id in ["nuclear_silo", "weather_controller", "df5c"]: counts[id] = 1
 	for id in counts:
 		if w.count_building_type(t, id) >= counts[id] or credits < GameData.BUILDINGS[id].cost or not w.can_queue_item(t, id): continue
 		if id == "dock" and find_build_spot(id).x < 0:
@@ -239,7 +239,9 @@ func _plan_late_buildings(yard: Building, credits: int) -> void:
 		return
 	var w: BattleWorld = ai.world_ref
 	var t: int = ai.team
-	for powers in ([_SOVIET_POWERS, _ALLIED_POWERS] if yard.faction == "soviet" else [_ALLIED_POWERS, _SOVIET_POWERS]):
+	var priority := [_SOVIET_POWERS, _ALLIED_POWERS] if yard.faction == "soviet" else [_ALLIED_POWERS, _SOVIET_POWERS]
+	if yard.faction == "china": priority.push_front(["df5c"])
+	for powers in priority:
 		for id in powers:
 			if GameData.BUILDINGS[id].has("support"):
 				if credits < 1300: continue
@@ -468,7 +470,7 @@ func pick_vehicle(troops: Array[Unit] = []) -> String:
 	if ai.difficulty != "easy" and w.count_unit_type(t, "grizzly_tank") >= 3 and needs_unit("ifv"): return "ifv"
 	var r: float = ai.world_ref.ai_rng.randf()
 	if ai.difficulty != "easy" and (w.elapsed_time >= 900.0 or ai.failed_waves >= 2):
-		var rotations := [["weishi", "v3_launcher", "prism_tank"], ["j20", "wing", "kirov"], ["type99", "apocalypse_tank", "grizzly_tank"]]
+		var rotations := [["weishi", "v3_launcher", "prism_tank"], ["j20", "wing", "h6k", "kirov"], ["type99", "apocalypse_tank", "grizzly_tank"]]
 		var mix: Array = rotations[(int(w.elapsed_time / 90.0) + ai.failed_waves) % rotations.size()]
 		counter = counter_unit(mix, 6)
 		if not counter.is_empty(): return counter
@@ -476,10 +478,10 @@ func pick_vehicle(troops: Array[Unit] = []) -> String:
 		var preferred := []
 		match ai.style:
 			Style.ARMOR: preferred = ["apocalypse_tank", "type99", "grizzly_tank", "rhino_tank"]
-			Style.AIR: preferred = ["j20", "wing", "kirov"]
+			Style.AIR: preferred = ["j20", "wing", "h6k", "kirov"]
 			Style.NAVAL: preferred = ["hainan", "carrier", "missile_ship", "cutter", "submarine"]
 			Style.RAID: preferred = ["terror_drone", "mirage_tank", "ifv", "type99"]
-			Style.TECH: preferred = ["weishi", "prism_tank", "apocalypse_tank", "kirov"]
+			Style.TECH: preferred = ["weishi", "prism_tank", "apocalypse_tank", "h6k", "kirov"]
 		for id in preferred:
 			if not w.can_queue_item(t, id): continue
 			if ai.style in [Style.AIR, Style.NAVAL] and (w.count_unit_type(t, id) >= 3 or w.get_queue_size(t, GameData.production_track(id)) >= 2): continue
@@ -506,8 +508,9 @@ func pick_vehicle(troops: Array[Unit] = []) -> String:
 				var cnt: int = w.count_unit_type(t, ship) + w.get_item_queue_count(t, ship)
 				if w.can_queue_item(t, ship) and cnt < cap_ship_limit and w.get_credits(t) >= GameData.UNITS[ship].cost: return ship
 		var send_bomber := not ai._crossing.is_empty() or (ai.faction == "china" and r < 0.16 and aircraft == 0)
-		if send_bomber and w.can_queue_item(t, "kirov") and w.count_unit_type(t, "kirov") + w.get_item_queue_count(t, "kirov") < 2:
-			return "kirov"
+		var bomber := "h6k" if ai.faction == "china" else "kirov"
+		if send_bomber and w.can_queue_item(t, bomber) and w.count_unit_type(t, bomber) + w.get_item_queue_count(t, bomber) < 2:
+			return bomber
 		for id in ["j20", "wing", "cutter"]:
 			if not w.can_queue_item(t, id): continue
 			var count: int = w.count_unit_type(t, id) + w.get_item_queue_count(t, id)

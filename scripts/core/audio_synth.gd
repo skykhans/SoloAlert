@@ -35,6 +35,8 @@ const _EVA_COOLDOWNS := {
 const _EVA_DIR := "res://audio/eva/"
 
 var _streams: Dictionary = {}
+var _voice_dir := ""
+var _command_pitch := 1.0
 var _eva_streams: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
 var _ui_players: Array[AudioStreamPlayer] = []
@@ -139,6 +141,7 @@ func _stop_effects() -> void:
 		up.stop()
 
 func stop_battle_audio() -> void:
+	_command_pitch = 1.0
 	ambience.stop()
 	_stop_speech()
 
@@ -146,7 +149,12 @@ func update_ambience(world: BattleWorld) -> void:
 	if muted or not _sfx_enabled: return
 	var cam := world.camera
 	var center := cam.position - Vector2.RIGHT * (RTSCamera.SIDEBAR_WIDTH * 0.5 / cam.zoom.x)
-	ambience.sample(world.battle_map, center)
+	var industrial := ""
+	for site in world._team_buildings_ref(GameData.Team.PLAYER):
+		if site.entity_id in ["war_factory", "refinery", "power_plant", "nuclear_reactor"] and site.position.distance_squared_to(center) < 192.0 * 192.0:
+			industrial = site.faction
+			break
+	ambience.sample(world.battle_map, center, industrial)
 
 func play(sfx_id: String, volume_offset_db: float = 0.0, pitch_jitter: float = 0.05, pitch := 1.0) -> void:
 	if muted or not _sfx_enabled:
@@ -161,6 +169,7 @@ func play(sfx_id: String, volume_offset_db: float = 0.0, pitch_jitter: float = 0
 	_last_played_msec[sfx_id] = now
 
 	var is_ui: bool = _UI_SFX.has(sfx_id)
+	if is_ui: pitch *= _command_pitch
 	var player: AudioStreamPlayer = _acquire_ui_player() if is_ui else _acquire_player()
 	if player == null:
 		return
@@ -222,10 +231,17 @@ func _on_eva_finished() -> void:
 		_eva_player.stream = stream
 		_eva_player.play()
 
+func set_command_voice(faction: String) -> void:
+	_stop_speech()
+	_last_eva_msec.clear()
+	_eva_streams.clear()
+	_command_pitch = {"allied":1.0, "china":1.09, "soviet":0.88}[faction]
+	_voice_dir = "" if faction == "allied" else faction + "/"
+
 func _ensure_eva_stream(cue_id: String) -> AudioStream:
 	if _eva_streams.has(cue_id):
 		return _eva_streams[cue_id]
-	var path := _EVA_DIR + cue_id + ".wav"
+	var path := _EVA_DIR + _voice_dir + cue_id + ".wav"
 	var stream: AudioStream = null
 	if ResourceLoader.exists(path):
 		stream = ResourceLoader.load(path)

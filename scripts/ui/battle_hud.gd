@@ -86,6 +86,7 @@ func _disable_button_focus(root: Node) -> void:
 func bind_world(w: BattleWorld) -> void:
 	if _portrait_overlay: _close_portrait()
 	world_ref = w
+	AudioSynth.set_command_voice(w.get_team_faction(0))
 	_ambient_timer = 0.0
 	if not world_ref.hud_dirty.is_connected(_on_hud_dirty):
 		world_ref.hud_dirty.connect(_on_hud_dirty)
@@ -98,6 +99,7 @@ func bind_world(w: BattleWorld) -> void:
 	if not world_ref.match_finished.is_connected(_on_match_finished):
 		world_ref.match_finished.connect(_on_match_finished)
 		world_ref.commander_eliminated.connect(_on_commander_eliminated)
+		world_ref.last_sale_requested.connect(_confirm_last_sale)
 	_eliminations.anchor_right = 1.0
 	_eliminations.offset_right = -RTSCamera.SIDEBAR_WIDTH
 	for tab in _tab_buttons:
@@ -454,9 +456,6 @@ func _rebuild_grid_slots(roster: Dictionary) -> void:
 func _create_item_slot(item_def: Dictionary, fac: String) -> Dictionary:
 	return BuildSidebar.create_item_slot(self, item_def, fac)
 
-func _draw_cameo_overlay(ov: Control, st: Dictionary) -> void:
-	BuildSidebar.draw_cameo_overlay(ov, st)
-
 func _on_slot_left_click(item_id: String, shift_held: bool) -> void:
 	if world_ref == null:
 		return
@@ -480,6 +479,23 @@ func _on_slot_right_click(item_id: String, shift_held: bool = false) -> void:
 
 func _on_hud_dirty() -> void:
 	_refresh_hud()
+
+func _confirm_last_sale(site: Building) -> void:
+	var dialog := ConfirmationDialog.new()
+	dialog.title = tr("SALE_LAST_TITLE")
+	dialog.dialog_text = tr("SALE_LAST_WARNING") % [site.display_name, world_ref.sale_value(site)]
+	dialog.ok_button_text = tr("SALE_LAST_CONFIRM")
+	dialog.cancel_button_text = tr("SAVE_CANCEL")
+	dialog.process_mode = Node.PROCESS_MODE_ALWAYS
+	UITheme.attach_dialog(self, dialog)
+	get_tree().paused = true
+	dialog.confirmed.connect(world_ref.sell_building.bind(site))
+	dialog.visibility_changed.connect(func():
+		if not dialog.visible:
+			get_tree().paused = world_ref.match_ended
+			dialog.queue_free()
+	)
+	dialog.popup_centered()
 
 func _set_paused(paused: bool) -> void:
 	_pause_overlay.visible = paused
@@ -591,7 +607,7 @@ func _refresh_hud() -> void:
 		UITheme.set_button_disabled(button, not world_ref.power_ready(t, id))
 		var state := _power_status(t, timers[id])
 		button.tooltip_text = label + " · " + state
-		button.text = label.left(2) + ("\n" if timers.size() > 2 else " ") + state
+		button.text = (label.get_slice(" ", 0) if id == "df5c" else label.left(2)) + ("\n" if timers.size() > 2 else " ") + state
 
 	_country_label.text = world_ref.team_state[0].country
 	_country_label.tooltip_text = GameData.country_description(_country_label.text)
@@ -641,7 +657,7 @@ func _refresh_selection_panel() -> void:
 	_selection_panel.visible = SelectionInspector.refresh(world_ref, _selection_title, _selection_detail, _cmd_deploy_btn)
 	_cmd_deploy_btn.visible = not _cmd_deploy_btn.disabled
 	var selected := world_ref.selected_entities
-	_selection_portrait.visible = _selection_panel.visible and selected.size() == 1 and (selected[0] is Unit or SpriteAtlas.portrait_key(selected[0].entity_id, selected[0].faction) in SpriteAtlas.PORTRAITS)
+	_selection_portrait.visible = _selection_panel.visible and selected.size() == 1 and (selected[0] is Unit or SpriteAtlas.has_portrait(SpriteAtlas.portrait_key(selected[0].entity_id, selected[0].faction)))
 	if _selection_portrait.visible:
 		_selection_portrait.icon = SpriteAtlas.get_icon(selected[0].entity_id, selected[0].faction)
 
@@ -680,7 +696,7 @@ func _filter_type(id: String, faction: String) -> void:
 	for member in members: world_ref._add_to_selection(member)
 	world_ref.hud_dirty.emit()
 
-func show_portrait(item: Dictionary, portrait: String, faction := "") -> void:
+func show_portrait(item: Dictionary, portrait: String, faction: String) -> void:
 	_tooltip_label.hide()
 	get_tree().paused = true
 	_portrait_overlay = ColorRect.new()
@@ -697,14 +713,33 @@ func show_portrait(item: Dictionary, portrait: String, faction := "") -> void:
 	title.add_theme_font_size_override("font_size", 28)
 	title.add_theme_color_override("font_color", Color("ffda86"))
 	layout.add_child(title)
+	var artwork := HBoxContainer.new()
+	artwork.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	artwork.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layout.add_child(artwork)
 	var image := TextureRect.new()
 	image.texture = ImageTexture.create_from_image(SpriteAtlas.inspection_image(portrait, item.id, faction, world_ref.team_state[0].country))
 	image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	image.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	image.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	image.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	image.size_flags_stretch_ratio = 2.5
 	image.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	layout.add_child(image)
+	artwork.add_child(image)
+	if faction == "china" and item.id in ["carrier", "hainan", "air_base"]:
+		var aircraft := TextureRect.new()
+		var inset: Image
+		if item.id == "carrier":
+			var jet := SpriteAtlas.get_unit_hull("j35", faction).get_image()
+			inset = jet.get_region(Rect2i(SpriteAtlas.fleet_frame(3, jet.get_width() / 8)))
+		else:
+			inset = SpriteAtlas.portrait_image("z18" if item.id == "hainan" else "y20")
+		aircraft.texture = ImageTexture.create_from_image(inset)
+		aircraft.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		aircraft.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		aircraft.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		aircraft.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		artwork.add_child(aircraft)
 	var detail := Label.new()
 	detail.text = item.get("desc", "") + "\n" + tr("INSPECT_CLOSE")
 	detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

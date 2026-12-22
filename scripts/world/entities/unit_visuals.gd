@@ -28,18 +28,19 @@ static func build_sprites(u: Unit, world: Node) -> void:
 		else:
 			u._hull_sprite.position.y = -u.air_altitude
 			if u._is_wing: u.z_index = 1
-	elif u.entity_id in SpriteAtlas.TRUCK_WIDTH:
+	elif u.entity_id in SpriteAtlas.TRUCK_WIDTH and u.faction != "china":
 		u._hull_sprite.hframes = SpriteAtlas.TRUCK_FRAMES
 		face_sprite(u._hull_sprite, u._hull_angle)
 		u._visual_width = SpriteAtlas.TRUCK_WIDTH[u.entity_id]
 		lift = 0.18
-	elif u.entity_id in SpriteAtlas.GROUND_WIDTH:
+	elif u.entity_id in SpriteAtlas.GROUND_WIDTH or u.entity_id in SpriteAtlas.TRUCK_WIDTH:
 		u._hull_sprite.hframes = 8
 		u._hull_sprite.vframes = 4
-		u._visual_width = SpriteAtlas.GROUND_WIDTH[u.entity_id]
-		lift = 0.085
+		var truck := u.entity_id in SpriteAtlas.TRUCK_WIDTH
+		u._visual_width = SpriteAtlas.TRUCK_WIDTH[u.entity_id] if truck else SpriteAtlas.GROUND_WIDTH[u.entity_id]
+		lift = 0.14 if truck else 0.085
 	elif u.is_infantry:
-		if SpriteAtlas.PLA_MODEL_SOURCES.get(u.entity_id, u.entity_id) in SpriteAtlas.GROUND_CREW:
+		if u.entity_id in SpriteAtlas.GROUND_CREW or u.entity_id in SpriteAtlas.PLA_CREW:
 			u._hull_sprite.hframes = SpriteAtlas.POSES
 			u._hull_sprite.vframes = 8
 		u._visual_width = SpriteAtlas.DOG_WIDTH if u.entity_id == "guard_dog" else SpriteAtlas.INFANTRY_WIDTH
@@ -50,7 +51,6 @@ static func build_sprites(u: Unit, world: Node) -> void:
 	u._hull_sprite.offset.y = -pixels * lift
 	u._hull_scale = u._visual_width / pixels
 	u._hull_sprite.scale = size / pixels
-	u._wheels = u.entity_id in ["harvester", "ifv", "flak_track", "demo_truck", "v3_launcher", "weishi", "hq9", "type08", "type11"]
 	if not u.is_infantry and not u._is_drone and not u._is_fleet:
 		u._hull_sprite.material = SpriteAtlas.drive_materials[SpriteAtlas.DRIVE_FRAMES if u._wheels else 0]
 	u.add_child(u._hull_sprite)
@@ -110,6 +110,8 @@ static func draw_deck(u: Unit) -> void:
 	var size := Vector2(span, span / RTSCamera.DEPTH)
 	for i in u._deck_count:
 		var spot := (bow * (i * 0.125 - 0.21) + bow.orthogonal() * 0.03) * u._visual_width
+		if u.faction == "china":
+			spot = (bow * (0.10 + (i % 2) * 0.15) + bow.orthogonal() * (0.085 * (i / 2) - 0.025)) * u._visual_width
 		u._deck.draw_texture_rect_region(jet, Rect2(spot - size * 0.5, size), frame)
 		u._deck.draw_circle(spot - bow * span * 0.5, 1.4, Color("73ffbf") if u._deck_ready else Color("ffac44"))
 
@@ -127,6 +129,8 @@ static func deck_muzzle(u: Unit, origin: Vector2) -> Vector2:
 	if u._is_cutter:
 		var barrel := Vector2.from_angle(SpriteAtlas.heading(u._turret_angle) * TAU / SpriteAtlas.HEADINGS)
 		return u.position + gun_mount(u, bow) + (barrel * 5.41 + Vector2.UP * 1.62) * (SpriteAtlas.FLEET_WIDTH.cutter * 0.52 / 12.0)
+	if u.entity_id == "type055":
+		return u.position + (bow * 0.36 + Vector2.UP * 0.16) * u._visual_width
 	if u.entity_id == "missile_ship":
 		var side := signf((origin - u.position).dot(bow.orthogonal()))
 		return u.position + (bow * 3.12 + bow.orthogonal() * side * 0.73 + Vector2.UP * 3.9) * (SpriteAtlas.FLEET_WIDTH.missile_ship / 12.0)

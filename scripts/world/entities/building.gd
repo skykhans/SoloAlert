@@ -100,7 +100,8 @@ func reveal_construction(left := Visuals.BUILD_SECONDS) -> void:
 	var size := _sprite.texture.get_size()
 	var t := 1.0 - left / Visuals.BUILD_SECONDS
 	var height := 0.08 + 0.16 * smoothstep(0, 0.2, t) + 0.53 * smoothstep(0.24, 0.73, t) + 0.23 * smoothstep(0.76, 0.98, t)
-	var cut := floorf(size.y * maxf(1.0 - height, Visuals.MOUNTS.get(entity_id, 0.0)))
+	var mount: float = 0.0 if faction == "china" and entity_id == "spy_satellite" else Visuals.MOUNTS.get(entity_id, 0.0)
+	var cut := floorf(size.y * maxf(1.0 - height, mount))
 	_sprite.region_enabled = cut > 0
 	_sprite.region_rect = Rect2(0, cut, size.x, size.y - cut)
 	_sprite.position.y = get_pixel_half_size().y - (size.y - cut) * _sprite.scale.y * 0.5
@@ -171,7 +172,7 @@ func charging_trooper() -> Unit:
 	return null
 
 func offers_drop() -> bool:
-	return team != GameData.Team.NEUTRAL and (entity_id == "airstrip" or (entity_id == "airfield" and world_ref.team_state[team].country == "美国"))
+	return team != GameData.Team.NEUTRAL and (entity_id == "airstrip" or entity_id == GameData.DROP_BASES.get(world_ref.team_state[team].country))
 
 func drop_remaining() -> float:
 	return drop_left if entity_id == "airstrip" else world_ref.team_state[team].national_drop
@@ -181,7 +182,7 @@ func drop_ready() -> bool:
 
 func activate() -> void:
 	match entity_id:
-		"airstrip", "airfield":
+		"airstrip", "airfield", "air_base":
 			if team != GameData.Team.PLAYER or not offers_drop(): return
 			if not drop_ready():
 				world_ref.status_message.emit(tr("SELECTION_DROP_CHARGING") if is_powered() else tr("BUILDING_DROP_POWER"), Color.ORANGE)

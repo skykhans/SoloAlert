@@ -1,6 +1,6 @@
 extends RefCounted
 ## Indices refer to the concatenated building and unit lists in this save only.
-const VERSION := 10
+const VERSION := 11
 const COMMON := ["passengers", "iron_curtain_timer", "chrono_slow_timer", "_fire_cd", "_turret_angle"]
 const STRUCTURE := COMMON + ["reinforce_group", "oil_timer", "_smoke_timer", "_build_flash", "_repair_credit"]
 const MOBILE := COMMON + ["priority", "maneuver", "offensive_start", "focus_armor", "_prone", "unsafe_ore", "avoid_until", "air_slot", "fuel", "landed", "returning", "is_air", "air_altitude", "z_index", "pace", "patrol_end", "target_ore_cell", "target_bridge_id", "_harvest_tick", "_unload_tick", "unload_since", "path", "path_idx",
@@ -198,7 +198,7 @@ static func restore(world: Node, data: Dictionary) -> void:
 	world.fx._storms.assign(data.storms)
 	world.fx._nukes.assign(data.nukes)
 	world.fx._fallout.assign(data.get("fallout", []))
-	if data.has("report"): world.report.restore(data.report)
+	if data.has("report"): world.report.restore(data.report, world.team_state[0].stats)
 	apply_fields(world, WORLD, data.world)
 	apply_fields(world.events, EVENTS, data.events)
 	world.events.rng.state = data.rng

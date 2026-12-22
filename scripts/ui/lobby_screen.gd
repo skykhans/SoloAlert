@@ -21,6 +21,8 @@ var _map_desc := Label.new()
 @onready var _map_preview_rect: TextureRect = %Preview
 var _map_preview_cache: Dictionary = {}
 var _map_seed: int
+var _seed_input := LineEdit.new()
+var _copy_seed := Button.new()
 var _load_save_btn: Button
 @onready var _backdrop: TextureRect = %Backdrop
 
@@ -45,7 +47,7 @@ func _ready() -> void:
 func set_backdrop_active(active: bool) -> void:
 	if active:
 		if _backdrop.texture == null:
-			_map_seed = randi()
+			_set_seed(randi())
 			_refresh_backdrop()
 	else:
 		_backdrop.texture = null
@@ -173,6 +175,50 @@ func _build_map_selector(maps: VBoxContainer) -> void:
 	_map_desc.add_theme_color_override("font_color", Color("becdd2"))
 	maps.add_child(_map_desc)
 	maps.add_spacer(false)
+	var row := HBoxContainer.new()
+	maps.add_child(row)
+	var caption := Label.new()
+	caption.text = tr("SEED_TITLE")
+	row.add_child(caption)
+	_seed_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_seed_input.tooltip_text = tr("SEED_HINT")
+	_seed_input.placeholder_text = "0 – 4294967295"
+	_seed_input.text_changed.connect(_validate_seed)
+	_seed_input.text_submitted.connect(func(_text): _seed_input.release_focus())
+	_seed_input.focus_exited.connect(_apply_seed)
+	row.add_child(_seed_input)
+	_copy_seed.text = tr("SEED_COPY")
+	_copy_seed.pressed.connect(func():
+		_apply_seed()
+		DisplayServer.clipboard_set(str(_map_seed))
+		_copy_seed.text = tr("SEED_COPIED")
+	)
+	row.add_child(_copy_seed)
+	var reroll := Button.new()
+	reroll.text = tr("SEED_REROLL")
+	reroll.pressed.connect(func():
+		_set_seed(randi())
+		_refresh_selection_states()
+	)
+	row.add_child(reroll)
+
+func _validate_seed(value: String) -> void:
+	var valid := value.length() <= 10 and value.is_valid_int() and value.to_int() >= 0 and value.to_int() <= 0xffffffff
+	UITheme.set_button_disabled(_start_btn, not valid)
+	UITheme.set_button_disabled(_copy_seed, not valid)
+	_seed_input.self_modulate = Color.WHITE if valid else Color.SALMON
+	_copy_seed.text = tr("SEED_COPY")
+
+func _set_seed(value: int) -> void:
+	_map_seed = value
+	_seed_input.text = str(value)
+	_validate_seed(_seed_input.text)
+	_map_preview_cache.clear()
+
+func _apply_seed() -> void:
+	if _start_btn.disabled or _seed_input.text == str(_map_seed): return
+	_set_seed(_seed_input.text.to_int())
+	_refresh_selection_states()
 
 func _build_manual() -> AcceptDialog:
 	var manual := AcceptDialog.new()
@@ -182,25 +228,23 @@ func _build_manual() -> AcceptDialog:
 	var guide := VBoxContainer.new()
 	guide.add_theme_constant_override("separation", 10)
 	manual.add_child(guide)
-	_guide_section(guide, tr("MENU_GETTING_STARTED"),
-		tr("MENU_GUIDE_DEPLOY") +
-		tr("MENU_GUIDE_MINING") +
-		tr("MENU_GUIDE_TECH"))
-	_guide_section(guide, tr("MENU_KEYS"),
-		tr("MENU_GUIDE_SELECT") +
-		tr("MENU_GUIDE_ORDERS") +
-		tr("MENU_GUIDE_PRIMARY") +
-		tr("MENU_GUIDE_RADAR") +
-		tr("MENU_GUIDE_CAMERA") +
-		tr("MENU_GUIDE_KEYS") +
-		tr("MENU_GUIDE_GROUPS"))
-	_guide_section(guide, tr("MENU_LOGISTICS"),
-		tr("MENU_GUIDE_QUEUE") +
-		tr("MENU_GUIDE_BOARD") +
-		tr("MENU_GUIDE_PARASITE") +
-		tr("MENU_GUIDE_VETERANCY")
+	var intro := _guide_section(guide, tr("MENU_GETTING_STARTED"))
+	var keys := _guide_section(guide, tr("MENU_KEYS"))
+	var logistics := _guide_section(guide, tr("MENU_LOGISTICS"))
+	manual.about_to_popup.connect(func():
+		intro.text = tr("MENU_GUIDE_DEPLOY") % _keys([KEY_D]) + tr("MENU_GUIDE_MINING") + tr("MENU_GUIDE_TECH")
+		keys.text = (tr("MENU_GUIDE_SELECT") % _keys([KEY_T, KEY_T]) +
+			tr("MENU_GUIDE_RIGHT" if Profile.option("right_click_orders", false) else "MENU_GUIDE_ORDERS") +
+			tr("MENU_GUIDE_PRIMARY") + tr("MENU_GUIDE_RADAR") + tr("MENU_GUIDE_CAMERA") +
+			tr("MENU_GUIDE_KEYS") % _keys([KEY_A, KEY_S, KEY_D, KEY_H, KEY_B, KEY_N, KEY_SPACE]) +
+			tr("MENU_GUIDE_GROUPS") % _keys([KEY_K, KEY_L, KEY_Q, KEY_W, KEY_E, KEY_R, KEY_R]))
+		logistics.text = (tr("MENU_GUIDE_QUEUE") % _keys([KEY_X, KEY_A]) +
+			tr("MENU_GUIDE_BOARD") % _keys([KEY_D]) + tr("MENU_GUIDE_PARASITE") + tr("MENU_GUIDE_VETERANCY"))
 	)
 	return manual
+
+func _keys(actions: Array) -> Array:
+	return actions.map(func(key): return Profile.key_name(key).replace("Space", tr("HUD_SPACE")))
 
 func _build_actions(rules: VBoxContainer, maps: VBoxContainer, manual: AcceptDialog) -> void:
 	var cta_row := HBoxContainer.new()
@@ -212,29 +256,34 @@ func _build_actions(rules: VBoxContainer, maps: VBoxContainer, manual: AcceptDia
 	_start_btn.add_theme_font_size_override("font_size", 20)
 	UITheme.style_primary_cta(_start_btn)
 	_start_btn.pressed.connect(func() -> void:
+		_apply_seed()
 		AudioSynth.play("ready")
 		var config := {"seats": _roster.seats, "map_id": _map_id, "mobile_start": true, "troops": _troops,
 			"starting_credits": _credits, "fog_enabled": _fog_enabled, "rules": _rules.duplicate()}
 		Profile.put("skirmish", config.duplicate(true))
 		config.seats = _roster.resolved_seats()
 		config.seed = _map_seed
+		_show_deployment(config.seats[0])
 		start_game_requested.emit(config)
 	)
 	_menu_button(cta_row, tr("MENU_BACK"), _show_setup.bind(false)).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_menu_button(cta_row, tr("TECH_TITLE"), func():
+		preload("res://scripts/ui/dialogs/tech_tree.gd").new().open(self, _roster.seats[0].country)
+	).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_menu_button(cta_row, tr("MENU_GUIDE"), manual.popup_centered).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	maps.add_child(_start_btn)
 
-func _guide_section(parent: Container, caption: String, text: String) -> void:
+func _guide_section(parent: Container, caption: String) -> Label:
 	var heading := Label.new()
 	heading.text = caption
 	heading.add_theme_font_size_override("font_size", 18)
 	heading.add_theme_color_override("font_color", Color("ffda86"))
 	parent.add_child(heading)
 	var lines := Label.new()
-	lines.text = text
 	lines.add_theme_font_size_override("font_size", 15)
 	lines.add_theme_constant_override("line_spacing", 5)
 	parent.add_child(lines)
+	return lines
 
 func _menu_button(parent: Container, caption: String, action: Callable, emblem := -1) -> Button:
 	var button := Button.new()
@@ -257,8 +306,29 @@ func _menu_button(parent: Container, caption: String, action: Callable, emblem :
 	parent.add_child(button)
 	return button
 
+func _deployment_art(faction: String) -> Texture2D:
+	if faction == "china": return SpriteAtlas.outcome_texture("中国", true)
+	return load(_MENU_BACKDROP if faction == "soviet" else _SETUP_BACKDROP)
+
+func _show_deployment(seat: Dictionary) -> void:
+	if DisplayServer.get_name() == "headless": return
+	_setup.hide()
+	_backdrop.texture = _deployment_art(seat.faction)
+	_backdrop.self_modulate = Color.WHITE
+	var label := Label.new()
+	label.text = "%s  ·  %s" % [seat.country, GameData.MAPS[_map_picker.selected].name]
+	label.add_theme_color_override("font_color", GameData.FACTIONS[seat.faction].accent)
+	label.add_theme_font_size_override("font_size", 30)
+	label.add_theme_constant_override("outline_size", 7)
+	add_child(label)
+	label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+	label.position.x -= 96
+	RenderingServer.force_draw()
+	label.free()
+	_setup.show()
+
 func _refresh_backdrop() -> void:
-	_backdrop.texture = load(_SETUP_BACKDROP if _setup.visible else _MENU_BACKDROP)
+	_backdrop.texture = _deployment_art(_roster.seats[0].faction) if _setup.visible else load(_MENU_BACKDROP)
 	_backdrop.self_modulate = Color("a6b1bb") if _setup.visible else Color.WHITE
 
 func _show_setup(open: bool) -> void:
@@ -359,6 +429,7 @@ func _get_map_preview(mid: String) -> Texture2D:
 	return tex
 
 func _refresh_selection_states() -> void:
+	if _setup.visible: _refresh_backdrop()
 	var seats := _roster.seats
 	var side := BattleMap.size_for(_map_id, seats.size())
 	_map_size.text = tr("MENU_DIMENSIONS") % [side, side, seats.size()]

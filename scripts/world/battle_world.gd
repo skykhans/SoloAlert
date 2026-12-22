@@ -6,6 +6,7 @@ signal hud_dirty
 signal production_finished(id: String)
 signal match_finished(victory: bool, stats: Dictionary)
 signal commander_eliminated(text: String, color: Color)
+signal last_sale_requested(site: Building)
 signal status_message(text: String, color: Color)
 signal event_log_changed
 
@@ -608,8 +609,8 @@ func spawn_unit(t: int, u_id: String, pos: Vector2, origin_faction := "") -> Uni
 	spatial.max_unit_radius = maxf(spatial.max_unit_radius, u.radius)
 	spatial.index_unit(u)
 	u.set_notify_local_transform(true)
-	if u_id == "kirov" and t == GameData.Team.PLAYER:
-		status_message.emit(tr("BATTLE_KIROV"), Color(1.0, 0.45, 0.28))
+	if u_id in ["kirov", "h6k"] and t == GameData.Team.PLAYER:
+		status_message.emit(tr("BATTLE_H6K" if u_id == "h6k" else "BATTLE_KIROV"), Color(1.0, 0.45, 0.28))
 	return u
 
 func launch_airdrop(site: Building, target: Vector2) -> bool:
@@ -633,7 +634,7 @@ func power_ready(t: int, id: String) -> bool:
 func fire_power(t: int, id: String, target_pos: Vector2, squad: Array[Unit] = []) -> bool:
 	if not power_ready(t, id) or not battle_map.in_bounds(battle_map.world_to_cell(target_pos)): return false
 	if GameData.BUILDINGS[id].has("superweapon"):
-		if id == "nuclear_silo": fx.launch_nuke(target_pos, t)
+		if GameData.BUILDINGS[id].superweapon == "nuke": fx.launch_nuke(target_pos, t, id)
 		else: fx.launch_weather_storm(target_pos, t)
 		if fog_of_war.fog_enabled and allied(t, GameData.Team.PLAYER):
 			fog_of_war.reveal_circle(battle_map.world_to_cell(target_pos), 7)
@@ -757,15 +758,15 @@ func _process_superweapons(delta: float) -> void:
 	for t in team_state:
 		var st: Dictionary = team_state[t]
 		var has_pow := has_sufficient_power(t)
-		if st.country == "美国":
-			if not has_building_type(t, "airfield"):
+		if st.country in GameData.DROP_BASES:
+			if not has_building_type(t, GameData.DROP_BASES[st.country]):
 				st.national_drop = GameData.SUPPORT_COOLDOWN
 			elif has_pow and st.national_drop > 0.0:
 				st.national_drop = maxf(0.0, st.national_drop - delta)
 				if t == GameData.Team.PLAYER and st.national_drop == 0.0:
 					AudioSynth.play("ready")
 					AudioSynth.play_eva("reinforcements")
-					status_message.emit(tr("BATTLE_DROP_READY"), Color.LIGHT_GREEN)
+					status_message.emit(tr("BATTLE_Y20_READY" if st.country == "中国" else "BATTLE_DROP_READY"), Color.LIGHT_GREEN)
 					hud_dirty.emit()
 		if not has_pow: continue
 		var timers: Dictionary = st.power_timers
@@ -818,6 +819,10 @@ func apply_area_damage(center: Vector2, splash_rad: float, base_dmg: float, dmg_
 # -----------------------------------------------------------------------------
 # Alerts & Entity Lifecycle
 # -----------------------------------------------------------------------------
+func log_milestone(text: String, point: Vector2, color: Color) -> void:
+	report.add_event(elapsed_time, text)
+	log_event(text, point, color)
+
 func log_event(text: String, point: Vector2, color: Color, attack := false) -> void:
 	battle_log.push_front({"time":elapsed_time, "text":text, "pos":point, "color":color, "attack":attack})
 	if battle_log.size() > 30: battle_log.pop_back()
@@ -883,7 +888,7 @@ func _recent_attack_near(point: Vector2) -> bool:
 	return false
 
 func _on_bridge_destroyed(_bridge_id: int, center: Vector2) -> void:
-	log_event(tr("LOG_BRIDGE_DOWN"), center, Color.ORANGE)
+	log_milestone(tr("LOG_BRIDGE_DOWN"), center, Color.ORANGE)
 	fx.spawn_explosion(center, 72.0, false)
 	var axis := Vector2.from_angle(PI / 4.0 if battle_map.side == BattleMap.W else 0.0)
 	for i in [-2, -1, 1, 2]:
@@ -891,7 +896,7 @@ func _on_bridge_destroyed(_bridge_id: int, center: Vector2) -> void:
 	status_message.emit(tr("BATTLE_BRIDGE_DESTROYED"), Color(1.0, 0.62, 0.22))
 
 func _on_bridge_repaired(_bridge_id: int, center: Vector2) -> void:
-	log_event(tr("BATTLE_BRIDGE_RESTORED"), center, Color.LIGHT_GREEN)
+	log_milestone(tr("BATTLE_BRIDGE_RESTORED"), center, Color.LIGHT_GREEN)
 	fx.spawn_popup(center, tr("BATTLE_BRIDGE_RESTORED"), Color(0.35, 1.0, 0.45))
 	status_message.emit(tr("BATTLE_ENGINEER_BRIDGE"), Color(0.35, 0.95, 0.45))
 
@@ -902,7 +907,9 @@ func _on_entity_died(entity: EntityBase, killer_team: int) -> void:
 	if entity.is_building():
 		var b := entity as Building
 		if b.team == GameData.Team.PLAYER and b.entity_id != "wall":
-			log_event(tr("LOG_LOST") % b.display_name, b.position, Color.ORANGE_RED)
+			log_milestone(tr("LOG_LOST") % b.display_name, b.position, Color.ORANGE_RED)
+		elif killer_team == 0 and b.entity_id != "wall" and b.team != GameData.Team.NEUTRAL and not allied(0, b.team):
+			report.add_event(elapsed_time, tr("REPORT_DESTROYED") % [team_state[b.team].country, b.display_name])
 		if team_state.has(killer_team) and not allied(killer_team, b.team):
 			team_state[killer_team]["stats"]["buildings_destroyed"] = int(team_state[killer_team]["stats"]["buildings_destroyed"]) + 1
 		var lost_team: int = b.team
@@ -925,7 +932,7 @@ func record_losses(team: int, killer_team: int, count: int) -> void:
 
 func _forget_entity(ent: EntityBase) -> void:
 	if ent.selected:
-		if cursor_mode == CursorMode.AIRDROP and (ent.entity_id == "airstrip" or ent.entity_id == "airfield"):
+		if cursor_mode == CursorMode.AIRDROP and ent.entity_id in ["airstrip", "airfield", "air_base"]:
 			set_cursor_mode(CursorMode.NORMAL)
 		ent.set_selected(false)
 		selected_entities.erase(ent)
@@ -1135,7 +1142,7 @@ func check_elimination(t: int, point: Vector2) -> void:
 	var message := tr("BATTLE_ELIMINATED") % [commander, team_state[t].country]
 	var color: Color = GameData.COLORS[color_index(t)]
 	commander_eliminated.emit(message, color)
-	log_event(message, point, color)
+	log_milestone(message, point, color)
 	_update_fog()
 	_check_win_loss()
 
