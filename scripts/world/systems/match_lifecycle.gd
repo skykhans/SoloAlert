@@ -7,6 +7,7 @@ func _init(w: BattleWorld) -> void:
 	world = w
 
 func reset_streams(match_seed: int) -> void:
+	world.weather.configure(world)
 	world.events.reset(match_seed)
 	world.combat_rng.seed = match_seed ^ 0x41C6
 	world.ai_rng.seed = match_seed ^ 0x70D3

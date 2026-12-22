@@ -1,6 +1,6 @@
 extends RefCounted
 ## Indices refer to the concatenated building and unit lists in this save only.
-const VERSION := 9
+const VERSION := 10
 const COMMON := ["passengers", "iron_curtain_timer", "chrono_slow_timer", "_fire_cd", "_turret_angle"]
 const STRUCTURE := COMMON + ["reinforce_group", "oil_timer", "_smoke_timer", "_build_flash", "_repair_credit"]
 const MOBILE := COMMON + ["priority", "maneuver", "stance", "offensive_start", "focus_armor", "_prone", "unsafe_ore", "avoid_until", "air_slot", "fuel", "landed", "returning", "is_air", "air_altitude", "z_index", "pace", "patrol_end", "target_ore_cell", "target_bridge_id", "_harvest_tick", "_unload_tick", "unload_since", "path", "path_idx",
@@ -8,7 +8,7 @@ const MOBILE := COMMON + ["priority", "maneuver", "stance", "offensive_start", "
 	"parasite_team", "parasite_faction", "parasite_hp", "parasite_rank", "parasite_xp", "_parasite_tick"]
 const WORLD := ["base_alerts", "rally_ping", "rally_seconds", "spectating", "formation_locked", "formation", "last_alert_pos", "alert_ping_timer", "_alert_notify_cd", "_low_power_warned", "_victory_timer", "_fog_timer"]
 const EVENTS := ["crates", "next_drop", "tick_left"]
-const AI := ["failed_waves", "_offensive", "_sightings", "_known_bases", "_crossing", "_crossing_retry", "_dock_retry", "_last_seen", "_memory_time", "_scout_index", "_scout_cd", "_attack_cd", "_think_timer", "_expansion_target"]
+const AI := ["failed_waves", "_offensive", "_assault", "_sightings", "_known_bases", "_crossing", "_crossing_retry", "_dock_retry", "_last_seen", "_memory_time", "_scout_index", "_scout_cd", "_attack_cd", "_think_timer", "_expansion_target"]
 
 static func fields(node: Node, keys: Array) -> Dictionary:
 	var values := {}

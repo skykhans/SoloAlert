@@ -3,10 +3,54 @@ extends "res://tests/lib/feature_test_base.gd"
 const FIELD := Vector2i(42, 42)
 
 func run_suite() -> void:
+	verify_weather()
+	verify_battle_effects()
 	await verify_field_commands()
 	verify_force_clearance()
 	verify_targeting_and_recovery()
 	await verify_field_art()
+
+func verify_weather() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2025, "rules":{"weather":true}, "troops":0})
+	var center := w.battle_map.cell_to_world(FIELD)
+	var tank := w.spawn_unit(0, "grizzly_tank", center)
+	var scout := w.spawn_unit(0, "mq9", center)
+	var sight := tank.field_sight()
+	w.elapsed_time = 60
+	w.weather.update(w)
+	check(tank.field_sight() == sight - 2 and scout.field_sight() == scout.sight_range, "Rain affects ground visibility only")
+	w.elapsed_time = 180
+	w.weather.update(w)
+	check(scout.field_sight() == 7, "Sand limits long range reconnaissance")
+	w.elapsed_time = 300
+	w.weather.update(w)
+	for i in 6: w.battle_map.set_tile(FIELD + Vector2i(i,2), GameData.TileType.GRASS)
+	var car := w.spawn_unit(0, "ifv", center + Vector2.DOWN * 64)
+	car.order_move(car.position + Vector2.RIGHT * 150)
+	for i in 14: car._physics_process(0.05)
+	check(car._ground_speed > 0 and car._ground_speed <= car.move_speed * 0.73, "Snow slows wheeled vehicles")
+	w.elapsed_time = 420
+	w.weather.update(w)
+	w._update_fog()
+	check(tank.field_sight() < sight and scout.field_sight() == scout.sight_range, "Night preserves scout vision")
+	w.place_building(0, "power_plant", Vector2i(16,60), true)
+	w.place_building(0, "airfield", Vector2i(20,60), true)
+	check(tank.field_sight() == sight, "Powered radar restores night vision")
+	w.spawn_unit(1, "okhotnik", center + Vector2.RIGHT * 192)
+	w.ai_commander._observe()
+	check(w.ai_commander.has_contact(tank), "A scout sees the tank at night")
+	w.elapsed_time = 540
+	w.weather.update(w)
+	w._update_fog()
+	w.ai_commander._observe()
+	check(not w.ai_commander.has_contact(tank), "Fog hides the same tank from AI reconnaissance")
+	check(scout.field_sight() == 4 and not w.fog_of_war.is_cell_visible(FIELD + Vector2i(6,0)), "Dense fog limits radar and UAV observation")
+	check(w.save_match() and w.load_match() and w.weather.kind == w.weather.FOG, "Loading restores the current front")
+	w.elapsed_time = 600
+	w.weather.update(w)
+	check(w.weather.kind == w.weather.CLEAR, "A clear interval follows each front")
+	field()
+	check(not w.weather.enabled, "Weather rules are opt in")
 
 func field() -> Vector2:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "player_faction":"allied", "troops":0, "fog_enabled":false})
@@ -34,7 +78,8 @@ func verify_field_commands() -> void:
 	var cam := w.camera
 	cam.toggle_tracking(w._get_selected_units())
 	cam._pan(Vector2.ZERO, 0.2)
-	check(cam.tracking == [tank] and cam.position.x < center.x, "Camera tracks the group center with sidebar clearance")
+	var focus := tank.selection_position().x + RTSCamera.SIDEBAR_WIDTH * 0.5 / cam.zoom.x
+	check(cam.tracking == [tank] and is_equal_approx(cam.position.x, lerpf(center.x, focus, 1.0 - exp(-1.6))), "Camera tracks the group center with sidebar clearance")
 	var wheel := InputEventMouseButton.new()
 	wheel.pressed = true
 	wheel.position = cam.get_viewport_rect().size * 0.4
@@ -211,3 +256,34 @@ func verify_field_art() -> void:
 		layer.refresh()
 		await RenderingServer.frame_post_draw
 		check(layer._meshes[texture].visible_instance_count == 1, "Hidden aircraft leave the batch")
+
+func verify_battle_effects() -> void:
+	var center := field()
+	var tank := w.spawn_unit(0, "grizzly_tank", center)
+	tank._update_facing(0.05, false)
+	tank._hull_angle += 0.23
+	tank._update_facing(0.05, false)
+	check(tank._tread_phase.x != tank._tread_phase.y, "Pivoting turns the two treads in opposite directions")
+	w.battle_map.set_tile(FIELD, GameData.TileType.MARSH)
+	w.fx.leave_tracks(center - Vector2.RIGHT * 18, center)
+	check(w.fx._tracks.back().mud, "Marsh crossings throw mud")
+	w.fx._scar(center, 12.0)
+	w.fx._scar(center + Vector2.LEFT, 12.0)
+	check(w.fx._craters.size() == 1 and w.fx._craters[0].burn == 1 and w.fx._craters[0].radius > 12.0, "Repeated shelling spreads a single scorched area")
+	var infantry := w.spawn_unit(0, "gi", center + Vector2.RIGHT * 96)
+	infantry.take_damage(5, "bullet", 1)
+	infantry.take_damage(5, "bullet", 1)
+	check(infantry._prone > 1.0, "Repeated hits suppress the infantry squad")
+	var ship := w.spawn_unit(0, "carrier", center + Vector2.UP * 150)
+	var plane := w.fx.launch_sortie(ship, ship.position, tank, tank.position, 10, true)
+	check(ship._deck_count == 2, "Launching vacates one deck spot")
+	plane.recall()
+	w.fx._update_projectiles(0.1)
+	check(ship._deck_count == 3, "Recovery replenishes deck aircraft")
+	var jet := w.spawn_unit(0, "wing", center)
+	jet.is_air = true
+	jet.air_altitude = 24
+	jet.hp = jet.max_hp * 0.2
+	jet._hull_angle = 1.0
+	jet._update_facing(0.12, true)
+	check(w.fx._beams.size() == 2 and not w.fx._smokes.is_empty(), "A damaged turning jet leaves two wingtip trails and smoke")

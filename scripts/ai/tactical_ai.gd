@@ -18,7 +18,7 @@ func try_fire_superweapon() -> void:
 	var previous := Vector2.INF
 	var urgent := {}
 	for site in ai._contacts:
-		if site is Building and GameData.POWER_COOLDOWNS.has(site.entity_id) and w.power_ready(site.team, site.entity_id):
+		if site is Building and site.entity_id in _SUPERWEAPONS:
 			urgent[site.position] = true
 	for id in _SUPERWEAPONS:
 		if not w.power_ready(t, id): continue
@@ -66,7 +66,7 @@ func reserved_vehicles(troops: Array[Unit]) -> Dictionary:
 	return reserved
 
 func objective_value(target: EntityBase) -> float:
-	if GameData.POWER_COOLDOWNS.has(target.entity_id) and ai.world_ref.power_ready(target.team, target.entity_id): return 3000.0
+	if target.entity_id in _SUPERWEAPONS: return 3000.0
 	if target.entity_id in ["power_plant", "nuclear_reactor"]:
 		for plant in ai.generators:
 			if plant != target and plant.team == target.team and plant.position.distance_squared_to(target.position) < 320 ** 2: return 2850.0
@@ -110,6 +110,10 @@ func coordinate_army() -> void:
 			# Probe the player spawn together while the actual base is still hidden.
 			var spawn := w.battle_map.cell_to_world(w.spawn_points[GameData.Team.PLAYER])
 			if can_reach(available[0], spawn): intel.objective = spawn
+	if intel.threat != Vector2.ZERO or intel.ally_attacker != null:
+		ai._assault.clear()
+	elif ai.difficulty != "easy" and ai._attack_cd <= 0.0 and _stage_assault(intel, forces):
+		return
 	_dispatch_air_and_drops(bases, aircraft, intel)
 	if intel.threat != Vector2.ZERO:
 		var defense := _defend_base(intel, available, forces.wounded_home)
@@ -136,6 +140,93 @@ func coordinate_army() -> void:
 		_dispatch_scouts(available, aircraft)
 		return
 	_launch_attack_wave(intel, forces)
+
+# Store only a rendezvous time and a scouted position. Reacquire live targets at each stage.
+func _stage_assault(intel: Dictionary, forces: Dictionary) -> bool:
+	var w: BattleWorld = ai.world_ref
+	var available: Array[Unit] = forces.available
+	if ai._assault.is_empty():
+		if available.size() < 3 or ai._crossing.get("outbound", false): return false
+		var point: Vector2 = intel.objective
+		var start := w.elapsed_time
+		var joint := false
+		for ally: SkirmishAI in w.commanders.values():
+			if ally == ai or not w.allied(ai.team, ally.team) or ally._assault.is_empty(): continue
+			if not can_reach(available[0], ally._assault.point): continue
+			point = ally._assault.point
+			start = ally._assault.start
+			joint = true
+			break
+		if not joint:
+			if available.size() < ai._wave_threshold or not intel.primary is Building: return false
+			if not _fortified(point) and intel.primary.entity_id not in _SUPERWEAPONS: return false
+		ai._assault = {"point":point, "start":start, "stage":0}
+		for scout in available:
+			if scout.entity_id in GameData.UAVS:
+				scout.order_attack_move(point)
+				break
+	var plan := ai._assault
+	var age: float = w.elapsed_time - plan.start
+	if age < 3.0: return true
+	if (plan.stage == 1 and age < 6.0) or (plan.stage == 2 and age < 9.0): return true
+	var target: Building
+	var perimeter: Building
+	var air_target: Building
+	for site in ai._contacts:
+		if not site is Building or site.position.distance_squared_to(plan.point) > 430 ** 2: continue
+		if site.position == plan.point: target = site
+		if site._has_weapon and (perimeter == null or site.position.distance_squared_to(intel.home) < perimeter.position.distance_squared_to(intel.home)): perimeter = site
+		if (site._has_weapon and site.def_data.weapon.get("can_hit_air", false)) or (air_target == null and site.entity_id in ["power_plant", "nuclear_reactor"]): air_target = site
+	if plan.stage == 0:
+		plan.stage = 1
+		for gun in available:
+			if gun.entity_id in ["weishi", "prism_tank", "v3_launcher", "type11"] and can_reach(gun, plan.point):
+				if perimeter != null: gun.order_attack(perimeter)
+				else: gun.order_attack_move(plan.point)
+		_feint_or_raid(available, intel.home, plan.point)
+		return true
+	if plan.stage == 1:
+		plan.stage = 2
+		if air_target == null: air_target = target
+		for wing: Unit in forces.aircraft:
+			if air_target != null and wing.can_target(air_target) and _in_sortie_range(wing, air_target.position): wing.order_attack(air_target)
+		return true
+	intel.objective = plan.point
+	intel.primary = target
+	intel.secondary = null
+	intel.air_primary = target
+	intel.coordinated = true
+	ai._assault.clear()
+	_launch_attack_wave(intel, forces)
+	_dispatch_air_and_drops(w.get_team_buildings(ai.team), forces.aircraft, intel)
+	return true
+
+func _feint_or_raid(available: Array[Unit], home: Vector2, point: Vector2) -> void:
+	var raider: Unit
+	for u in available:
+		if u.is_air or u.is_infantry or u.order_mode not in [Unit.OrderMode.IDLE, Unit.OrderMode.GUARD] or u._aw_range >= 280: continue
+		if raider == null or u.move_speed > raider.move_speed: raider = u
+	if raider == null: return
+	for site in ai._contacts:
+		if site.entity_id not in ["harvester", "refinery"] or not raider.can_target(site): continue
+		if not _fortified(site.position) and can_reach(raider, site.position):
+			raider.order_attack(site)
+			return
+	# Patrol the route to an exposed expansion if its miners have not been spotted.
+	var map: BattleMap = ai.world_ref.battle_map
+	for field in map.ore_spawners:
+		var mine := map.cell_to_world(field)
+		if mine.distance_to(point) > 620 or _fortified(mine) or not raider.can_travel_to(mine): continue
+		var road := mine.move_toward(point, 150.0)
+		if not raider.can_travel_to(road): continue
+		raider.issue(Unit.OrderMode.MOVE, mine)
+		raider.issue(Unit.OrderMode.PATROL, road, true)
+		return
+	var side := home.direction_to(point).orthogonal() * (1 if ai.failed_waves % 2 == 0 else -1)
+	var diversion := point - side * 310.0 + point.direction_to(home) * 150.0
+	if raider.can_travel_to(diversion):
+		raider.issue(Unit.OrderMode.ATTACK_MOVE, diversion)
+		raider.issue(Unit.OrderMode.MOVE, raider.position, true)
 
 func _regroup_survivors(troops: Array[Unit], home: Vector2) -> void:
 	if ai._offensive.is_empty(): return
@@ -452,7 +543,14 @@ func _dispatch_air_and_drops(bases: Array[Building], aircraft: Array[Unit], inte
 			var rear := _flank(intel.home, destination)
 			if rear != Vector2.ZERO: drop = rear
 		var cell := map.find_nearest_walkable(map.world_to_cell(drop))
-		w.launch_airdrop(site, map.cell_to_world(cell))
+		var capture: Building
+		if threat == Vector2.ZERO and ally_attacker == null and ai.difficulty != "easy" and not _fortified(destination):
+			for building in ai._contacts:
+				if building is Building and building.entity_id in _PROD_CAP and building.position.distance_to(destination) < 160:
+					capture = building
+					cell = map.find_nearest_walkable(map.world_to_cell(building.position))
+					break
+		w.production.launch_airdrop(site, map.cell_to_world(cell), capture)
 	for i in range(aircraft.size() - 1, -1, -1):
 		var wing := aircraft[i]
 		if not _in_sortie_range(wing, destination): continue
@@ -579,6 +677,8 @@ func _launch_attack_wave(intel: Dictionary, forces: Dictionary) -> void:
 		needed = 3 if advance == null and w.get_queue_size(t, "vehicle") > 0 and w.elapsed_time < 2400 else 1
 	var raid: bool = primary is Unit and primary.can_harvest
 	if raid: needed = mini(needed, 3)
+	var coordinated: bool = intel.get("coordinated", false)
+	if coordinated: needed = 1
 	if w.elapsed_time > 120.0 and harv_count == 0: needed = 1
 	if available.size() < needed: return
 	if primary != null:
@@ -621,7 +721,7 @@ func _launch_attack_wave(intel: Dictionary, forces: Dictionary) -> void:
 				chrono_squad.append(u)
 		if chrono_squad.size() >= 3 or (chrono_squad.size() >= 2 and w.elapsed_time > 240.0):
 			w.fire_power(t, "chronosphere", objective, chrono_squad)
-	var focus := primary != null and primary.entity_id in ["harvester", "mcv", "power_plant", "nuclear_reactor"]
+	var focus := primary != null and (primary.entity_id in ["harvester", "mcv", "power_plant", "nuclear_reactor"] or primary.entity_id in _SUPERWEAPONS)
 	var spearhead: Unit
 	var pace := 0.0
 	for armor in main_force:
@@ -634,7 +734,8 @@ func _launch_attack_wave(intel: Dictionary, forces: Dictionary) -> void:
 		detour = _flank(intel.home, objective)
 	for u in main_force:
 		if not can_reach(u, objective): continue
-		if spearhead != null and not focus and ai.difficulty != "easy" and u.entity_id in ["hq9", "flak_track", "ifv", "flak_trooper"]:
+		var escort := ai.difficulty != "easy" and (not focus or coordinated) and u.entity_id in ["hq9", "flak_track", "ifv", "flak_trooper"]
+		if spearhead != null and (escort or (coordinated and u.is_infantry)):
 			u.issue(Unit.OrderMode.FOLLOW, spearhead)
 		elif detour != Vector2.ZERO and u._aw_range < 280 and not u.is_air and u.can_travel_to(detour):
 			u.issue(Unit.OrderMode.MOVE, detour, false, pace)
@@ -645,12 +746,30 @@ func _launch_attack_wave(intel: Dictionary, forces: Dictionary) -> void:
 		else: u.issue(Unit.OrderMode.ATTACK_MOVE, objective, false, pace)
 		u.offensive_start = w.elapsed_time
 		sent += 1
+	if coordinated and spearhead != null and spearhead.offensive_start == w.elapsed_time:
+		_send_support_units(spearhead, primary, objective, detour)
 	if sent > 0:
 		if sent >= 4 and ai._offensive.is_empty():
 			ai._offensive = {"point":objective, "start":w.elapsed_time, "size_sent":sent}
 		var base_cd := 22.0 if ai.difficulty == "easy" else (8.0 if ai.difficulty == "normal" else 5.0)
 		ai._attack_cd = base_cd * SkirmishAI.WAVE_DELAY[ai.style]
 		if w.elapsed_time > 900.0: ai._attack_cd *= 0.25 if sent >= ai._wave_threshold else 0.5
+
+func _send_support_units(spearhead: Unit, primary: EntityBase, objective: Vector2, detour: Vector2) -> void:
+	var capture := primary as Building
+	if capture == null or (capture.entity_id not in _PROD_CAP and capture.entity_id not in _SUPERWEAPONS):
+		capture = null
+		for site in ai._contacts:
+			if site is Building and site.entity_id in _PROD_CAP and site.position.distance_to(objective) <= 430:
+				capture = site
+				break
+	for helper in ai.world_ref._team_units_ref(ai.team):
+		if helper.order_mode not in [Unit.OrderMode.IDLE, Unit.OrderMode.GUARD] or helper.is_parachuting(): continue
+		if helper.is_repair_vehicle(): helper.issue(Unit.OrderMode.FOLLOW, spearhead)
+		elif helper.can_capture and capture != null and can_reach(helper, capture.position):
+			if detour != Vector2.ZERO and helper.can_travel_to(detour): helper.issue(Unit.OrderMode.MOVE, detour)
+			helper.issue(Unit.OrderMode.ATTACK_TARGET, capture, true)
+			capture = null
 
 func spy_target(origin: Vector2) -> Building:
 	var w: BattleWorld = ai.world_ref
@@ -662,7 +781,7 @@ func spy_target(origin: Vector2) -> Building:
 		if not site is Building or not w.can_infiltrate(t, site): continue
 		var priority := 0
 		if site.entity_id == "tech_center": priority = 1
-		if w.power_ready(site.team, site.entity_id): priority = 2
+		if site.entity_id in _SUPERWEAPONS: priority = 2
 		var dist := origin.distance_squared_to(site.position)
 		if priority < best_priority or (priority == best_priority and dist >= best): continue
 		if w.battle_map.approach_point(origin, site.position, site.radius + 26.0) == Vector2.INF: continue
@@ -739,7 +858,7 @@ func assign_service(troops: Array[Unit], facilities: Array[Building], reserved: 
 		var om := u.order_mode
 		if om == Unit.OrderMode.BOARD or om == Unit.OrderMode.CHARGE or om == Unit.OrderMode.CAPTURE_OR_REPAIR or om == Unit.OrderMode.REPAIR_BRIDGE or om == Unit.OrderMode.SERVICE or om == Unit.OrderMode.SEEK_SERVICE: continue
 		if reserved.has(u) or u.entity_id == "ferry": continue
-		if u.is_repair_vehicle() and (om == Unit.OrderMode.IDLE or om == Unit.OrderMode.GUARD) and u.parasite_team < 0:
+		if u.is_repair_vehicle() and om in [Unit.OrderMode.IDLE, Unit.OrderMode.GUARD, Unit.OrderMode.FOLLOW] and u.parasite_team < 0:
 			helpers.append(u)
 		if not EntityBase.Logistics.needs_service(u): continue
 		var attacking := om == Unit.OrderMode.ATTACK_MOVE or om == Unit.OrderMode.ATTACK_TARGET
@@ -812,10 +931,10 @@ func manage_specialists() -> void:
 			if friendly.target_entity in armed: armed.erase(friendly.target_entity)
 			elif w.allied(friendly.target_entity.team, t): friendly.order_stop()
 			else: reserved[friendly.target_entity] = true
-	var need_helper := assign_service(troops, facilities, reserved) and not incoming_engineer
+	var need_helper := (assign_service(troops, facilities, reserved) or ai._economy.needs_repair_crew(troops)) and not incoming_engineer
 	var available := {}
 	for u in troops:
-		if u._is_para_type and u.order_mode != Unit.OrderMode.BOARD:
+		if u.entity_id in GameData.RIFLEMEN and u.order_mode != Unit.OrderMode.BOARD:
 			available[u.entity_id] = available.get(u.entity_id, 0) + 1
 	for u in troops:
 		if u.is_parachuting() or u.controller != null or u.controlled_unit != null or (u.order_mode != Unit.OrderMode.IDLE and u.order_mode != Unit.OrderMode.GUARD): continue
@@ -871,6 +990,7 @@ func manage_specialists() -> void:
 				u.issue(Unit.OrderMode.REPAIR_BRIDGE, bridge)
 				bridges.append(bridge)
 				continue
+			if not ai._assault.is_empty(): continue
 			var target_site := capture_target(reserved, u)
 			if target_site != null:
 				reserved[target_site] = true

@@ -165,7 +165,7 @@ func recompute_from_entities(buildings: Array[Building], units: Array[Unit], wor
 				var cy := floori(b.position.y * INV_TS)
 				if cx >= 0 and cx < side and cy >= 0 and cy < side:
 					var idx := cy * side + cx
-					var sight := b.sight_range
+					var sight: int = world.weather.sight(b, b.sight_range)
 					if _source_max_sight[idx] == 0:
 						_active_cells.append(idx)
 						_source_max_sight[idx] = sight

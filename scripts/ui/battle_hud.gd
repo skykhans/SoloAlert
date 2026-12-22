@@ -461,7 +461,7 @@ func _on_slot_left_click(item_id: String, shift_held: bool) -> void:
 	if world_ref == null:
 		return
 	var track := world_ref.get_track_for_item(item_id)
-	if track in GameData.STRUCTURE_TRACKS and world_ref.get_ready_building(0, track) == item_id:
+	if not shift_held and world_ref.get_ready_building(0, track) == item_id:
 		world_ref.placement_track = track
 		world_ref.set_cursor_mode(BattleWorld.CursorMode.PLACE_BUILDING)
 		var action := tr("HUD_WALL_DRAG") if item_id == "wall" else tr("HUD_PLACE")
@@ -472,12 +472,10 @@ func _on_slot_left_click(item_id: String, shift_held: bool) -> void:
 		var reason := tr("HUD_UNAVAILABLE")
 		if track in GameData.STRUCTURE_TRACKS and not world_ref.can_queue_item(0, item_id):
 			reason = BuildSidebar.building_hint(world_ref, item_id)
-		elif track in GameData.STRUCTURE_TRACKS and not world_ref.get_ready_building(0, track).is_empty():
-			reason = tr("HUD_PLACE_FIRST")
 		elif world_ref.air_slots_full(0, item_id):
 			reason = tr("HUD_NO_SLOT")
 		elif world_ref.can_queue_item(0, item_id):
-			reason = tr("HUD_BUSY") if track in GameData.STRUCTURE_TRACKS else tr("HUD_QUEUE_FULL")
+			reason = tr("HUD_QUEUE_FULL")
 		world_ref.status_message.emit(reason, Color.ORANGE)
 		AudioSynth.play("alert")
 

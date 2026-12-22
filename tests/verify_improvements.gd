@@ -186,16 +186,13 @@ func verify_balance_and_visual_fixes() -> void:
 	truck._destroy(0)
 	check(not pp.is_alive, "Libya Demo Truck blast destroys full-HP Power Plant")
 
-	# Medium armor survives one sniper hit.
+	# A British sniper can eliminate heavy infantry but cannot target armor.
 	var sniper := world.spawn_unit(0, "sniper", Vector2(1000, 1000))
 	var tesla := world.spawn_unit(1, "tesla_trooper", Vector2(1150, 1000))
 	world.fire_weapon(sniper, tesla, sniper.def_data.weapon, sniper.position)
 	for _i in 30:
 		world.fx._process(0.05)
-	check(tesla.is_alive and is_equal_approx(tesla.hp, 275.0 - 220.0 * 1.2 * 0.81), "Tesla trooper survives a sniper hit")
-	world.fire_weapon(sniper, tesla, sniper.def_data.weapon, sniper.position)
-	world.fx._process(1.0)
-	check(not tesla.is_alive, "Second sniper hit finishes the wounded trooper")
+	check(not tesla.is_alive and not sniper.can_target(world.spawn_unit(1, "rhino_tank", Vector2(1200, 1000))), "One shot defeats a Tesla trooper and armor is excluded")
 
 	# Chrono Legionnaire cannot target high-flying Kirov
 	var legion := world.spawn_unit(0, "chrono_legion", Vector2(1000, 1200))

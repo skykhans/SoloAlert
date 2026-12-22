@@ -138,6 +138,9 @@ msgstr "主武器射程 %s 格"
 msgid "BUILD_READY"
 msgstr "就绪!"
 
+msgid "BUILD_READY_MORE"
+msgstr "就绪+%d"
+
 msgid "BUILD_SLOT_FULL"
 msgstr "满机位"
 
@@ -309,9 +312,6 @@ msgstr "前往矿点"
 msgid "HARVEST_UNLOADING"
 msgstr "正在卸矿"
 
-msgid "HUD_BUSY"
-msgstr "已有建筑正在建造"
-
 msgid "HUD_CANCEL_HINT"
 msgstr "，右键退出并保留成品"
 
@@ -338,9 +338,6 @@ msgstr "暂停"
 
 msgid "HUD_PLACE"
 msgstr "左键放置建筑"
-
-msgid "HUD_PLACE_FIRST"
-msgstr "请先放置或取消已完成的建筑"
 
 msgid "HUD_POWER_HINT"
 msgstr "用电 / 发电  ·  指针标示用电，亮格标示发电"

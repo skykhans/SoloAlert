@@ -2,7 +2,7 @@ class_name RTSCamera
 extends Camera2D
 
 const DEPTH := 0.72
-const FIELD_ZOOM := Vector2(1.0, DEPTH) * 1.2
+const FIELD_ZOOM := Vector2(1.0, DEPTH)
 const PAN_SPEED: float = 820.0
 const EDGE_MARGIN := 48.0
 const EDGE_SPEED := 1120.0

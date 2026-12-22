@@ -101,6 +101,9 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 		var wave = ai.get("_offensive", {})
 		if not wave is Dictionary: return false
 		if not wave.is_empty() and (not wave.get("point") is Vector2 or not wave.point.is_finite() or not _finite_number(wave.get("start")) or not wave.get("size_sent") is int): return false
+		var assault = ai.get("_assault", {})
+		if not assault is Dictionary: return false
+		if not assault.is_empty() and (not assault.get("point") is Vector2 or not assault.point.is_finite() or not _finite_number(assault.get("start")) or assault.get("stage") not in [0, 1, 2]): return false
 		var sightings = ai.get("_sightings", {})
 		if not sightings is Dictionary: return false
 		for report in sightings.values():
@@ -154,7 +157,7 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 		if state.has("gripped_by"):
 			var squid = state.gripped_by
 			if not _reference(squid, total, count) or squid == -1 or squid == i or data.units[squid - count].id != "squid": return false
-		if state.get("is_air", false) and unit.id in GameData.RIFLEMEN:
+		if state.get("is_air", false) and unit.id in GameData.PARATROOPERS:
 			if not _finite_number(state.get("air_altitude")) or state.air_altitude <= 0 or state.air_altitude > Unit.DROP_HEIGHT: return false
 		if not _finite_number(state.get("offensive_start", -1.0)): return false
 		if state.has("stance") and (not state.stance is int or state.stance not in Unit.Stance.values()): return false

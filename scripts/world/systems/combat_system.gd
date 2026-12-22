@@ -485,6 +485,8 @@ static func _launch_rounds(world: BattleWorld, attacker: EntityBase, target: Ent
 		return
 	if proj_type in ["shell", "dual_shell"] and attacker is Unit and not attacker._is_naval and attacker.visible:
 		world.fx.cannon_blast(muzzle, muzzle.direction_to(point), attacker.muzzle_height(), proj_type == "dual_shell")
+	elif attacker.entity_id == "grand_cannon" and attacker.visible:
+		world.fx.cannon_blast(attacker.visual_muzzle(), muzzle.direction_to(point), 0.0, true)
 	if attacker.entity_id == "weishi":
 		# Resolve the footprint at launch. Each rocket flies and can be intercepted independently.
 		var axis := attacker.position.direction_to(point)

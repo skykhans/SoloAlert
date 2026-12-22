@@ -2,6 +2,8 @@ extends "res://tests/lib/feature_test_base.gd"
 
 func run_suite() -> void:
 	verify_strategy()
+	verify_staged_assault()
+	verify_observed_counters()
 	verify_coalition()
 	verify_joint_operations()
 	verify_airfields()
@@ -412,7 +414,14 @@ func verify_airdrop() -> void:
 	strip._process(GameData.SUPPORT_COOLDOWN)
 	w.ai_commander._observe()
 	w.ai_commander._coordinate_army()
-	check(w.get_team_units(1).filter(func(u): return u.is_parachuting() and u.entity_id == "conscript").size() == 4, "AI uses its own faction and does not need an airfield")
+	var squad := w.get_team_units(1).filter(func(u): return u.is_parachuting())
+	check(squad.size() == 4 and squad.filter(func(u): return u.entity_id == "conscript").size() == 3, "A captured strip dispatches three national escorts and an engineer")
+	check(w.save_match() and w.load_match(), "AI capture drop saves during descent")
+	for u in w.get_team_units(1):
+		if u.can_capture and u.is_parachuting():
+			check(u.order_mode == Unit.OrderMode.CAPTURE_OR_REPAIR and u.target_entity.team == 0, "The airborne engineer retains its capture order")
+			return
+	check(false, "Missing airborne engineer")
 
 func verify_ai_economy() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "enemy_faction":"soviet", "ai_difficulty":"normal"})
@@ -549,3 +558,72 @@ func verify_strategy() -> void:
 	mcv.position = ai._expansion_target
 	ai._tick_ai()
 	check(w.has_building_type(1, "con_yard"), "MCV rebuilds at the refuge")
+
+func verify_staged_assault() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "troops":0, "fog_enabled":false, "rules":{"coalition":true}, "seats":[
+		{"side":0,"spawn":0,"faction":"allied"}, {"side":1,"spawn":1,"faction":"soviet"}, {"side":1,"spawn":2,"faction":"allied"}]})
+	var map := w.battle_map
+	for x in range(18, 58):
+		for y in range(35, 47): map.set_tile(Vector2i(x, y), GameData.TileType.DIRT)
+	var ai: SkirmishAI = w.commanders[1]
+	var ally: SkirmishAI = w.commanders[2]
+	var silo := w.place_building(0, "nuclear_silo", Vector2i(20,37), true)
+	ai._contacts.assign([silo])
+	for i in 3: ai._contacts.append(w.place_building(0, "pillbox", Vector2i(24, 37 + 2 * i), true))
+	var start := map.cell_to_world(Vector2i(49,42))
+	for i in 5:
+		w.spawn_unit(1, "rhino_tank", start + Vector2.RIGHT * 32 * i)
+		w.spawn_unit(2, "grizzly_tank", start + Vector2.RIGHT * 32 * i + Vector2.DOWN * 96)
+	var base := w.place_building(2, "airfield", Vector2i(48,36), true)
+	var wing := w.spawn_unit(2, "wing", base.position)
+	w.reserve_air_slot(wing)
+	var aa := w.place_building(0, "patriot", Vector2i(26,37), true)
+	ally._contacts.assign([silo, aa])
+	var scout := w.spawn_unit(1, "okhotnik", start)
+	var gun := w.spawn_unit(1, "v3_launcher", start)
+	var soldier := w.spawn_unit(1, "conscript", start)
+	ai._remember_composition()
+	ai._coordinate_army()
+	check(scout.target_pos == silo.position and gun.order_mode == Unit.OrderMode.IDLE and ai.remembered_count("fort",0) == 3, "Drone leads a scouted siege while artillery holds")
+	w.elapsed_time = 1.0
+	ally._coordinate_army()
+	check(not ally._assault.is_empty() and ally._assault == ai._assault, "An ally agrees on the same objective and attack time")
+	w.elapsed_time = 3.1
+	ai._coordinate_army()
+	ally._coordinate_army()
+	check(gun.target_entity in ai.defenses and soldier.order_mode == Unit.OrderMode.IDLE, "Artillery engages the perimeter first")
+	w.elapsed_time = 6.1
+	ai._coordinate_army()
+	ally._coordinate_army()
+	check(wing.target_entity == aa, "The air wing suppresses spotted air defenses before armor advances")
+	check(w.save_match() and w.load_match() and w.commanders[1]._assault.get("stage") == 2, "A mid-assault save preserves the air phase")
+	w.elapsed_time = 9.1
+	for team in [1, 2]:
+		var commander: SkirmishAI = w.commanders[team]
+		commander._coordinate_army()
+		check(commander._assault.is_empty() and commander._attack_cd > 0.0, "Both armies break through on schedule")
+	check(w.get_team_units(1).any(func(u): return u.is_infantry and u.order_mode == Unit.OrderMode.FOLLOW), "Infantry covers the armored spearhead")
+
+func verify_observed_counters() -> void:
+	main._start_match({"map_id":"split_coast", "seed":2026, "troops":0, "enemy_faction":"soviet"})
+	var ai := w.ai_commander
+	var pos := w.battle_map.cell_to_world(Vector2i(37, 42))
+	for i in 4: w.place_building(1, ["barracks", "war_factory", "radar", "dock"][i], Vector2i(20 + 5 * i, 23), true)
+	for i in 4: ai._contacts.append(w.spawn_unit(0, "gi", pos + Vector2.RIGHT * i * 32))
+	ai._remember_composition()
+	check(ai._pick_vehicle() == "flak_track", "Massed infantry prompts an anti-infantry vehicle")
+	ai.forget_intel()
+	for i in 4: ai._contacts.append(w.spawn_unit(0, "grizzly_tank", pos + Vector2.LEFT * i * 32))
+	ai._remember_composition()
+	check(ai._pick_infantry() == "tesla_trooper", "Scouted armor prompts anti-tank infantry")
+	ai.forget_intel()
+	for i in 3: ai._contacts.append(w.place_building(0, "pillbox", Vector2i(31 + i * 2, 55), true))
+	ai._remember_composition()
+	check(ai._pick_vehicle() == "v3_launcher", "A fortified front prompts ranged siege equipment")
+	ai.forget_intel()
+	ai._contacts.assign([w.spawn_unit(0, "carrier", pos)])
+	ai._remember_composition()
+	ai._contacts.clear()
+	check(ai._pick_vehicle() == "submarine", "A recent carrier sighting prompts submarines after contact is lost")
+	w.elapsed_time = 19.0
+	check(ai.remembered_count("carrier", 0) == 0, "The fleet sighting expires without continued scouting")

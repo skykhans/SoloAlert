@@ -202,6 +202,7 @@ static func move_direct(u: Unit, dir: Vector2, delta: float, remaining := INF, g
 		cur_speed *= 0.7
 	elif not u.is_air and not u._is_naval:
 		cur_speed *= BattleMap.SPEED[u.terrain_tile()]
+		if u._wheels and u.world_ref.weather.kind == u.world_ref.weather.SNOW: cur_speed *= 0.72
 	if ground_route:
 		# Ease into the next leg, without braking at each grid point.
 		if u.path_idx + 1 < u.path.size() and remaining < 24.0:

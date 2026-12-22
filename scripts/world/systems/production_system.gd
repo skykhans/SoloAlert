@@ -258,6 +258,7 @@ func get_queue_size(t: int, track: String) -> int:
 	return get_queue(t, track).size()
 
 func get_ready_building(t: int, track: String) -> String:
+	if track not in GameData.STRUCTURE_TRACKS: return ""
 	return world.team_state[t]["ready_" + track]
 
 func get_item_queue_count(t: int, item_id: String) -> int:
@@ -272,15 +273,29 @@ func get_item_queue_count(t: int, item_id: String) -> int:
 	for q in lines:
 		for entry in q:
 			if entry.id == item_id: cnt += 1
-	if track in GameData.STRUCTURE_TRACKS and get_ready_building(t, track) == item_id:
+	if get_ready_building(t, track) == item_id:
 		cnt += 1
 	return cnt
 
 func get_active_queue_entry(t: int, track: String) -> Dictionary:
 	var q := get_queue(t, track)
-	if q.is_empty():
+	if q.is_empty() or get_ready_building(t, track) != "":
 		return {}
 	return q[0]
+
+static func _new_order(item: Dictionary, source: String) -> Dictionary:
+	return {
+		"id": item.id, "faction": source, "cost": int(item.cost),
+		"paid": 0, "progress": 0.0, "duration": float(item.build_time), "paused": false,
+	}
+
+func continue_wall_line(t: int, origin: String, line: Array) -> void:
+	var q := get_queue(t, "defense")
+	# The placed segment freed one slot. Keep the rest of the drag ahead of other defenses.
+	if q.is_empty() or q[0].id != "wall" or q[0].faction != origin:
+		q.push_front(_new_order(GameData.BUILDINGS.wall, origin))
+	q[0].wall_line = line
+	world.hud_dirty.emit()
 
 func enqueue_item(t: int, item_id: String, batch := false) -> bool:
 	var track := GameData.production_track(item_id)
@@ -298,8 +313,10 @@ func enqueue_item(t: int, item_id: String, batch := false) -> bool:
 		q[0].paused = false
 	else:
 		if not can_queue_item(t, item_id): return false
-		if track in GameData.STRUCTURE_TRACKS and get_ready_building(t, track) != "": return false
-		var capacity := 1 if track in GameData.STRUCTURE_TRACKS else 12
+		var capacity := GameData.QUEUE_CAPACITY
+		if track in GameData.STRUCTURE_TRACKS:
+			if t != GameData.Team.PLAYER: capacity = 1
+			if get_ready_building(t, track) != "": capacity -= 1
 		var count := mini(5 if batch else 1, capacity - q.size())
 		if item_id in GameData.FIGHTERS: count = mini(count, free_air_slots(t, item_id))
 		if count <= 0: return false
@@ -307,10 +324,7 @@ func enqueue_item(t: int, item_id: String, batch := false) -> bool:
 		var source := factory.faction if factory != null else production_faction(t, item)
 		if line != track: world.team_state[t].queues[line] = q
 		for i in count:
-			q.append({
-				"id": item_id, "faction": source, "cost": int(item.cost),
-				"paid": 0, "progress": 0.0, "duration": float(item.build_time), "paused": false,
-			})
+			q.append(_new_order(item, source))
 			if factory != null: q.back().factory = factory.production_line()
 	if t == GameData.Team.PLAYER:
 		AudioSynth.play("click")
@@ -320,12 +334,7 @@ func enqueue_item(t: int, item_id: String, batch := false) -> bool:
 func toggle_pause_or_cancel(t: int, item_id: String, batch := false) -> void:
 	var track := GameData.production_track(item_id)
 	if track == "": return
-	if track in GameData.STRUCTURE_TRACKS and get_ready_building(t, track) == item_id:
-		clear_ready_building(t, track)
-		world.refund_credits(t, int(GameData.BUILDINGS[item_id].cost))
-		if t == GameData.Team.PLAYER: AudioSynth.play("sell")
-		return
-
+	var ready := get_ready_building(t, track)
 	var q := get_queue(t, track)
 	var limit := 5 if batch else 1
 	var changed := 0
@@ -334,12 +343,17 @@ func toggle_pause_or_cancel(t: int, item_id: String, batch := false) -> void:
 		var entry: Dictionary = q[i]
 		if entry.id != item_id: continue
 		changed += 1
-		if i == 0 and not entry.paused:
+		if i == 0 and ready.is_empty() and not entry.paused:
 			entry.paused = true
 		else:
 			refund += int(entry.paid)
 			q.remove_at(i)
 		if changed == limit: break
+	if changed < limit and ready == item_id:
+		clear_ready_building(t, track)
+		world.refund_credits(t, refund + int(GameData.BUILDINGS[item_id].cost))
+		if t == GameData.Team.PLAYER: AudioSynth.play("sell")
+		return
 	if changed == 0: return
 	if refund > 0: world.refund_credits(t, refund)
 	elif t == GameData.Team.PLAYER: world.hud_dirty.emit()
@@ -380,7 +394,7 @@ func process_queues(delta: float) -> void:
 		# Quote all active heads against the same balance before charging any line.
 		for track in lines:
 			var q: Array = state.queues[track]
-			if q.is_empty() or q[0].paused: continue
+			if q.is_empty() or q[0].paused or get_ready_building(t, track) != "": continue
 			var entry: Dictionary = q[0]
 			if entry.has("factory"): factories[entry.factory].producing = true
 			var speed := order_speed(t, track, entry)
@@ -708,7 +722,7 @@ func capture_building(b: Building, new_team: int) -> void:
 	world.hud_dirty.emit()
 	world.check_elimination(old_team, b.position)
 
-func launch_airdrop(site: Building, target: Vector2) -> bool:
+func launch_airdrop(site: Building, target: Vector2, capture: Building = null) -> bool:
 	if not is_instance_valid(site) or not site.is_alive or site.is_queued_for_deletion() or not site.drop_ready(): return false
 	var zone := EntityBase.Logistics.drop_zone(world, world.battle_map.world_to_cell(target))
 	if zone.is_empty(): return false
@@ -718,7 +732,10 @@ func launch_airdrop(site: Building, target: Vector2) -> bool:
 	else:
 		site.drop_left = GameData.SUPPORT_COOLDOWN
 	for cell in zone:
-		var unit := world.spawn_unit(site.team, infantry, world.battle_map.cell_to_world(cell))
+		var engineer := capture != null and cell == zone[0]
+		var unit := world.spawn_unit(site.team, "engineer" if engineer else infantry, world.battle_map.cell_to_world(cell))
+		if engineer: unit.order_attack(capture)
+		if site.entity_id == "airfield": unit.gain_xp(GameData.VETERAN_XP)
 		unit.begin_descent()
 	if site.team == GameData.Team.PLAYER:
 		world.fx.spawn_move_marker(target, false)

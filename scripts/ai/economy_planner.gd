@@ -87,7 +87,11 @@ func _specialize(yard: Building, credits: int) -> bool:
 	var w: BattleWorld = ai.world_ref
 	var t := ai.team
 	var counts := {}
-	if ai.remembered_count("air", 0) >= 3: counts[DEFENSES[yard.faction][1]] = 4
+	var aircraft := ai.remembered_count("air", 0)
+	if aircraft >= 3: counts[DEFENSES[yard.faction][1]] = mini(8, aircraft + 1)
+	if ai.remembered_count("carrier", 0) > 0:
+		if w.elapsed_time >= ai._dock_retry: counts.dock = 1
+		counts[DEFENSES[yard.faction][2]] = 3
 	match ai.style:
 		Style.ECONOMY:
 			counts.refinery = 3
@@ -273,12 +277,13 @@ func plan_units() -> void:
 			if needs_unit(id):
 				w.enqueue_item(t, id)
 				break
-	if credits > (1100 if ai.style in [Style.AIR, Style.NAVAL] else 2500) and ai.difficulty != "easy" and harv_count >= desired_harv:
+	var strike_priority := ai.style in [Style.AIR, Style.NAVAL] or ai.remembered_count("armor", 0) >= 4 or ai.failed_waves >= 2
+	if credits > (1100 if strike_priority else 2500) and ai.difficulty != "easy" and harv_count >= desired_harv:
 		for id in ["j20", "wing", "cutter"]:
-			if w.get_queue_size(t, GameData.production_track(id)) == 0 and w.count_unit_type(t, id) < 2 and w.can_queue_item(t, id):
+			if w.get_queue_size(t, GameData.production_track(id)) == 0 and w.count_unit_type(t, id) < (4 if strike_priority else 2) and w.can_queue_item(t, id):
 				w.enqueue_item(t, id)
 	if w.has_building_type(t, "barracks") and w.get_queue_size(t, "infantry") < 2:
-		if ai.difficulty != "easy" and credits >= 550 and w.count_unit_type(t, "engineer") == 0 and w.get_item_queue_count(t, "engineer") == 0 and (ai._broken_bridge() >= 0 or ai._capture_target() != null) and w.can_queue_item(t, "engineer"):
+		if ai.difficulty != "easy" and credits >= 550 and w.count_unit_type(t, "engineer") == 0 and w.get_item_queue_count(t, "engineer") == 0 and (not ai._assault.is_empty() or ai._broken_bridge() >= 0 or ai._capture_target() != null or needs_repair_crew(troops)) and w.can_queue_item(t, "engineer"):
 			w.enqueue_item(t, "engineer")
 		elif ai.difficulty != "easy" and needs_unit("guard_dog"):
 			w.enqueue_item(t, "guard_dog")
@@ -299,6 +304,14 @@ func _infantry_backlog(troops: Array[Unit]) -> bool:
 			marching += 1
 			if marching >= limit: return true
 	return false
+
+func needs_repair_crew(troops: Array[Unit]) -> bool:
+	if ai.world_ref.count_unit_type(ai.team, "ifv") == 0: return false
+	var armor := 0
+	for u in troops:
+		if u.is_repair_vehicle(): return false
+		if u.entity_id in ["grizzly_tank", "rhino_tank", "type99", "apocalypse_tank"]: armor += 1
+	return armor >= 3
 
 func needs_unit(id: String) -> bool:
 	var w: BattleWorld = ai.world_ref
@@ -347,6 +360,10 @@ func pick_infantry(troops: Array[Unit] = []) -> String:
 	var rifleman: String = GameData.FACTIONS[producer.faction].rifleman
 	if rifleman == "pla" and w.count_unit_type(t, rifleman) + w.get_item_queue_count(t, rifleman) < 3:
 		return rifleman
+	var armor := ai.remembered_count("armor", 0)
+	if armor >= 3:
+		var anti_tank := counter_unit(["pla_at", "tesla_trooper", "sky_trooper"], armor)
+		if not anti_tank.is_empty(): return anti_tank
 	var specialist := counter_unit(["sniper", "desolator", "pla_marksman"], infantry, null, troops)
 	if not specialist.is_empty(): return specialist
 	var r: float = ai.world_ref.ai_rng.randf()
@@ -393,6 +410,18 @@ func pick_vehicle(troops: Array[Unit] = []) -> String:
 	armor = ai.remembered_count("armor", armor)
 	var counter := counter_unit(["hq9", "ifv", "flak_track"], aircraft, air_target, troops)
 	if not counter.is_empty(): return counter
+	var carriers := ai.remembered_count("carrier", 0)
+	if carriers > 0 and w.get_queue_size(t, "naval") < 2:
+		counter = counter_unit(["submarine", "dolphin"], 4 * carriers)
+		if not counter.is_empty(): return counter
+		counter = counter_unit(["type022", "missile_ship", "cutter"], 2 * carriers)
+		if not counter.is_empty(): return counter
+	var infantry := ai.remembered_count("infantry", 0)
+	if infantry >= 4:
+		counter = counter_unit(["type08", "tesla_tank", "flak_track", "ifv"], infantry)
+		if not counter.is_empty(): return counter
+		counter = counter_unit(["type99", "rhino_tank", "grizzly_tank"], infantry / 2)
+		if not counter.is_empty(): return counter
 	var has_lift: bool = not ai._crossing.is_empty() and not ai._crossing.get("blocked", false) and (w.count_unit_type(t, "ferry") > 0 or w.count_unit_type(t, "hainan") > 0)
 	if w.elapsed_time > 900.0 and ai.difficulty != "easy" and (ai._crossing.is_empty() or has_lift):
 		# One siege vehicle per two known sites, up to two including queued orders.
@@ -410,10 +439,16 @@ func pick_vehicle(troops: Array[Unit] = []) -> String:
 				if w.can_queue_item(t, id): return id
 	counter = counter_unit(["type99", "tank_destroyer", "tesla_tank", "terror_drone"], armor, null, troops)
 	if not counter.is_empty(): return counter
-	if armor >= 4 or ai.failed_waves >= 2 or ai.defenses.size() >= 3:
+	if armor >= 4 or ai.failed_waves >= 2 or ai.remembered_count("fort", 0) >= 3:
 		counter = counter_unit(["weishi", "prism_tank", "v3_launcher"], maxi(4, armor))
 		if not counter.is_empty(): return counter
+	if ai.difficulty != "easy" and w.count_unit_type(t, "grizzly_tank") >= 3 and needs_unit("ifv"): return "ifv"
 	var r: float = ai.world_ref.ai_rng.randf()
+	if ai.difficulty != "easy" and (w.elapsed_time >= 900.0 or ai.failed_waves >= 2):
+		var rotations := [["weishi", "v3_launcher", "prism_tank"], ["j20", "wing", "kirov"], ["type99", "apocalypse_tank", "grizzly_tank"]]
+		var mix: Array = rotations[(int(w.elapsed_time / 90.0) + ai.failed_waves) % rotations.size()]
+		counter = counter_unit(mix, 6)
+		if not counter.is_empty(): return counter
 	if r < 0.78:
 		var preferred := []
 		match ai.style:
@@ -522,6 +557,7 @@ func find_build_spot(b_id: String) -> Vector2i:
 		if not covered.is_empty():
 			anchors.sort_custom(func(a, b): return _coverage_gap(a, covered) > _coverage_gap(b, covered))
 	var target := ai._last_seen if ai._memory_time > 0 else map.get_world_size() * 0.5
+	var coastal := is_def and ai.remembered_count("carrier", 0) > 0
 	var def_size: Vector2i = definition.size
 	for anchor in anchors:
 		var center := map.world_to_cell(anchor.position)
@@ -549,14 +585,22 @@ func find_build_spot(b_id: String) -> Vector2i:
 		var best_cell := Vector2i(-1, -1)
 		var best_score: float = INF
 		for r in range(2, GameData.BUILD_RADIUS_TILES):
-			if r >= best_score + (5.5 if is_def else 0.0): break
+			if r >= best_score + (11.5 if is_def else 0.0): break
 			for dy in range(-r, r + 1):
 				for dx in range(-r, r + 1):
 					if absi(dx) != r and absi(dy) != r: continue
 					var c := center + Vector2i(dx, dy)
 					var v := Vector2(dx, dy)
 					var score := v.length()
-					if is_def: score -= v.normalized().dot(bias) * 5.5
+					if is_def:
+						score -= v.normalized().dot(bias) * 5.5
+						if map.get_tile(c) == GameData.TileType.HIGHLAND: score -= 2.0
+						var approach := 0.0
+						for direction in _EXPANSION_DIRS:
+							var terrain := map.get_tile(c + direction * 2)
+							if coastal and terrain == GameData.TileType.WATER: approach = 4.0
+							elif terrain in [GameData.TileType.BRIDGE, GameData.TileType.ROAD]: approach = maxf(approach, 1.5)
+						score -= approach
 					if ore.x >= 0: score += Vector2(c - ore).length() * 0.4
 					if score >= best_score: continue
 					var area := Rect2i(c, def_size)
@@ -596,7 +640,7 @@ func should_build_expansion_mcv() -> bool:
 		return false
 	var funded: bool = w.get_credits(t) >= 2300
 	var mining: bool = w.count_unit_type(t, "harvester") >= 2
-	if not (funded or mining) or (w.elapsed_time <= (75.0 if ai.style == Style.ECONOMY else 160.0) and find_nearest_local_ore_dist() <= 22.0): return false
+	if not (funded or mining) or (w.elapsed_time <= (75.0 if ai.style == Style.ECONOMY or ai.remembered_count("fort", 0) >= 3 else 160.0) and find_nearest_local_ore_dist() <= 22.0): return false
 	var factory: Building = w.find_primary_building(t, "war_factory")
 	if factory == null: return false
 	var exit: Vector2 = w.ground_exit(factory, GameData.UNITS.mcv.radius)
@@ -617,9 +661,12 @@ func evacuate_yard() -> bool:
 	if ai.difficulty == "easy" or not w.rule_enabled("repack") or w.remaining_bases(ai.team) < 2: return false
 	if w.count_building_type(ai.team, "con_yard") != 1 or w.count_unit_type(ai.team, "mcv") > 0: return false
 	var yard := w.find_first_building(ai.team, "con_yard")
-	if yard.get_hp_ratio() > 0.28 or not yard.demolition.is_empty(): return false
+	if yard.get_hp_ratio() > 0.60 or not yard.demolition.is_empty(): return false
+	var attackers := 0
 	for enemy in ai._contacts:
 		if not enemy is Unit or not enemy._aw_valid or enemy.position.distance_to(yard.position) > 440: continue
+		attackers += 1
+		if attackers < 3 and yard.get_hp_ratio() > 0.28: continue
 		var exit := w.ground_exit(yard, GameData.UNITS.mcv.radius)
 		if exit == Vector2.INF: return false
 		var refuge := pick_expansion_world_pos(exit)

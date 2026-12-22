@@ -55,7 +55,7 @@ static func can_target(u: Unit, enemy: EntityBase) -> bool:
 		if enemy.team == GameData.Team.NEUTRAL: return false
 		if enemy is Unit: return enemy.is_infantry and not enemy.is_air and enemy.entity_id not in ["guard_dog", "spy"]
 		return u.world_ref.can_infiltrate(u.team, enemy)
-	var w: Dictionary = u.def_data.weapon if u._is_wing or u.is_parachuting() else u.get_active_weapon(enemy)
+	var w: Dictionary = u.def_data.weapon if u._is_wing or (u.is_parachuting() and not u.can_capture) else u.get_active_weapon(enemy)
 	return not w.is_empty() and enemy.can_be_hit_by(w)
 
 static func order_attack(u: Unit, enemy: EntityBase) -> void:
@@ -63,7 +63,6 @@ static func order_attack(u: Unit, enemy: EntityBase) -> void:
 	if u.entity_id == "spy" and enemy is Unit:
 		u._clear_current_order()
 		u.disguise = {"id": enemy.entity_id, "faction": enemy.faction, "team": enemy.team}
-		u._last_vis_masked = -1
 		if u.team == GameData.Team.PLAYER: u.world_ref.status_message.emit(u.tr("UNIT_DISGUISE") % enemy.display_name, Color.SKY_BLUE)
 		return
 	if (u.can_capture or u.entity_id == "spy") and enemy.is_building():

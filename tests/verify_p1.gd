@@ -1308,7 +1308,7 @@ func verify_task11_countries() -> void:
 			var exp_wname := "黑鹰战机" if country == "韩国" else "入侵者战机"
 			if p_wing.display_name != exp_wname or a_wing.display_name != exp_wname:
 				c_errors.append(country + ":wing_name")
-			var expected_damage := 75 if country == "韩国" else 55
+			var expected_damage := 240 if country == "韩国" else 55
 			if p_wing.max_hp != 413.0 or a_wing.max_hp != 413.0 or p_wing.move_speed != 195.0 or p_wing.def_data.weapon.damage != expected_damage or a_wing.def_data.weapon.damage != expected_damage or GameData.UNITS.wing.weapon.damage != 55:
 				c_errors.append(country + ":wing_stats")
 		print("COUNTRY|%s|%s|%s" % [country, fac, GameData.country_description(country)])
@@ -1346,7 +1346,7 @@ func verify_task11_countries() -> void:
 		if w.team_state[i].country != multi_seats[i].country:
 			persist_ok = false
 	var loaded_kor_wing: Unit = w.get_team_units(2).filter(func(u): return u.entity_id == "wing")[0]
-	if loaded_kor_wing.display_name != "黑鹰战机" or loaded_kor_wing.def_data.weapon.damage != 75:
+	if loaded_kor_wing.display_name != "黑鹰战机" or loaded_kor_wing.def_data.weapon.damage != 240:
 		persist_ok = false
 	main._restart_match()
 	for i in multi_seats.size():

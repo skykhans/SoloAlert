@@ -30,6 +30,7 @@ const COUNTRIES: Dictionary = WorldDefs.COUNTRIES
 const ALL_COUNTRIES := COUNTRIES.china + COUNTRIES.allied + COUNTRIES.soviet
 const UAVS := ["wing_loong", "mq9", "okhotnik"]
 const RIFLEMEN := ["gi", "conscript", "pla"]
+const PARATROOPERS := RIFLEMEN + ["engineer"]
 const FIGHTERS := ["wing", "j20"]
 const AIR_SLOTS: int = WorldDefs.AIR_SLOTS
 const LAB_BLUEPRINTS: Dictionary = WorldDefs.LAB_BLUEPRINTS
@@ -72,7 +73,7 @@ static func country_faction(country: String) -> String:
 
 static func country_description(country: String) -> String:
 	var side: String = FACTIONS[country_faction(country)].short_name
-	if country == "美国": return "盟军 · 空指部提供空降部队，MQ-9 无人机精确打击"
+	if country == "美国": return "盟军 · 空指部空降老兵，MQ-9 无人机精确打击"
 	if country == "俄罗斯": return "俄军 · 磁暴坦克与猎人重型无人机，擅长压制密集目标"
 	if country == "韩国": return "盟军 · 黑鹰战机配备重型空地导弹"
 	if country == "中国": return "解放军 · 三人协同，99式行进射击，卫士五发齐射\n翼龙无人机、红旗-9、歼-20、基洛夫空艇、福建舰、海南舰和攻击型核潜艇\n联合作战中心解锁间谍卫星与核电厂"
@@ -127,18 +128,18 @@ static func faction_item(item: Dictionary, faction: String, country: String) -> 
 				d.name = "攻击型核潜艇"
 				d.speed = 104.0
 				d.sight = 10
-				d.weapon = item.weapon.merged({"range":320.0}, true)
+				d.weapon = item.weapon.merged({"range":320.0, "damage":210}, true)
 				d.desc = "核动力潜艇，视野 10 格，可用声呐搜潜，以鱼雷攻击舰艇和船厂。开火后短暂暴露。"
 		"carrier":
 			if china:
 				d.name = "福建舰"
 				d.squad_size = 4
-				d.weapon = item.weapon.merged({"range":1920.0, "speed":235.0, "cooldown":3.0, "splash":20.0, "damage":180}, true)
+				d.weapon = item.weapon.merged({"range":1920.0, "speed":235.0, "cooldown":3.0, "splash":40.0, "damage":360}, true)
 				d.desc = "平直甲板航母，电磁弹射 4 架歼-35 隐身舰载机。出击时近距可被发现，投弹或召回后显形。"
 		"cutter":
 			if china:
 				d.name = "导弹护卫舰"
-				d.weapon = {"damage": 58, "cooldown": 1.0, "range": 220.0, "damage_type":"rocket", "proj_type":"rocket", "speed":460.0, "can_hit_air":true}
+				d.weapon = {"damage": 100, "cooldown": 1.0, "range": 240.0, "damage_type":"rocket", "proj_type":"rocket", "speed":460.0, "can_hit_air":true}
 				d.desc = "导弹兼顾海面、岸上和空中目标，近程深弹反潜。"
 			elif not allied:
 				d.name = "海蝎"
@@ -149,8 +150,8 @@ static func faction_item(item: Dictionary, faction: String, country: String) -> 
 		"wing":
 			if country == "韩国":
 				d.name = "黑鹰战机"
-				d.weapon = item.weapon.merged({"damage": 75}, true)
-				d.desc = "重型空地导弹基础伤害75。发射后返航，通电补给后继续任务。"
+				d.weapon = item.weapon.merged({"damage": 240, "range": 336.0, "speed": 700.0}, true)
+				d.desc = "重型空地导弹基础伤害 240。发射后返航，通电补给后继续任务。"
 	if item_id == "flak_track" or item_id == "flak_trooper" or (item_id == "cutter" and faction == "soviet"):
 		d.anti_air_weapon = d.weapon.merged({"proj_type": "flak", "can_hit_air": true, "air_only": true}, true)
 	_faction_item_cache[cache_key] = d
@@ -162,6 +163,7 @@ static func get_building_def(id: String) -> Dictionary:
 static func get_unit_def(id: String) -> Dictionary:
 	return UNITS.get(id, {})
 
+const QUEUE_CAPACITY := 12
 const STRUCTURE_TRACKS := ["building", "defense"]
 const UNIT_TRACKS := ["infantry", "vehicle", "air", "naval"]
 const TRACKS := STRUCTURE_TRACKS + UNIT_TRACKS

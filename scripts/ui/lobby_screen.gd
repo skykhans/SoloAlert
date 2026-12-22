@@ -8,7 +8,7 @@ signal load_save_requested(path: String)
 var _roster := preload("res://scripts/ui/skirmish_roster.gd").new()
 var _start_btn := Button.new()
 var _map_id: String = "coral_sea"
-var _rules := {"superweapons":true, "crates":true, "repack":true, "coalition":true}
+var _rules := {"superweapons":true, "crates":true, "repack":true, "coalition":true, "weather":false}
 var _troops := 3
 var _credits: int = 5000
 var _fog_enabled: bool = true
@@ -140,7 +140,14 @@ func _build_rules(rules: VBoxContainer, saved: Array) -> void:
 			toggle.toggled.connect(_roster.set_coalition)
 		toggles.add_child(toggle)
 	_choices(_rule_row(rules, tr("MENU_FUNDS")), {3000:"$3000", 5000:"$5000", 10000:"$10000"}, _credits, func(value): _credits = value)
-	_choices(_rule_row(rules, tr("MENU_FOG")), {true:tr("MENU_ON"), false:tr("MENU_OFF")}, _fog_enabled, func(enabled): _fog_enabled = enabled)
+	var vision := _rule_row(rules, tr("MENU_FOG"))
+	_choices(vision, {true:tr("MENU_ON"), false:tr("MENU_OFF")}, _fog_enabled, func(enabled): _fog_enabled = enabled)
+	var weather := CheckBox.new()
+	weather.text = "动态天气"
+	weather.tooltip_text = "天气交替影响双方视野和车辆速度。关闭战争迷雾时仅影响机动。"
+	weather.button_pressed = _rules.weather
+	weather.toggled.connect(func(on): _rules.weather = on)
+	vision.add_child(weather)
 	rules.add_spacer(false)
 
 func _build_map_selector(maps: VBoxContainer) -> void:

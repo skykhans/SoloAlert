@@ -221,14 +221,14 @@ static func known_roster(data: Dictionary, snapshot: Dictionary) -> bool:
 			if not state.queues[line] is Array: return false
 			var structure: bool = track in GameData.STRUCTURE_TRACKS
 			var catalog: Dictionary = GameData.BUILDINGS if structure else GameData.UNITS
-			if state.queues[line].size() > (1 if structure else 12): return false
+			if state.queues[line].size() > GameData.QUEUE_CAPACITY: return false
 			if structure:
 				var id = state.get("ready_" + track)
 				if not id is String: return false
 				if id != "":
 					var ready: Dictionary = catalog.get(id, {})
 					if ready.get("tab") not in ["main", "defense"] or GameData.production_track(id) != track: return false
-					if not state.queues[line].is_empty(): return false
+					if state.queues[line].size() == GameData.QUEUE_CAPACITY: return false
 					var source: String = GameData.READY_ORIGIN[track]
 					if not valid_origin({"faction":state[source]} if state.has(source) else {}, ready, state): return false
 			for entry in state.queues[line]:
@@ -308,7 +308,7 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 	if returned < 0 or not known_roster(data, snapshot):
 		world.load_error = world.tr("FILE_INCOMPATIBLE")
 		return false
-	if data.version < 9: Migration.upgrade_health(data, snapshot)
+	if data.version < 10: Migration.upgrade_health(data, snapshot)
 	world.load_error = ""
 
 	world.lifecycle.clear()

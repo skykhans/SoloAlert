@@ -400,11 +400,12 @@ static func refresh_slots(hud: BattleHUD) -> void:
 			slot.name_label.modulate = LOCKED_TEXT if locked else Color.WHITE
 			slot.cost_label.add_theme_color_override("font_color", LOCKED_TEXT if locked else PRICE_COLOR)
 			badge.add_theme_color_override("font_color", Color("d3d8dc") if locked else BADGE_COLOR)
+		slot["paused"] = false
 		if ready_b == item_id:
 			slot["ready"] = true
 			slot["active"] = false
 			slot["progress"] = 1.0
-			badge.text = hud.tr("BUILD_READY")
+			badge.text = hud.tr("BUILD_READY_MORE") % (q_cnt - 1) if q_cnt > 1 else hud.tr("BUILD_READY")
 		elif not active_entry.is_empty() and str(active_entry["id"]) == item_id:
 			var frac: float = clampf(float(active_entry["progress"]), 0.0, 1.0)
 			slot["ready"] = false

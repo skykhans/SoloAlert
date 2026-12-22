@@ -439,10 +439,8 @@ func place_wall_segment(t: int, line: Array) -> void:
 		world.status_message.emit(world.tr("ORDER_WALL_OCCUPIED"), Color.ORANGE)
 		world.hud_dirty.emit()
 		return
-	if not line.is_empty() and world.enqueue_item(t, "wall"):
-		var entry := world.get_active_queue_entry(t, "defense")
-		entry.faction = origin
-		entry.wall_line = line
+	if not line.is_empty():
+		world.production.continue_wall_line(t, origin, line)
 
 func on_left_release(mb: InputEventMouseButton) -> void:
 	if world._wall_start.x >= 0:

@@ -6,13 +6,18 @@ const TRACERS := [Color("ffce66"), Color("ff863c"), Color("71e6ff")]
 const FALLOUT_SECONDS := 12
 const BLAST_RADIUS := 210.0
 
-const SKY := [Color.TRANSPARENT, Color("ff792732"), Color("09174478"), Color("28415c45"), Color("c8e6fa29"), Color("ce904449")]
+const SKY := [Color.TRANSPARENT, Color("ff792732"), Color("09174478"), Color("28415c45"), Color("c8e6fa29"), Color("ce904449"), Color("c5d6dc58")]
 
 static func draw_weather(layer: Node2D, kind: int, time: float) -> void:
 	if kind == 0: return
 	var size := layer.get_viewport_rect().size
 	layer.draw_set_transform_matrix(layer.get_global_transform_with_canvas().affine_inverse())
 	layer.draw_rect(Rect2(Vector2.ZERO, size), SKY[kind])
+	if kind == 6:
+		for i in 12:
+			var center := (Vector2(377 * i + time * 13, 173 * i + sin(time * 0.17 + i) * 25)).posmodv(size)
+			layer.draw_texture_rect_region(NAVAL_FX, Rect2(center - Vector2(420, 140), Vector2(840, 280)), Rect2(640,800,160,160), Color("e5f2f827"))
+		return
 	if kind < 3: return
 	var wind: Vector2 = [Vector2(-170, 640), Vector2(24, 55), Vector2(320, 21)][kind - 3]
 	for i in 240:
@@ -58,6 +63,7 @@ static func draw_ruins(layer: Node2D, wreck: Dictionary) -> void:
 	for i in 18:
 		var stone := Vector2.from_angle(i * 2.4) * size * Vector2(0.47, 0.21) * sqrt(i / 18.0)
 		var p: Vector2 = wreck.pos + stone * settled - Vector2(0, size.y * 0.23)
+		p.y -= (24 + 8 * (i % 5)) * 4.0 * settled * (1.0 - settled)
 		var edge := Vector2(5 + i % 7, 2 + i % 3)
 		layer.draw_rect(Rect2(p, edge + Vector2(1, 3)), Color("29231f", fade * settled))
 		layer.draw_rect(Rect2(p, edge), Color("857568", fade * settled))
@@ -80,7 +86,8 @@ static func draw_fall(layer: Node2D, plane: Dictionary) -> void:
 	var pos: Vector2 = plane.pos.lerp(plane.end, t)
 	var center := pos + Vector2.UP * float(plane.height) * (1.0 - t * t)
 	var size := Vector2.ONE * float(plane.width)
-	var src := SpriteAtlas.fleet_frame(plane.heading, plane.texture.get_width() / 8)
+	var spin := 1 if plane.end.x >= plane.pos.x else -1
+	var src := SpriteAtlas.fleet_frame(posmod(plane.heading + spin * int(24 * t * t), SpriteAtlas.HEADINGS), plane.texture.get_width() / 8)
 	var roll := t * t * (1.1 if plane.end.x >= plane.pos.x else -1.1)
 	layer.draw_set_transform_matrix(RTSCamera.sprite_transform(pos, roll))
 	layer.draw_texture_rect_region(plane.texture, Rect2(-size * 0.5, size), src, Color(0.03,0.02,0.01,0.25 + t * 0.3))
@@ -158,10 +165,11 @@ static func draw_surface(fx: Node2D) -> void:
 			if mark.has("dust"):
 				center += mark.dust * (1.0 - (1.0 - t) * (1.0 - t))
 				size *= 1.55
-			if snow:
+			if snow or mark.get("mud", false):
 				for side in [-1.0, 1.0]:
 					var flake: Vector2 = center + mark.offset * side * (1.0 + t) + Vector2.UP * 36 * t * (1.0 - t)
-					surface.draw_circle(flake, 2.3, Color(Color.WHITE, 1 - t))
+					surface.draw_circle(flake, 2.3, Color(Color.WHITE if snow else Color("673b21"), 1 - t))
+					if not snow: surface.draw_circle(flake + Vector2(side * 5, -6) * t, 1.3, Color("482c1a", 1 - t))
 			surface.draw_texture_rect_region(NAVAL_FX, Rect2(center - size * 0.5, size), Rect2(640,800,160,160), Color(Color.WHITE if snow else dust, 0.58 * (1 - t)))
 		if not mark.heavy: continue
 		var tint := Color(Color("496889") if snow else track, minf(0.38, mark.life * 0.16))
@@ -212,6 +220,11 @@ static func draw_surface(fx: Node2D) -> void:
 		elif (p.type == "torpedo" or p.type == "depth_charge") and vis.has_point(p.pos):
 			var direction: Vector2 = (p.end - p.start) * Vector2(1, RTSCamera.DEPTH)
 			surface.draw_set_transform_matrix(RTSCamera.sprite_transform(p.pos, direction.angle()))
+			if p.type == "torpedo":
+				var length := minf(96.0, direction.length() * p.t)
+				for side in [-1, 1]:
+					surface.draw_line(Vector2(-length, side * 6), Vector2(0, side * 2), Color("a7ecea66"), 1.5)
+					for i in 6: surface.draw_circle(Vector2(-length * i / 6, side * (2 + i)), 1.3, Color("ecffff88"))
 			var width := 54.0 if p.type == "torpedo" else 35.0
 			surface.draw_texture_rect_region(NAVAL_FX, Rect2(-Vector2.ONE * width * 0.5, Vector2.ONE * width), Rect2(160, 800, 160, 160))
 			surface.draw_set_transform(Vector2.ZERO)
@@ -300,7 +313,10 @@ static func draw_overlay(fx: Node2D) -> void:
 		if rank > 0:
 			fx.draw_line(pos - dir * (8 + 5 * rank), pos, TRACERS[rank], 1.5 + rank)
 		if pt == "flak":
-			fx.draw_line(pos - dir * 8.0, pos, Color("ffc465"), 2.0)
+			for side in [-1.0, 1.0]:
+				var cross: Vector2 = dir.orthogonal() * side * 6.0
+				fx.draw_line(pos - dir * 26.0 + cross, pos - cross * 0.5, Color("ffc465ba"), 1.4)
+			fx.draw_line(pos - dir * 12.0, pos, Color("ffc465"), 2.0)
 			fx.draw_circle(pos, 2.0, Color("fffad4"))
 		elif pt == "v3_missile" or pt == "salvo" or pt == "rocket":
 			var tangent: Vector2 = p.end - p.start - p.get("deck_offset", Vector2.ZERO)

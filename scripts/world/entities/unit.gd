@@ -64,7 +64,10 @@ var deployed: bool = false:
 		if deployed: _deploy_origin = position
 		_refresh_active_weapon_cache()
 var cloaked: bool = false
-var disguise: Dictionary = {}
+var disguise: Dictionary = {}:
+	set(value):
+		disguise = value
+		_show_disguise(not disguise.is_empty() and (_side == _player_side or hidden_from(GameData.Team.PLAYER)))
 var controller: Unit
 var controlled_unit: Unit
 var original_team := -1
@@ -152,6 +155,10 @@ var _visual_width: float
 var _sprite_lift := 0.0
 var _wake: Polygon2D
 var _rotor: Node2D
+var _air_fx_wait := 0.0
+var _deck: Node2D
+var _deck_count := 0
+var _deck_ready := false
 var _turret_sprite: Sprite2D
 var _turret_rest := Vector2.ZERO
 var _recoil := 0.0
@@ -159,6 +166,7 @@ const BURST_INTERVAL := 0.14
 var _burst_delay := 0.0
 var _prone := 0.0
 var _stride := 0.0
+var _tread_phase := Vector2.ZERO
 var _wheels := false
 var _exit_origin := Vector2.ZERO
 var _exit_time := 0.0
@@ -217,7 +225,7 @@ var _aa_range: float = 0.0
 var _last_hull_angle: float = NAN
 var _last_turret_angle: float = NAN
 var _last_hull_frame: int = -1
-var _last_vis_masked: int = -1
+var _showing_disguise := false
 var _last_sub_alpha: int = -1
 
 var bucket := Vector2i.MIN
@@ -311,7 +319,7 @@ func setup(u_id: String, u_team: int, u_faction: String, spawn_pos: Vector2, wor
 	_is_cutter = u_id == "cutter"
 	_is_ferry = u_id == "ferry"
 	_is_desolator = u_id == "desolator"
-	_is_para_type = u_id in GameData.RIFLEMEN
+	_is_para_type = u_id in GameData.PARATROOPERS
 	_can_swim = u_id in ["tanya", "pla_marine"]
 	_is_spy = u_id == "spy"
 	_is_guard_dog = u_id == "guard_dog"
@@ -430,7 +438,10 @@ func take_damage(amount: float, damage_type: String, attacker_team: int, attacke
 		var normal := position.direction_to(attacker_ref.position) if is_instance_valid(attacker_ref) else Vector2.UP
 		impact_mark = normal.rotated(-_hull_angle) * radius * 0.63
 		_fx.armor_hit(self, position + normal * radius * 0.63 - Vector2(0, _sprite_lift))
-	if is_infantry and not is_air and hp < before and entity_id != "guard_dog": _prone = maxf(_prone, 0.75)
+	if is_infantry and not is_air and hp < before and entity_id != "guard_dog":
+		if damage_type == "bullet" and _prone > 0.0 and _prone <= 0.75:
+			_fx._suppress_infantry(position, attacker_team, 46.0)
+		_prone = maxf(_prone, 0.75)
 	if team == 0 and is_alive and hp < before and order_mode != OrderMode.SEEK_SERVICE and not can_harvest:
 		var threshold := float(Profile.option("retreat_hp", 0.0)) * max_hp
 		if hp <= threshold and before > threshold and Logistics.needs_service(self):
@@ -531,7 +542,8 @@ func on_highland() -> bool:
 	return not _is_air_def and not _is_naval and terrain_tile() == GameData.TileType.HIGHLAND
 
 func field_sight() -> int:
-	return sight_range + (2 if on_highland() else 0)
+	var tiles := sight_range + (2 if on_highland() else 0)
+	return world_ref.weather.sight(self, tiles) if world_ref.weather.kind else tiles
 
 func field_range(reach: float) -> float:
 	return reach + BattleMap.TS if reach >= 3 * BattleMap.TS and on_highland() else reach
@@ -848,6 +860,11 @@ func _update_facing(delta: float, moved: bool) -> void:
 		_last_turret_angle = _turret_angle
 		UnitVisuals.face_sprite(_turret_sprite, _turret_angle)
 
+func _show_disguise(masked: bool) -> void:
+	_showing_disguise = masked
+	_hull_sprite.texture = SpriteAtlas.get_unit_hull(disguise.id, disguise.faction) if masked else SpriteAtlas.get_unit_hull(entity_id, faction)
+	queue_redraw()
+
 func _update_visibility(delta: float) -> void:
 	if _side != _player_side:
 		var vis: bool = _fog.is_world_visible(position) if _fog.fog_enabled else true
@@ -864,15 +881,10 @@ func _update_visibility(delta: float) -> void:
 		elif not disguise.is_empty():
 			if visible != vis: visible = vis
 			_vis_cd -= delta
-			if _vis_cd <= 0.0:
+			if vis and _vis_cd <= 0.0:
 				_vis_cd = 0.09
-				var masked := 1 if (vis and hidden_from(0)) else 0
-				if masked != _last_vis_masked:
-					_last_vis_masked = masked
-					var texture := SpriteAtlas.get_unit_hull(disguise.id, disguise.faction) if masked == 1 else SpriteAtlas.get_unit_hull(entity_id, faction)
-					if _hull_sprite.texture != texture:
-						_hull_sprite.texture = texture
-						queue_redraw()
+				var masked := hidden_from(GameData.Team.PLAYER)
+				if masked != _showing_disguise: _show_disguise(masked)
 		elif cloaked and vis:
 			# Mirage tank appears like an innocent pine tree unless within close reveal range!
 			_vis_cd -= delta

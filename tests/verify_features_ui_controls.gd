@@ -1069,7 +1069,7 @@ func verify_controls() -> void:
 	for wheel in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		mouse_order(anchor, wheel)
 		cam._pan(Vector2.ZERO, 0.6)
-		check(cam.position == center and cam.zoom == Vector2(1.0, RTSCamera.DEPTH) * 1.2, "Wheel leaves the battlefield fixed at 1.2x")
+		check(cam.position == center and cam.zoom == Vector2(1.0, RTSCamera.DEPTH), "Wheel leaves the battlefield fixed at 1.0x")
 	var a := w.spawn_unit(0, "gi", center)
 	var b := w.spawn_unit(0, "gi", center + Vector2(60, 0))
 	var remote := w.spawn_unit(0, "gi", Vector2(120, 120))
@@ -1248,8 +1248,9 @@ func verify_controls() -> void:
 		var camera := RTSCamera.new()
 		view.add_child(camera)
 		camera.configure_bounds(w.battle_map.get_world_size())
+		var field_center := camera.world_bounds * 0.5 + Vector2.RIGHT * RTSCamera.SIDEBAR_WIDTH * 0.5 / camera.zoom.x
 		for dir: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
-			camera.jump_to(camera.world_bounds * 0.5)
+			camera.jump_to(field_center)
 			var start := camera.position
 			var pixel := mid + dir * (mid - Vector2.ONE * 24)
 			camera._pan(Vector2.ZERO, 1.0 / 60, camera._edge_input(pixel, 1.0 / 60))
@@ -1261,12 +1262,12 @@ func verify_controls() -> void:
 			camera._pan(Vector2.ZERO, 0.2, camera._edge_input(mid, 0.2))
 			var drift := ((camera.position - released) * camera.zoom).dot(dir)
 			valid = valid and drift > 0 and drift < 18 and camera._edge_velocity == Vector2.ZERO
-		camera.jump_to(camera.world_bounds * 0.5)
+		camera.jump_to(field_center)
 		valid = valid and camera._edge_input(seam, 0.06) == Vector2.ZERO and camera._edge_input(seam + Vector2.RIGHT, 0.1) == Vector2.ZERO
 		valid = valid and camera._edge_input(seam, 0.15) == Vector2.RIGHT
 		var distances := []
 		for fps in [30, 60, 120]:
-			camera.jump_to(camera.world_bounds * 0.5)
+			camera.jump_to(field_center)
 			var origin := camera.position
 			for step in fps / 5: camera._pan(Vector2.ZERO, 1.0 / fps, Vector2.ONE)
 			distances.append(((camera.position - origin) * camera.zoom).length())

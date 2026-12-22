@@ -286,6 +286,8 @@ func verify_infiltration() -> void:
 	w._clear_selection()
 	w._add_to_selection(spy)
 	w.handle_click(soldier.position)
+	var uniform := soldier._hull_sprite.texture
+	check(spy._hull_sprite.texture == uniform and spy.get_team_color() != soldier.get_team_color(), "Friendly spy wears the target uniform with its own team color")
 	w.ai_commander._observe()
 	check(not spy.can_target(vehicle) and spy.hidden_from(1) and spy not in w.ai_commander._contacts, "Disguise conceals a spy from regular troops and AI contacts")
 	var heli := w.spawn_unit(0, "transport_heli", pos)
@@ -294,7 +296,7 @@ func verify_infiltration() -> void:
 	heli = w.get_team_units(0).filter(func(u): return u.entity_id == "transport_heli")[0]
 	heli.trigger_deploy()
 	spy = w.get_team_units(0).filter(func(u): return u.entity_id == "spy")[0]
-	check(spy.disguise.id == "conscript" and spy.hidden_from(1), "Disguise survives transport and reload")
+	check(spy.disguise.id == "conscript" and spy._hull_sprite.texture == uniform and spy.hidden_from(1), "Disguise survives transport and reload")
 	var patrol := w.spawn_unit(1, "ifv", spy.position + Vector2(42, 0))
 	check(EntityBase.Logistics.board(w.spawn_unit(1, "guard_dog", patrol.position), patrol) and not spy.hidden_from(1) and patrol.get_active_weapon().proj_type == "rocket", "Mounted dog detects disguises without losing missiles")
 	patrol.trigger_deploy()
@@ -363,6 +365,13 @@ func verify_infiltration() -> void:
 	check(recruit.entity_id == "gi" and recruit.vet_rank == 1 and recruit.xp == GameData.VETERAN_XP, "New combat infantry start as veterans")
 	w.sell_building(w.find_first_building(0, "barracks"))
 	check(not w.can_queue_item(0, "psion"), "Stolen plans do not replace a barracks")
+	var infiltrator := w.spawn_unit(1, "spy", pos)
+	var original := infiltrator._hull_sprite.texture
+	infiltrator.order_attack(recruit)
+	check(infiltrator._hull_sprite.texture == recruit._hull_sprite.texture, "Undetected enemy spy wears the copied uniform")
+	w.spawn_unit(0, "guard_dog", pos + Vector2.RIGHT * 40)
+	infiltrator._update_visibility(0.1)
+	check(infiltrator._hull_sprite.texture == original, "Friendly detection reveals the enemy spy's true appearance")
 
 func verify_sabotage_and_lock() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026})

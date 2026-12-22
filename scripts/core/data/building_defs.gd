@@ -446,10 +446,10 @@ const BUILDINGS := {
 	},
 	"grand_cannon": {
 		"id": "grand_cannon", "name": "巨炮", "country": "法国", "faction": "allied", "tab": "defense",
-		"size": Vector2i(2, 2), "cost": 1100, "build_time": 7.5, "hp": 850, "power": -55,
-		"sight": 10, "armor": "building", "requires": ["con_yard", "radar"], "requires_power": true,
-		"weapon": {"damage": 195, "cooldown": 3.4, "range": 355.0, "min_range": 95.0, "damage_type": "siege", "proj_type": "shell", "speed": 265.0, "splash": 54.0},
-		"desc": "远程对地重炮，有近距盲区，断电停火。",
+		"size": Vector2i(2, 2), "cost": 1100, "build_time": 7.5, "hp": 1600, "power": -55,
+		"sight": 16, "armor": "building", "requires": ["con_yard", "radar"], "requires_power": true,
+		"weapon": {"damage": 520, "cooldown": 2.5, "range": 512.0, "min_range": 95.0, "damage_type": "siege", "proj_type": "shell", "speed": 520.0, "splash": 96.0},
+		"desc": "射程 16 格，炮弹覆盖落点周围 3 格。近距有盲区，断电停火。",
 	},
 	"prism_tower": {
 		"id": "prism_tower",

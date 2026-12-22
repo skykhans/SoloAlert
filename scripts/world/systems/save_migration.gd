@@ -122,14 +122,23 @@ static func migrate(data: Dictionary, snapshot: Dictionary) -> int:
 	return returned
 
 static func upgrade_health(data: Dictionary, snapshot: Dictionary) -> void:
-	for site in data.buildings: _upgrade_health(site, GameData.BUILDINGS[site.id])
-	for unit in data.units: _upgrade_health(unit, GameData.UNITS[unit.id])
+	var all_types: bool = data.version < 9
+	for site in data.buildings:
+		if all_types or site.id == "grand_cannon": _upgrade_health(site, GameData.BUILDINGS[site.id])
+	_upgrade_units(data.units, all_types)
 	for state in snapshot.get("entities", []):
-		for rider in state.passengers: _upgrade_health(rider, GameData.UNITS[rider.id])
-		if state.has("parasite_hp"): state.parasite_hp *= GameData.HEALTH_SCALE
+		_upgrade_units(state.passengers, all_types)
+		if data.version < 9 and state.has("parasite_hp"): state.parasite_hp *= GameData.HEALTH_SCALE
+	if data.version >= 9: return
 	for shot in snapshot.get("projectiles", []):
 		if shot.has("plane_hp"): shot.plane_hp *= GameData.UNITS.carrier.plane_hp / 75.0
 	for bridge in data.get("bridges", []): bridge.hp *= GameData.HEALTH_SCALE
+
+static func _upgrade_units(units: Array, all_types: bool) -> void:
+	for unit in units:
+		var item: Dictionary = GameData.UNITS[unit.id]
+		if all_types or item.has("country"): _upgrade_health(unit, item)
+		if unit.has("passengers"): _upgrade_units(unit.passengers, all_types)
 
 static func _upgrade_health(record: Dictionary, item: Dictionary) -> void:
 	if record.get("max_hp", 0) <= 0: return

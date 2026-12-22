@@ -23,7 +23,13 @@ func verify_health_migration() -> void:
 	for cycle in 2:
 		if cycle == 1: check(w.save_match() and w.load_match(), "Reload the upgraded save")
 		var soldier: Unit = w.units.back()
-		check(soldier.max_hp == 975 and soldier.hp == 487.5, "Preserve the half-health ratio without stacking upgrades, cycle %d" % cycle)
+		check(soldier.max_hp == 1200 and soldier.hp == 600, "Preserve the half-health ratio without stacking upgrades, cycle %d" % cycle)
+
+	var rider := {"id":"pla", "hp":100, "max_hp":400, "rank":1}
+	var car := {"id":"ifv", "hp":321, "max_hp":543, "passengers":[rider]}
+	var cannon := {"id":"grand_cannon", "hp":500, "max_hp":1000}
+	MatchPersistence.Migration.upgrade_health({"version":9, "buildings":[cannon], "units":[]}, {"entities":[{"passengers":[car]}]})
+	check(rider.max_hp == 1500 and rider.hp == 375 and car.hp == 321 and car.max_hp == 543 and cannon.hp == 1000, "Version 9 preserves wounds on veteran passengers and cannons without changing ordinary vehicles")
 
 func verify_autosave_history() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":411, "troops":0})

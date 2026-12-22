@@ -44,6 +44,7 @@ const FORMATIONS := ["BATTLE_SQUARE", "BATTLE_LINE", "BATTLE_COLUMN", "BATTLE_RE
 const PRIMARY_BUILDINGS := {"con_yard": true, "barracks": true, "war_factory": true, "dock": true, "airfield": true, "air_base": true, "cloning_center": true}
 
 var events := preload("res://scripts/world/field_events.gd").new()
+var weather := preload("res://scripts/world/battle_weather.gd").new()
 var spatial := SpatialIndex.new()
 var target_search := CombatSystem.TargetSearch.new()
 var production: ProductionSystem
@@ -211,7 +212,7 @@ func _valid_wall_line(line: Variant) -> bool:
 	return MatchPersistence.valid_wall_line(line, battle_map.side)
 
 func rule_enabled(key: String) -> bool:
-	return match_config.get("rules", {}).get(key, true)
+	return match_config.get("rules", {}).get(key, key != "weather")
 
 func color_index(t: int) -> int:
 	if t == GameData.Team.NEUTRAL or not match_config.has("seats"): return t
@@ -970,6 +971,7 @@ func _process(delta: float) -> void:
 	if match_ended or team_state.is_empty():
 		return
 	elapsed_time += delta
+	if weather.enabled: weather.update(self)
 	animation_bounds = fx._visible_rect(105.0)
 	animation_bounds.size.x -= RTSCamera.SIDEBAR_WIDTH / camera.zoom.x
 	unit_layer.refresh()
@@ -1026,6 +1028,10 @@ func _inside_shroud(pos: Vector2, zones: Array) -> bool:
 	return false
 
 func _update_fog() -> void:
+	if weather.kind == weather.NIGHT:
+		weather.radar.clear()
+		for t in team_state:
+			if is_radar_online(t): weather.radar[t] = true
 	var satellite := false
 	var zones := []
 	var prev_warn_count := _sensor_warnings.size()

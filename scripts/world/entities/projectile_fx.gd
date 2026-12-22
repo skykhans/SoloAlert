@@ -51,7 +51,7 @@ func _ready() -> void:
 	_build_impact_textures()
 	_weather.z_as_relative = false
 	_weather.z_index = 41
-	_weather.draw.connect(func(): FXRenderer.draw_weather(_weather, Profile.option("weather", 0), world_ref.elapsed_time))
+	_weather.draw.connect(func(): FXRenderer.draw_weather(_weather, _sky(), world_ref.elapsed_time))
 	add_child(_weather)
 	_scars.z_as_relative = false
 	_scars.z_index = world_ref.ground_entities.z_index - 2
@@ -195,7 +195,7 @@ func spawn_projectile(from_pos: Vector2, target: EntityBase, target_pos: Vector2
 	if attacker_ref is Unit and attacker_ref.entity_id == "weishi":
 		shot.deck_offset = Vector2.UP * 22.0
 		shot.pos += shot.deck_offset
-	elif attacker_ref is Unit and (attacker_ref.entity_id == "missile_ship" or attacker_ref.entity_id == "aa_cruiser" or (attacker_ref.entity_id == "cutter" and proj_type == "shell")):
+	elif attacker_ref is Unit and (attacker_ref.entity_id == "missile_ship" or attacker_ref.entity_id == "aa_cruiser" or (attacker_ref.entity_id in ["cutter", "type055"] and proj_type == "shell")):
 		var muzzle: Vector2 = attacker_ref.deck_muzzle(from_pos)
 		shot.deck_offset = muzzle - from_pos
 		if attacker_ref.visible:
@@ -232,6 +232,9 @@ func launch_sortie(carrier: Unit, start: Vector2, target: EntityBase, goal: Vect
 		plane.jet = SpriteAtlas.get_unit_hull("j35" if plane.stealth else "wing", carrier.faction)
 	plane.update_pose()
 	plane.update_visibility()
+	if carrier._deck != null:
+		carrier._deck_count -= 1
+		carrier._deck.queue_redraw()
 	planes.append(plane)
 	add_child(plane)
 	return plane
@@ -259,6 +262,9 @@ func remove_sortie(carrier: Unit) -> void:
 		if plane.carrier == carrier: _remove_plane(plane)
 
 func _remove_plane(plane: DeckPlane) -> void:
+	if is_instance_valid(plane.carrier) and plane.carrier._deck != null:
+		plane.carrier._deck_count += 1
+		plane.carrier._deck.queue_redraw()
 	plane.hide()
 	plane.queue_free()
 	planes.erase(plane)
@@ -321,6 +327,7 @@ func _intercept_one(defender: EntityBase, weapon: Dictionary) -> bool:
 		_remove_projectile_at(proj_idx)
 	spawn_beam(launch, hit, Color("ffd48a"), 2.0)
 	spawn_explosion(hit, 12.0, false, true)
+	_spawn_shards(hit, launch.angle_to_point(hit))
 	return true
 
 func spawn_beam(from_pos: Vector2, to_pos: Vector2, color: Color, width: float = 3.0, duration := 0.22) -> void:
@@ -370,7 +377,7 @@ func _over_water(pos: Vector2) -> bool:
 
 func cannon_blast(muzzle: Vector2, direction: Vector2, height: float, heavy: bool) -> void:
 	if not _visible_rect().has_point(muzzle): return
-	_spawn_burst(muzzle + Vector2.UP * height, 28 if heavy else 19, 0.14, false)
+	_spawn_burst(muzzle + Vector2.UP * height, 46 if heavy else 19, 0.24 if heavy else 0.14, false, heavy)
 	spawn_smoke(muzzle + Vector2.UP * height + direction * 6.0, false, false, 6.0 if heavy else 4.0, 0.56)
 	_smokes.back().vel += direction * 28.0
 	if _tracks.size() >= 318: return
@@ -379,7 +386,7 @@ func cannon_blast(muzzle: Vector2, direction: Vector2, height: float, heavy: boo
 		_tracks.append({"pos":muzzle, "dust":spread, "life":0.46, "heavy":false})
 
 func brake_dust(pos: Vector2, axis: Vector2) -> void:
-	if _tracks.size() >= 318 or not _visible_rect().has_point(pos) or _over_water(pos): return
+	if _tracks.size() >= 318 or _over_water(pos): return
 	for side in [-1, 1]:
 		var outward := axis.orthogonal() * float(side)
 		_tracks.append({"pos":pos + outward * 8, "dust":outward * 19.0 + axis * 12, "life":0.46, "heavy":false})
@@ -388,10 +395,11 @@ func leave_tracks(start: Vector2, end: Vector2, heavy := true) -> void:
 	if not _visible_rect().has_point(end): return
 	var tile := world_ref.battle_map.get_tile(world_ref.battle_map.world_to_cell(end))
 	var snow := tile == GameData.TileType.SNOW or world_ref.battle_map.map_id in ["frostfall", "polar_sound"] and tile == GameData.TileType.GRASS
+	var mud := tile == GameData.TileType.MARSH or (tile == GameData.TileType.DIRT and _sky() == world_ref.weather.RAIN)
 	var duration := 10.0 if snow else (7.0 if heavy and tile == GameData.TileType.GRASS else (3.0 if heavy else 0.46))
 	if _tracks.size() >= 512: _tracks.pop_front()
 	_tracks.append({"pos":start, "end":end, "offset":start.direction_to(end).orthogonal() * 8.0,
-		"heavy":heavy or snow, "snow":snow, "life":duration, "duration":duration})
+		"heavy":heavy or snow, "snow":snow, "mud":mud, "life":duration, "duration":duration})
 
 func fallen_tree(pos: Vector2, blast: Vector2) -> void:
 	if _wrecks.size() >= 48: return
@@ -402,9 +410,9 @@ func naval_blast(muzzle: Vector2, axis: Vector2) -> void:
 	if not _visible_rect().has_point(muzzle): return
 	_spawn_burst(muzzle, 42.0, 0.19, false)
 	_spawn_burst(muzzle + axis * 14.0, 54.0, 0.62, true)
-	for side in [-1.0, 1.0]:
-		spawn_smoke(muzzle, false, false, 7.0, 0.9)
-		_smokes.back().vel += axis.rotated(side * 0.36) * 44.0
+	for i in 4:
+		spawn_smoke(muzzle + axis * (i * 4), false, false, 10.0 - i * 0.7, 1.2 - i * 0.12)
+		_smokes.back().vel += axis.rotated((i % 2 - 0.5) * 0.48) * (20.0 + 12.0 * i)
 
 func transfer_ore(start: Vector2, end: Vector2, gem := false) -> void:
 	_transfers.append({"pos":start, "end":end, "gem":gem, "life":Unit.UNLOAD_SECONDS})
@@ -420,11 +428,14 @@ func phase_shift(u: Unit, departure: Vector2, arrival: Vector2) -> void:
 			"scale":Vector2(-1 if sprite.flip_h else 1, 1) * u._hull_scale, "life":0.42})
 
 func armor_hit(unit: Unit, impact: Vector2) -> void:
+	_spawn_shards(impact, unit.hp * 0.35)
+
+func _spawn_shards(impact: Vector2, phase: float) -> void:
 	if _sparks.size() >= MAX_POOL or not world_ref.animation_bounds.has_point(impact): return
 	var spark: Dictionary = _spark_pool.pop_back() if not _spark_pool.is_empty() else {}
 	spark.pos = impact
 	spark.life = 0.37
-	spark.phase = unit.hp * 0.35
+	spark.phase = phase
 	_sparks.append(spark)
 
 func finish_work(unit: Unit, point: Vector2, repair: bool) -> void:
@@ -487,14 +498,20 @@ func _impact(pos: Vector2, strength: float, global_event := false) -> void:
 	AudioSynth.play_at(world_ref, "rumble", pos, linear_to_db(proximity) - 5, 0.04, global_event)
 
 func _scar(pos: Vector2, radius: float) -> void:
-	_craters.append({"pos":pos, "radius":radius})
+	for mark in _craters:
+		if pos.distance_squared_to(mark.pos) > maxf(radius, mark.radius) ** 2: continue
+		mark.burn = mini(5, mark.burn + 1)
+		mark.radius = minf(54.0, maxf(mark.radius, radius) + radius * 0.18)
+		_scars.queue_redraw()
+		return
+	_craters.append({"pos":pos, "radius":radius, "burn":0})
 	if _craters.size() > 192: _craters.pop_front()
 	_scars.queue_redraw()
 
 func _draw_scars() -> void:
 	for mark in _craters:
 		var size := Vector2.ONE * float(mark.radius) * 3.2
-		_scars.draw_texture_rect(_crater_tex, Rect2(mark.pos - size * 0.5, size), false)
+		_scars.draw_texture_rect(_crater_tex, Rect2(mark.pos - size * 0.5, size), false, Color.WHITE.lerp(Color("34271c"), mark.burn * 0.18))
 
 func spawn_explosion(pos: Vector2, radius: float, leave_crater: bool = false, airborne: bool = false) -> void:
 	AudioSynth.play_at(world_ref, "explosion", pos, -4.0 if radius < 28.0 else 0.0)
@@ -573,8 +590,11 @@ func launch_weather_storm(target_pos: Vector2, attacker_team: int) -> void:
 	})
 	spawn_popup(target_pos, tr("WARNING_STORM"), Color(0.45, 0.85, 1.0))
 
+func _sky() -> int:
+	return world_ref.weather.kind if world_ref.weather.enabled else Profile.option("weather", 0)
+
 func _process(delta: float) -> void:
-	_weather.visible = Profile.option("weather", 0) != 0
+	_weather.visible = _sky() != 0
 	if _weather.visible: _weather.queue_redraw()
 	if not _falling.is_empty(): _update_falling(delta)
 	if not planes.is_empty() or not _projectiles.is_empty():

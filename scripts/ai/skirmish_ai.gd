@@ -40,6 +40,7 @@ var _dock_retry := 0.0
 var _crossing := {}
 var _crossing_retry := 0.0
 var _offensive := {}
+var _assault := {}
 var _sightings := {}
 var _attack_cd: float = 0.0
 var _expansion_target: Vector2 = Vector2.ZERO
@@ -156,7 +157,7 @@ func _tick_ai() -> void:
 	_tactical.coordinate_army()
 
 func _remember_composition() -> void:
-	var counts := {"air": 0, "armor": 0, "infantry": 0}
+	var counts := {"air": 0, "armor": 0, "infantry": 0, "carrier": 0, "fort": 0}
 	refineries.clear()
 	generators.clear()
 	defenses.clear()
@@ -164,8 +165,11 @@ func _remember_composition() -> void:
 		if contact is Building:
 			if contact.entity_id == "refinery": refineries[contact.team] = refineries.get(contact.team, 0) + 1
 			if contact.entity_id in ["power_plant", "nuclear_reactor"]: generators.append(contact)
-			if contact._has_weapon and not contact._is_aa_intercept: defenses.append(contact)
+			if contact._has_weapon:
+				counts.fort += 1
+				if not contact._is_aa_intercept: defenses.append(contact)
 			continue
+		if contact.entity_id in ["carrier", "hainan"]: counts.carrier += 1
 		if not contact is Unit or contact._is_naval or contact.can_harvest: continue
 		if contact.is_air: counts.air += 1
 		elif contact.is_infantry: counts.infantry += 1
@@ -188,6 +192,7 @@ func forget_intel() -> void:
 	ahead = false
 	_sightings.clear()
 	_offensive.clear()
+	_assault.clear()
 	_known_bases.clear()
 	_memory_time = 0.0
 	_last_seen = Vector2.ZERO
@@ -237,7 +242,7 @@ func _observe_buildings(my_side: int, observers: PackedVector3Array, unrestricte
 		if b._side == my_side:
 			if b.entity_id == "spy_satellite" and world_ref.has_sufficient_power(b.team):
 				unrestricted = true
-			var r: float = float(b.sight_range) * ts_f
+			var r: float = float(world_ref.weather.sight(b, b.sight_range)) * ts_f
 			observers.append(Vector3(b.position.x, b.position.y, r * r))
 		elif b.team != GameData.Team.NEUTRAL:
 			enemy_bldgs.append(b)
