@@ -435,6 +435,7 @@ func _build_readouts(readouts: MarginContainer) -> void:
 	_tooltip_label.hide()
 
 func _switch_tab(tab_id: String, reset := false) -> void:
+	if not reset and _tab_buttons[tab_id].disabled: return
 	if reset:
 		_vehicle_track = "vehicle"
 		for page in _pages.values():
@@ -445,10 +446,6 @@ func _switch_tab(tab_id: String, reset := false) -> void:
 		UITheme.reveal_panel(_pages[tab_id].grid)
 	_tooltip_label.hide()
 	active_tab = tab_id
-	_vehicle_groups.visible = active_tab == "vehicle"
-	for tab in _tab_buttons:
-		_tab_buttons[tab].button_pressed = tab == active_tab
-		_pages[tab].scroll.visible = tab == active_tab
 	_refresh_hud()
 
 func _rebuild_grid_slots(roster: Dictionary) -> void:
@@ -561,6 +558,10 @@ func _on_match_finished(victory: bool, summary: Dictionary) -> void:
 	_eliminations.offset_right = 0
 	_end_overlay.present(victory, summary)
 
+func _power_status(team: int, remaining: float) -> String:
+	if not world_ref.has_sufficient_power(team): return tr("HUD_OFFLINE")
+	return tr("HUD_CHARGING") if remaining > 0 else tr("HUD_READY")
+
 func _refresh_hud() -> void:
 	if world_ref == null or world_ref.team_state.is_empty():
 		return
@@ -579,10 +580,7 @@ func _refresh_hud() -> void:
 		var powers: Dictionary = world_ref.team_state[enemy].power_timers
 		var entries := PackedStringArray()
 		for id in powers:
-			var left := ceili(powers[id])
-			var state := "%02d:%02d" % [left / 60, left % 60] if left > 0 else tr("HUD_READY")
-			if not world_ref.has_sufficient_power(enemy): state = tr("HUD_OFFLINE")
-			entries.append(tr("HUD_ENEMY_TIMER") % [enemy, GameData.BUILDINGS[id].name, state])
+			entries.append(tr("HUD_ENEMY_POWER") % [enemy, GameData.BUILDINGS[id].name, _power_status(enemy, powers[id])])
 			if entries.size() == 2:
 				threats.append("   ".join(entries))
 				entries.clear()
@@ -595,11 +593,9 @@ func _refresh_hud() -> void:
 		var button: Button = _power_buttons[id]
 		button.visible = id in timers
 		if not button.visible: continue
-		var rem := ceili(timers[id])
 		var label: String = GameData.BUILDINGS[id].name
 		UITheme.set_button_disabled(button, not world_ref.power_ready(t, id))
-		var state := "%02d:%02d" % [rem / 60, rem % 60] if rem > 0 else tr("HUD_READY")
-		if not world_ref.has_sufficient_power(t): state = tr("HUD_OFFLINE")
+		var state := _power_status(t, timers[id])
 		button.tooltip_text = label + " · " + state
 		button.text = label.left(2) + ("\n" if timers.size() > 2 else " ") + state
 
@@ -613,7 +609,9 @@ func _refresh_hud() -> void:
 		_pow_cons = new_cons
 		_power_meter.queue_redraw()
 
-	BuildSidebar.refresh_slots(self)
+	BuildSidebar.refresh_tabs(self)
+	if not _tab_buttons[active_tab].disabled:
+		BuildSidebar.refresh_slots(self)
 	_refresh_selection_panel()
 
 func _refresh_selection_panel() -> void:
@@ -642,7 +640,7 @@ func _refresh_selection_panel() -> void:
 		if count == 0: continue
 		var ratio := hp / total
 		button.text = "%d ×%d" % [number, count]
-		button.tooltip_text = tr("HUD_GROUP_STRENGTH") % [number, count, roundi(ratio * 100)]
+		button.tooltip_text = tr("HUD_GROUP_STRENGTH") % [number, count, ceili(hp), int(total)]
 		var bar: ColorRect = _groups[number][1]
 		bar.anchor_right = ratio
 		bar.color = Color("ef684b") if ratio < 0.35 else (Color("ffbf4b") if ratio < 0.65 else Color("7bd784"))

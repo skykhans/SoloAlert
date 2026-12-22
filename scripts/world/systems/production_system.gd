@@ -366,15 +366,6 @@ func order_speed(t: int, track: String, entry: Dictionary) -> float:
 	var origin: String = "both" if entry.id in world.team_state[t].stolen_plans else entry.faction
 	return production_speed(t, world.count_building_type(t, producer, origin))
 
-func completion_times(t: int, track: String) -> Dictionary:
-	var estimates := {}
-	var seconds := 0.0
-	for entry in get_queue(t, track):
-		if entry.paused or (entry.paid < entry.cost and world.get_credits(t) == 0): break
-		seconds += (1.0 - entry.progress) * maxf(0.5, entry.duration) / order_speed(t, track, entry)
-		if not estimates.has(entry.id): estimates[entry.id] = ceili(seconds)
-	return estimates
-
 func process_queues(delta: float) -> void:
 	for t in world.team_state:
 		var state: Dictionary = world.team_state[t]

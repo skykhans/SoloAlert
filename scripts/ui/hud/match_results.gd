@@ -205,8 +205,9 @@ func present(victory: bool, summary: Dictionary) -> void:
 	subtitle.text = "DRAW" if draw_match else "VICTORY" if victory else "DEFEAT"
 	subtitle.add_theme_color_override("font_color", _accent)
 	_badge.queue_redraw()
-	_backdrop.texture = load("res://art/armored_sunset.png")
-	_backdrop.self_modulate = Color.WHITE if victory else Color("8d99a7")
+	var scene := "armored_sunset" if draw_match else "victory" if victory else "defeat"
+	_backdrop.texture = load("res://art/%s.png" % scene)
+	_backdrop.self_modulate = Color("8d99a7") if draw_match else Color.WHITE
 	_embers.position = Vector2(size.x * 0.2, size.y)
 	_embers.emission_rect_extents = Vector2(size.x * 0.22, 35)
 	_embers.emitting = victory

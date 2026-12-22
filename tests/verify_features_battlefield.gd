@@ -57,10 +57,9 @@ func verify_field_commands() -> void:
 	tank.issue(Unit.OrderMode.GUARD, center + Vector2(60,0), true)
 	check(tank.stance == Unit.Stance.HOLD and tank.orders[0].mode == Unit.OrderMode.GUARD, "Queued post does not change the preceding stance")
 	tank._fire_cd = 0.6
-	tank._last_reload = 1.2
 	check(w.save_match() and w.load_match(), "Reload a queued guard post")
 	tank = w.selected_entities[0]
-	check(tank.orders[0].mode == Unit.OrderMode.GUARD and tank.orders[0].value == center + Vector2(60,0) and SelectionInspector.assignment(tank).contains("50%"), "Guard location and reload progress survive save and load")
+	check(tank.orders[0].mode == Unit.OrderMode.GUARD and tank.orders[0].value == center + Vector2(60,0) and is_equal_approx(tank._fire_cd, 0.6) and SelectionInspector.assignment(tank).contains("装填中"), "Guard location and reload state survive save and load")
 	tank.order_mode = Unit.OrderMode.IDLE
 	tank._resume_orders(0.03)
 	check(tank.stance == Unit.Stance.GUARD, "Guard stance starts when the queued command runs")
@@ -69,12 +68,14 @@ func verify_field_commands() -> void:
 	tank.hp -= 10
 	w.commands.cycle_attention(false)
 	check(w.selected_entities == [tank], "Locate a damaged unit")
+	w.place_building(0, "power_plant", FIELD + Vector2i(-10, -6), true)
 	w.place_building(0, "barracks", FIELD + Vector2i(-6, -6), true)
 	check(w.enqueue_item(0, "gi") and w.enqueue_item(0, "engineer"), "Queue two distinct units")
-	var times := w.production.completion_times(0, "infantry")
-	check(times.has("engineer") and times.engineer > times.gi, "ETA includes orders ahead on the production line")
-	w.get_queue(0, "infantry")[0].paused = true
-	check(w.production.completion_times(0, "infantry").is_empty(), "A paused queue does not promise an ETA")
+	press_key(KEY_E)
+	hud._refresh_hud()
+	for slot in hud._item_slots:
+		if slot.id in ["gi", "engineer"]:
+			check(slot.badge.text == ("" if slot.id == "gi" else "x1") and not slot.has("eta"), "Only queued counts appear on " + slot.id)
 	await get_tree().process_frame
 
 func verify_force_clearance() -> void:
@@ -133,9 +134,8 @@ func verify_targeting_and_recovery() -> void:
 	tank._physics_process(0.1)
 	check(tank.target_entity == enemy and tank.leader == miner and tank.order_mode == Unit.OrderMode.FOLLOW, "Ground escort engages an attacker without abandoning the miner")
 	tank._fire_cd = 0.5
-	tank._last_reload = 1.0
 	var info := SelectionInspector.assignment(tank)
-	check(info.contains(enemy.display_name) and info.contains("50%"), "Inspector includes live enemy name and reload fraction")
+	check(info.contains(enemy.display_name) and info.ends_with("装填中") and "%" not in info, "Inspector includes enemy name and plain reload status")
 	enemy.hide()
 	check(not SelectionInspector.assignment(tank).contains(enemy.display_name), "Inspector conceals a lost target")
 	enemy.show()

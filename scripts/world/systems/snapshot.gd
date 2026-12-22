@@ -4,7 +4,7 @@ const VERSION := 9
 const COMMON := ["passengers", "iron_curtain_timer", "chrono_slow_timer", "_fire_cd", "_turret_angle"]
 const STRUCTURE := COMMON + ["reinforce_group", "oil_timer", "_smoke_timer", "_build_flash", "_repair_credit"]
 const MOBILE := COMMON + ["priority", "maneuver", "stance", "offensive_start", "focus_armor", "_prone", "unsafe_ore", "avoid_until", "air_slot", "fuel", "landed", "returning", "is_air", "air_altitude", "z_index", "pace", "patrol_end", "target_ore_cell", "target_bridge_id", "_harvest_tick", "_unload_tick", "unload_since", "path", "path_idx",
-	"_path_goal", "_repath_timer", "_blink_cd", "_scan_timer", "_last_reload", "_cloak_idle_time", "cloaked", "_hull_angle", "_burst_delay",
+	"_path_goal", "_repath_timer", "_blink_cd", "_scan_timer", "_cloak_idle_time", "cloaked", "_hull_angle", "_burst_delay",
 	"parasite_team", "parasite_faction", "parasite_hp", "parasite_rank", "parasite_xp", "_parasite_tick"]
 const WORLD := ["base_alerts", "rally_ping", "rally_seconds", "spectating", "formation_locked", "formation", "last_alert_pos", "alert_ping_timer", "_alert_notify_cd", "_low_power_warned", "_victory_timer", "_fog_timer"]
 const EVENTS := ["crates", "next_drop", "tick_left"]
@@ -38,7 +38,6 @@ static func _mobile_state(u: Unit) -> Dictionary:
 	if u.iron_curtain_timer > 0.0: state.iron_curtain_timer = u.iron_curtain_timer
 	if u.chrono_slow_timer > 0.0: state.chrono_slow_timer = u.chrono_slow_timer
 	if u._burst_delay > 0.0: state._burst_delay = u._burst_delay
-	if u._fire_cd > 0 and u._last_reload > 0: state._last_reload = u._last_reload
 	if u._blink_cd > 0.0: state._blink_cd = u._blink_cd
 	if u.target_bridge_id >= 0: state.target_bridge_id = u.target_bridge_id
 	if u.can_cloak or u.cloaked:

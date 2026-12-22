@@ -20,10 +20,8 @@ static func assignment(u: Unit) -> String:
 	var target := u.target_entity
 	if is_instance_valid(target) and target.is_alive and target.visible and not u.world_ref.allied(target.team, u.team) and u.world_ref.spotted(target, u.team):
 		task += "  ▸  " + target.display_name
-	if u._aw_valid:
-		var duration := u._last_reload if u._last_reload > 0.0 else u._aw_cooldown * u._vet_cd_mult
-		var loaded := clampi(floori(100.0 * (1.0 - u._fire_cd / duration)), 0, 100)
-		task += u.tr("TASK_RELOAD") % loaded
+	if u._aw_valid and u._fire_cd > 0.0 and not u._is_wing:
+		task += "   ·   " + u.tr("SELECTION_RELOAD")
 	return task
 
 static func refresh(world_ref: BattleWorld, title_lbl: Label, detail_lbl: Label, deploy_btn: Button) -> bool:
@@ -54,7 +52,7 @@ static func _refresh_single(world_ref: BattleWorld, e: EntityBase, title_lbl: La
 	title_lbl.text = summary(world_ref, e)
 	if not e.demolition.is_empty():
 		var action := world_ref.tr("SELECTION_DEFUSE_ENGINEER") if e.is_building() else world_ref.tr("SELECTION_DEFUSE_REPAIR")
-		detail_lbl.text = world_ref.tr("SELECTION_BOMB_TIMER") % [e.demolition.left, action]
+		detail_lbl.text = world_ref.tr("SELECTION_BOMB") % action
 		deploy_btn.disabled = true
 	elif e.is_unit():
 		_refresh_unit(world_ref, e as Unit, detail_lbl, deploy_btn)
@@ -88,7 +86,7 @@ static func _refresh_unit(world_ref: BattleWorld, u: Unit, detail_lbl: Label, de
 	if u.controlled_unit != null:
 		detail_lbl.text = world_ref.tr("SELECTION_CONTROLLED") % u.controlled_unit.display_name
 	elif u.chrono_primed:
-		detail_lbl.text = world_ref.tr("SELECTION_FROZEN") if u.chrono_lock > 0.0 else world_ref.tr("SELECTION_MARKED") % u.chrono_slow_timer
+		detail_lbl.text = world_ref.tr("SELECTION_FROZEN") if u.chrono_lock > 0.0 else world_ref.tr("SELECTION_MARKED")
 	elif u.chrono_lock > 0.0:
 		detail_lbl.text = world_ref.tr("SELECTION_THAW")
 	elif u.controller != null:
@@ -97,7 +95,7 @@ static func _refresh_unit(world_ref: BattleWorld, u: Unit, detail_lbl: Label, de
 		detail_lbl.text = world_ref.tr("SELECTION_PARACHUTE")
 	elif u.order_mode == Unit.OrderMode.SERVICE and is_instance_valid(u.target_entity):
 		var working := u.position.distance_to(u.target_entity.position) <= EntityBase.Logistics.VEHICLE_RANGE
-		detail_lbl.text = world_ref.tr("SELECTION_SERVICE") % [world_ref.tr("SELECTION_REPAIR") if working else world_ref.tr("SELECTION_FOLLOW_TARGET"), u.target_entity.display_name, ceili(u.target_entity.get_hp_ratio() * 100)]
+		detail_lbl.text = world_ref.tr("SELECTION_SERVICE") % [world_ref.tr("SELECTION_REPAIR") if working else world_ref.tr("SELECTION_FOLLOW_TARGET"), u.target_entity.display_name, ceili(u.target_entity.hp), int(u.target_entity.max_hp)]
 	elif u.order_mode == Unit.OrderMode.SEEK_SERVICE and is_instance_valid(u.target_entity):
 		var arrived := EntityBase.Logistics.at_facility(u.target_entity, u)
 		var activity := world_ref.tr("SELECTION_HEALING") if u.is_infantry else world_ref.tr("SELECTION_SERVICING")
@@ -143,7 +141,8 @@ static func _refresh_unit(world_ref: BattleWorld, u: Unit, detail_lbl: Label, de
 		detail_lbl.text = world_ref.tr("SELECTION_MOUNT") % [rider_name, mount]
 	elif u._is_wing:
 		var phase := (world_ref.tr("SELECTION_STANDBY") if u.ready_for_orders() else world_ref.tr("SELECTION_REFUEL")) if u.landed else (world_ref.tr("SELECTION_RETURN") if u.returning else world_ref.tr("SELECTION_STEALTH" if u.cloaked else "SELECTION_FLIGHT"))
-		detail_lbl.text = world_ref.tr("SELECTION_FUEL") % [phase, u.fuel, world_ref.tr("SELECTION_ARMED") if u._fire_cd <= 0.0 else (world_ref.tr("SELECTION_RELOAD") % u._fire_cd if u.landed else world_ref.tr("SELECTION_FIRED"))]
+		var armament := world_ref.tr("SELECTION_ARMED") if u._fire_cd <= 0.0 else world_ref.tr("SELECTION_RELOAD" if u.landed else "SELECTION_FIRED")
+		detail_lbl.text = phase + " · " + armament
 		if not u.has_air_slot(): detail_lbl.text += world_ref.tr("SELECTION_NO_SLOT")
 		elif u.landed and not u.ready_for_orders() and not u.airfield.is_powered(): detail_lbl.text += world_ref.tr("SELECTION_POWER_STOP")
 		elif not u.landed and not u.returning: detail_lbl.text += world_ref.tr("SELECTION_RETURN_HINT")
@@ -160,10 +159,10 @@ static func _refresh_unit(world_ref: BattleWorld, u: Unit, detail_lbl: Label, de
 	elif u.can_cloak:
 		detail_lbl.text = world_ref.tr("SELECTION_STATE") % [world_ref.tr("SELECTION_CAMOUFLAGED") if u.cloaked else world_ref.tr("SELECTION_VISIBLE"), str(u.def_data.get("desc", ""))]
 	elif u.can_chrono_blink:
-		var cd_txt: String = world_ref.tr("HUD_READY") if u._blink_cd <= 0.0 else (world_ref.tr("SELECTION_COOLDOWN") % u._blink_cd)
+		var cd_txt := world_ref.tr("HUD_READY" if u._blink_cd <= 0.0 else "SELECTION_COOLDOWN")
 		detail_lbl.text = world_ref.tr("SELECTION_BLINK") % [cd_txt, str(u.def_data.get("desc", ""))]
 	elif u.entity_id == "tanya":
-		var c4_txt: String = world_ref.tr("HUD_READY") if u._fire_cd <= 0.0 else (world_ref.tr("SELECTION_COOLDOWN") % u._fire_cd)
+		var c4_txt := world_ref.tr("HUD_READY" if u._fire_cd <= 0.0 else "SELECTION_COOLDOWN")
 		detail_lbl.text = world_ref.tr("SELECTION_C4") % [c4_txt, str(u.def_data.get("desc", ""))]
 	else:
 		detail_lbl.text = str(u.def_data.get("desc", ""))
@@ -189,7 +188,7 @@ static func _refresh_building(world_ref: BattleWorld, b: Building, title_lbl: La
 		detail_lbl.text = "%s · %s" % [operation, status]
 	elif b.entity_id == "airstrip" and b.team == GameData.Team.PLAYER:
 		deploy_btn.disabled = b.drop_left > 0
-		detail_lbl.text = world_ref.tr("SELECTION_DROP_TIMER") % ceili(b.drop_left) if b.drop_left > 0 else world_ref.tr("SELECTION_DROP_READY") % [Profile.key_name(KEY_D), b.def_data.squad_size]
+		detail_lbl.text = world_ref.tr("SELECTION_DROP_CHARGING") if b.drop_left > 0 else world_ref.tr("SELECTION_DROP_READY") % [Profile.key_name(KEY_D), b.def_data.squad_size]
 	elif b.entity_id == "refinery" and b.team == GameData.Team.PLAYER:
 		var trucks := b.unload_queue()
 		detail_lbl.text = world_ref.tr("SELECTION_REFINERY_IDLE") if trucks.is_empty() else world_ref.tr("SELECTION_UNLOADING") % [trucks[0].cargo, trucks.size() - 1]
@@ -199,11 +198,11 @@ static func _refresh_building(world_ref: BattleWorld, b: Building, title_lbl: La
 		if b.offers_drop():
 			deploy_btn.disabled = not b.drop_ready()
 			if b.is_powered():
-				detail_lbl.text += world_ref.tr("SELECTION_DROP_KEY") % Profile.key_name(KEY_D) if b.drop_ready() else world_ref.tr("SELECTION_DROP_REMAINING") % ceili(b.drop_remaining())
+				detail_lbl.text += world_ref.tr("SELECTION_DROP_KEY") % Profile.key_name(KEY_D) if b.drop_ready() else " · " + world_ref.tr("SELECTION_DROP_CHARGING")
 	elif b.team == GameData.Team.PLAYER and _POWERED_TECH.has(b.entity_id):
 		detail_lbl.text = b.def_data.desc if b.is_powered() else world_ref.tr("SELECTION_POWER_REQUIRED")
 		if b.entity_id == "ore_purifier" and b.is_powered():
-			detail_lbl.text = world_ref.tr("SELECTION_BONUS") % [roundi(b.def_data.ore_bonus * 100), world_ref.team_state[0].stats.get("ore_bonus", 0)]
+			detail_lbl.text = world_ref.tr("SELECTION_BONUS") % world_ref.team_state[0].stats.get("ore_bonus", 0)
 		if b.entity_id == "cloning_center" and b.is_powered(): detail_lbl.text = world_ref.tr("SELECTION_CLONING")
 		if b.entity_id == "sensor" and b.is_powered(): detail_lbl.text = world_ref.tr("SELECTION_SENSOR") % world_ref.incoming_orders(b).size()
 	elif b.entity_id == "tesla_coil" and b.team == 0:

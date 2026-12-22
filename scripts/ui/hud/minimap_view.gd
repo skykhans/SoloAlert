@@ -11,9 +11,9 @@ static func terrain_colors(map_id: String) -> Array[Color]:
 		Color("fa5622"), palette[2]]
 
 const _UNEXPLORED_COLOR := Color(0.025, 0.035, 0.048)
+const _OUTLINE := Color("040b13")
 
 var _color_lut := PackedInt32Array()
-static var _unit_dot_colors: PackedColorArray = PackedColorArray()
 
 var world_ref: BattleWorld = null
 var _map_img: Image
@@ -33,19 +33,18 @@ func _build_luts(map_id: String) -> void:
 	_color_lut.resize(3 * tile_count)
 	var unexp := _UNEXPLORED_COLOR.to_abgr32()
 	for t in range(tile_count):
-		var base: Color = colors[t]
+		var base: Color = colors[t].darkened(0.31)
+		if t == GameData.TileType.ORE: base = Color("d99525")
+		if t == GameData.TileType.GEM: base = Color("cb64da")
 		_color_lut[t] = unexp
 		_color_lut[tile_count + t] = base.darkened(0.48).to_abgr32()
 		_color_lut[2 * tile_count + t] = base.to_abgr32()
-	_unit_dot_colors.resize(GameData.COLORS.size())
-	for i in range(GameData.COLORS.size()):
-		_unit_dot_colors[i] = (GameData.COLORS[i] as Color).lightened(0.28)
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_PAUSABLE
 	custom_minimum_size = Vector2(224, 212)
 	clip_contents = true
-	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	mouse_filter = Control.MOUSE_FILTER_STOP
 
 func set_world(w: BattleWorld) -> void:
@@ -146,6 +145,15 @@ func _refresh_pixels(force := false) -> void:
 		var vis_off: int = 2 * stride
 		for i in range(total):
 			_pixels.encode_u32(i << 2, lut[vis_off + grid[i]])
+	# Dither deposits only, preserving the visibility of each cell.
+	for cell: Vector2i in bmap.ore_amounts:
+		if (cell.x + cell.y) % 2 == 0: continue
+		var idx := cell.y * w + cell.x
+		var visibility := fog_state[idx] if fog_on else 2
+		if visibility == 0: continue
+		var shade := Color("744417") if grid[idx] == GameData.TileType.ORE else Color("642970")
+		if visibility == 1: shade = shade.darkened(0.48)
+		_pixels.encode_u32(idx << 2, shade.to_abgr32())
 	_map_img.set_data(w, h, false, Image.FORMAT_RGBA8, _pixels)
 	_map_tex.update(_map_img)
 
@@ -174,9 +182,9 @@ func _draw() -> void:
 		var source: String = GameData.BUILDINGS[GameData.FACTIONS[world_ref.get_team_faction(0)].radar].name
 		var hint := tr("RADAR_LOW_POWER") if world_ref.has_tech_requirements(0, ["radar"]) else tr("RADAR_BUILD") % source
 		if world_ref.team_state[0].blackout > 0.0:
-			hint = tr("RADAR_BLACKOUT") % ceili(world_ref.team_state[0].blackout)
+			hint = tr("RADAR_BLACKOUT")
 		elif world_ref.team_state[0].radar_jam > 0.0:
-			hint = tr("RADAR_JAMMED") % ceili(world_ref.team_state[0].radar_jam)
+			hint = tr("RADAR_JAMMED")
 		draw_string(UITheme.FONT, Vector2(12, center.y + 52), hint, HORIZONTAL_ALIGNMENT_CENTER, size.x - 24, 12, Color(0.65, 0.72, 0.78))
 		draw_rect(Rect2(Vector2.ZERO, size), Color("436664"), false, 2.0)
 		return
@@ -198,15 +206,16 @@ func _draw() -> void:
 		if not b.is_alive or not b.visible:
 			continue
 		var r := Rect2(
-			Vector2(b.grid_origin.x * tile_sx, b.grid_origin.y * tile_sy),
-			Vector2(maxf(3.0, b.grid_size.x * tile_sx), maxf(3.0, b.grid_size.y * tile_sy))
+			Vector2(b.grid_origin.x * tile_sx, b.grid_origin.y * tile_sy).round(),
+			Vector2(maxf(3.0, b.grid_size.x * tile_sx), maxf(3.0, b.grid_size.y * tile_sy)).round()
 		)
+		if b.entity_id == "con_yard":
+			draw_rect(r.grow(2), Color.WHITE)
+		draw_rect(r.grow(1), _OUTLINE)
 		draw_rect(r, b.get_team_color())
 
 	# Draw units
 	var scale_to_map := Vector2(sx, sy)
-	var dot_colors := _unit_dot_colors
-	var dot_n := dot_colors.size()
 	var battles := {}
 	for u in world_ref.units:
 		if not u.is_alive or not u.visible:
@@ -215,27 +224,35 @@ func _draw() -> void:
 		if (u.cloaked or u._is_submerged or not u.disguise.is_empty()) and u.hidden_from(0):
 			if u.disguise.is_empty(): continue
 			team_idx = int(u.disguise.team)
-		var dot_col: Color = dot_colors[world_ref.color_index(team_idx)] if (team_idx >= 0 and team_idx < dot_n) else u.get_team_color().lightened(0.28)
-		var point := u.position * scale_to_map
+		var dot_col: Color = GameData.COLORS[world_ref.color_index(team_idx)]
+		var point := (u.position * scale_to_map).round()
 		if u._hit_flash > 0.0 and team_idx == u.team:
 			var zone := Vector2i(point / 15.0)
 			if not battles.has(zone): battles[zone] = point
 		if u.is_air:
-			draw_line(point + Vector2(-3, 2), point + Vector2(0, -2), dot_col, 1.6)
-			draw_line(point + Vector2(3, 2), point + Vector2(0, -2), dot_col, 1.6)
+			var wings := PackedVector2Array([point + Vector2(-3, 2), point + Vector2(0, -2), point + Vector2(3, 2)])
+			draw_polyline(wings, _OUTLINE, 4)
+			draw_polyline(wings, dot_col, 2)
 		elif u._is_naval:
-			draw_rect(Rect2(point - Vector2(3, 1), Vector2(6, 2)), dot_col)
+			draw_rect(Rect2(point - Vector2(4, 2), Vector2(9, 5)), _OUTLINE)
+			draw_rect(Rect2(point - Vector2(3, 1), Vector2(7, 3)), dot_col)
 		elif u.is_infantry:
-			draw_circle(point, 1.35, dot_col)
+			draw_circle(point, 2.75, _OUTLINE)
+			draw_circle(point, 1.75, dot_col)
 		elif u.can_harvest:
-			draw_arc(point, 2.5, 0, TAU, 4, dot_col, 1.6)
+			draw_circle(point, 4.5, _OUTLINE)
+			draw_arc(point, 3, 0, TAU, 5, dot_col, 2)
 		else:
+			draw_rect(Rect2(point - Vector2(3, 3), Vector2(6, 6)), _OUTLINE)
 			draw_rect(Rect2(point - Vector2(2, 2), Vector2(4, 4)), dot_col)
 	for center: Vector2 in battles.values():
 		draw_arc(center, 7.0, 0, TAU, 16, Color("ffb04dc4"), 1.6)
 
 	for item in world_ref.events.crates:
-		draw_circle(Vector2(item.pos.x * sx, item.pos.y * sy), 2.5, Color.GOLD)
+		var crate := (Vector2(item.pos) * scale_to_map).round()
+		draw_rect(Rect2(crate - Vector2(3, 3), Vector2(7, 7)), _OUTLINE)
+		draw_rect(Rect2(crate - Vector2(2, 0), Vector2(5, 1)), Color.WHITE)
+		draw_rect(Rect2(crate - Vector2(0, 2), Vector2(1, 5)), Color.WHITE)
 	# Subtle rotating radar scan beam
 	var center := size * 0.5
 	var scan_len: float = size.length() * 0.55

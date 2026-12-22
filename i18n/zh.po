@@ -181,7 +181,7 @@ msgid "CMD_INJURED"
 msgstr "筛选伤兵"
 
 msgid "HUD_GROUP_STRENGTH"
-msgstr "%d 队 · %d 个单位 · 剩余生命 %d%%"
+msgstr "%d 队 · %d 个单位 · 生命 %d/%d"
 
 msgid "HUD_ROOKIE"
 msgstr "新兵"
@@ -318,7 +318,10 @@ msgstr "，右键退出并保留成品"
 msgid "HUD_DEPLOY"
 msgstr "部署  %s"
 
-msgid "HUD_ENEMY_TIMER"
+msgid "HUD_CHARGING"
+msgstr "充能中"
+
+msgid "HUD_ENEMY_POWER"
 msgstr "敌 %d · %s  %s"
 
 msgid "HUD_MUTE"
@@ -769,13 +772,13 @@ msgid "PRODUCTION_TRAINING"
 msgstr "获取训练资料 · 新生产的作战%s从老兵等级开始"
 
 msgid "RADAR_BLACKOUT"
-msgstr "电网遭渗透 · %d 秒"
+msgstr "电网遭渗透"
 
 msgid "RADAR_BUILD"
 msgstr "建造%s并供电"
 
 msgid "RADAR_JAMMED"
-msgstr "雷达受干扰 · %d 秒"
+msgstr "雷达受干扰"
 
 msgid "RADAR_LOW_POWER"
 msgstr "电力不足，请增加供电"
@@ -948,11 +951,11 @@ msgstr "已获取蓝图 · "
 msgid "SELECTION_BOARD_COUNT"
 msgstr " · 登乘 %d"
 
-msgid "SELECTION_BOMB_TIMER"
-msgstr "定时装置 %.1f 秒 · %s"
+msgid "SELECTION_BOMB"
+msgstr "发现定时装置 · %s"
 
 msgid "SELECTION_BONUS"
-msgstr "卸矿增收 %d%% · 本队累计精炼加成 $%d"
+msgstr "本队累计精炼加成 $%d"
 
 msgid "SELECTION_BRIDGE"
 msgstr "正在前往断桥维修点"
@@ -1000,7 +1003,7 @@ msgid "SELECTION_CONTROLLED"
 msgstr "已接管%s · 部署键解除控制"
 
 msgid "SELECTION_COOLDOWN"
-msgstr "冷却 %.1f 秒"
+msgstr "冷却中"
 
 msgid "SELECTION_DEFUSE_ENGINEER"
 msgstr "派工程师拆除"
@@ -1038,11 +1041,8 @@ msgstr " · %s 空降"
 msgid "SELECTION_DROP_READY"
 msgstr "空降就绪 · 按 %s 选择 %d 人落区"
 
-msgid "SELECTION_DROP_REMAINING"
-msgstr " · 空降 %d 秒"
-
-msgid "SELECTION_DROP_TIMER"
-msgstr "空降准备中 · 还需 %d 秒"
+msgid "SELECTION_DROP_CHARGING"
+msgstr "空降准备中"
 
 msgid "SELECTION_ELITE"
 msgstr " [★★★ 精英]"
@@ -1080,9 +1080,6 @@ msgstr "正在跟随"
 msgid "SELECTION_FROZEN"
 msgstr "时空冻结 · 再次命中将被抹除"
 
-msgid "SELECTION_FUEL"
-msgstr "%s · 续航 %d 秒 · %s"
-
 msgid "SELECTION_GARRISON"
 msgstr "驻军"
 
@@ -1117,7 +1114,7 @@ msgid "SELECTION_MARCHING"
 msgstr "机动行军"
 
 msgid "SELECTION_MARKED"
-msgstr "时空标记 %.1f 秒 · 再次命中将被抹除"
+msgstr "时空标记 · 再次命中将被抹除"
 
 msgid "SELECTION_MIND_CONTROL"
 msgstr "受心灵控制 · 离开控制者的视野距离后解除"
@@ -1207,7 +1204,7 @@ msgid "SELECTION_REFUEL"
 msgstr "停机补给"
 
 msgid "SELECTION_RELOAD"
-msgstr "装填 %.1f 秒"
+msgstr "装填中"
 
 msgid "SELECTION_REPACK"
 msgstr "部署键收起基地"
@@ -1240,7 +1237,7 @@ msgid "SELECTION_SQUAD_HINT"
 msgstr "三人协同未生效 · 让另外 2 名己方解放军靠近至 3 格内"
 
 msgid "SELECTION_SERVICE"
-msgstr "%s%s · 目标耐久 %d%%"
+msgstr "%s%s · 目标耐久 %d/%d"
 
 msgid "SELECTION_SERVICE_COUNT"
 msgstr "服务中 %d"
@@ -1565,6 +1562,3 @@ msgstr "撤修"
 
 msgid "TASK_RETURN"
 msgstr "返航"
-
-msgid "TASK_RELOAD"
-msgstr "   ·   装填 %d%%"

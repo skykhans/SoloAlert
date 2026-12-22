@@ -187,7 +187,7 @@ func activate() -> void:
 		"airstrip", "airfield":
 			if team != GameData.Team.PLAYER or not offers_drop(): return
 			if not drop_ready():
-				world_ref.status_message.emit(tr("SELECTION_DROP_TIMER") % ceili(drop_remaining()) if is_powered() else tr("BUILDING_DROP_POWER"), Color.ORANGE)
+				world_ref.status_message.emit(tr("SELECTION_DROP_CHARGING") if is_powered() else tr("BUILDING_DROP_POWER"), Color.ORANGE)
 				return
 			world_ref.set_cursor_mode(BattleWorld.CursorMode.AIRDROP)
 			world_ref.status_message.emit(tr("BUILDING_DROP_TARGET"), Color.SKY_BLUE)

@@ -155,7 +155,6 @@ var _turret_sprite: Sprite2D
 var _turret_rest := Vector2.ZERO
 var _recoil := 0.0
 const BURST_INTERVAL := 0.14
-var _last_reload := 0.0
 var _burst_delay := 0.0
 var _prone := 0.0
 var _stride := 0.0
@@ -1213,8 +1212,7 @@ func _aim_and_fire_pos(aim_pos: Vector2, w: Dictionary, delta: float, target: En
 			if follow_up:
 				base_dmg *= 0.35
 			else:
-				_last_reload = cd * _vet_cd_mult
-				_fire_cd += _last_reload
+				_fire_cd += cd * _vet_cd_mult
 				if vet_rank >= 2 and w.proj_type in ["shell", "dual_shell"] and entity_id in ["grizzly_tank", "rhino_tank", "type99", "apocalypse_tank", "tank_destroyer"]:
 					_burst_delay = BURST_INTERVAL
 			var muzzle: Vector2 = position + Vector2.from_angle(active_ang) * (radius + 2.0)

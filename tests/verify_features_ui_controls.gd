@@ -4,7 +4,9 @@ func run_suite() -> void:
 	await verify_lobby_and_hud()
 	await verify_primary_and_unload()
 	await verify_sidebar()
+	verify_radar_deposits()
 	await verify_building_unlocks()
+	await verify_production_tabs()
 	await verify_vehicle_groups()
 	await verify_portraits()
 	verify_battlefield_cursor()
@@ -524,7 +526,8 @@ func verify_primary_and_unload() -> void:
 	hud._refresh_hud()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	check(hud._power_buttons.chronosphere.is_visible_in_tree() and ":" in hud._power_buttons.chronosphere.text and hud._item_slots.slice(0, 2).map(func(slot): return slot.btn.get_global_rect()) == icons, "Support countdown keeps production icons in place")
+	var support: Button = hud._power_buttons.chronosphere
+	check(support.is_visible_in_tree() and support.text.ends_with(tr("HUD_CHARGING")) and ":" not in support.tooltip_text and hud._item_slots.slice(0, 2).map(func(slot): return slot.btn.get_global_rect()) == icons, "Support charge status has no timer and keeps icons in place")
 	mouse_order(second.position)
 	check(w.selected_entities == [second] and first.is_primary and not second.is_primary, "First click inspects a secondary barracks")
 	mouse_order(second.position)
@@ -610,9 +613,51 @@ func verify_building_unlocks() -> void:
 	hud._on_slot_left_click("dock", false)
 	check(w.get_queue_size(0, "building") == 0 and "水域" in hud._alert_label.text, "Land-only map rejects unusable shipyard before charging")
 
+func verify_production_tabs() -> void:
+	main._start_match({"map_id":"tidal_bay", "seed":2026, "player_faction":"allied"})
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var tabs := hud._tab_buttons
+	check(not tabs.main.disabled and not tabs.defense.disabled and tabs.infantry.disabled and tabs.vehicle.disabled, "A yard opens only construction and defenses")
+	mouse_at_pixel(tabs.infantry.get_global_rect().get_center())
+	press_key(KEY_E)
+	check(hud.active_tab == "main" and tabs.infantry.mouse_default_cursor_shape == Control.CURSOR_FORBIDDEN, "Locked infantry ignores mouse and E")
+	w.place_building(0, "power_plant", Vector2i(6,62), true)
+	w.enqueue_item(0, "barracks")
+	w._process_queues(0.5)
+	check(tabs.infantry.disabled and w.get_queue_size(0,"building") == 1, "Building a barracks does not enable infantry early")
+	w._process_queues(60)
+	check(tabs.infantry.disabled and w.get_ready_building(0) == "barracks", "An unplaced barracks is not a producer")
+	var first := w.place_building(0, "barracks", Vector2i(12,58))
+	mouse_at_pixel(tabs.infantry.get_global_rect().get_center())
+	check(hud.active_tab == "infantry" and not tabs.infantry.disabled, "Placed barracks enables infantry clicks")
+	var second := w.place_building(0, "barracks", Vector2i(16,62), true)
+	w.sell_building(first)
+	check(hud.active_tab == "infantry", "A second barracks keeps the current tab active")
+	w.capture_building(second, 1)
+	check(tabs.infantry.disabled and hud.active_tab == "main", "Capture of the last barracks closes its page")
+	w.capture_building(second, 0)
+	press_key(KEY_E)
+	check(hud.active_tab == "infantry", "Recapture restores the hotkey")
+	second.take_damage(99999, "siege", 1)
+	check(tabs.infantry.disabled and tabs.main.button_pressed, "Destroyed barracks locks infantry immediately")
+	var dock := w.place_building(0, "dock", Vector2i(12,54), true)
+	press_key(KEY_R)
+	check(tabs.vehicle.button_pressed and hud._vehicle_buttons.naval.button_pressed, "Shipyard alone enables the naval page")
+	w.sell_building(dock)
+	check(tabs.vehicle.disabled and tabs.main.button_pressed and not hud._vehicle_groups.visible, "Removing the last vehicle producer closes its subgroups")
+	var airfield := w.place_building(0, "airfield", Vector2i(16,62), true)
+	w.find_first_building(0, "con_yard").take_damage(99999, "siege", 1)
+	check(tabs.main.disabled and tabs.defense.disabled and tabs.vehicle.button_pressed and hud._vehicle_buttons.air.button_pressed, "After losing the yard only the surviving airfield stays active")
+	w.sell_building(airfield)
+	check(tabs.values().all(func(tab): return tab.disabled and not tab.button_pressed) and hud._pages.values().all(func(page): return not page.scroll.visible), "No production facilities leaves all tabs disabled")
+
 func verify_vehicle_groups() -> void:
 	main._start_match({"map_id":"tidal_bay", "seed":2026, "player_faction":"allied"})
 	w.camera.edge_scroll_enabled = false
+	press_key(KEY_R)
+	check(hud.active_tab == "main" and hud._tab_buttons.vehicle.disabled, "R cannot open an empty vehicle page")
+	w.place_building(0, "war_factory", Vector2i(16,61), true)
 	press_key(KEY_R)
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -620,10 +665,8 @@ func verify_vehicle_groups() -> void:
 	var sea: Button = hud._vehicle_buttons.naval
 	var air: Button = hud._vehicle_buttons.air
 	check(hud._vehicle_groups.visible and hud._vehicle_groups.get_children() == [land, sea, air] and [land.text, sea.text, air.text] == ["陆军", "海军", "空军"], "R shows land, sea and air in order")
-	check(land.disabled and sea.disabled and air.disabled and hud._item_slots.all(func(s): return s.btn.disabled and s.icon.material is ShaderMaterial), "Missing factories dim groups and land portraits")
 	mouse_at_pixel(sea.get_global_rect().get_center())
 	check(land.button_pressed and "船厂" in sea.tooltip_text and "空指部" in air.tooltip_text and sea.mouse_default_cursor_shape == Control.CURSOR_FORBIDDEN, "Locked group stays inactive and names its requirement")
-	w.place_building(0, "war_factory", Vector2i(16,61), true)
 	check(not land.disabled and sea.disabled and air.disabled and hud._item_slots.all(func(s): return GameData.production_track(s.id) == "vehicle"), "Factory enables only land units")
 	var dock := w.place_building(0, "dock", Vector2i(12,54), true)
 	mouse_at_pixel(sea.get_global_rect().get_center())
@@ -856,6 +899,31 @@ func verify_deployment_motion() -> void:
 	var infantry := w.get_team_units(0)
 	check(infantry.size() == 2 and infantry.all(func(u): return u.deployed and u._deploy_progress == 1), "Restored infantry are fully deployed")
 
+func verify_radar_deposits() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":true})
+	var radar := hud._minimap
+	var map := w.battle_map
+	var fog := w.fog_of_war
+	var cell := Vector2i(40, 40)
+	var idx := cell.y * map.side + cell.x
+	for tile in [GameData.TileType.ORE, GameData.TileType.GEM]:
+		for offset in 2:
+			map.set_tile(cell + Vector2i.RIGHT * offset, tile)
+			fog.state[idx + offset] = 2
+		radar._refresh_pixels()
+		var light := radar._map_img.get_pixelv(cell)
+		var dark := radar._map_img.get_pixelv(cell + Vector2i.RIGHT)
+		var team: Color = GameData.COLORS[3 if tile == GameData.TileType.ORE else 4]
+		check(light.get_luminance() > dark.get_luminance() * 2 and light.get_luminance() < team.get_luminance() * 0.8, "Patterned deposit below team brightness %d" % tile)
+		fog.state[idx] = 1
+		fog.state[idx + 1] = 0
+		radar._refresh_pixels(true)
+		check(radar._map_img.get_pixelv(cell).v < light.v and radar._map_img.get_pixelv(cell + Vector2i.RIGHT).to_rgba32() == MinimapView._UNEXPLORED_COLOR.to_rgba32(), "Fog dims known deposits and hides unexplored ones %d" % tile)
+		fog.state[idx] = 2
+		while map.ore_amounts.has(cell): map.harvest_cell(cell)
+		radar._refresh_pixels()
+		check(radar._map_img.get_pixelv(cell) != light, "Depleted mineral disappears from radar %d" % tile)
+
 func verify_sidebar() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
 	w.place_building(0, "power_plant", Vector2i(6, 62), true)
@@ -864,6 +932,19 @@ func verify_sidebar() -> void:
 	w.place_building(0, "con_yard", Vector2i(25, 62), true, "soviet")
 	await get_tree().process_frame
 	await get_tree().process_frame
+	w.enqueue_item(0, "power_plant")
+	var order := w.get_active_queue_entry(0, "building")
+	var plant: Dictionary = hud._item_slots.front()
+	for progress in [0.0, 0.25, 0.4999, 0.5001, 0.75, 0.99]:
+		order.progress = progress
+		hud._refresh_hud()
+		check(plant.active and plant.progress == progress and plant.badge.text.is_empty() and not plant.has("eta"), "Clockwise shading follows production without numbers at %.4f" % progress)
+	order.paused = true
+	hud._refresh_hud()
+	check(plant.progress == 0.99 and plant.paused and plant.badge.text == "暂停", "Pause preserves the revealed portion")
+	w.cancel_queue(0, "building")
+	hud._refresh_hud()
+	check(not plant.active and plant.progress == 0, "Cancel clears the construction shading")
 	var scroll: ScrollContainer = hud._pages.main.scroll
 	var zoom := w.camera.zoom
 	var meter: Control = hud.get_node("%Meter")
@@ -1008,7 +1089,7 @@ func verify_controls() -> void:
 	check(a.selected and b.selected and remote.selected, "Double type key extends to map")
 	press_key(KEY_0)
 	check(w.selected_entities == [a], "Group zero recalls original selection")
-	hud._switch_tab("vehicle")
+	hud._switch_tab("defense")
 	var key := InputEventKey.new()
 	key.keycode = KEY_Q
 	key.physical_keycode = KEY_D

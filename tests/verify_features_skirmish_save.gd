@@ -163,17 +163,20 @@ func verify_rules_and_allies() -> void:
 	w.place_building(1, "nuclear_reactor", Vector2i(65,16), true)
 	w.team_state[1].power_timers.nuclear_silo = 75
 	hud._refresh_hud()
-	check(hud._threats.text.contains("01:15"), "Online enemy timer is visible")
+	check(hud._threats.text.contains(tr("HUD_CHARGING")) and ":" not in hud._threats.text, "Enemy superweapon shows charging status without a countdown")
+	w.team_state[1].power_timers.nuclear_silo = 0.0
+	hud._refresh_hud()
+	check(hud._threats.text.contains(tr("HUD_READY")), "Enemy superweapon announces readiness")
 	w.capture_building(silo, 2)
 	hud._refresh_hud()
-	check(not hud._threats.visible, "Allied capture clears enemy timer")
+	check(not hud._threats.visible, "Allied capture clears enemy status")
 	for id in GameData.POWER_COOLDOWNS:
 		var site := w.place_building(1, id, Vector2i(51, 21), true)
 		hud._refresh_hud()
 		check(hud._threats.text.contains(GameData.BUILDINGS[id].name), "Enemy facility is announced on HUD: " + id)
 		site.take_damage(99999, "siege", 0)
 		hud._refresh_hud()
-		check(not hud._threats.visible, "Destroyed facility clears its countdown: " + id)
+		check(not hud._threats.visible, "Destroyed facility clears its status: " + id)
 	for unit in w.get_team_units(0): unit.take_damage(99999, "cannon", 1)
 	w.find_first_building(0, "con_yard").take_damage(99999, "siege", 1)
 	w._check_win_loss()
@@ -196,16 +199,19 @@ func verify_time_limit() -> void:
 	w.elapsed_time += 1
 	w._check_win_loss()
 	check(w.match_ended and hud._end_overlay.title.text == "积分胜利", "Score combines allies and ranks each opposing side separately")
+	check(hud._end_overlay._backdrop.texture.resource_path == "res://art/victory.png", "Victory uses the advancing armor scene")
 	main._start_match({"map_id":"ring_road", "seed":3029})
 	check(w.leading_side({0:1, 1:2}) == 1, "More remaining bases break equal scores")
 	w.elapsed_time = BattleWorld.MATCH_LIMIT
 	w._check_win_loss()
 	check(w.match_ended and hud._end_overlay.title.text == "积分平局", "Equal score and bases end in a draw")
+	check(hud._end_overlay._backdrop.texture.resource_path == "res://art/armored_sunset.png", "Draw retains the neutral backdrop")
 	main._restart_match()
 	w.team_state[1].stats.units_killed = 1
 	w.elapsed_time = BattleWorld.MATCH_LIMIT
 	w._check_win_loss()
 	check(w.match_ended and hud._end_overlay.title.text == "积分落败", "Opponent wins on points at time limit")
+	check(hud._end_overlay._backdrop.texture.resource_path == "res://art/defeat.png", "Defeat uses the wrecked armor scene")
 
 func verify_skirmish() -> void:
 	main._show_lobby()
