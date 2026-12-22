@@ -35,67 +35,34 @@ static func plate(faction: String, x: int, y: int, width: int, height: int) -> S
 
 static func apply_livery(hud: BattleHUD, faction: String) -> void:
 	var x := 0 if faction == "allied" else 304
-	# Stretch a single pair of rails; keep the metal end caps at native size.
-	var body := plate(faction, x + 2, 304, 300, 56)
-	body.set_texture_margin_all(8)
-	body.modulate_color = Color("808991")
+	var body := plate(faction, x, 304, 304, 56)
+	body.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_TILE_FIT
 	hud._sidebar.add_theme_stylebox_override("panel", body)
 	var header := plate(faction, x, 240, 304, 64)
-	header.modulate_color = Color("c5cacf")
 	header.content_margin_left = 9
 	header.content_margin_right = 21
 	header.content_margin_top = 10
 	header.content_margin_bottom = 10
 	hud._header.add_theme_stylebox_override("panel", header)
 	var radar := plate(faction, x, 0, 304, 240)
-	radar.modulate_color = Color("939ba2")
 	radar.content_margin_left = 40
 	radar.content_margin_right = 40
 	radar.content_margin_top = 14
 	radar.content_margin_bottom = 14
 	hud._radar_frame.add_theme_stylebox_override("panel", radar)
-	_style_buttons(hud._tab_buttons.values() + hud._vehicle_buttons.values(),
-		plate(faction, x + 128, 396, 68, 36), plate(faction, x + 128, 360, 68, 36))
-	_style_buttons([hud._repair_btn, hud._sell_btn],
-		plate(faction, x + 196, 360, 108, 36), plate(faction, x + 196, 396, 108, 36))
-	hud._country_label.add_theme_color_override("font_color", GameData.FACTIONS[faction].accent)
-
-static func _style_buttons(buttons: Array, hover: StyleBoxTexture, active: StyleBoxTexture) -> void:
-	var idle: StyleBoxTexture = hover.duplicate()
-	idle.modulate_color = Color("88949d")
-	for button: Button in buttons:
-		button.add_theme_stylebox_override("normal", idle)
-		button.add_theme_stylebox_override("hover", hover)
+	var face := plate(faction, x + 128,396,68,36)
+	var paint := plate(faction, x + 128,360,68,36)
+	for button: Button in hud._tab_buttons.values():
+		button.add_theme_stylebox_override("normal", face)
+		button.add_theme_stylebox_override("pressed", paint)
+		button.add_theme_stylebox_override("hover_pressed", paint)
+	var tools := plate(faction, x + 196,360,108,36)
+	var active := plate(faction, x + 196,396,108,36)
+	for button in [hud._repair_btn, hud._sell_btn]:
+		button.add_theme_stylebox_override("normal", tools)
 		button.add_theme_stylebox_override("pressed", active)
 		button.add_theme_stylebox_override("hover_pressed", active)
-		button.add_theme_color_override("font_hover_pressed_color", Color("ffdf91"))
-
-static func draw_radar_trim(hud: BattleHUD) -> void:
-	var frame := hud._radar_frame
-	var faction := hud.world_ref.get_team_faction(GameData.Team.PLAYER)
-	var accent: Color = GameData.FACTIONS[faction].accent
-	var enamel: Color = GameData.FACTIONS[faction].color
-	for side in [1, -1]:
-		frame.draw_set_transform(Vector2(16 if side == 1 else frame.size.x - 16, 120), 0, Vector2(side, 1))
-		frame.draw_rect(Rect2(-9, -73, 18, 146), Color("091116"))
-		match faction:
-			"china":
-				# Staggered camouflage blocks and brass chevrons.
-				for i in 36:
-					var offset := Vector2(-8 + (i % 2) * 8, -72 + (i / 2) * 8)
-					frame.draw_rect(Rect2(offset, Vector2(8, 8)), enamel.darkened(0.31 + (i * 7 % 11) * 0.045))
-				for y in [-5, 2, 9]:
-					frame.draw_polyline([Vector2(-6, y), Vector2(0, y - 4), Vector2(6, y)], accent, 2, true)
-			"allied":
-				for y in range(-68, 69, 8):
-					frame.draw_line(Vector2(-7, y - 2), Vector2(7, y + 2), accent if abs(y) < 10 else enamel.darkened(0.5), 2, true)
-			"soviet":
-				for y in range(-64, 65, 16):
-					frame.draw_rect(Rect2(-8, y - 7, 16, 14), enamel.darkened(0.62))
-					frame.draw_circle(Vector2(0, y), 2, Color("9a8171"))
-				for y in [-8, 0, 8]:
-					frame.draw_line(Vector2(-7, y + 3), Vector2(7, y - 3), accent, 4, true)
-	frame.draw_set_transform(Vector2.ZERO)
+	hud._country_label.add_theme_color_override("font_color", GameData.FACTIONS[faction].accent)
 
 static func header_button(row: HBoxContainer, draw_icon: Callable) -> Button:
 	var button := Button.new()
@@ -140,14 +107,13 @@ static func draw_power_meter(hud: BattleHUD) -> void:
 	var width := roundi(25 * output / scale) * 6
 	var needle := 32 + roundi(150 * demand / scale)
 	var sheet := UITheme.INSTRUMENTS
-	var panel := Rect2(0, 0, 187, 28)
+	var panel := Rect2(0, 0, 276, 28)
 	meter.draw_texture_rect_region(sheet, panel, panel)
-	meter.draw_texture_rect_region(sheet, Rect2(187, 0, meter.size.x - 187, 28), Rect2(187, 0, 89, 28))
 	if width > 0:
 		meter.draw_texture_rect_region(sheet, Rect2(32, 10, width, 11), Rect2(0, 28 + 11 * state, width, 11))
 	meter.draw_texture_rect_region(sheet, Rect2(needle - 5, 4, 11, 20), Rect2(150, 28, 11, 20))
 	var text := "%d/%d" % [demand, output]
-	meter.draw_string(UITheme.FONT, Vector2(191, 19), text, HORIZONTAL_ALIGNMENT_CENTER, meter.size.x - 196, 14 if text.length() < 9 else 12, color)
+	meter.draw_string(UITheme.FONT, Vector2(191, 19), text, HORIZONTAL_ALIGNMENT_CENTER, 80, 14 if text.length() < 9 else 12, color)
 
 static func rebuild_grid_slots(hud: BattleHUD, roster: Dictionary) -> void:
 	hud._tooltip_label.hide()
