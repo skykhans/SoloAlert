@@ -42,12 +42,20 @@ try {
     $ReleaseTemplate = Join-Path $env:APPDATA "Godot\export_templates\4.7.2.stable\windows_release_x86_64.exe"
     if (Test-Path -LiteralPath $ReleaseTemplate) {
         Write-Host "检测到 Release 导出模板，使用 --export-release" -ForegroundColor Yellow
-        & $GodotExe --headless --audio-driver Dummy --path $ProjectRoot --export-release "Windows Desktop" $ExePath | Out-Host
+        $ExportMode = '--export-release'
     } elseif ($AllowDebugExport) {
         Write-Host "警告: 缺少 Release 导出模板，已显式允许 --export-debug" -ForegroundColor Yellow
-        & $GodotExe --headless --audio-driver Dummy --path $ProjectRoot --export-debug "Windows Desktop" $ExePath | Out-Host
+        $ExportMode = '--export-debug'
     } else {
         throw "未检测到 Godot 4.7.2 Release 导出模板 ($ReleaseTemplate)。请安装正式模板，或显式传入 -AllowDebugExport 导出调试版。"
+    }
+    # PowerShell 按控制台编码读取管道，Godot 的导出日志使用 UTF-8。
+    $PreviousEncoding = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        & $GodotExe --headless --audio-driver Dummy --path $ProjectRoot $ExportMode "Windows Desktop" $ExePath | Out-Host
+    } finally {
+        [Console]::OutputEncoding = $PreviousEncoding
     }
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $ExePath)) {
         throw "Godot 导出 SoloAlert.exe 失败！"
