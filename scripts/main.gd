@@ -199,7 +199,7 @@ func _show_lobby() -> void:
 	AudioSynth.stop_battle_audio()
 	_battle_world.visible = false
 	_battle_world.process_mode = Node.PROCESS_MODE_DISABLED
-	_battle_world._clear_world()
+	_battle_world.lifecycle.clear()
 	_world_viewport_catcher.visible = false
 	_battle_hud.visible = false
 	SpriteAtlas.trim_match_caches()

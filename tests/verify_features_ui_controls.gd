@@ -17,6 +17,7 @@ func run_suite() -> void:
 	verify_deployment_motion()
 	await verify_controls()
 	verify_edge_follow()
+	verify_battle_shake()
 	verify_ground_motion()
 	await verify_shortcuts()
 	await verify_frame_input()
@@ -1285,6 +1286,18 @@ func verify_edge_follow() -> void:
 	var cam := w.camera
 	var width := w.get_viewport_rect().size.x
 	var right := width - RTSCamera.SIDEBAR_WIDTH
+	var center := w.battle_map.get_world_size() * 0.5
+	cam.jump_to(center)
+	var field_center := center - Vector2(RTSCamera.SIDEBAR_WIDTH * 0.5 / cam.zoom.x, 0)
+	var drift := 0.0
+	for tick in 30:
+		for sign_x in [-1, 1]:
+			var step := Vector2(sign_x, 0) / cam.zoom
+			var flank := field_center + step * (right * 0.36 + tick)
+			cam.track_movement(flank, flank + step)
+		cam._pan(Vector2.ZERO, 1.0 / 60)
+		drift = maxf(drift, absf(cam.position.x - center.x) * cam.zoom.x)
+	check(drift < 0.01, "Opposite flanks moving apart keep the camera still (peak %.2f px)" % drift)
 	for id in ["grizzly_tank", "cutter"]:
 		var row := 42 if id == "cutter" else 60
 		var edge := w.battle_map.cell_to_world(Vector2i(46, row))
@@ -1306,6 +1319,37 @@ func verify_edge_follow() -> void:
 	var saved := MatchPersistence.capture(w)
 	saved.cam_zoom = 0.55
 	check(MatchPersistence.write_file(saved, w.SAVE_PATH) and w.load_match() and cam.zoom == RTSCamera.FIELD_ZOOM, "Legacy save cannot change battlefield scale")
+
+func verify_battle_shake() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
+	var cam := w.camera
+	cam.edge_scroll_enabled = false
+	var center := w.battle_map.get_world_size() * 0.5
+	cam.jump_to(center)
+	var behind_panel := center + Vector2((cam.get_viewport_rect().size.x - RTSCamera.SIDEBAR_WIDTH) * 0.5 / cam.zoom.x, 0)
+	w.fx.spawn_explosion(behind_panel, 52.0)
+	cam._process(1.0 / 60)
+	check(cam.offset == Vector2.ZERO, "A blast behind the sidebar does not shake the battlefield")
+	for fps in [30, 60, 120]:
+		var peak := 0.0
+		var biggest_step := 0.0
+		for frame in fps:
+			if frame < fps / 4:
+				for hit in 12: w.fx.spawn_explosion(center, 52.0)
+			var before := cam.offset
+			cam._process(1.0 / fps)
+			peak = maxf(peak, (cam.offset * cam.zoom).length())
+			biggest_step = maxf(biggest_step, ((cam.offset - before) * cam.zoom).length())
+		check(peak > 0 and peak <= 1 and biggest_step <= 1 and cam.offset == Vector2.ZERO and cam.position == center,
+			"Salvo at %d Hz settles without drift (peak %.2f px, step %.2f px)" % [fps, peak, biggest_step])
+	cam.add_shake(18.0)
+	cam._process(1.0 / 60)
+	check(cam.offset != Vector2.ZERO, "A nuclear blast retains camera feedback")
+	Profile.config.set_value("options", "shake_scale", 0.0)
+	cam._process(1.0 / 60)
+	check(cam.offset == Vector2.ZERO, "Disabling shake immediately clears an active blast")
+	Profile.config.erase_section_key("options", "shake_scale")
+	cam.edge_scroll_enabled = true
 
 func verify_ground_motion() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})

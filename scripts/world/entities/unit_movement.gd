@@ -4,25 +4,101 @@ extends RefCounted
 
 const Logistics := preload("res://scripts/world/entities/logistics.gd")
 
+const _BACK_OFFSETS := [PI / 4.0, -PI / 4.0, PI / 2.0, -PI / 2.0]
+
+static func request_path(u: Unit, dest: Vector2) -> void:
+	u._steer_left = 0.0
+	u._path_goal = dest
+	u._repath_timer = u._repath_interval
+	u.path_idx = 0
+	if u.uses_water_paths():
+		u.path = u._map.water_route(u.position, dest, u.amphibious())
+	elif u._is_air_def:
+		u.path = PackedVector2Array([dest])
+		return
+	elif dest == u.target_pos and u.maneuver.has("via"):
+		var via: Vector2 = u.maneuver.via
+		var cell := u._map.world_to_cell(via)
+		if u.position.distance_to(via) < BattleMap.TS or not u._map.can_walk_between(u._map.world_to_cell(u.position), cell) or not u._map.can_walk_between(cell, u._map.world_to_cell(dest)):
+			u.maneuver.erase("via")
+			u.path = u._map.find_path(u.position, dest)
+		else:
+			u.path = u._map.find_path(u.position, via)
+			u.path.append_array(u._map.find_path(via, dest).slice(1))
+	else:
+		u.path = u._map.find_path(u.position, dest)
+	if u.path.is_empty(): return
+	# A fresh order should not pull a moving unit back to the center of its cell.
+	if u.path.size() > 1 and u._map.world_to_cell(u.position) == u._map.world_to_cell(u.path[0]):
+		u.path_idx = 1
+	if dest == u.target_pos and u.order_mode in [Unit.OrderMode.MOVE, Unit.OrderMode.ATTACK_MOVE, Unit.OrderMode.PATROL] \
+			and u._map.world_to_cell(u.path[-1]) == u._map.world_to_cell(dest):
+		u.path[-1] = dest
+		if not u.maneuver.has("via") and not u.uses_water_paths() and u.path_idx < u.path.size() - 1 and u._map.can_straighten_path(u.position, u.path):
+			u.path_idx = u.path.size() - 1
+
+# A blocked route waits for a retry. A completed one keeps its final waypoint.
+static func follow_route(u: Unit, dest: Vector2, delta: float, moving_target := false) -> bool:
+	if (u._path_goal != dest and not moving_target) or (u._repath_timer <= 0.0 and (u._path_goal != dest or u.path.is_empty())):
+		request_path(u, dest)
+	return step_along_path(u, delta)
+
+static func back_away(u: Unit, point: Vector2, delta: float) -> bool:
+	var away := point.direction_to(u.position)
+	if away == Vector2.ZERO: away = Vector2.RIGHT
+	if move_direct(u, away, delta): return true
+	# A shore or wall can block the shortest way out of the minimum range.
+	for offset in _BACK_OFFSETS:
+		if move_direct(u, away.rotated(offset), delta): return true
+	return false
+
+static func advance_route(u: Unit, delta: float) -> bool:
+	var mode := u.order_mode
+	if mode == Unit.OrderMode.MOVE or mode == Unit.OrderMode.ATTACK_MOVE or mode == Unit.OrderMode.PATROL:
+		var moved := follow_route(u, u.target_pos, delta)
+		if u.path_idx > 0 and u.path_idx == u.path.size():
+			if u.order_mode == Unit.OrderMode.PATROL and u.orders.is_empty():
+				var prev := u.target_pos
+				u.target_pos = u.patrol_end
+				u.patrol_end = prev
+				request_path(u, u.target_pos)
+			elif u.maneuver.has("heading") and absf(angle_difference(u._hull_angle, u.maneuver.heading)) > 0.01:
+				u._hull_angle = rotate_toward(u._hull_angle, u.maneuver.heading, delta * 6.5 / u.drive_weight)
+			else:
+				u.order_mode = Unit.OrderMode.IDLE
+		if u.has_turret and u.target_entity == null:
+			u._turret_angle = rotate_toward(u._turret_angle, u._hull_angle, delta * 5.0)
+		return moved
+
+	if mode == Unit.OrderMode.GUARD and u.position.distance_squared_to(u.target_pos) > 144.0:
+		return follow_route(u, u.target_pos, delta)
+
+	return false
+
 static func step_along_path(u: Unit, delta: float) -> bool:
 	if u.deployed:
 		return false
-	var psz := u.path.size()
-	if psz == 0 or u.path_idx >= psz:
+	var route := u.path
+	var idx := u.path_idx
+	var psz := route.size()
+	if psz == 0 or idx >= psz:
 		return false
 	var pos := u.position
-	while u.path_idx < psz:
-		var final_move := u.path_idx == psz - 1 and u.order_mode == Unit.OrderMode.MOVE and u.path[u.path_idx] == u.target_pos
-		if pos.distance_squared_to(u.path[u.path_idx]) >= (4.0 if final_move else 100.0): break
-		u.path_idx += 1
-	if u.path_idx >= psz: return false
+	while idx < psz:
+		var final_move := idx == psz - 1 and u.order_mode == Unit.OrderMode.MOVE and route[idx] == u.target_pos
+		if pos.distance_squared_to(route[idx]) >= (4.0 if final_move else 100.0): break
+		idx += 1
+		u.path_idx = idx
+	if idx >= psz: return false
 	# After leaving a bottleneck, fan directly back out to the assigned slot.
 	if u.maneuver.has("via") and pos.distance_squared_to(u.maneuver.via) <= BattleMap.TS ** 2:
 		u.maneuver.erase("via")
-	if u.pace > 0.0 and not u.maneuver.has("via") and u.path_idx < psz - 1 and u._repath_timer <= 0 and u.path[-1] == u.target_pos and not u.is_air and not u.uses_water_paths():
+	if u.pace > 0.0 and not u.maneuver.has("via") and idx < psz - 1 and u._repath_timer <= 0 and route[-1] == u.target_pos and not u.is_air and not u.uses_water_paths():
 		u._repath_timer = u._repath_interval
-		if u._map.can_straighten_path(pos, u.path, u.path_idx): u.path_idx = psz - 1
-	var waypoint := u.path[u.path_idx]
+		if u._map.can_straighten_path(pos, route, idx):
+			idx = psz - 1
+			u.path_idx = idx
+	var waypoint := route[idx]
 	var offset_to_next := waypoint - pos
 	var rem := offset_to_next.length()
 	var forward := offset_to_next.normalized()
@@ -115,7 +191,7 @@ static func move_direct(u: Unit, dir: Vector2, delta: float, remaining := INF, g
 				u._blink_cd = 2.8
 				u._fx.phase_shift(u, old_p, u.position)
 				u._fx.spawn_beam(old_p, u.position, Color(0.45, 0.94, 1.0), 3.0)
-				u._request_path(u.target_pos)
+				request_path(u, u.target_pos)
 				return true
 
 	var spd_mult: float = u._vet_speed_mult * (0.45 if u.grip_left > 0.0 else (0.78 if u.parasite_team >= 0 else 1.0))

@@ -480,7 +480,10 @@ func _impact(pos: Vector2, strength: float, global_event := false) -> void:
 	if not global_event and not world_ref.fog_of_war.is_world_visible(pos): return
 	var proximity := 1.0 - smoothstep(90.0, 1250.0, world_ref.camera.position.distance_to(pos))
 	if proximity <= 0: return
-	world_ref.camera.add_shake(strength * proximity)
+	var field := _visible_rect(0.0)
+	field.size.x -= RTSCamera.SIDEBAR_WIDTH / world_ref.camera.zoom.x
+	if global_event or field.has_point(pos):
+		world_ref.camera.add_shake(strength * proximity)
 	AudioSynth.play_at(world_ref, "rumble", pos, linear_to_db(proximity) - 5, 0.04, global_event)
 
 func _scar(pos: Vector2, radius: float) -> void:

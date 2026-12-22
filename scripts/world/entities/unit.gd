@@ -2,6 +2,7 @@ class_name Unit
 extends EntityBase
 ## Tactical unit supporting A* navigation, separation, turrets, harvesting, deploy, cloak, and capture.
 
+const UnitCombat := preload("res://scripts/world/entities/unit_combat.gd")
 const UnitHarvester := preload("res://scripts/world/entities/unit_harvester.gd")
 const UnitVisuals := preload("res://scripts/world/entities/unit_visuals.gd")
 const UnitAircraft := preload("res://scripts/world/entities/unit_aircraft.gd")
@@ -223,7 +224,6 @@ var bucket := Vector2i.MIN
 var _bucket_idx: int = -1
 
 var _world_limit: float
-const _BACK_OFFSETS := [PI / 4.0, -PI / 4.0, PI / 2.0, -PI / 2.0]
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_LOCAL_TRANSFORM_CHANGED:
@@ -597,41 +597,10 @@ func trigger_deploy() -> bool:
 	return UnitOrders.trigger_deploy(self)
 
 func _request_path(dest: Vector2) -> void:
-	_steer_left = 0.0
-	_path_goal = dest
-	_repath_timer = _repath_interval
-	path_idx = 0
-	if uses_water_paths():
-		path = _map.water_route(position, dest, amphibious())
-	elif _is_air_def:
-		path = PackedVector2Array([dest])
-		return
-	elif dest == target_pos and maneuver.has("via"):
-		var via: Vector2 = maneuver.via
-		var cell := _map.world_to_cell(via)
-		if position.distance_to(via) < BattleMap.TS or not _map.can_walk_between(_map.world_to_cell(position), cell) or not _map.can_walk_between(cell, _map.world_to_cell(dest)):
-			maneuver.erase("via")
-			path = _map.find_path(position, dest)
-		else:
-			path = _map.find_path(position, via)
-			path.append_array(_map.find_path(via, dest).slice(1))
-	else:
-		path = _map.find_path(position, dest)
-	if path.is_empty(): return
-	# A fresh order should not pull a moving unit back to the center of its cell.
-	if path.size() > 1 and _map.world_to_cell(position) == _map.world_to_cell(path[0]):
-		path_idx = 1
-	if dest == target_pos and order_mode in [OrderMode.MOVE, OrderMode.ATTACK_MOVE, OrderMode.PATROL] \
-			and _map.world_to_cell(path[-1]) == _map.world_to_cell(dest):
-		path[-1] = dest
-		if not maneuver.has("via") and not uses_water_paths() and path_idx < path.size() - 1 and _map.can_straighten_path(position, path):
-			path_idx = path.size() - 1
+	UnitMovement.request_path(self, dest)
 
-# A blocked route waits for a retry. A completed one keeps its final waypoint.
 func _follow_route(dest: Vector2, delta: float, moving_target := false) -> bool:
-	if (_path_goal != dest and not moving_target) or (_repath_timer <= 0.0 and (_path_goal != dest or path.is_empty())):
-		_request_path(dest)
-	return UnitMovement.step_along_path(self, delta)
+	return UnitMovement.follow_route(self, dest, delta, moving_target)
 
 func _arrived() -> bool:
 	return not path.is_empty() and path_idx == path.size()
@@ -737,34 +706,16 @@ func _advance_status(delta: float) -> float:
 	if _repath_timer > 0.0: _repath_timer = maxf(0.0, _repath_timer - delta)
 	_scan_timer -= delta
 	if sonar_mark > 0.0 or grip_left > 0.0:
-		sonar_mark = maxf(0.0, sonar_mark - delta)
-		if grip_left > 0.0:
-			if _grip_active():
-				var remaining := maxf(0.0, grip_left - delta)
-				var ticks := ceili(grip_left * 4.0) - ceili(remaining * 4.0)
-				if ticks > 0 and grip_damage > 0: take_damage(grip_damage * ticks * 0.25, "cannon", gripped_by.team, gripped_by)
-				if not is_alive: return 0.0
-				grip_left = remaining
-			else: break_grip()
-			if grip_left == 0.0: gripped_by = null
-		queue_redraw()
-
+		UnitEffects.advance_sonar_and_grip(self, delta)
+		if not is_alive: return 0.0
 	if not passengers.is_empty():
 		Logistics.heal_passengers(passengers, delta)
 	if _self_heal > 0.0 and vet_rank < 2 and hp < max_hp:
 		heal(_self_heal * delta)
 
-	# Terror Drone parasitic internal damage
-	if parasite_team >= 0 and is_alive:
-		if not UnitEffects.tick_parasite(self, delta):
-			return 0.0
-
+	if parasite_team >= 0 and is_alive and not UnitEffects.tick_parasite(self, delta): return 0.0
 	if chrono_lock > 0.0:
-		if iron_curtain_timer > 0.0: chrono_lock = 0.0
-		var frozen := minf(chrono_lock, delta)
-		chrono_lock -= frozen
-		delta -= frozen
-		queue_redraw()
+		delta = UnitEffects.advance_chrono_lock(self, delta)
 		if delta <= 0.0: return 0.0
 	if _blink_cd > 0.0: _blink_cd = maxf(0.0, _blink_cd - delta)
 	return delta
@@ -800,7 +751,7 @@ func _run_order(delta: float) -> bool:
 		return UnitTransport.process_board(self, delta)
 	elif order_mode == OrderMode.FOLLOW:
 		if stance != Stance.SILENT and _aw_valid and not returning and not landed:
-			_cover_leader(delta)
+			UnitCombat.cover_leader(self, delta)
 		return UnitTransport.process_follow(self, delta)
 	elif can_harvest and (order_mode == OrderMode.IDLE or order_mode == OrderMode.HARVEST or order_mode == OrderMode.RETURN_ORE):
 		return _process_harvester(delta)
@@ -811,6 +762,37 @@ func _run_order(delta: float) -> bool:
 	else:
 		return _process_combat_and_move(delta)
 	return false
+
+func _process_combat_and_move(delta: float) -> bool:
+	var can_fire_now := not (is_air and _is_para_type) and not landed and not returning
+	var w: Dictionary = _active_weapon if can_fire_now else {}
+	if deployed and _is_desolator:
+		if stance != Stance.SILENT: UnitCombat.radiate(self, w)
+		return false
+	var has_weapon: bool = can_fire_now and _aw_valid and controlled_unit == null
+	if stance != Stance.SILENT and has_weapon and _fire_cd <= 0.0 and _has_aa_intercept and _fx.has_interceptables():
+		var defense: Dictionary = _aa_weapon if not _aa_weapon.is_empty() else w
+		if _fx.intercept(self, defense):
+			_fire_cd += float(defense.cooldown) * _vet_cd_mult
+
+	if stance == Stance.SILENT and order_mode not in [OrderMode.ATTACK_TARGET, OrderMode.ATTACK_GROUND, OrderMode.ATTACK_MOVE]:
+		return UnitMovement.advance_route(self, delta)
+	if order_mode == OrderMode.MOVE and (not has_turret or is_air or _is_naval or _aw_min_range > 0):
+		return UnitMovement.advance_route(self, delta)
+	if order_mode == OrderMode.ATTACK_GROUND:
+		return UnitCombat.attack_ground(self, w, delta)
+	if order_mode == OrderMode.ATTACK_TARGET:
+		if has_weapon: return UnitCombat.attack_selected(self, w, delta)
+		_clear_current_order()
+		if not orders.is_empty(): return false
+	if has_weapon:
+		if _is_cutter and order_mode == OrderMode.PATROL and not _depth_weapon.is_empty() and _fire_cd <= 0.0 and not _fx.has_sortie(self):
+			var plane := _fx.launch_sortie(self, position, self, position, _depth_weapon.damage * _vet_dmg_mult, false)
+			plane.patrol_time = 0.001
+		if target_entity != null or _scan_timer <= 0.0:
+			UnitCombat.acquire_enemy(self, w)
+			if target_entity != null: return UnitCombat.engage_enemy(self, w, delta)
+	return UnitMovement.advance_route(self, delta)
 
 func _apply_movement_effects(delta: float, moved: bool) -> void:
 	# Mirage Tank cloak state
@@ -942,221 +924,12 @@ func _approach_work_site(center: Vector2, reach: float, delta: float) -> bool:
 		_request_path(point)
 	return _approach_goal(delta)
 
-func _back_away(point: Vector2, delta: float) -> bool:
-	var away := point.direction_to(position)
-	if away == Vector2.ZERO: away = Vector2.RIGHT
-	if _move_direct(away, delta): return true
-	# A shore or wall can block the shortest way out of the minimum range.
-	for offset in _BACK_OFFSETS:
-		if _move_direct(away.rotated(offset), delta): return true
-	return false
-
-func _cover_leader(delta: float) -> void:
-	if _fire_cd > 0.0: return
-	var weapon := _aa_weapon if not _aa_weapon.is_empty() else _active_weapon
-	if _has_aa_intercept and _fx.has_interceptables() and _fx.intercept(self, weapon):
-		_fire_cd += float(weapon.cooldown) * _vet_cd_mult
-		return
-	_acquire_enemy(_active_weapon)
-	if target_entity == null: return
-	weapon = get_active_weapon(target_entity)
-	var distance := position.distance_to(target_entity.position)
-	if distance > field_range(weapon.range) or distance < float(weapon.get("min_range", 0)) or not has_firing_line(target_entity, weapon):
-		target_entity = null
-		return
-	_aim_and_fire(target_entity, weapon, delta)
-
-func _process_combat_and_move(delta: float) -> bool:
-	var can_fire_now := not (is_air and _is_para_type) and not landed and not returning
-	var w: Dictionary = _active_weapon if can_fire_now else {}
-	if deployed and _is_desolator:
-		if stance != Stance.SILENT: _radiate(w)
-		return false
-	var has_weapon: bool = can_fire_now and _aw_valid and controlled_unit == null
-	if stance != Stance.SILENT and has_weapon and _fire_cd <= 0.0 and _has_aa_intercept and _fx.has_interceptables():
-		var defense: Dictionary = _aa_weapon if not _aa_weapon.is_empty() else w
-		if _fx.intercept(self, defense):
-			_fire_cd += float(defense.cooldown) * _vet_cd_mult
-
-	if stance == Stance.SILENT and order_mode not in [OrderMode.ATTACK_TARGET, OrderMode.ATTACK_GROUND, OrderMode.ATTACK_MOVE]:
-		return _advance_route(delta)
-	if order_mode == OrderMode.MOVE and (not has_turret or is_air or _is_naval or _aw_min_range > 0):
-		return _advance_route(delta)
-	if order_mode == OrderMode.ATTACK_GROUND:
-		return _attack_ground(w, delta)
-	if order_mode == OrderMode.ATTACK_TARGET:
-		if has_weapon: return _attack_selected(w, delta)
-		_clear_current_order()
-		if not orders.is_empty(): return false
-	if has_weapon:
-		if _is_cutter and order_mode == OrderMode.PATROL and not _depth_weapon.is_empty() and _fire_cd <= 0.0 and not _fx.has_sortie(self):
-			var plane := _fx.launch_sortie(self, position, self, position, _depth_weapon.damage * _vet_dmg_mult, false)
-			plane.patrol_time = 0.001
-		if target_entity != null or _scan_timer <= 0.0: _acquire_enemy(w)
-		if target_entity != null: return _engage_enemy(w, delta)
-	return _advance_route(delta)
-
-func _radiate(w: Dictionary) -> void:
-	if _fire_cd <= 0.0:
-		_fire_cd += _aw_cooldown * _vet_cd_mult
-		var splash: float = float(w.splash)
-		var splash2 := splash * splash
-		for victim: Unit in _spatial.nearby_units(position, splash):
-			if not victim.is_alive or victim.is_air or victim._is_naval or victim._side == _side: continue
-			if position.distance_squared_to(victim.position) <= splash2:
-				world_ref.fire_weapon(self, victim, w, position, _aw_damage * _vet_dmg_mult)
-
-func _attack_ground(w: Dictionary, delta: float) -> bool:
-	if not GameData.can_force_fire(w):
-		order_mode = OrderMode.IDLE
-		return false
-	var dist: float = position.distance_to(target_pos)
-	if dist <= field_range(_aw_range) and dist >= _aw_min_range:
-		_aim_and_fire_pos(target_pos, w, delta)
-		return false
-	elif dist < _aw_min_range:
-		return _back_away(target_pos, delta)
-	else:
-		return _follow_route(target_pos, delta)
-
-func _attack_selected(w: Dictionary, delta: float) -> bool:
-	var w_range := _aw_range
-	var min_range := _aw_min_range
-	if _has_alt_weapon:
-		w = get_active_weapon(target_entity)
-		w_range = float(w.range)
-		min_range = float(w.get("min_range", 0.0))
-	var tpos: Vector2 = target_entity.position
-	var dist: float = position.distance_to(tpos)
-	if uses_c4(target_entity):
-		if dist <= target_entity.radius + 26.0:
-			if _fire_cd > 0.0: return false
-			var c4_dmg: float = def_data.c4_damage * _vet_dmg_mult
-			_fx.spawn_explosion(tpos, 42.0, true)
-			_fx.spawn_popup(tpos, tr("UNIT_C4"), Color(1.0, 0.55, 0.15))
-			target_entity.take_damage(c4_dmg, "c4", team, self)
-			_fire_cd += 0.8
-			return false
-		return _follow_route(tpos, delta, true)
-	if _is_terror_drone and _try_terror_infest(target_entity, dist, w_range):
-		return false
-
-	var effective_range: float = field_range(w_range) + (target_entity.radius if target_entity.is_building() else 0.0)
-	if dist <= effective_range and dist >= min_range and ((not _aw_needs_water_line and not _has_alt_weapon) or has_firing_line(target_entity, w)):
-		_aim_and_fire_pos(tpos, w, delta, target_entity)
-		return false
-	elif dist < min_range:
-		return _back_away(tpos, delta)
-	else:
-		return _follow_route(tpos, delta, true)
-
 func _acquire_enemy(w: Dictionary) -> void:
-	if target_entity != null:
-		var valid := is_instance_valid(target_entity) and target_entity.is_alive and not target_entity.is_queued_for_deletion() and target_entity._side != _side
-		if valid and maneuver.has("area") and not maneuver.area.has_point(target_entity.position): valid = false
-		if valid and target_entity.incoming_damage >= target_entity.hp: valid = false
-		if valid:
-			if target_entity is Unit:
-				var tu := target_entity as Unit
-				if _has_alt_weapon or can_capture or _is_spy:
-					valid = can_target(tu)
-				elif (tu.cloaked or tu._is_submerged or not tu.disguise.is_empty()) and tu.hidden_from(team):
-					valid = false
-				else:
-					if tu.is_air: valid = _aw_can_air
-					elif _aw_air_only: valid = false
-					elif _aw_inf_only: valid = tu.is_infantry
-					elif _aw_veh_only: valid = not tu.is_infantry and not tu._is_naval and not tu._is_air_def
-					elif _aw_special_proj: valid = tu.can_be_hit_by(w)
-					elif tu._is_submerged: valid = _aw_anti_sub
-					elif _aw_naval_only: valid = tu._is_naval and _map.get_tile(_map.world_to_cell(tu.position)) == GameData.TileType.WATER
-			else:
-				valid = can_target(target_entity)
-			if valid and _fog.fog_enabled:
-				if _side == _player_side:
-					valid = _fog.is_world_visible(target_entity.position)
-				else:
-					valid = world_ref.commanders[team].has_contact(target_entity)
-		if not valid:
-			target_entity = null
-			_scan_timer = 0.0
-	if target_entity == null and _scan_timer <= 0.0:
-		_scan_timer = _scan_interval * (1.4 if order_mode == OrderMode.IDLE and not selected else 1.0)
-		var scan_r := field_range(maxf(_aw_range, _aa_range)) if order_mode == OrderMode.IDLE or order_mode == OrderMode.MOVE or order_mode == OrderMode.FOLLOW else guard_radius()
-		if maneuver.has("area"):
-			var area: Rect2 = maneuver.area
-			scan_r = maxf(scan_r, position.distance_to(area.get_center()) + area.size.length() * 0.5)
-		target_entity = world_ref.find_best_target(position, scan_r, team, false, w, self)
-		focus_armor = ""
-		if target_entity != null: _repath_timer = 0.0
-
-func _engage_enemy(w: Dictionary, delta: float) -> bool:
-	var w_range := _aw_range
-	var min_range := _aw_min_range
-	if _has_alt_weapon:
-		w = get_active_weapon(target_entity)
-		w_range = float(w.range)
-		min_range = float(w.get("min_range", 0.0))
-	var tpos: Vector2 = target_entity.position
-	var d2: float = position.distance_squared_to(tpos)
-	if _is_terror_drone and _try_terror_infest(target_entity, sqrt(d2), w_range):
-		return false
-	var eff_r: float = field_range(w_range) + (target_entity.radius if target_entity.is_building() else 0.0)
-	if _aw_min_range > 0 and not _is_naval and order_mode in [OrderMode.ATTACK_MOVE, OrderMode.PATROL, OrderMode.GUARD] and d2 < (min_range + 36.0) ** 2:
-		if order_mode != OrderMode.GUARD or position.distance_squared_to(target_pos) < 160.0 ** 2:
-			if _back_away(tpos, delta): return true
-	if (min_range > 0.0 and d2 < min_range * min_range) or ((_aw_needs_water_line or _has_alt_weapon) and not has_firing_line(target_entity, w)):
-		target_entity = null
-	elif d2 <= eff_r * eff_r:
-		_aim_and_fire_pos(tpos, w, delta, target_entity)
-		if order_mode == OrderMode.MOVE: return _advance_route(delta)
-		return false
-	else:
-		var leash := 288.0 if stance == Stance.AGGRESSIVE else 160.0
-		var post_distance := position.distance_squared_to(target_pos)
-		var returning_to_post := _path_goal == target_pos and post_distance > 144.0 and path_idx < path.size()
-		var can_pursue := order_mode != OrderMode.GUARD or (not returning_to_post and post_distance < leash * leash)
-		var close_attack := order_mode != OrderMode.IDLE and (_is_guard_dog or _is_squid) and d2 <= float(sight_range * GameData.TILE_SIZE) * float(sight_range * GameData.TILE_SIZE)
-		var adv_r := maxf(eff_r + 120.0, guard_radius()) if stance == Stance.AGGRESSIVE else eff_r + 120.0
-		var advancing := (order_mode == OrderMode.ATTACK_MOVE or order_mode == OrderMode.PATROL or order_mode == OrderMode.GUARD) and d2 <= adv_r * adv_r
-		if can_pursue and (close_attack or advancing or maneuver.has("area")):
-			return _follow_route(tpos, delta, true)
-		target_entity = null
-	return _advance_route(delta)
-
-func _advance_route(delta: float) -> bool:
-	if order_mode == OrderMode.MOVE or order_mode == OrderMode.ATTACK_MOVE or order_mode == OrderMode.PATROL:
-		var moved := _follow_route(target_pos, delta)
-		if path_idx > 0 and path_idx == path.size():
-			if order_mode == OrderMode.PATROL and orders.is_empty():
-				var prev := target_pos
-				target_pos = patrol_end
-				patrol_end = prev
-				_request_path(target_pos)
-			elif maneuver.has("heading") and absf(angle_difference(_hull_angle, maneuver.heading)) > 0.01:
-				_hull_angle = rotate_toward(_hull_angle, maneuver.heading, delta * 6.5 / drive_weight)
-			else:
-				order_mode = OrderMode.IDLE
-		if has_turret and target_entity == null:
-			_turret_angle = rotate_toward(_turret_angle, _hull_angle, delta * 5.0)
-		return moved
-
-	if order_mode == OrderMode.GUARD and position.distance_squared_to(target_pos) > 144.0:
-		return _follow_route(target_pos, delta)
-
-	return false
+	UnitCombat.acquire_enemy(self, w)
 
 func has_firing_line(target: EntityBase, weapon: Dictionary) -> bool:
 	if not GameData.WATER_LINE_PROJ.has(weapon.get("proj_type", "")): return true
 	return _map.clear_water_line(position, target.position, target)
-
-func _try_terror_infest(target: EntityBase, dist: float, w_range: float) -> bool:
-	if not _is_terror_drone or not (target is Unit):
-		return false
-	var host := target as Unit
-	if dist <= w_range + host.radius and host.can_be_infested_by(team):
-		return host.infest_with(self)
-	return false
 
 func has_squad_support() -> bool:
 	if entity_id != "pla" or is_air: return false
@@ -1190,52 +963,7 @@ func _aim_and_fire(enemy: EntityBase, w: Dictionary, delta: float) -> void:
 	_aim_and_fire_pos(enemy.position, w, delta, enemy)
 
 func _aim_and_fire_pos(aim_pos: Vector2, w: Dictionary, delta: float, target: EntityBase = null) -> void:
-	if _is_cutter and w.proj_type == "depth_charge" and _fx.has_sortie(self): return
-	var use_cached := w == _active_weapon
-	if (use_cached and _aw_is_air_strike) or (not use_cached and w.proj_type == "air_strike"):
-		if _fx.has_sortie(self): return
-	var aim_ang: float = position.angle_to_point(aim_pos)
-	if has_turret:
-		_turret_angle = rotate_toward(_turret_angle, aim_ang, delta * 8.5 / sqrt(drive_weight))
-	else:
-		_hull_angle = rotate_toward(_hull_angle, aim_ang, delta * 8.5)
-
-	# The follow-up uses the same aim, range and order checks, without restarting reload.
-	var follow_up: bool = _burst_delay > 0.0 and _burst_delay <= delta and w.proj_type in ["shell", "dual_shell"]
-	if _fire_cd <= 0.0 or follow_up:
-		var active_ang := _turret_angle if has_turret else _hull_angle
-		var angle_diff: float = absf(angle_difference(active_ang, aim_ang))
-		if angle_diff <= 0.35:
-			var cd: float = _aw_cooldown if use_cached else float(w["cooldown"])
-			var base_dmg: float = _aw_damage if use_cached else float(w["damage"])
-			if has_squad_support(): cd *= 0.75
-			if follow_up:
-				base_dmg *= 0.35
-			else:
-				_fire_cd += cd * _vet_cd_mult
-				if vet_rank >= 2 and w.proj_type in ["shell", "dual_shell"] and entity_id in ["grizzly_tank", "rhino_tank", "type99", "apocalypse_tank", "tank_destroyer"]:
-					_burst_delay = BURST_INTERVAL
-			var muzzle: Vector2 = position + Vector2.from_angle(active_ang) * (radius + 2.0)
-			if visible and is_infantry and not is_air: _recoil = 0.16
-			if visible and not is_air and not _is_fleet and w.proj_type in ["bullet", "shell", "dual_shell"]:
-				if _turret_sprite != null: _recoil = 0.16
-				var tip := muzzle - Vector2(0, muzzle_height())
-				var axis := Vector2.from_angle(active_ang)
-				var flash := 7.0 if is_infantry else 12.0
-				_fx.spawn_beam(tip, tip + axis * (flash + 2.0 * vet_rank), ProjectileFX.TRACERS[vet_rank], flash * 0.42, 0.095)
-				if is_infantry and vet_rank >= 2:
-					for side in [-1, 1]:
-						_fx.spawn_beam(tip, tip + axis.rotated(0.58 * side) * 7.0, Color("86eaff"), 1.6)
-			var dmg: float = base_dmg * _vet_dmg_mult
-			if (use_cached and _aw_is_detonate) or (not use_cached and w.proj_type == "detonate"):
-				last_attacker = null  # A previous hit did not cause this detonation.
-				_destroy(team)
-				return
-			if target != null:
-				world_ref.fire_weapon(self, target, w, muzzle, dmg)
-			else:
-				world_ref.fire_weapon_at_pos(self, aim_pos, w, muzzle, dmg)
-			if _is_wing: _begin_return(true)
+	UnitCombat.aim_and_fire_pos(self, aim_pos, w, delta, target)
 
 func _step_along_path(delta: float) -> bool:
 	return UnitMovement.step_along_path(self, delta)

@@ -9,6 +9,7 @@ const EDGE_SPEED := 1120.0
 const SIDEBAR_DWELL := 0.14
 const FOLLOW_FRACTION := 0.30
 const SIDEBAR_WIDTH: float = 304.0
+const SHAKE_DURATION := 0.24
 
 var world_bounds: Vector2 = Vector2.ONE * GameData.MAP_WIDTH * GameData.TILE_SIZE
 var edge_scroll_enabled: bool = true
@@ -19,7 +20,10 @@ var _right_down := false
 var _right_dragging := false
 var _right_origin := Vector2.ZERO
 var _shake_strength: float = 0.0
+var _shake_time := 0.0
 var _follow_offset := Vector2.ZERO
+var _follow_min := Vector2.ZERO
+var _follow_max := Vector2.ZERO
 var tracking: Array[Unit] = []
 var _glide_target := Vector2.INF
 
@@ -32,11 +36,11 @@ func configure_bounds(size: Vector2) -> void:
 	world_bounds = size
 	zoom = FIELD_ZOOM
 	tracking.clear()
-	_follow_offset = Vector2.ZERO
 	_glide_target = Vector2.INF
 	_middle_dragging = false
 	_right_down = false
 	_shake_strength = 0.0
+	_shake_time = 0.0
 	offset = Vector2.ZERO
 	position = _bounded(position)
 
@@ -47,12 +51,10 @@ func toggle_tracking(squad: Array[Unit]) -> void:
 	else:
 		tracking = squad
 		_glide_target = Vector2.INF
-		_follow_offset = Vector2.ZERO
 
 func jump_to(world_pos: Vector2) -> void:
 	_reset_edge()
 	tracking.clear()
-	_follow_offset = Vector2.ZERO
 	_glide_target = Vector2.INF
 	position = _bounded(world_pos)
 	force_update_scroll()
@@ -60,11 +62,11 @@ func jump_to(world_pos: Vector2) -> void:
 func glide_to(world_pos: Vector2) -> void:
 	_reset_edge()
 	tracking.clear()
-	_follow_offset = Vector2.ZERO
 	_glide_target = _bounded(world_pos)
 
 func add_shake(amount: float) -> void:
-	_shake_strength = minf(24.0, _shake_strength + amount * float(Profile.option("shake_scale", 1.0)))
+	# Overlapping hits share one pulse, even when a salvo lands over several frames.
+	_shake_strength = maxf(_shake_strength, amount)
 
 func handle_camera_input(event: InputEvent, forming := false) -> bool:
 	if event is InputEventMouseButton:
@@ -89,7 +91,6 @@ func handle_camera_input(event: InputEvent, forming := false) -> bool:
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT]:
 		_reset_edge()
-		_follow_offset = Vector2.ZERO
 		_middle_dragging = false
 		_right_down = false
 		_right_dragging = false
@@ -110,11 +111,11 @@ func track_movement(origin: Vector2, dest: Vector2) -> void:
 	pixel += movement * zoom
 	var margin := field * FOLLOW_FRACTION
 	var outwards := pixel - pixel.clamp(margin, field - margin)
-	# Use the leading unit on each axis, so larger groups don't scroll faster.
-	if movement.x * outwards.x > 0 and absf(outwards.x) > absf(_follow_offset.x):
-		_follow_offset.x = outwards.x
-	if movement.y * outwards.y > 0 and absf(outwards.y) > absf(_follow_offset.y):
-		_follow_offset.y = outwards.y
+	# Balance opposite flanks before moving the camera, independent of unit processing order.
+	if movement.x * outwards.x <= 0: outwards.x = 0
+	if movement.y * outwards.y <= 0: outwards.y = 0
+	_follow_min = _follow_min.min(outwards)
+	_follow_max = _follow_max.max(outwards)
 
 static func _edge_rate(distance: float) -> float:
 	return 1.0 - smoothstep(2.0, EDGE_MARGIN, distance)
@@ -140,6 +141,9 @@ func scroll_at(pixel: Vector2) -> Vector2:
 func _reset_edge() -> void:
 	_edge_velocity = Vector2.ZERO
 	_sidebar_hover = 0.0
+	_follow_offset = Vector2.ZERO
+	_follow_min = Vector2.ZERO
+	_follow_max = Vector2.ZERO
 
 func _edge_input(pixel: Vector2, seconds: float) -> Vector2:
 	var size := get_viewport_rect().size
@@ -161,14 +165,23 @@ func _process(delta: float) -> void:
 	var edge := _edge_input(get_viewport().get_mouse_position(), seconds) if DisplayServer.window_is_focused() else Vector2.ZERO
 	_pan(move_vec, seconds, edge)
 
-	if _shake_strength > 0.1:
-		offset = Vector2(randf_range(-_shake_strength, _shake_strength), randf_range(-_shake_strength, _shake_strength))
-		_shake_strength = lerpf(_shake_strength, 0.0, minf(1.0, delta * 8.0))
-	else:
+	if _shake_strength <= 0.0: return
+	_shake_time += seconds
+	var scale_factor := float(Profile.option("shake_scale", 1.0))
+	if _shake_time >= SHAKE_DURATION or scale_factor == 0.0:
 		_shake_strength = 0.0
+		_shake_time = 0.0
 		offset = Vector2.ZERO
+	else:
+		var t := _shake_time / SHAKE_DURATION
+		var pixels := _shake_strength * 0.4 * scale_factor * sin(TAU * t) * (1.0 - t)
+		offset = Vector2.DOWN * pixels / zoom
 
 func _pan(direction: Vector2, seconds: float, edge := Vector2.ZERO) -> void:
+	if _follow_min != Vector2.ZERO or _follow_max != Vector2.ZERO:
+		_follow_offset = _follow_min + _follow_max
+		_follow_min = Vector2.ZERO
+		_follow_max = Vector2.ZERO
 	var speed := float(Profile.option("pan_speed", 1.0))
 	var pan := direction.limit_length() * PAN_SPEED * seconds * speed
 	if direction != Vector2.ZERO:

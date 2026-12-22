@@ -34,7 +34,17 @@ func verify_autosave_history() -> void:
 	w.fx.launch_weather_storm(Vector2(1200, 1200), 1)
 	var bus := w.spawn_unit(0, "ifv", pos)
 	EntityBase.Logistics.board(w.spawn_unit(0, "gi", pos), bus)
+	var deposit: Vector2i = w.battle_map.ore_amounts.keys()[0]
+	var amount: int = w.battle_map.ore_amounts[deposit]
+	var tile := w.battle_map.get_tile(deposit)
+	w.ai_commander._sightings.infantry = {"count": 3, "until": 18.0}
+	bus.orders.append({"mode": Unit.OrderMode.FOLLOW, "value": shooter, "speed": 0.0})
 	var data := MatchPersistence.capture(w)
+	w.ai_commander._sightings.infantry.count = 0
+	check(data.snapshot.ai[0]._sightings.infantry.count == 3, "Captured AI observations remain independent")
+	check(bus.orders[0].value == shooter and data.snapshot.entities.back().orders[0].ref == data.buildings.size(), "Only the snapshot replaces queued unit references with indices")
+	bus.orders.clear()
+	w.battle_map.ore_amounts[deposit] = amount - 1
 	var original: int = w.battle_map.grid[0]
 	w.battle_map.grid[0] = -1
 	bus.passengers.clear()
@@ -42,6 +52,11 @@ func verify_autosave_history() -> void:
 	w.battle_map.grid[0] = original
 	data.snapshot.world.formation = BattleWorld.FORMATIONS.size()
 	check(not MatchPersistence.Validation.valid_links(data, data.snapshot), "Reject an unknown formation before restoring the world")
+	data.snapshot.world.formation = w.formation
+	check(MatchPersistence.write_file(data, w.SAVE_PATH) and data.ore.has([deposit.x, deposit.y, tile, amount]), "Serialize ore from the captured terrain and stock")
+	w.battle_map.ore_amounts[deposit] = amount
+	bus.pace = 55.0
+	bus.patrol_end = pos
 	for i in 4:
 		w.team_state[0].credits = 5000 + i
 		w._next_autosave = 0
@@ -50,6 +65,7 @@ func verify_autosave_history() -> void:
 		w.finish_autosave()
 	for i in 3:
 		check(w.load_match(w.AUTO_HISTORY[i]) and w.get_credits(0) == 5003 - i, "Independent autosave generation %d" % i)
+	check(w.units.back().pace == 55.0 and w.units.back().patrol_end == pos and w.units.front().pace == 0.0, "Restore custom and default movement state together")
 	check(w.report.kills.get(GameData.UNITS.gi.name) == 1 and w.report.destroyed == GameData.UNITS.conscript.cost, "Player combat accounting survives reload")
 	w.fx._update_storms(0.16)
 	var strike: Vector2 = w.fx._storms[0].repeat_at
@@ -206,7 +222,10 @@ func verify_time_limit() -> void:
 	w._check_win_loss()
 	check(w.match_ended and hud._end_overlay.title.text == "积分平局", "Equal score and bases end in a draw")
 	check(hud._end_overlay._backdrop.texture.resource_path == "res://art/armored_sunset.png", "Draw retains the neutral backdrop")
+	w.base_alerts[Vector2.ZERO] = {"direction": Vector2.UP, "until": w.elapsed_time + 5}
+	w._alert_notify_cd = 5.0
 	main._restart_match()
+	check(w.base_alerts.is_empty() and w._alert_notify_cd == 0.0 and w._next_autosave == BattleWorld.AUTOSAVE_INTERVAL, "Restart clears alerts and schedules the first autosave")
 	w.team_state[1].stats.units_killed = 1
 	w.elapsed_time = BattleWorld.MATCH_LIMIT
 	w._check_win_loss()

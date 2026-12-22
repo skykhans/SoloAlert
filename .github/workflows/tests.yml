@@ -74,6 +74,23 @@ jobs:
           ./tests/verify_scale.ps1 -Mode bench
           ./tests/verify_scale.ps1 -Mode stress
 
+      - name: Check out performance reference
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .godot/perf-base
+          persist-credentials: false
+
+      - name: Compare performance on the same runner
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          & $env:GODOT_EXE --headless --path .godot/perf-base --import 2>&1 | Out-Host
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./tests/verify_performance.ps1 -RecordBaseline -ProjectRoot .godot/perf-base
+          ./tests/verify_performance.ps1
+
   balance:
     if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest

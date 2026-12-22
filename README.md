@@ -2,8 +2,6 @@
 
 基于 **Godot 4.7.2 + GDScript** 开发的《红色警戒》风格单机实时战略（RTS）游戏。只提供单人对战 1～7 名本地 AI。
 
-[开发计划与验收清单](TASKS.md) · [兵种、武器、建筑与玩法对照](docs/p0_coverage.md) · [数值与实测记录](docs/p1_audit.md)
-
 ## 核心特性
 - **三阵营非对称科技树**
   - **解放军 · 中国** 以步兵协同、机动装甲、远程火力与空中侦察为主，可训练间谍、生产翼龙无人机、自建航母和攻击型核潜艇，并拥有核电厂和间谍卫星。
@@ -144,6 +142,8 @@ $env:GODOT_EXE = 'D:\Tools\Godot_v4.7.2-stable_win64.exe'
 .\tests\verify_scale.ps1 -Mode checks                        # 过桥、绕行、AI 协作、扩张及接战
 .\tests\verify_scale.ps1 -Mode stress                        # 混合兵种各 120 步
 .\tests\verify_scale.ps1 -Mode profile                       # 200、500、1000 单位混战与后台存档计时
+.\tests\verify_performance.ps1 -RecordBaseline               # 在改动前记录本机基准
+.\tests\verify_performance.ps1                               # 在改动后检查耗时退化
 .\tests\verify_scale.ps1 -Mode render                        # 720p、900p 战场与侧栏渲染
 .\tests\verify_scale.ps1 -Mode duel                          # 7 组等资金对抗，双方换位共 14 局
 .\tests\verify_scale.ps1 -Mode tournament -Seconds 2701      # 完整赛程，14 图 × 5 种子 × 9 轮 × 2 次换位，共 1260 局
@@ -161,9 +161,11 @@ $env:GODOT_EXE = 'D:\Tools\Godot_v4.7.2-stable_win64.exe'
 
 `BENCH` 统计固定种子下的模拟步耗时（每步 1/30 游戏秒）和首批攻击移动指令的寻路耗时。`COMBAT` 统计接战 120 步（每步 0.05 游戏秒）。`STRESS` 统计混编作战 120 步（每步 1/30 游戏秒）。三者均不含画面渲染。`cpu` 为进程累计 CPU 秒，`peak` 为采样到的峰值工作集。八方测试由本机 AI 控制全部席位，每局第 90 游戏秒存读档，决胜后轮换地图。加速和实时对战均逐局轮换国家，每分钟核对经济和单位索引。`maps` 逐席位输出国家、队伍、收入、交矿、击杀、损失及剩余基地数。实时长测每隔 300 游戏秒再次存读档。
 
+`verify_performance` 在固定种子和 60 Hz 下运行三轮 `profile`。每种规模分别取模拟步耗时中位数、P95 和自动存档主线程耗时的三轮中位数，任一指标比基准高出 30% 以上即失败。基准保存在 `.godot/performance.json`，请在同一台机器、相同 Godot 版本和相近负载下对比。拉取请求会在同一台运行器上先测目标分支的基准提交，再检查合并后的版本。
+
 `tournament` 中每个国家在每张地图上以每种风格出场 8 次。`SUMMARY` 按阵营、国家、风格及陆战、海战、混合地图分组，分别统计自然获胜和超时积分获胜占已完赛席位的比例。首次出兵、首次交战、作战实验室建成和第二基地建立的平均时间只计已触发的席位。`UNIT` 的 `destroyed_per_cost` 为可归属该兵种的摧毁价值除以该兵种交付总造价。
 
-`verify_features` 包含 `air_ai`、`battlefield`、`combat_specialists`、`countries`、`economy_production`、`naval_transport`、`skirmish_save`、`terrain` 和 `ui_controls`。`-Case` 使用对应脚本中的 `verify_*` 函数名。GitHub Actions 在主分支推送、拉取请求和手动触发时运行导入、全部回归、规模检查、等资金对抗和两种基准。手动触发时另按指定地图和轮次跑一对换位赛。详见[实测记录](docs/verification.md)和[早期提交索引](docs/commit_history.md)。
+`verify_features` 包含 `air_ai`、`battlefield`、`combat_specialists`、`countries`、`economy_production`、`naval_transport`、`skirmish_save`、`terrain` 和 `ui_controls`。`-Case` 使用对应脚本中的 `verify_*` 函数名。GitHub Actions 在主分支推送、拉取请求和手动触发时运行导入、全部回归、规模检查、等资金对抗和两种基准。手动触发时另按指定地图和轮次跑一对换位赛。
 
 界面字符串通过 `tr()` 查询 [中文翻译表](i18n/zh.po)。新增语言时沿用 `msgid` 和格式占位符，在 `project.godot` 的 `locale/translations` 中登记翻译文件。兵种和建筑的名称、说明保留在数值表中。启动时与 `verify_data` 共用字段和引用校验。
 

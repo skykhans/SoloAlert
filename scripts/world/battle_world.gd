@@ -25,6 +25,7 @@ enum CursorMode {
 
 const MatchReport := preload("res://scripts/world/systems/match_report.gd")
 const MatchOutcome := preload("res://scripts/world/systems/match_outcome.gd")
+var lifecycle := preload("res://scripts/world/systems/match_lifecycle.gd").new(self)
 var report := MatchReport.new()
 var combat_rng := RandomNumberGenerator.new()
 var ai_rng := RandomNumberGenerator.new()
@@ -170,124 +171,8 @@ func _ready() -> void:
 	camera = RTSCamera.new()
 	add_child(camera)
 
-func reset_streams(match_seed: int) -> void:
-	events.reset(match_seed)
-	combat_rng.seed = match_seed ^ 0x41C6
-	ai_rng.seed = match_seed ^ 0x70D3
-
 func start_match(config: Dictionary) -> void:
-	_clear_world()
-	match_ended = false
-	elapsed_time = 0.0
-	selected_power = ""
-	chrono_origin = Vector2.INF
-	cursor_mode = CursorMode.NORMAL
-	_low_power_warned = false
-	base_alerts.clear()
-	last_alert_pos = Vector2.ZERO
-	alert_ping_timer = 0.0
-	_alert_notify_cd = 0.0
-
-	var p_fac: String = str(config.get("player_faction", "allied"))
-	var e_fac: String = str(config.get("enemy_faction", "soviet"))
-	var map_id: String = str(config.get("map_id", "twin_bridges"))
-	var ai_diff: String = str(config.get("ai_difficulty", "normal"))
-	var start_credits: int = int(config.get("starting_credits", 5000))
-	var fog_on: bool = bool(config.get("fog_enabled", true))
-	var seed_val: int = int(config.get("seed", randi()))
-	match_config = config.duplicate(true)
-	match_config.seed = seed_val
-	_next_autosave = AUTOSAVE_INTERVAL
-
-	reset_streams(seed_val)
-	match_config.map_size = BattleMap.size_for(map_id, config.get("seats", []).size())
-	battle_map.setup_map(map_id, seed_val, false, match_config.map_size)
-	fog_of_war.set_fog_enabled(fog_on, battle_map.side)
-	camera.configure_bounds(battle_map.get_world_size())
-
-	var seats: Array = config.get("seats", [{"faction":p_fac, "side":0, "spawn":0}, {"faction":e_fac, "side":1, "spawn":1}])
-	spawn_points = battle_map.prepare_spawns(seats, seed_val, true)
-	team_state.clear()
-	for t in seats.size():
-		team_state[t] = _make_team_state(seats[t].faction, start_credits)
-		team_state[t].country = seats[t].get("country", GameData.COUNTRIES[seats[t].faction][0])
-		team_state[t].side = int(seats[t].side)
-		team_state[t].style = int(seats[t].get("style", 0))
-	_rebuild_team_sides()
-
-	for t in team_state:
-		_spawn_starting_base(t, get_team_faction(t), spawn_points[t])
-
-	if map_id == "metro": _place_city_blocks()
-	var sites := {"oil":Vector2i(26, 24), "hospital":Vector2i(56, 56), "depot":Vector2i(34, 61), "outpost":Vector2i(24, 57)}
-	if battle_map.side == BattleMap.LARGE:
-		sites = BattleMap.MapGenerator.large_sites(map_id)
-	elif map_id == "ring_road":
-		sites = {"oil":Vector2i(40, 23), "hospital":Vector2i(59, 40), "depot":Vector2i(23, 42), "outpost":Vector2i(42, 59), "airstrip":Vector2i(41, 17)}
-	else:
-		sites.airstrip = Vector2i(39, 25) if map_id in ["split_coast", "tidal_bay"] else Vector2i(41, 17)
-	var occupied := {}
-	for unit in units:
-		occupied[battle_map.world_to_cell(unit.position)] = true
-	for id in sites:
-		var cell := battle_map.nearest_buildable(sites[id], GameData.BUILDINGS[id].size, 9, occupied)
-		if cell.x >= 0: place_building(GameData.Team.NEUTRAL, id, cell, true)
-
-	if map_id == "ring_road":
-		var factor := battle_map.side / BattleMap.W
-		for block in [Vector2i(38, 34), Vector2i(45, 49), Vector2i(38, 49), Vector2i(45, 34)]:
-			for offset in [Vector2i(-3, -2), Vector2i(2, -2), Vector2i(-3, 2)]:
-				var cell := battle_map.nearest_buildable(block * factor + offset, GameData.BUILDINGS.outpost.size, 2, occupied)
-				if cell.x >= 0: place_building(GameData.Team.NEUTRAL, "outpost", cell, true)
-		for point in [Vector2i(31, 42), Vector2i(52, 42)]:
-			var site := battle_map.nearest_buildable(point * factor, GameData.BUILDINGS.oil.size, 3, occupied)
-			if site.x >= 0: place_building(GameData.Team.NEUTRAL, "oil", site, true)
-	else:
-		_place_contested_sites(map_id, occupied)
-
-	_setup_commanders(ai_diff)
-	for t in team_state:
-		_recompute_power(t)
-	_update_fog()
-
-	report.sample(self)
-	camera.jump_to(battle_map.cell_to_world(spawn_points[GameData.Team.PLAYER]))
-	hud_dirty.emit()
-
-func _place_city_blocks() -> void:
-	# Twelve residential blocks, four reserved for mines. Keep both carriageways clear.
-	var scale_factor := battle_map.side / BattleMap.W
-	var lots := [Vector2i(2,2), Vector2i(6,6)] if scale_factor == 1 else [Vector2i(4,4), Vector2i(14,14), Vector2i(4,14), Vector2i(14,4)]
-	for row in 2:
-		for col in 4:
-			if row == 1 and col in [1,3]: continue
-			var block := Vector2i(22 + col * 10, 22 + row * 10) * scale_factor
-			for lot: Vector2i in lots:
-				var cell := block + lot
-				place_building(GameData.Team.NEUTRAL, "outpost", cell, true)
-				place_building(GameData.Team.NEUTRAL, "outpost", Vector2i.ONE * (battle_map.side - 2) - cell, true)
-
-# Mirror both the oil and its two garrisons around the map centre.
-func _place_contested_sites(map_id: String, occupied: Dictionary) -> void:
-	const ANCHORS := {
-		"twin_bridges":[Vector2i(33, 51), Vector2i(69, 45)],
-		"ore_valley":[Vector2i(37, 32), Vector2i(46, 76)],
-		"iron_fortress":[Vector2i(34, 42), Vector2i(59, 81)],
-		"split_coast":[Vector2i(36, 30), Vector2i(81, 48)],
-		"tidal_bay":[Vector2i(31, 24), Vector2i(49, 49)],
-		"polar_sound":[Vector2i(28, 83)],
-		"coral_sea":[Vector2i(49, 51)],
-	}
-	var origin := Vector2i(32, 23) * (battle_map.side / BattleMap.W)
-	if map_id in ANCHORS: origin = ANCHORS[map_id][-1 if battle_map.side == BattleMap.LARGE else 0]
-	var edge := Vector2i.ONE * battle_map.side
-	for offset: Vector2i in [Vector2i.ZERO, Vector2i(-4, -2), Vector2i(3, 2)]:
-		var id := "oil" if offset == Vector2i.ZERO else "outpost"
-		var size: Vector2i = GameData.BUILDINGS[id].size
-		var cell := battle_map.nearest_buildable(origin + offset, size, 10, occupied, true)
-		if cell.x < 0: continue
-		place_building(GameData.Team.NEUTRAL, id, cell, true)
-		place_building(GameData.Team.NEUTRAL, id, edge - size - cell, true)
+	lifecycle.start(config)
 
 # Save & Load Delegation
 # -----------------------------------------------------------------------------
@@ -325,34 +210,12 @@ static func is_skirmish_save(data: Dictionary) -> bool:
 func _valid_wall_line(line: Variant) -> bool:
 	return MatchPersistence.valid_wall_line(line, battle_map.side)
 
-func _setup_commanders(diff: String) -> void:
-	for t in team_state:
-		if t == 0: continue
-		var ai := SkirmishAI.new()
-		add_child(ai)
-		commanders[t] = ai
-		var difficulty: String = match_config.seats[t].get("difficulty", diff) if match_config.has("seats") else diff
-		ai.setup(self, t, get_team_faction(t), difficulty)
-
 func rule_enabled(key: String) -> bool:
 	return match_config.get("rules", {}).get(key, true)
 
 func color_index(t: int) -> int:
 	if t == GameData.Team.NEUTRAL or not match_config.has("seats"): return t
 	return int(match_config.seats[t].get("color", t))
-
-func _rebuild_team_sides() -> void:
-	_team_sides.fill(-1)
-	# Lobby matches reserve side zero even when restoring an older team selection.
-	var skirmish := match_config.has("seats") and match_config.has("rules")
-	for t: int in team_state:
-		if skirmish:
-			var side := 0 if t == 0 else (1 if match_config.rules.get("coalition", false) else int(team_state[t].side))
-			if t > 0 and side == 0: side = t
-			team_state[t].side = side
-			match_config.seats[t].side = side
-		if t >= 0 and t < 9:
-			_team_sides[t] = int(team_state[t].get("side", t))
 
 func team_side(t: int) -> int:
 	if t >= 0 and t < 9:
@@ -364,100 +227,6 @@ func allied(a: int, b: int) -> bool:
 	if a < 0 or b < 0 or a >= 9 or b >= 9: return false
 	var sa := _team_sides[a]
 	return sa >= 0 and sa == _team_sides[b]
-
-func _make_team_state(fac: String, start_credits: int) -> Dictionary:
-	return {
-		"faction": fac,
-		"credits": start_credits,
-		"funding_cursor": 0,
-		"power_produced": 0,
-		"blackout": 0.0,
-		"radar_jam": 0.0,
-		"power_consumed": 0,
-		"queues": {
-			"building": [],
-			"infantry": [],
-			"vehicle": [], "air": [], "naval": [], "defense": [],
-		},
-		"ready_building": "", "ready_defense": "",
-		"national_drop": GameData.SUPPORT_COOLDOWN,
-		"stolen_plans": [],
-		"training_sites": [],
-		"power_timers": {},
-		"radar_was_online": false,
-		"stats": {
-			"units_built": 0,
-			"units_lost": 0,
-			"units_killed": 0,
-			"buildings_built": 0,
-			"buildings_destroyed": 0,
-			"credits_earned": 0,
-		},
-	}
-
-func _clear_world() -> void:
-	finish_autosave()
-	report = MatchReport.new()
-	battle_log.clear()
-	event_log_changed.emit()
-	formation_locked = true
-	formation = 0
-	placement_track = "building"
-	spectating = false
-	rally_seconds = 0.0
-	_box_selecting = false
-	_wall_start = Vector2i(-1, -1)
-	_last_clicked_entity = null
-	_last_select_key = -1
-	_hq_cycle_idx = 0
-	_harv_cycle_idx = 0
-	_harvest_warning = ""
-	tactical_overlay.preview_slots.clear()
-	_fog_timer = 0.0
-	_victory_timer = 0.0
-	_sensor_warnings.clear()
-	battle_map._ore_regen_timer = 0.0
-	for ai in commanders.values():
-		remove_child(ai)
-		ai.queue_free()
-	commanders.clear()
-	if fx != null:
-		fx.clear_all()
-	for b in buildings:
-		if is_instance_valid(b):
-			b._registered = false
-			b.queue_free()
-	for u in units:
-		if is_instance_valid(u):
-			u._registered = false
-			u.set_notify_local_transform(false)
-			u.queue_free()
-	buildings.clear()
-	units.clear()
-	_units_by_team.clear()
-	_buildings_by_team.clear()
-	_unit_counts.clear()
-	_bldg_counts.clear()
-	_fog_specials.clear()
-	_site_agents.clear()
-	_ai_obs_cache.clear()
-	spatial.clear()
-	unit_layer.reset()
-	selected_entities.clear()
-	control_groups.clear()
-
-func _spawn_starting_base(t: int, fac: String, spawn_cell: Vector2i) -> void:
-	var center := battle_map.cell_to_world(spawn_cell)
-	if match_config.get("mobile_start", false):
-		spawn_unit(t, "mcv", center, fac)
-	else:
-		place_building(t, "con_yard", spawn_cell - Vector2i.ONE, true)
-	var starter_inf: String = GameData.FACTIONS[fac].rifleman
-	for i in int(match_config.get("troops", 3)):
-		var offset := Vector2(float(i % 3 - 1) * 28.0, 68.0 * (1 if (i < 3) == (t == 0) else -1))
-		var u := spawn_unit(t, starter_inf, center + offset)
-		if u != null:
-			u.order_guard()
 
 # -----------------------------------------------------------------------------
 # Economy, Power & Tech Queries
@@ -1401,22 +1170,22 @@ func command(kc: int) -> void:
 	commands.command(kc)
 
 func cycle_con_yard() -> Building:
-	return commands.cycle_con_yard()
+	return commands.selection.cycle_con_yard()
 
 func select_combat_army() -> int:
-	return commands.select_combat_army()
+	return commands.selection.select_combat_army()
 
 func cycle_harvester() -> Unit:
-	return commands.cycle_harvester()
+	return commands.selection.cycle_harvester()
 
 func dispatch_unit_repair(world_pos: Vector2, append := false) -> bool:
-	return commands.dispatch_unit_repair(world_pos, append)
+	return commands.orders.dispatch_unit_repair(world_pos, append)
 
 func _select_control_group(grp: int, additive := false) -> void:
-	commands.select_control_group(grp, additive)
+	commands.selection.select_control_group(grp, additive)
 
 func _select_same_type(examples: Array, whole_map: bool) -> void:
-	commands.select_same_type(examples, whole_map)
+	commands.selection.select_same_type(examples, whole_map)
 
 func battlefield_cursor(world_pos: Vector2) -> Control.CursorShape:
 	return commands.battlefield_cursor(world_pos)
@@ -1443,43 +1212,43 @@ func handle_click(world_pos: Vector2, shift_held := false, orders_only := false)
 	commands.handle_click(world_pos, shift_held, orders_only)
 
 func _handle_box_select(shift_held: bool) -> void:
-	commands.handle_box_select(shift_held)
+	commands.selection.handle_box_select(shift_held)
 
 func cancel_action() -> void:
 	commands.cancel_action()
 
 func issue_force_fire_order(world_pos: Vector2, append := false) -> void:
-	commands.issue_force_fire_order(world_pos, append)
+	commands.orders.issue_force_fire_order(world_pos, append)
 
 func _order_feedback(point: Vector2, total: int, issued: int, blocked := 0, full := 0, hostile := false) -> void:
-	commands.order_feedback(point, total, issued, blocked, full, hostile)
+	commands.orders.order_feedback(point, total, issued, blocked, full, hostile)
 
 func _follow_order(leader: Unit, append: bool) -> void:
-	commands.follow_order(leader, append)
+	commands.orders.follow_order(leader, append)
 
 func _try_order(world_pos: Vector2, clicked: EntityBase, append: bool) -> bool:
-	return commands.try_order(world_pos, clicked, append)
+	return commands.orders.try_order(world_pos, clicked, append)
 
 func _formation_order(squad: Array[Unit], center: Vector2, mode: int, append: bool) -> void:
-	commands.formation_order(squad, center, mode, append)
+	commands.orders.formation_order(squad, center, mode, append)
 
 func _pick_entity_at(world_pos: Vector2) -> EntityBase:
-	return commands.pick_entity_at(world_pos)
+	return commands.selection.pick_entity_at(world_pos)
 
 func _pick_building_at(world_pos: Vector2, filter_team: int) -> Building:
-	return commands.pick_building_at(world_pos, filter_team)
+	return commands.selection.pick_building_at(world_pos, filter_team)
 
 func _clear_selection() -> void:
-	commands.clear_selection()
+	commands.selection.clear_selection()
 
 func _add_to_selection(e: EntityBase) -> void:
-	commands.add_to_selection(e)
+	commands.selection.add_to_selection(e)
 
 func _get_selected_units() -> Array[Unit]:
-	return commands.get_selected_units()
+	return commands.selection.get_selected_units()
 
 func _get_placement_origin(world_pos: Vector2, b_id: String) -> Vector2i:
 	return commands.get_placement_origin(world_pos, b_id)
 
 func scatter_selected_units() -> int:
-	return commands.scatter_selected_units()
+	return commands.orders.scatter_selected_units()

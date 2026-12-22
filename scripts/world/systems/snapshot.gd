@@ -13,7 +13,8 @@ const AI := ["failed_waves", "_offensive", "_sightings", "_known_bases", "_cross
 static func fields(node: Node, keys: Array) -> Dictionary:
 	var values := {}
 	for key in keys:
-		values[key] = node.get(key)
+		var value: Variant = node.get(key)
+		values[key] = value.duplicate(true) if value is Array or value is Dictionary else value
 	return values
 
 static func apply_fields(node: Node, keys: Array, values: Dictionary) -> void:
@@ -22,13 +23,21 @@ static func apply_fields(node: Node, keys: Array, values: Dictionary) -> void:
 			node.set(key, values[key])
 
 # Keep the v8 field names. Optional subsystems restore their spawn defaults when absent.
-static func _mobile_state(u: Unit) -> Dictionary:
+static func _mobile_state(u: Unit, ids: Dictionary) -> Dictionary:
 	var state := {
 		"_fire_cd": u._fire_cd, "_turret_angle": u._turret_angle, "_hull_angle": u._hull_angle,
 		"path": u.path.duplicate(), "path_idx": u.path_idx, "_path_goal": u._path_goal,
-		"_repath_timer": u._repath_timer, "_scan_timer": u._scan_timer, "pace": u.pace,
-		"patrol_end": u.patrol_end, "is_air": u.is_air, "air_altitude": u.air_altitude, "z_index": u.z_index,
+		"_repath_timer": u._repath_timer, "_scan_timer": u._scan_timer,
+		"target": ids.get(u.target_entity, -1), "leader": ids.get(u.leader, -1), "refinery": ids.get(u.target_refinery, -1),
+		"passengers": [] if u.passengers.is_empty() else u.passengers.duplicate(true),
+		"orders": [] if u.orders.is_empty() else u.orders.duplicate(true),
 	}
+	if u.pace != 0.0: state.pace = u.pace
+	if u.patrol_end != Vector2.ZERO: state.patrol_end = u.patrol_end
+	if u.is_air or u._is_air_def or u.air_altitude != 0.0:
+		state.is_air = u.is_air
+		state.air_altitude = u.air_altitude
+	if u.z_index != 0 or u._is_air_def: state.z_index = u.z_index
 	if u.priority: state.priority = u.priority
 	if not u.maneuver.is_empty(): state.maneuver = u.maneuver.duplicate()
 	if u.stance != Unit.Stance.HOLD: state.stance = u.stance
@@ -64,22 +73,11 @@ static func _mobile_state(u: Unit) -> Dictionary:
 		state._parasite_tick = u._parasite_tick
 	return state
 
-static func capture(world: Node) -> Dictionary:
-	var all: Array = []
-	for b in world.buildings:
-		if is_instance_valid(b) and b.is_alive: all.append(b)
-	for u in world.units:
-		if is_instance_valid(u) and u.is_alive: all.append(u)
-	return capture_entities(world, all)
-
-static func capture_entities(world: Node, all: Array) -> Dictionary:
+# Insertion order is the same as the building and unit lists on disk.
+static func capture(world: BattleWorld, ids: Dictionary) -> Dictionary:
 	var entries := []
-	var ids := {}
-	for i in all.size():
-		ids[all[i]] = i
-	for e: EntityBase in all:
-		var state := _mobile_state(e) if e is Unit else fields(e, STRUCTURE)
-		state.passengers = [] if e.passengers.is_empty() else e.passengers.duplicate(true)
+	for e: EntityBase in ids:
+		var state := _mobile_state(e, ids) if e is Unit else fields(e, STRUCTURE)
 		state.last = ids.get(e.last_attacker, -1)
 		if not e.demolition.is_empty():
 			state.demolition = e.demolition.duplicate()
@@ -102,14 +100,10 @@ static func capture_entities(world: Node, all: Array) -> Dictionary:
 			if e._is_wing:
 				state.airfield = ids.get(e.airfield, -1) if is_instance_valid(e.airfield) and e.airfield.team == e.team else -1
 				if state.airfield == -1: state.air_slot = -1
-			state.target = ids.get(e.target_entity, -1)
-			state.leader = ids.get(e.leader, -1)
-			state.orders = [] if e.orders.is_empty() else e.orders.duplicate(true)
 			for cmd in state.orders:
 				if typeof(cmd.value) == TYPE_OBJECT or cmd.value == null:
 					cmd.ref = ids.get(cmd.value, -1)
 					cmd.erase("value")
-			state.refinery = ids.get(e.target_refinery, -1)
 		entries.append(state)
 	var groups := {}
 	for key in world.control_groups:
@@ -135,10 +129,10 @@ static func capture_entities(world: Node, all: Array) -> Dictionary:
 	for ent in world.selected_entities:
 		if ids.has(ent): sel_ids.append(ids[ent])
 	return {"entities": entries, "groups": groups, "selected": sel_ids,
-		"report": world.report.capture(), "world": fields(world, WORLD).duplicate(true), "ai": world.commanders.values().map(func(ai): return fields(ai, AI).duplicate(true)), "regen": world.battle_map._ore_regen_timer,
+		"report": world.report.capture(), "world": fields(world, WORLD), "ai": world.commanders.values().map(func(ai): return fields(ai, AI)), "regen": world.battle_map._ore_regen_timer,
 		"grid": world.battle_map.grid.duplicate(), "cleared_plants": world.battle_map.cleared_plants.keys(),
 		"projectiles": projectiles, "storms": world.fx._storms.duplicate(true), "nukes": world.fx._nukes.duplicate(true), "fallout": world.fx._fallout.duplicate(true),
-		"events": fields(world.events, EVENTS).duplicate(true), "rng":world.events.rng.state,
+		"events": fields(world.events, EVENTS), "rng":world.events.rng.state,
 		"streams":[world.combat_rng.state, world.battle_map.ore_rng.state, world.ai_rng.state], "speed": Engine.time_scale}
 
 static func restore(world: Node, data: Dictionary) -> void:

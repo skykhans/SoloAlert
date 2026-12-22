@@ -1,6 +1,28 @@
 extends RefCounted
 ## Stateless status & special-effect helpers: mind control, squid grip, terror drone parasite, and destruction.
 
+static func advance_sonar_and_grip(u: Unit, delta: float) -> void:
+	u.sonar_mark = maxf(0.0, u.sonar_mark - delta)
+	if u.grip_left > 0.0:
+		if grip_active(u):
+			var remaining := maxf(0.0, u.grip_left - delta)
+			var ticks := ceili(u.grip_left * 4.0) - ceili(remaining * 4.0)
+			if ticks > 0 and u.grip_damage > 0: u.take_damage(u.grip_damage * ticks * 0.25, "cannon", u.gripped_by.team, u.gripped_by)
+			if not u.is_alive: return
+			u.grip_left = remaining
+			if remaining == 0.0: u.gripped_by = null
+		else:
+			break_grip(u)
+			return
+	u.queue_redraw()
+
+static func advance_chrono_lock(u: Unit, delta: float) -> float:
+	if u.iron_curtain_timer > 0.0: u.chrono_lock = 0.0
+	var frozen := minf(u.chrono_lock, delta)
+	u.chrono_lock -= frozen
+	u.queue_redraw()
+	return delta - frozen
+
 static func switch_team(u: Unit, owner_team: int) -> void:
 	u.world_ref._forget_entity(u)
 	u.order_stop()

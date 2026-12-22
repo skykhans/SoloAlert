@@ -8,12 +8,12 @@ const Validation := preload("res://scripts/world/systems/snapshot_validation.gd"
 const Migration := preload("res://scripts/world/systems/save_migration.gd")
 
 static func capture(world: BattleWorld) -> Dictionary:
-	var all: Array = []
+	var ids := {}
 	var b_list: Array = []
 	for b in world.buildings:
 		if not is_instance_valid(b) or not b.is_alive:
 			continue
-		all.append(b)
+		ids[b] = ids.size()
 		b_list.append({
 			"id": b.entity_id,
 			"team": b.team,
@@ -34,13 +34,15 @@ static func capture(world: BattleWorld) -> Dictionary:
 	for u in world.units:
 		if not is_instance_valid(u) or not u.is_alive:
 			continue
-		all.append(u)
+		ids[u] = ids.size()
+		var pos := u.position
+		var goal := u.target_pos
 		u_list.append({
 			"id": u.entity_id,
 			"team": u.team,
 			"faction": u.faction,
-			"x": u.position.x,
-			"y": u.position.y,
+			"x": pos.x,
+			"y": pos.y,
 			"hp": u.hp,
 			"max_hp": u.max_hp,
 			"vet_rank": u.vet_rank,
@@ -48,13 +50,9 @@ static func capture(world: BattleWorld) -> Dictionary:
 			"cargo": u.cargo,
 			"deployed": u.deployed,
 			"order_mode": u.order_mode,
-			"tx": u.target_pos.x,
-			"ty": u.target_pos.y,
+			"tx": goal.x,
+			"ty": goal.y,
 		})
-
-	var ore_list: Array = []
-	for c: Vector2i in world.battle_map.ore_amounts:
-		ore_list.append([c.x, c.y, world.battle_map.get_tile(c), int(world.battle_map.ore_amounts[c])])
 
 	var br_list: Array = []
 	for br in world.battle_map.bridges:
@@ -63,7 +61,7 @@ static func capture(world: BattleWorld) -> Dictionary:
 	return {
 		"version": Snapshot.VERSION,
 		"config": world.match_config.duplicate(true),
-		"snapshot": Snapshot.capture_entities(world, all),
+		"snapshot": Snapshot.capture(world, ids),
 		"map_id": world.battle_map.map_id,
 		"seed": world.match_config.seed,
 		"elapsed": world.elapsed_time,
@@ -73,7 +71,7 @@ static func capture(world: BattleWorld) -> Dictionary:
 		"cam_y": world.camera.position.y,
 		"ai_diff": world.ai_commander.difficulty,
 		"team_state": world.team_state.duplicate(true),
-		"ore": ore_list,
+		"ore": world.battle_map.ore_amounts.duplicate(),
 		"bridges": br_list,
 		"buildings": b_list,
 		"units": u_list,
@@ -82,7 +80,14 @@ static func capture(world: BattleWorld) -> Dictionary:
 # Only captured values cross the thread boundary.
 static func write_file(data: Dictionary, path: String) -> bool:
 	if DirAccess.make_dir_recursive_absolute(path.get_base_dir()) != OK: return false
-	data.preview = _preview(data)
+	var side: int = data.config.get("map_size", BattleMap.W)
+	var grid: PackedInt32Array = data.snapshot.grid
+	var amounts: Dictionary = data.ore
+	var ore := []
+	for c: Vector2i in amounts:
+		ore.append([c.x, c.y, grid[c.y * side + c.x], amounts[c]])
+	data.ore = ore
+	data.preview = _preview(data, side)
 	data.fog_b64 = Marshalls.raw_to_base64(data.fog)
 	data.erase("fog")
 	data.snapshot = Marshalls.variant_to_base64(data.snapshot)
@@ -112,8 +117,7 @@ static func _rotate_history() -> bool:
 
 const PREVIEW_SIZE := 48
 
-static func _preview(data: Dictionary) -> String:
-	var side: int = data.config.get("map_size", BattleMap.W)
+static func _preview(data: Dictionary, side: int) -> String:
 	var colors := MinimapView.terrain_colors(data.map_id)
 	var grid: PackedInt32Array = data.snapshot.grid
 	var fog: PackedByteArray = data.fog
@@ -307,20 +311,14 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 	if data.version < 9: Migration.upgrade_health(data, snapshot)
 	world.load_error = ""
 
-	world._clear_world()
-	world.match_ended = false
+	world.lifecycle.clear()
 	world.elapsed_time = float(data.get("elapsed", 0.0))
-	world.selected_power = ""
-	world.chrono_origin = Vector2.INF
-	world.cursor_mode = BattleWorld.CursorMode.NORMAL
-	world.last_alert_pos = Vector2.ZERO
-	world.alert_ping_timer = 0.0
 	world.match_config = data.get("config", {"seed": data.seed, "map_id": data.map_id, "player_faction": data.team_state["0"].faction,
 		"enemy_faction": data.team_state["1"].faction, "ai_difficulty": ai_diff, "fog_enabled": bool(data.get("fog_enabled", true))})
 	world.match_config.erase("mode")
 	world.match_config.erase("mission_id")
 	world._next_autosave = (floorf(world.elapsed_time / BattleWorld.AUTOSAVE_INTERVAL) + 1.0) * BattleWorld.AUTOSAVE_INTERVAL
-	world.reset_streams(int(data.seed))
+	world.lifecycle.reset_streams(int(data.seed))
 	var has_snapshot := not snapshot.is_empty()
 	world.battle_map.setup_map(data.map_id, int(data.seed), false, map_size)
 	world.spawn_points = world.battle_map.prepare_spawns(world.match_config.get("seats", [{"spawn":0}, {"spawn":1}]), int(data.seed), false)
@@ -352,7 +350,6 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 
 	# Restore team state
 	var ts_raw: Dictionary = data.get("team_state", {})
-	world.team_state.clear()
 	for key in ts_raw:
 		world.team_state[int(key)] = ts_raw[key]
 		ts_raw[key].erase("priority_track")
@@ -365,7 +362,7 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 			seat.country = world.team_state[int(key)].country
 			for field in ["spawn", "side", "style", "color"]:
 				if seat.has(field): seat[field] = int(seat[field])
-	world._rebuild_team_sides()
+	world.lifecycle.rebuild_team_sides()
 
 	# Restore buildings
 	for bd in data.get("buildings", []):
@@ -415,7 +412,7 @@ static func load_match(world: BattleWorld, path: String) -> bool:
 			world.fog_of_war.state = raw_bytes
 			world.fog_of_war._sync_image(true)
 
-	world._setup_commanders(ai_diff)
+	world.lifecycle.setup_commanders(ai_diff)
 	if has_snapshot:
 		Snapshot.restore(world, snapshot)
 	for t in world.team_state:
