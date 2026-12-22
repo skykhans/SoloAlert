@@ -141,11 +141,11 @@ func _remove_projectile_at(idx: int) -> void:
 		p["attacker"] = null
 		p.erase("deck_offset")
 		p.erase("ground_pos")
+		p.erase("interceptor")
 		_proj_pool.append(p)
 
 func clear_all() -> void:
-	for plane in planes: plane.queue_free()
-	planes.clear()
+	for plane in planes.duplicate(): _remove_plane(plane)
 	for shot in _projectiles: _reserve_damage(shot, -1.0)
 	_projectiles.clear()
 	_interceptables.clear()
@@ -254,9 +254,8 @@ func launch_sortie(carrier: Unit, start: Vector2, target: EntityBase, goal: Vect
 		plane.jet = SpriteAtlas.get_unit_hull("j35" if plane.stealth else "wing", carrier.faction)
 	plane.update_pose()
 	plane.update_visibility()
-	if carrier._deck != null:
-		carrier._deck_count -= 1
-		carrier._deck.queue_redraw()
+	carrier._airborne_count += 1
+	if carrier._deck != null: carrier._deck.queue_redraw()
 	planes.append(plane)
 	add_child(plane)
 	return plane
@@ -271,9 +270,7 @@ func sortie_phase(carrier: Unit) -> String:
 	return phase
 
 func has_sortie(carrier: Unit) -> bool:
-	for plane in planes:
-		if plane.carrier == carrier: return true
-	return false
+	return carrier._airborne_count > 0
 
 func recall_sortie(carrier: Unit) -> void:
 	for plane in planes:
@@ -284,9 +281,9 @@ func remove_sortie(carrier: Unit) -> void:
 		if plane.carrier == carrier: _remove_plane(plane)
 
 func _remove_plane(plane: DeckPlane) -> void:
-	if is_instance_valid(plane.carrier) and plane.carrier._deck != null:
-		plane.carrier._deck_count += 1
-		plane.carrier._deck.queue_redraw()
+	if is_instance_valid(plane.carrier):
+		plane.carrier._airborne_count -= 1
+		if plane.carrier._deck != null: plane.carrier._deck.queue_redraw()
 	plane.hide()
 	plane.queue_free()
 	planes.erase(plane)
@@ -315,6 +312,7 @@ func _intercept_one(defender: EntityBase, weapon: Dictionary) -> bool:
 	var best_shot: Dictionary = {}
 	var best_eta := INF
 	for p in _interceptables:
+		if p.has("interceptor"): continue
 		if dpos.distance_squared_to(p.ground_pos) > w_range2 or world_ref.allied(p.team, defender.team): continue
 		var eta: float = maxf(0.02, p.dur) * (1.0 - p.t)
 		if eta < best_eta:
@@ -322,6 +320,7 @@ func _intercept_one(defender: EntityBase, weapon: Dictionary) -> bool:
 			best_eta = eta
 	var aircraft: DeckPlane
 	for plane in planes:
+		if not plane.interceptor.is_empty(): continue
 		if dpos.distance_squared_to(plane.position) > w_range2 or plane.carrier._side == defender._side: continue
 		plane.track()
 		if plane.hidden_from(defender.team): continue
@@ -344,10 +343,19 @@ func _intercept_one(defender: EntityBase, weapon: Dictionary) -> bool:
 	elif defender is Unit and defender.entity_id == "aa_cruiser":
 		launch = defender.deck_muzzle(dpos)
 		_spawn_burst(launch, 22.0, 0.3, false)
+	elif defender is Unit and weapon.proj_type == "rocket":
+		launch.y -= defender.muzzle_height()
 	var hit: Vector2 = aircraft.air_position() if aircraft != null else best_shot.pos
 	if laser:
 		spawn_beam(launch, hit, Color("39eaff"), 3.5, 0.16)
 		_spawn_burst(hit, 10.0, 0.12, false)
+	elif weapon.proj_type == "rocket":
+		# Keep the interceptor with its target so both leave the simulation together.
+		var missile := {"pos":launch, "speed":weapon.speed, "damage":weapon.damage * defender.get_damage_mult(), "trail_timer":0.0}
+		if aircraft != null: aircraft.interceptor = missile
+		else: best_shot.interceptor = missile
+		CombatSystem.play_weapon_audio(world_ref, "rocket", defender, launch)
+		return true
 	else:
 		spawn_beam(launch, hit, Color("ffd48a"), 2.0)
 	if aircraft != null:
@@ -359,6 +367,16 @@ func _intercept_one(defender: EntityBase, weapon: Dictionary) -> bool:
 	spawn_explosion(hit, 12.0, false, true)
 	_spawn_shards(hit, launch.angle_to_point(hit))
 	return true
+
+func _advance_interceptor(missile: Dictionary, target: Vector2, delta: float, vis: Rect2) -> bool:
+	var from: Vector2 = missile.pos
+	missile.pos = from.move_toward(target, missile.speed * delta)
+	if missile.pos == target:
+		spawn_explosion(target, 12.0, false, true)
+		_spawn_shards(target, from.angle_to_point(target))
+		return true
+	_missile_trail(missile, delta, vis, false)
+	return false
 
 func spawn_beam(from_pos: Vector2, to_pos: Vector2, color: Color, width: float = 3.0, duration := 0.22) -> void:
 	var d: Dictionary = _beam_pool.pop_back() if not _beam_pool.is_empty() else {}
@@ -714,11 +732,17 @@ func _update_projectiles(delta: float) -> void:
 	var vis := _visible_rect()
 	if not planes.is_empty():
 		for plane in planes.duplicate():
+			if not plane.interceptor.is_empty() and _advance_interceptor(plane.interceptor, plane.air_position(), delta, vis):
+				hit_plane(plane, plane.interceptor.damage)
+				plane.interceptor.clear()
 			if not plane.is_queued_for_deletion() and plane.advance(delta): _remove_plane(plane)
 	for i in range(_projectiles.size() - 1, -1, -1):
 		var p: Dictionary = _projectiles[i]
 		var pt: String = p["type"]
 		var target_ref = p["target"]
+		if p.has("interceptor") and _advance_interceptor(p.interceptor, p.pos, minf(delta, p.dur * (1.0 - p.t)), vis):
+			_remove_projectile_at(i)
+			continue
 		if pt == "torpedo" or pt == "depth_charge":
 			if not is_instance_valid(target_ref) or not target_ref.is_alive or target_ref.is_queued_for_deletion() or world_ref.allied(p.team, target_ref.team) or not target_ref.can_be_hit_by(p) or (target_ref is Unit and target_ref.hidden_from(p.team)):
 				_remove_projectile_at(i)
@@ -763,20 +787,24 @@ func _update_projectiles(delta: float) -> void:
 				var heading := Vector2.from_angle(target_ref._hull_angle)
 				target_ref._break_side = 1.0 if heading.cross(p.pos - target_ref.position) < 0 else -1.0
 				_spawn_shards(target_ref.position + target_ref._hull_sprite.position, heading.angle(), Fragment.FLARE)
-			var interval := 0.045 if is_ballistic else 0.075
-			p.trail_timer += delta
-			if p.trail_timer >= interval:
-				p.trail_timer = fmod(p.trail_timer, interval)
-				if vis.has_point(p.pos):
-					var plume: Vector2 = p.pos - Vector2.DOWN * FXRenderer.rocket_lift(p) * sin(frac * PI)
-					spawn_smoke(plume, false, false, 4.0 if is_ballistic else 2.2, 1.18 if is_ballistic else 0.72)
-					var smoke: Dictionary = _smokes.back()
-					smoke.trail = true
-					smoke.vel *= 0.26
+			_missile_trail(p, delta, vis, is_ballistic)
 
 		if frac >= 1.0:
 			_detonate_projectile(p)
 			_remove_projectile_at(i)
+
+func _missile_trail(missile: Dictionary, delta: float, vis: Rect2, ballistic: bool) -> void:
+	var interval := 0.045 if ballistic else 0.06
+	missile.trail_timer += delta
+	if missile.trail_timer < interval: return
+	missile.trail_timer = fmod(missile.trail_timer, interval)
+	if not vis.has_point(missile.pos): return
+	var plume: Vector2 = missile.pos
+	if missile.has("t"): plume.y -= FXRenderer.rocket_lift(missile) * sin(clampf(missile.t, 0.0, 1.0) * PI)
+	spawn_smoke(plume, false, false, 4.0 if ballistic else 2.2, 1.18 if ballistic else 0.72)
+	var smoke: Dictionary = _smokes.back()
+	smoke.trail = true
+	smoke.vel *= 0.26
 
 func _suppress_infantry(center: Vector2, team: int, reach: float) -> void:
 	for u: Unit in world_ref.nearby_units(center, reach):

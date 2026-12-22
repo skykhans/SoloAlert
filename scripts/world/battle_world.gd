@@ -85,6 +85,7 @@ var selected_entities: Array[EntityBase] = []
 var control_groups: Dictionary = {} # int (0..9) -> Array[EntityBase]
 
 var formation_locked := true
+var fleet_locked := false
 var formation := 0
 var placement_track := "building"
 var selected_power := ""

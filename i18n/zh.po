@@ -141,6 +141,9 @@ msgstr "低电力"
 msgid "BUILD_RANGE"
 msgstr "主武器射程 %s 格"
 
+msgid "BUILD_SAIL_SPEED"
+msgstr "基础航速 %.2f 格/秒"
+
 msgid "BUILD_READY"
 msgstr "就绪!"
 
@@ -562,7 +565,7 @@ msgid "MENU_GUIDE_KEYS"
 msgstr "• [%s] 强攻  [%s] 停止  [%s] 部署  [%s] 基地  [%s] 全军  [%s] 矿车  [%s] 警报点\n"
 
 msgid "MENU_GUIDE_MINING"
-msgstr "2. 建矿石精炼厂可获赠采矿车，解锁战车工厂和船厂。船厂放在贴水的 2×2 陆地上。\n"
+msgstr "2. 建矿石精炼厂可获赠采矿车，解锁战车工厂和船厂。船厂要建在 2×2 的可通航水面上。\n"
 
 msgid "MENU_GUIDE_ORDERS"
 msgstr "• 左键移动、攻击、采矿或设集结点，右键取消指令或清除选择\n"
@@ -661,7 +664,7 @@ msgid "ORDER_COUNT"
 msgstr " · %d 个单位"
 
 msgid "ORDER_DOCK_HINT"
-msgstr "请移到岸边，船厂需要紧贴水面的 2×2 陆地"
+msgstr "船厂需要 2×2 的空闲水面，旁边需留出港水道"
 
 msgid "ORDER_FOLLOW"
 msgstr "护送 · 点击友军单位，或点击友方建筑和地面驻防"
@@ -1507,7 +1510,7 @@ msgid "TECH_PLAN"
 msgstr "训练%s，潜入敌方%s作战实验室窃取蓝图，再由任意己方兵营训练。"
 
 msgid "TECH_DOCK"
-msgstr "船厂需要可通航水域和贴水的陆地。"
+msgstr "船厂占用 2×2 可通航水面，旁边需留出港水道。"
 
 msgid "TECH_AIR"
 msgstr "交付时需要空闲机位。"
@@ -1649,6 +1652,12 @@ msgstr "阵型锁定 · 同速前进"
 
 msgid "ORDER_FORMATION_UNLOCKED"
 msgstr "解除锁定 · 各自全速"
+
+msgid "ORDER_FLEET_LOCKED"
+msgstr "舰队同速航行"
+
+msgid "ORDER_FLEET_UNLOCKED"
+msgstr "舰队各自全速航行"
 
 msgid "ORDER_PRIORITY"
 msgstr "集火优先 · %s"

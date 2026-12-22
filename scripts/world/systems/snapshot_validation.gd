@@ -62,6 +62,7 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 		var alert = alerts[point]
 		if not point is Vector2 or not point.is_finite() or not alert is Dictionary or not alert.get("direction") is Vector2 or not alert.direction.is_finite() or not _finite_number(alert.get("until")): return false
 	if not snapshot.world.get("formation_locked", true) is bool: return false
+	if not snapshot.world.get("fleet_locked", false) is bool: return false
 	var formation = snapshot.world.get("formation", 0)
 	if not formation is int or formation < 0 or formation >= BattleWorld.FORMATIONS.size(): return false
 	if snapshot.has("report"):
@@ -155,6 +156,9 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 			if data.buildings[i].id == "airstrip" and (not _finite_number(state.get("drop_left")) or state.drop_left < 0 or state.drop_left > GameData.SUPPORT_COOLDOWN): return false
 			continue
 		var unit: Dictionary = data.units[i - count]
+		if unit.id == "carrier":
+			var rank = unit.get("vet_rank", 0)
+			if not _finite_number(rank) or rank != int(rank) or rank < 0 or rank > 2: return false
 		if state.has("chrono_primed") and (state.chrono_primed != true or not _finite_number(state.get("chrono_slow_timer")) or state.chrono_slow_timer <= 0.0): return false
 		if state.has("disguise") and not _valid_disguise(unit.id, state.disguise, data): return false
 		if state.has("chrono_lock") and (not _finite_number(state.chrono_lock) or state.chrono_lock < 0 or state.chrono_lock > GameData.UNITS.chrono_legion.weapon.cooldown): return false
@@ -211,6 +215,12 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 	var carriers := {}
 	for shot in snapshot.projectiles:
 		if not shot is Dictionary or not _reference(shot.get("target"), total) or not _reference(shot.get("attacker"), total): return false
+		if shot.has("interceptor"):
+			var missile = shot.interceptor
+			if shot.get("type") not in ["air_strike", "air_return", "salvo", "v3_missile"]: return false
+			if not missile is Dictionary or not missile.get("pos") is Vector2 or not missile.pos.is_finite(): return false
+			if not _finite_number(missile.get("speed")) or missile.speed <= 0 or not _finite_number(missile.get("damage")) or missile.damage <= 0: return false
+			if not _finite_number(missile.get("trail_timer")): return false
 		if shot.get("type") in ["air_strike", "air_return"]:
 			if shot.attacker < count: return false
 			var carrier: Dictionary = data.units[shot.attacker - count]
@@ -218,7 +228,10 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 			if not GameData.COUNTRIES.has(carrier.get("faction")): return false
 			var vessel := GameData.faction_item(GameData.UNITS[carrier.id], carrier.faction, "")
 			if carrier.id == "cutter" and (not vessel.has("depth_charge") or shot.get("force_fire")): return false
-			if carriers.get(shot.attacker, 0) >= vessel.get("squad_size", 1): return false
+			var limit := GameData.sortie_size(vessel, int(carrier.get("vet_rank", 0)))
+			# A pre-promotion Fujian can still have its old four-plane sortie in flight.
+			if carrier.id == "carrier" and carrier.faction == "china": limit = maxi(limit, 4)
+			if carriers.get(shot.attacker, 0) >= limit: return false
 			if shot.type == "air_return" and shot.target != shot.attacker: return false
 			if shot.has("patrol_time"):
 				if carrier.id != "cutter" or shot.type != "air_strike" or shot.target != shot.attacker: return false

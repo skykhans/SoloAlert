@@ -542,7 +542,6 @@ func can_place_building(t: int, b_id: String, origin: Vector2i) -> bool:
 	return placement_error(t, b_id, origin).is_empty()
 
 func placement_error(t: int, b_id: String, origin: Vector2i) -> String:
-	if b_id == "dock" and not world.battle_map.is_dock_shore(origin): return world.tr("ORDER_DOCK_HINT")
 	var def: Dictionary = GameData.get_building_def(b_id)
 	if def.is_empty():
 		return world.tr("ORDER_NO_BUILDING")
@@ -550,7 +549,11 @@ func placement_error(t: int, b_id: String, origin: Vector2i) -> String:
 	for dy in range(sz.y):
 		for dx in range(sz.x):
 			var c := origin + Vector2i(dx, dy)
-			if not world.battle_map.is_buildable_tile(c):
+			if b_id == "dock":
+				if not world.battle_map.water_passable(c, false): return world.tr("ORDER_DOCK_HINT")
+				for bridge in world.battle_map.bridges:
+					if not bridge.intact and c in bridge.cells: return world.tr("ORDER_DOCK_HINT")
+			elif not world.battle_map.is_buildable_tile(c):
 				var tile := world.battle_map.get_tile(c)
 				if tile in BattleMap.TERRAIN_HINTS and tile != GameData.TileType.HIGHLAND:
 					return world.tr(BattleMap.TERRAIN_HINTS[tile])
@@ -560,6 +563,7 @@ func placement_error(t: int, b_id: String, origin: Vector2i) -> String:
 				if u.is_alive and (not u.is_air or u.is_parachuting()) and u.position.distance_squared_to(cell_center) < (u.radius + 14.0) * (u.radius + 14.0):
 					return world.tr("ORDER_OCCUPIED")
 
+	if b_id == "dock" and world.battle_map.water_exit(origin).x < 0: return world.tr("ORDER_DOCK_HINT")
 	var center_world := Vector2(origin.x * GameData.TILE_SIZE + sz.x * 16.0, origin.y * GameData.TILE_SIZE + sz.y * 16.0)
 	var max_dist2: float = float(GameData.BUILD_RADIUS_TILES * GameData.TILE_SIZE) ** 2
 	var team_b := world._team_buildings_ref(t)

@@ -12,6 +12,7 @@ func run_suite() -> void:
 	verify_area_support()
 	verify_strike_effects()
 	verify_prism_targets()
+	verify_patriot_missile()
 	verify_elite_weapons()
 	verify_elite_healing()
 	verify_specialist_weapons()
@@ -591,6 +592,31 @@ func verify_prism_targets() -> void:
 	w.fire_weapon(source, target, source.def_data.weapon, source.position)
 	check(far.hp < far.max_hp and fifth.hp < fifth.max_hp and hidden.hp == hidden.max_hp and friendly.hp == friendly.max_hp, "Elite prism chains to five visible enemies")
 
+func verify_patriot_missile() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "troops":0, "fog_enabled":false})
+	var patriot := w.place_building(0, "patriot", Vector2i(32, 32), true)
+	var source := patriot.position + Vector2.RIGHT * 270
+	var aircraft := w.spawn_unit(1, "kirov", source)
+	var weapon := patriot.def_data.weapon as Dictionary
+	w.fire_weapon(patriot, aircraft, weapon, patriot.position)
+	check(w.fx._beams.is_empty() and w.fx._projectiles.size() == 1 and w.fx._projectiles[0].type == "rocket" and w.fx._projectiles[0].pos == patriot.visual_muzzle(), "Patriot launches a single missile from its launcher")
+	w.fx._update_projectiles(0.1)
+	check(aircraft.hp == aircraft.max_hp and w.fx._projectiles[0].pos != patriot.visual_muzzle(), "Patriot missile travels before dealing damage")
+	w.fx._update_projectiles(0.6)
+	check(aircraft.hp < aircraft.max_hp, "Patriot missile damages its airborne target on arrival")
+	w.fx.spawn_projectile(source, patriot, patriot.position, GameData.UNITS.v3_launcher.weapon, 1)
+	check(w.fx.intercept(patriot, weapon) and w.fx._beams.is_empty(), "Patriot missile interception has no beam")
+	var shot: Dictionary = w.fx._interceptables[0]
+	var launch := patriot.visual_muzzle()
+	check(shot.interceptor.pos == launch and not w.fx.intercept(patriot, weapon), "An inbound missile receives one interceptor")
+	w.fx._update_projectiles(0.1)
+	var pos: Vector2 = shot.interceptor.pos
+	check(is_equal_approx(pos.distance_to(launch), weapon.speed * 0.1) and w.save_match() and w.load_match(), "Save a moving Patriot interceptor at its weapon speed")
+	check(w.fx._interceptables[0].interceptor.pos == pos, "Loading preserves interceptor position")
+	for tick in 12: w.fx._update_projectiles(0.05)
+	patriot = w.find_first_building(0, "patriot")
+	check(w.fx._projectiles.is_empty() and patriot.hp == patriot.max_hp, "The restored interceptor destroys the missile before it reaches the battery")
+
 func verify_elite_weapons() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})
 	var p := Vector2(1120, 1456)
@@ -613,11 +639,15 @@ func verify_elite_weapons() -> void:
 	w.fire_weapon(launcher, tank, launcher.def_data.weapon, launcher.position)
 	var defender := w.spawn_unit(0, "aa_cruiser", p + Vector2(48, 0))
 	check(w.fx._projectiles.size() == 2 and w.fx._salvo_count == 2, "Elite V3 launches two independent missiles")
-	check(w.fx.intercept(defender, defender.def_data.weapon) and w.fx._salvo_count == 1, "Standard defense intercepts one missile")
+	check(w.fx.intercept(defender, defender.def_data.weapon), "Standard defense launches an interceptor")
+	w.fx._update_projectiles(0.2)
+	check(w.fx._salvo_count == 1, "Standard defense intercepts one missile")
 	w.fx.clear_all()
 	w.fire_weapon(launcher, tank, launcher.def_data.weapon, launcher.position)
 	defender.gain_xp(1000)
-	check(w.fx.intercept(defender, defender.def_data.weapon) and not w.fx.has_interceptables(), "Elite defense can destroy both missiles in one cycle")
+	check(w.fx.intercept(defender, defender.def_data.weapon) and w.fx._interceptables.all(func(p): return p.has("interceptor")), "Elite defense launches two independent interceptors")
+	w.fx._update_projectiles(0.2)
+	check(not w.fx.has_interceptables(), "Elite defense can destroy both missiles in one cycle")
 	var infantry := w.spawn_unit(0, "gi", p)
 	infantry.gain_xp(1000)
 	infantry._hull_angle = 0.0

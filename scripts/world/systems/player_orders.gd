@@ -195,10 +195,9 @@ func formation_order(squad: Array[Unit], center: Vector2, mode: int, append: boo
 	if n == 0: return
 	var destinations := FormationPlanner.formation_slots(world, squad, center, false, direction)
 	var crossings := FormationPlanner.crossings(world.battle_map, destinations) if not append else {}
-	if crossings.is_empty() and not append and world.formation_locked: crossings = FormationPlanner.regroup(world.battle_map, destinations, center)
-	var speed := INF if world.formation_locked else 0.0
-	for u: Unit in destinations:
-		speed = minf(speed, u.move_speed * u.get_speed_mult())
+	var locked := world.fleet_locked if FormationPlanner.is_fleet(squad) else world.formation_locked
+	if crossings.is_empty() and not append and locked: crossings = FormationPlanner.regroup(world.battle_map, destinations, center)
+	var speed := FormationPlanner.common_speed(destinations.keys(), locked)
 	for u: Unit in destinations:
 		var maneuver := {}
 		if reverse and u.has_turret and not u._is_fleet: maneuver.reverse = true

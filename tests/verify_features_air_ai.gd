@@ -525,7 +525,7 @@ func verify_airdrop() -> void:
 func verify_ai_economy() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "enemy_faction":"soviet", "ai_difficulty":"normal"})
 	var ai := w.ai_commander
-	w.place_building(1, "tech_center", Vector2i(54, 22), true)
+	var lab := w.place_building(1, "tech_center", Vector2i(54, 22), true)
 	w.team_state[1].credits = GameData.BUILDINGS.nuclear_reactor.cost - 1
 	ai._plan_buildings()
 	check(w.get_item_queue_count(1, "power_plant") == 1, "Low power and limited funds prioritize an affordable power plant")
@@ -542,13 +542,16 @@ func verify_ai_economy() -> void:
 	ai._restore_mining()
 	check(w.get_item_queue_count(1, "harvester") == 1 and w.get_queue_size(1, "infantry") == 0, "Replacing the last miner takes priority without duplicate orders")
 	w.team_state[1].credits = 0
+	lab.hp = lab.max_hp * 0.75
+	var salvage := w.sale_value(lab)
 	check(not ai._restore_mining() and w.has_building_type(1, "tech_center"), "Insufficient salvage leaves facilities intact")
 	var order := w.get_active_queue_entry(1, "vehicle")
 	order.paid = 250
 	order.progress = 0.25
-	check(ai._restore_mining() and w.get_credits(1) == 800 and not w.has_building_type(1, "tech_center"), "Salvage covers only the unpaid miner balance")
+	var balance: int = salvage - (order.cost - order.paid)
+	check(ai._restore_mining() and w.get_credits(1) == salvage and not w.has_building_type(1, "tech_center"), "Salvage covers only the unpaid miner balance")
 	w._process_queues(30)
-	check(w.count_unit_type(1, "harvester") == 1 and w.get_credits(1) == 50, "Miner completes with actual sale proceeds")
+	check(w.count_unit_type(1, "harvester") == 1 and w.get_credits(1) == balance, "Miner completes with actual sale proceeds")
 	var aircraft := w.spawn_unit(0, "kirov", w.battle_map.cell_to_world(Vector2i(48, 25)))
 	ai._contacts.assign([aircraft])
 	check(ai._pick_infantry() == "flak_trooper", "Soviet barracks respond to an uncovered air threat")

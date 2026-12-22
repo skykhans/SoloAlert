@@ -118,9 +118,9 @@ const LANDSCAPES := {
 const MAPS := [
 	{"id": "coral_sea", "name": "珊瑚列岛 (Coral Sea)", "desc": "八座岛屿环绕开阔外海。沿岸设厂，舰队可从中央海域直航或绕岛包抄。"},
 	{"id": "polar_sound", "name": "极地水道 (Polar Sound)", "desc": "东西两岸隔海相望。中央岛链分隔航线，抢占机场与宝石矿可控制中路。"},
-	{"id": "split_coast", "name": "断潮海峡 (Split Coast)", "desc": "两岸没有陆路。沿海建造船厂，用运输艇将部队送上对岸。"},
+	{"id": "split_coast", "name": "断潮海峡 (Split Coast)", "desc": "两岸没有陆路。在海面建造船厂，用运输艇将部队送上对岸。"},
 	{"id": "ring_road", "name": "环山公路 (Ring Road)", "desc": "环线公路连接四角矿区。占领山腰高地，穿过山口争夺中心街区与宝石矿。"},
-	{"id": "tidal_bay", "name": "潮汐湾 (Tidal Bay)", "desc": "南北两岸隔海相望，岸边船厂可生产舰船和两栖运输艇。西侧陆桥连接两岸。"},
+	{"id": "tidal_bay", "name": "潮汐湾 (Tidal Bay)", "desc": "南北两岸隔海相望，在海面建造船厂可生产舰船和两栖运输艇。西侧陆桥连接两岸。"},
 	{
 		"id": "twin_bridges",
 		"name": "双桥对峙 (Twin Bridges)",

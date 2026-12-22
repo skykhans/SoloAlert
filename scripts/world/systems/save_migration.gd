@@ -2,6 +2,16 @@ extends RefCounted
 
 const Validation := preload("res://scripts/world/systems/snapshot_validation.gd")
 const OLD_LABS := {"chrono_legion":"allied", "psion":"soviet", "sky_trooper":"allied", "tesla_trooper":"soviet"}
+const V11_PRICES := {
+	"wall":60, "service":650, "dock":750, "airfield":950, "joint_command":800, "guard_post":450,
+	"missile_battery":1150, "air_base":950, "power_plant":300, "nuclear_reactor":850, "refinery":1200,
+	"barracks":500, "war_factory":1400, "radar":800, "tech_center":1600, "spy_satellite":950,
+	"ore_purifier":1600, "shroud_generator":950, "sensor":800, "cloning_center":1600, "pillbox":400,
+	"sentry_gun":420, "patriot":650, "flak_cannon":600, "grand_cannon":1100, "prism_tower":1100,
+	"tesla_coil":1100, "weather_controller":2200, "df5c":2200, "nuclear_silo":2200, "chronosphere":1800,
+	"iron_curtain":1800, "aa_cruiser":1100, "submarine":1000, "carrier":1800, "type022":520,
+	"type055":1550, "hainan":1600, "missile_ship":1650, "ferry":780, "cutter":650,
+}
 
 # Only common equipment and native Chinese designs change origin. Existing
 # Russian-only equipment stays in the field, and the queue recheck refunds lost access.
@@ -128,6 +138,17 @@ static func migrate(data: Dictionary, snapshot: Dictionary) -> int:
 			if not state.get("queues") is Dictionary or not state.queues.get("air") is Array: return -1
 			for order in state.queues.air:
 				if order is Dictionary and order.get("id") == "kirov" and order.get("faction", state.get("faction")) == "china": order.id = "h6k"
+	if data.version < 12:
+		for state in data.team_state.values():
+			for track in ["building", "defense", "naval"]:
+				if not state.queues.get(track) is Array: return -1
+				for order in state.queues[track]:
+					if not order is Dictionary or order.get("id") not in V11_PRICES: continue
+					if order.get("cost") != V11_PRICES[order.id]: continue
+					if not Validation._finite_number(order.get("paid")) or order.paid < 0 or order.paid > order.cost: return -1
+					# Preserve the amount actually spent, including the refund on cancellation.
+					order.cost = GameData.UNITS[order.id].cost if order.id in GameData.UNITS else GameData.BUILDINGS[order.id].cost
+					order.progress = float(order.paid) / order.cost
 	return returned
 
 static func upgrade_health(data: Dictionary, snapshot: Dictionary) -> void:

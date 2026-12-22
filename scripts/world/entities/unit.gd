@@ -163,7 +163,9 @@ var _air_fx_wait := 0.0
 var _evasion := 0.0
 var _break_side := 1.0
 var _deck: Node2D
-var _deck_count := 0
+var _airborne_count := 0
+var _deck_count: int:
+	get: return maxi(0, GameData.sortie_size(def_data, vet_rank) - _airborne_count)
 var _deck_ready := false
 var _turret_sprite: Sprite2D
 var _turret_rest := Vector2.ZERO

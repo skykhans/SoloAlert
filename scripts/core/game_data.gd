@@ -110,6 +110,7 @@ static func faction_item(item: Dictionary, faction: String, country: String) -> 
 	match item_id:
 		"tech_center":
 			if china: d.desc = "解锁卫士火箭炮、歼-20、轰-6K、055型驱逐舰、福建舰、反装甲导弹阵地和东风-5C 战略核导弹。"
+			elif faction == "soviet": d.desc = "解锁天启坦克、基洛夫空艇、心灵控制兵、导弹战舰、复制中心和超级武器。"
 		"harvester":
 			d.name = "超时空采矿车" if allied else ("护卫采矿车" if china else "武装采矿车")
 			d.desc = "采满后传送回精炼厂卸矿。" if allied else "运矿时自动防卫，沿地面路线返回精炼厂。"
@@ -144,16 +145,18 @@ static func faction_item(item: Dictionary, faction: String, country: String) -> 
 		"carrier":
 			if china:
 				d.name = "福建舰"
-				d.squad_size = 4
+				d.speed = 52.0
 				d.weapon = item.weapon.merged({"range":1920.0, "speed":235.0, "cooldown":3.0, "splash":40.0, "damage":360}, true)
-				d.desc = "平直甲板航母，电磁弹射 4 架歼-35 隐身舰载机。出击时近距可被发现，投弹或召回后显形。"
+				d.desc = "搭载歼-35 隐身舰载机，初始 3 架，一星 4 架，三星 5 架。近距可被发现，投弹或召回后显形。"
 		"cutter":
 			if china:
 				d.name = "导弹护卫舰"
+				d.speed = 120.0
 				d.weapon = {"damage": 100, "cooldown": 1.0, "range": 240.0, "damage_type":"rocket", "proj_type":"rocket", "speed":460.0, "can_hit_air":true}
 				d.desc = "导弹兼顾海面、岸上和空中目标，近程深弹反潜。"
 			elif not allied:
 				d.name = "海蝎"
+				d.speed = 128.0
 				d.erase("sonar")
 				d.erase("depth_charge")
 				d.weapon = UNITS.flak_track.weapon.merged({"range":288.0}, true)
@@ -173,6 +176,11 @@ static func get_building_def(id: String) -> Dictionary:
 
 static func get_unit_def(id: String) -> Dictionary:
 	return UNITS.get(id, {})
+
+static func sortie_size(vessel: Dictionary, vet_rank: int) -> int:
+	# Veteran and elite are stored as ranks 1 and 2, displayed as one and three stars.
+	if vessel.id == "carrier": return vessel.squad_size + vet_rank
+	return vessel.get("squad_size", 1)
 
 const STRUCTURE_TRACKS := ["building", "defense"]
 const UNIT_TRACKS := ["infantry", "vehicle", "air", "naval"]

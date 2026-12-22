@@ -7,6 +7,7 @@ var returning := false
 var patrol_time := 0.0
 var force_fire := false
 var damage: float
+var interceptor: Dictionary = {}
 var hp := float(GameData.UNITS.carrier.plane_hp)
 var heading: int
 var altitude: float

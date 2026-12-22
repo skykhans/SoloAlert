@@ -421,7 +421,7 @@ func verify_blocked_crossing() -> void:
 	world.start_match({"map_id":"split_coast", "seed":2026, "starting_credits":10000})
 	var ai := world.ai_commander
 	var map := world.battle_map
-	world.place_building(1, "dock", Vector2i(70, 33), true)
+	world.place_building(1, "dock", Vector2i(70, 35), true)
 	world.place_building(1, "refinery", Vector2i(67, 24), true)
 	ai._manage_ferry()
 	check(not ai._crossing.is_empty(), "AI plans a crossing from the north shore")

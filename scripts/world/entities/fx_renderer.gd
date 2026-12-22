@@ -324,7 +324,7 @@ static func draw_mushroom(fx: Node2D, cloud: Dictionary) -> void:
 		fx.draw_rect(fx._visible_rect(0.0),Color(1,0.98,0.89,0.82 * (1 - smoothstep(0.03,0.33,age))))
 
 static func rocket_lift(shot: Dictionary) -> float:
-	if shot.type == "rocket" and is_instance_valid(shot.attacker) and shot.attacker.entity_id in ["hq9", "missile_battery", "type022", "type055"]:
+	if shot.type == "rocket" and is_instance_valid(shot.attacker) and shot.attacker.entity_id in ["patriot", "hq9", "missile_battery", "type022", "type055"]:
 		return 34.0
 	return 0.0
 
@@ -405,14 +405,19 @@ static func draw_overlay(fx: Node2D) -> void:
 		var size := Vector2(3.5, 3.5 / RTSCamera.DEPTH) * float(sm.r)
 		fx.draw_texture_rect_region(NAVAL_FX, Rect2(spos - size * 0.5, size), source, tint)
 
+	for plane in fx.planes:
+		if not plane.interceptor.is_empty() and vis.has_point(plane.interceptor.pos):
+			draw_ordnance(fx, plane.interceptor.pos, plane.interceptor.pos.angle_to_point(plane.air_position()), 30.0, false)
 	for p in fx._projectiles:
 		var pt: String = str(p["type"])
 		if pt == "torpedo" or pt == "depth_charge": continue
 		var pos: Vector2 = p["pos"]
+		if p.has("interceptor") and vis.has_point(p.interceptor.pos):
+			draw_ordnance(fx, p.interceptor.pos, p.interceptor.pos.angle_to_point(pos), 30.0, false)
 		if not vis.has_point(pos): continue
 		var dir: Vector2 = ((p["end"] as Vector2) - (p["start"] as Vector2)).normalized()
 		var rank: int = p.get("rank", 0)
-		if rank > 0:
+		if rank > 0 and pt not in ["rocket", "salvo", "v3_missile"]:
 			fx.draw_line(pos - dir * (8 + 5 * rank), pos, TRACERS[rank], 1.5 + rank)
 		if pt == "flak":
 			for side in [-1.0, 1.0]:
@@ -434,7 +439,7 @@ static func draw_overlay(fx: Node2D) -> void:
 					var tail := pos - tangent.normalized() * 8
 					fx.draw_line(tail, tail - tangent.normalized() * 13, Color("ff982abe"), 4)
 					fx.draw_circle(tail, 2.4, Color("ffed94"))
-			var width := 20.0 if pt == "rocket" else 34.0
+			var width := 30.0 if pt == "rocket" else 34.0
 			var prev := pos
 			for j in range(1, 7):
 				var dt := minf(p.t, j * 0.022 / p.dur)

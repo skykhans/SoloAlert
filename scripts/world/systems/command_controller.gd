@@ -81,6 +81,14 @@ func handle_world_input(event: InputEvent) -> void:
 func handle_hotkey(ev: InputEventKey) -> void:
 	var kc: int = Profile.command(ev.keycode)
 	if ev.ctrl_pressed and kc == KEY_V:
+		var squad := selection.get_selected_units()
+		if FormationPlanner.is_fleet(squad):
+			world.fleet_locked = not world.fleet_locked
+			var moving := squad.filter(func(u: Unit): return u.order_mode in [Unit.OrderMode.MOVE, Unit.OrderMode.ATTACK_MOVE, Unit.OrderMode.PATROL])
+			var speed := FormationPlanner.common_speed(moving, world.fleet_locked)
+			for u in moving: u.pace = speed
+			world.status_message.emit(world.tr("ORDER_FLEET_LOCKED" if world.fleet_locked else "ORDER_FLEET_UNLOCKED"), Color.SKY_BLUE)
+			return
 		world.formation_locked = not world.formation_locked
 		world.status_message.emit(world.tr("ORDER_FORMATION_LOCKED" if world.formation_locked else "ORDER_FORMATION_UNLOCKED"), Color.SKY_BLUE)
 		return
@@ -584,21 +592,4 @@ func get_placement_origin(world_pos: Vector2, b_id: String) -> Vector2i:
 	var def: Dictionary = GameData.get_building_def(b_id)
 	var sz: Vector2i = def.get("size", Vector2i(2, 2))
 	var center_cell: Vector2i = world.battle_map.world_to_cell(world_pos)
-	var origin := center_cell - Vector2i(sz.x / 2, sz.y / 2)
-	if b_id != "dock" or world.can_place_building(0, b_id, origin): return origin
-
-	# A 2×2 dock is centered on a grid corner. Search two cells past either edge.
-	var best := origin
-	var best_distance := INF
-	var best_valid := false
-	for y in range(-3, 3):
-		for x in range(-3, 3):
-			var candidate := center_cell + Vector2i(x, y)
-			if not world.battle_map.is_dock_shore(candidate): continue
-			var valid := world.can_place_building(0, b_id, candidate)
-			var distance := (Vector2(candidate + Vector2i.ONE) * GameData.TILE_SIZE).distance_squared_to(world_pos)
-			if (valid and not best_valid) or (valid == best_valid and distance < best_distance):
-				best = candidate
-				best_valid = valid
-				best_distance = distance
-	return best
+	return center_cell - Vector2i(sz.x / 2, sz.y / 2)

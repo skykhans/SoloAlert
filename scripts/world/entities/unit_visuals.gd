@@ -59,7 +59,7 @@ static func build_sprites(u: Unit, world: Node) -> void:
 		u._hull_sprite.self_modulate.a = 0.0
 	if u.entity_id == "carrier":
 		u._deck = Node2D.new()
-		u._deck_count = u.def_data.squad_size
+		u.draw.connect(u._deck.queue_redraw)
 		u._deck.draw.connect(draw_deck.bind(u))
 		u.add_child(u._deck)
 	if u.entity_id == "transport_heli":
@@ -111,7 +111,7 @@ static func draw_deck(u: Unit) -> void:
 	for i in u._deck_count:
 		var spot := (bow * (i * 0.125 - 0.21) + bow.orthogonal() * 0.03) * u._visual_width
 		if u.faction == "china":
-			spot = (bow * (0.10 + (i % 2) * 0.15) + bow.orthogonal() * (0.085 * (i / 2) - 0.025)) * u._visual_width
+			spot = (bow * (0.25 - (i % 3) * 0.15) + bow.orthogonal() * (0.085 * (i / 3) - 0.025)) * u._visual_width
 		u._deck.draw_texture_rect_region(jet, Rect2(spot - size * 0.5, size), frame)
 		u._deck.draw_circle(spot - bow * span * 0.5, 1.4, Color("73ffbf") if u._deck_ready else Color("ffac44"))
 
@@ -168,7 +168,7 @@ static func update_fleet(u: Unit, delta: float, moved: bool) -> void:
 		u._hull_sprite.position -= Vector2.from_angle(u._turret_angle) * (u._recoil * 5)
 		if u._deck != null:
 			u._deck.position = u._hull_sprite.position + Vector2.UP * u._sprite_lift
-			var ready: bool = u._fire_cd <= 0.0 and u._deck_count == u.def_data.squad_size
+			var ready: bool = u._fire_cd <= 0.0 and u._airborne_count == 0
 			if frame_changed or ready != u._deck_ready:
 				u._deck_ready = ready
 				u._deck.queue_redraw()

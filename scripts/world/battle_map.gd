@@ -304,6 +304,7 @@ func nearest_buildable(origin: Vector2i, size: Vector2i, radius: int, occupied: 
 func set_building_footprint(origin: Vector2i, size: Vector2i, occupied: bool) -> void:
 	_walk_regions.clear()
 	_amphib_regions.clear()
+	if get_tile(origin) == GameData.TileType.WATER: _water_regions.clear()
 	_nav_version += 1
 	var val: int = 1 if occupied else 0
 	var nav_ready := astar.region.size != Vector2i.ZERO
@@ -631,16 +632,10 @@ func _clamp_cell(c: Vector2i) -> Vector2i:
 func has_water() -> bool:
 	return grid.has(GameData.TileType.WATER)
 
-func is_dock_shore(origin: Vector2i) -> bool:
-	if water_exit(origin).x < 0: return false
-	for offset in [Vector2i.ZERO, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.ONE]:
-		if get_tile(origin + offset) == GameData.TileType.WATER: return false
-	return true
-
 func water_exit(origin: Vector2i) -> Vector2i:
 	for delta in WATER_EXIT_OFFSETS:
 		var c: Vector2i = origin + delta
-		if get_tile(c) == GameData.TileType.WATER: return c
+		if water_passable(c, false): return c
 	return Vector2i(-1, -1)
 
 func can_sail_between(a: Vector2i, b: Vector2i, amphibious: bool) -> bool:
@@ -663,11 +658,8 @@ func _build_water_regions(amphibious: bool) -> PackedInt32Array:
 	regions.fill(0)
 	var region := 0
 	var pending := PackedInt32Array()
-	var water_tile := GameData.TileType.WATER
 	for i in total:
-		if regions[i] != 0: continue
-		var gt := grid[i]
-		if gt != water_tile and not (amphibious and building_occ[i] == 0 and SPEED[gt] > 0.0): continue
+		if regions[i] != 0 or not _water_passable_index(i, amphibious): continue
 		region += 1
 		regions[i] = region
 		pending.clear()
@@ -678,31 +670,21 @@ func _build_water_regions(amphibious: bool) -> PackedInt32Array:
 			head += 1
 			var cx := cell % side
 			var n := cell - side
-			if n >= 0 and regions[n] == 0:
-				var nt := grid[n]
-				if nt == water_tile or (amphibious and building_occ[n] == 0 and SPEED[nt] > 0.0):
-					regions[n] = region
-					pending.append(n)
+			if n >= 0 and regions[n] == 0 and _water_passable_index(n, amphibious):
+				regions[n] = region
+				pending.append(n)
 			n = cell + side
-			if n < total and regions[n] == 0:
-				var nt := grid[n]
-				if nt == water_tile or (amphibious and building_occ[n] == 0 and SPEED[nt] > 0.0):
-					regions[n] = region
-					pending.append(n)
-			if cx > 0:
-				n = cell - 1
-				if regions[n] == 0:
-					var nt := grid[n]
-					if nt == water_tile or (amphibious and building_occ[n] == 0 and SPEED[nt] > 0.0):
-						regions[n] = region
-						pending.append(n)
-			if cx < side - 1:
-				n = cell + 1
-				if regions[n] == 0:
-					var nt := grid[n]
-					if nt == water_tile or (amphibious and building_occ[n] == 0 and SPEED[nt] > 0.0):
-						regions[n] = region
-						pending.append(n)
+			if n < total and regions[n] == 0 and _water_passable_index(n, amphibious):
+				regions[n] = region
+				pending.append(n)
+			n = cell - 1
+			if cx > 0 and regions[n] == 0 and _water_passable_index(n, amphibious):
+				regions[n] = region
+				pending.append(n)
+			n = cell + 1
+			if cx < side - 1 and regions[n] == 0 and _water_passable_index(n, amphibious):
+				regions[n] = region
+				pending.append(n)
 	return regions
 
 func water_route(start: Vector2, dest: Vector2, amphibious: bool) -> PackedVector2Array:
@@ -739,7 +721,10 @@ func water_route(start: Vector2, dest: Vector2, amphibious: bool) -> PackedVecto
 	return res
 
 func water_passable(cell: Vector2i, amphibious: bool) -> bool:
-	return get_tile(cell) == GameData.TileType.WATER or (amphibious and is_walkable_tile(cell))
+	return in_bounds(cell) and _water_passable_index(cell.y * side + cell.x, amphibious)
+
+func _water_passable_index(idx: int, amphibious: bool) -> bool:
+	return building_occ[idx] == 0 and (grid[idx] == GameData.TileType.WATER or (amphibious and SPEED[grid[idx]] > 0.0))
 
 func clear_water_line(start: Vector2, end: Vector2, target: EntityBase) -> bool:
 	for cell in Geometry2D.bresenham_line(world_to_cell(start), world_to_cell(end)):

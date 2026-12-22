@@ -473,7 +473,7 @@ static func _launch_rounds(world: BattleWorld, attacker: EntityBase, target: Ent
 	var proj_type: String = weapon.proj_type
 	if proj_type == "air_strike":
 		if not world.fx.has_sortie(attacker):
-			var count: int = attacker.def_data.squad_size
+			var count := GameData.sortie_size(attacker.def_data, attacker.vet_rank)
 			var axis := muzzle.direction_to(point)
 			for i in count:
 				var side := i - (count - 1) * 0.5

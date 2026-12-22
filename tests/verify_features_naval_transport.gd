@@ -5,10 +5,12 @@ func run_suite() -> void:
 	verify_patrol_plane()
 	verify_naval_weapons()
 	verify_carrier_reach()
+	verify_fleet_speed()
 	verify_fleet_screen()
 	verify_shipyard()
 	verify_carrier_clearance()
 	verify_boarding_slots()
+	verify_full_transport()
 	verify_partial_unload()
 	verify_passengers()
 	verify_mcv_transport()
@@ -135,11 +137,44 @@ func verify_carrier_reach() -> void:
 		for tick in 10:
 			carrier._physics_process(0.05)
 			if w.fx.has_sortie(carrier): break
-		check(carrier.position == port and w.fx.planes.size() == carrier.def_data.squad_size, faction + " launches a full squadron from the range boundary without moving")
+		check(carrier.position == port and w.fx.planes.size() == 3 and carrier._deck_count == 0, faction + " launches three aircraft from the range boundary without moving")
+		carrier.gain_xp(GameData.VETERAN_XP)
+		check(carrier._deck_count == 1 and w.fx.planes.size() == 3, faction + " promotion adds a deck aircraft without changing an active sortie")
 		w.fx._update_projectiles(reach / weapon.speed + 1.0)
 		check(ship.hp < ship.max_hp and w.fx.sortie_phase(carrier) == "air_return", faction + " aircraft hit the distant ship and turn home")
 		w.fx._update_projectiles(reach / weapon.speed + 1.0)
-		check(not w.fx.has_sortie(carrier), faction + " recovers the long-range sortie")
+		check(not w.fx.has_sortie(carrier) and carrier._deck_count == 4, faction + " recovers the long-range sortie")
+		w.fire_weapon(carrier, ship, weapon, port)
+		check(w.fx.planes.size() == 4 and carrier._deck_count == 0, faction + " veteran launches four planes")
+		w.fx.recall_sortie(carrier)
+		w.fx._update_projectiles(1.0)
+		carrier.gain_xp(1000.0 - carrier.xp)
+		check(carrier._deck_count == 5, faction + " elite has five deck aircraft")
+		w.fire_weapon(carrier, ship, weapon, port)
+		check(w.fx.planes.size() == 5 and w.save_match() and w.load_match(), faction + " elite saves five planes in flight")
+		carrier = w.fx.planes[0].carrier
+		check(carrier._deck_count == 0 and w.fx.planes.size() == 5, faction + " restores the full elite sortie")
+		w.fx.recall_sortie(carrier)
+		w.fx._update_projectiles(1.0)
+		check(carrier._deck_count == 5, faction + " recovers all five planes")
+
+func verify_fleet_speed() -> void:
+	main._start_match({"map_id":"split_coast", "seed":2026, "troops":0, "player_faction":"china", "fog_enabled":false})
+	var start := w.battle_map.cell_to_world(Vector2i(20, 42))
+	var boat := w.spawn_unit(0, "type022", start + Vector2.UP * 80)
+	var carrier := w.spawn_unit(0, "carrier", start + Vector2.DOWN * 80)
+	var fleet: Array[Unit] = [boat, carrier]
+	for u in fleet: w._add_to_selection(u)
+	w._formation_order(fleet, start + Vector2.RIGHT * 600, Unit.OrderMode.MOVE, false)
+	for tick in 10:
+		for u in fleet: u._physics_process(0.05)
+	check(boat.position.x > carrier.position.x + 30 and boat.pace == 0, "Fast boats pull ahead of a carrier by default")
+	press_key(KEY_V, true)
+	check(w.fleet_locked and boat.pace == carrier.move_speed and carrier.pace == boat.pace, "Ctrl+V matches the moving fleet to its slowest ship")
+	w._formation_order(fleet, start + Vector2.RIGHT * 500, Unit.OrderMode.PATROL, false)
+	check(boat.pace == carrier.move_speed and w.save_match() and w.load_match() and w.fleet_locked, "Patrol and save/load preserve fleet speed lock")
+	press_key(KEY_V, true)
+	check(not w.fleet_locked and w.formation_locked and w.get_team_units(0).all(func(u): return u.pace == 0), "Unlocking a fleet leaves ground formation lock alone")
 
 func verify_naval_weapons() -> void:
 	main._start_match({"map_id":"split_coast", "seed":2026, "fog_enabled":false})
@@ -224,7 +259,9 @@ func verify_naval_weapons() -> void:
 	carrier = w.get_team_units(0).filter(func(u): return u.entity_id == "carrier")[0]
 	var ship := w.spawn_unit(1, "missile_ship", sea + Vector2(310, 0))
 	w.fire_weapon(ship, carrier, ship.get_active_weapon(), ship.position)
-	check(w.fx._projectiles.size() == 2 and w.fx.intercept(air_defense, air_defense.get_active_weapon()) and w.fx._projectiles.size() == 1, "A defensive shot intercepts one round of a two-missile salvo")
+	check(w.fx.intercept(air_defense, air_defense.get_active_weapon()) and w.fx._projectiles.size() == 2 and w.fx._projectiles.filter(func(p): return p.has("interceptor")).size() == 1, "A cruiser launches one interceptor at a two-missile salvo")
+	for tick in 10: w.fx._update_projectiles(0.05)
+	check(w.fx._projectiles.size() == 1 and carrier.hp == carrier.max_hp, "One inbound missile is destroyed before impact")
 	w.fx._update_projectiles(2.0)
 	check(carrier.hp < carrier.max_hp, "Unintercepted missile inflicts damage")
 	w.fire_weapon(carrier, ship, carrier.get_active_weapon(), carrier.position)
@@ -251,18 +288,22 @@ func verify_naval_weapons() -> void:
 	var tank := w.spawn_unit(1, "apocalypse_tank", sea)
 	var heli := w.spawn_unit(0, "transport_heli", sea + Vector2(100, 0))
 	check(tank.get_active_weapon(heli).proj_type == "rocket" and tank.get_active_weapon(carrier).proj_type == "dual_shell", "Tank chooses anti-air missiles or twin ground guns")
-	w.fire_weapon(carrier, ship, carrier.get_active_weapon(), carrier.position)
-	w.fx.recall_sortie(carrier)
+	var returning := w.fx.launch_sortie(carrier, sea - Vector2.RIGHT * 120, ship, ship.position, 65.0, false)
+	returning.recall()
 	var aa := tank.get_active_weapon(heli)
 	for distance in [120, 40]:
 		w.fx.spawn_projectile(sea, null, sea + Vector2(distance, 0), GameData.UNITS.missile_ship.weapon, 0)
-	check(w.fx.intercept(tank, aa) and w.fx.has_sortie(carrier) and w.fx._projectiles[0].end == sea + Vector2(120, 0), "Intercept the earliest impact before a returning aircraft or later missile")
-	check(w.fx.intercept(tank, aa) and w.fx.has_sortie(carrier), "Remaining missile takes priority over recovery")
-	for left in [2, 1, 0]:
-		check(w.fx.intercept(tank, aa) and w.fx.planes.size() == left + 1, "Returning aircraft survives one interception")
-		check(w.fx.intercept(tank, aa) and w.fx.planes.size() == left, "Second interception downs one returning aircraft")
+	check(w.fx.intercept(tank, aa) and w.fx._projectiles[1].has("interceptor") and not w.fx._projectiles[0].has("interceptor"), "Intercept the earliest impact before a returning aircraft or later missile")
+	check(w.fx.intercept(tank, aa) and w.fx._projectiles[0].has("interceptor") and returning.interceptor.is_empty(), "Remaining missile takes priority over recovery")
+	w.fx._update_projectiles(0.05)
+	check(w.fx._projectiles.is_empty() and w.fx.intercept(tank, aa) and returning.hp == GameData.UNITS.carrier.plane_hp, "A missile in flight has yet to hit the returning aircraft")
+	for tick in 6: w.fx._update_projectiles(0.05)
+	check(returning.hp > 0 and returning.hp < GameData.UNITS.carrier.plane_hp and w.fx.intercept(tank, aa), "Returning aircraft survives one interception")
+	for tick in 5: w.fx._update_projectiles(0.05)
+	check(w.fx.planes.is_empty(), "Second interception downs the returning aircraft")
 	w.fire_weapon(carrier, ship, carrier.get_active_weapon(), carrier.position)
 	tank._physics_process(0.05)
+	for tick in 14: w.fx._update_projectiles(0.05)
 	check(w.fx.planes.size() == 3 and w.fx.planes.any(func(p): return p.hp < GameData.UNITS.carrier.plane_hp) and tank._fire_cd > 0, "Secondary anti-air weapon damages an aircraft")
 	w.fx.remove_sortie(carrier)
 	w.fire_weapon(carrier, ship, carrier.get_active_weapon(), carrier.position)
@@ -338,7 +379,7 @@ func verify_fleet_screen() -> void:
 
 func verify_carrier_clearance() -> void:
 	main._start_match({"map_id":"tidal_bay", "seed":2026, "player_faction":"china", "fog_enabled":false})
-	var dock := w.place_building(0, "dock", Vector2i(12, 54), true)
+	var dock := w.place_building(0, "dock", Vector2i(12, 52), true)
 	var launched: Array[Unit] = []
 	for id in ["carrier", "cutter", "submarine", "ferry", "hainan", "carrier"]:
 		var ok := w.production.spawn_produced_unit(0, id, dock)
@@ -356,8 +397,13 @@ func verify_shipyard() -> void:
 	for y in range(-4, 5):
 		for x in range(-4, 5): map.set_tile(origin + Vector2i(x, y), GameData.TileType.DIRT)
 	var slip := origin + Vector2i.UP
+	for x in 2:
+		for y in 2: map.set_tile(origin + Vector2i(x, y), GameData.TileType.WATER)
+	check(w.production.placement_error(0, "dock", origin) == tr("ORDER_DOCK_HINT"), "An isolated 2x2 pool has no launch channel")
 	map.set_tile(slip, GameData.TileType.WATER)
+	check(map.can_sail_between(slip, origin, false), "Open water connects the slip to the future dock")
 	var dock := w.place_building(0, "dock", origin, true)
+	check(not map.can_sail_between(slip, origin, false) and not map.water_passable(origin, true), "Ships and amphibious units cannot cross the dock")
 	var ferry := w.spawn_unit(0, "ferry", map.cell_to_world(slip))
 	var cash := w.get_credits(0)
 	w.enqueue_item(0, "cutter")
@@ -383,6 +429,8 @@ func verify_shipyard() -> void:
 	ship._physics_process(0.05)
 	dock._process(1.0)
 	check(ship.order_mode == Unit.OrderMode.IDLE and ship.hp == ship.max_hp - 32, "Captured port stops repair")
+	dock.take_damage(99999, "siege", 0)
+	check(map.can_sail_between(slip, origin, false) and map.water_passable(origin, true), "Destroying the dock reopens its water tiles")
 
 func verify_boarding_slots() -> void:
 	main._start_match({"map_id":"split_coast", "seed":2026, "fog_enabled":false})
@@ -438,6 +486,21 @@ func verify_boarding_slots() -> void:
 	mount._fire_cd = 0.0
 	mount._aim_and_fire(victim, mount.get_active_weapon(), 1.0)
 	check(not mount.is_alive and mount.passengers.is_empty() and victim.hp < victim.max_hp, "Mounted detonation consumes the vehicle and rider together")
+
+func verify_full_transport() -> void:
+	for id in ["ferry", "hainan"]:
+		main._start_match({"map_id":"split_coast", "seed":2026, "troops":0, "player_faction":"china"})
+		var cell := Vector2i(35, 60)
+		w.battle_map.set_tile(cell, GameData.TileType.WATER)
+		var ship := w.spawn_unit(0, id, w.battle_map.cell_to_world(cell))
+		var beach := w.battle_map.cell_to_world(cell + Vector2i.RIGHT)
+		for i in 10:
+			EntityBase.Logistics.board(w.spawn_unit(0, "pla", beach), ship)
+		var extra := w.spawn_unit(0, "pla", beach)
+		check(ship.passengers.size() == 10 and not EntityBase.Logistics.board(extra, ship), id + " takes ten infantry and refuses an eleventh")
+		check(w.save_match() and w.load_match(), id + " saves and restores a full load")
+		ship = w.get_team_units(0).filter(func(u): return u.entity_id == id)[0]
+		check(ship.passengers.size() == 10 and ship.trigger_deploy() and ship.passengers.is_empty() and w.count_unit_type(0, "pla") == 11, id + " lands all ten infantry after reload")
 
 func verify_partial_unload() -> void:
 	main._start_match({"map_id":"split_coast", "seed":2026})
@@ -505,13 +568,14 @@ func verify_field() -> void:
 	await get_tree().process_frame
 	var map := w.battle_map
 	var base := w.buildings[0]
-	var bay := Vector2i(12,54)
-	check(w.can_place_building(0,"dock",bay) and not w.can_place_building(0,"dock", Vector2i(16,60)), "Shore placement checks water")
+	var bay := Vector2i(12,52)
+	check(w.can_place_building(0,"dock",bay) and not w.can_place_building(0,"dock", Vector2i(12,54)) and not w.can_place_building(0,"power_plant",bay), "Only the dock can be built on water and it cannot be built on shore")
 	w.place_building(0, "power_plant", Vector2i(8,60), true)
 	w.place_building(0, "refinery", Vector2i(15,60), true)
 	w.enqueue_item(0, "dock")
 	w._process_queues(60)
 	var dock := w.place_building(0,"dock",bay)
+	check(not w.can_place_building(0, "dock", bay), "A second dock cannot overlap the first")
 	check(dock != null and w.enqueue_item(0,"cutter"), "Shipyard accepts patrol boat")
 	w._process_queues(12.0)
 	var ship: Unit = w.units.back()

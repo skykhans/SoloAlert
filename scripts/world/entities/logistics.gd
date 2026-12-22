@@ -86,6 +86,7 @@ static func footprint_exits(origin: Vector2i, size: Vector2i) -> Array[Vector2i]
 
 static func launch_position(world: BattleWorld, origin: Vector2i, size: Vector2i, id: String, preview := false) -> Vector2:
 	var map := world.battle_map
+	var footprint := Rect2i(origin, size)
 	var cells: Array[Vector2i] = []
 	for cell in footprint_exits(origin, size):
 		if map.water_passable(cell, false): cells.append(cell)
@@ -114,7 +115,7 @@ static func launch_position(world: BattleWorld, origin: Vector2i, size: Vector2i
 			if layer == LAYERS - 1: continue
 			for direction in BattleMap.CARDINALS:
 				var next: Vector2i = cells[i] + direction
-				if next not in cells and map.water_passable(next, false): cells.append(next)
+				if not footprint.has_point(next) and next not in cells and map.water_passable(next, false): cells.append(next)
 		if end == cells.size(): break
 		start = end
 	return Vector2.INF

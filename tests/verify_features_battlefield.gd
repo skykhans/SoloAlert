@@ -241,16 +241,15 @@ func verify_field_art() -> void:
 	check(absf(high.y - low.y) >= 32, "Veteran badges and dense health bars occupy separate rows")
 	for x in range(-10,11):
 		for y in range(4,12): map.set_tile(FIELD + Vector2i(x,y), GameData.TileType.WATER)
-	var shore := FIELD + Vector2i(0, 2)
-	var dock := w.place_building(0, "dock", shore, true)
-	var first := EntityBase.Logistics.launch_position(w, shore, dock.grid_size, "cutter")
+	var dock := w.place_building(0, "dock", FIELD + Vector2i(0, 4), true)
+	var first := EntityBase.Logistics.launch_position(w, dock.grid_origin, dock.grid_size, "cutter")
 	w.spawn_unit(0, "cutter", first)
-	var launch := EntityBase.Logistics.launch_position(w, shore, dock.grid_size, "cutter")
-	check(launch != first and launch.is_finite() and launch == EntityBase.Logistics.launch_position(w, shore, dock.grid_size, "cutter", true), "Dock preview and launch both route around a moored ship")
+	var launch := EntityBase.Logistics.launch_position(w, dock.grid_origin, dock.grid_size, "cutter")
+	check(launch != first and launch.is_finite() and launch == EntityBase.Logistics.launch_position(w, dock.grid_origin, dock.grid_size, "cutter", true), "Dock preview and launch both route around a moored ship")
 	var ship := w.spawn_unit(0, "carrier", center + Vector2(-160, 230))
 	var escort := w.spawn_unit(0, "cutter", center + Vector2(-160, 250))
 	var ships: Array[Unit] = [ship, escort]
-	var slots := w.commands.formation_slots(ships, center + Vector2(100, 240))
+	var slots := w.commands.formation_slots(ships, center + Vector2(0, 240))
 	check(slots.size() == 2 and slots[ship].distance_to(slots[escort]) > 120, "A carrier reserves hull clearance for its escort")
 	if DisplayServer.get_name() != "headless":
 		var flyer := w.spawn_unit(0, "sky_trooper", center - Vector2(80,0))

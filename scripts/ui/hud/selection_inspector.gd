@@ -118,11 +118,10 @@ static func _refresh_unit(world_ref: BattleWorld, u: Unit, detail_lbl: Label, de
 		var exposed := u._fire_cd > 0.0 or u.sonar_mark > 0.0
 		detail_lbl.text = (world_ref.tr("SELECTION_REVEALED") if exposed else world_ref.tr("SELECTION_SUBMERGED")) + " · " + u.def_data.desc
 	elif u._aw_is_air_strike or (u._is_cutter and not u._depth_weapon.is_empty()):
-		var airborne := world_ref.fx.planes.filter(func(p): return p.carrier == u).size()
 		match world_ref.fx.sortie_phase(u):
 			"air_patrol": detail_lbl.text = world_ref.tr("SELECTION_ASW_PATROL")
-			"air_strike": detail_lbl.text = world_ref.tr("SELECTION_CARRIER_ATTACK") % airborne
-			"air_return": detail_lbl.text = world_ref.tr("SELECTION_CARRIER_RETURN") % airborne
+			"air_strike": detail_lbl.text = world_ref.tr("SELECTION_CARRIER_ATTACK") % u._airborne_count
+			"air_return": detail_lbl.text = world_ref.tr("SELECTION_CARRIER_RETURN") % u._airborne_count
 			_: detail_lbl.text = u.def_data.desc
 	elif u.order_mode == Unit.OrderMode.REPAIR_BRIDGE:
 		detail_lbl.text = world_ref.tr("SELECTION_BRIDGE")

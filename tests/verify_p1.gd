@@ -578,21 +578,23 @@ func verify_task08_economy() -> void:
 		"08 Oil well (+100) and supply crate (+500) credited and tracked in stats")
 
 	# 8c. Sell building refunds (100%, 50%, 10% floor) & neutral non-sellable
+	var plant_cost: int = GameData.BUILDINGS.power_plant.cost
+	var full_refund := roundi(plant_cost * 0.5)
 	var earned_before_sell := int(w.team_state[0].stats.credits_earned)
 	var b_full := w.place_building(0, "power_plant", _find_spot(0, "power_plant"), true)
 	w.sell_building(b_full)
-	refunds += 150
+	refunds += full_refund
 	var b_half := w.place_building(0, "power_plant", _find_spot(0, "power_plant"), true)
 	b_half.hp = b_half.max_hp * 0.5
 	w.sell_building(b_half)
-	refunds += 75
+	refunds += roundi(plant_cost * 0.25)
 	var b_low := w.place_building(0, "power_plant", _find_spot(0, "power_plant"), true)
 	b_low.hp = b_low.max_hp * 0.10
 	w.sell_building(b_low)
-	refunds += 38 # round(300 * 0.5 * 0.25)
+	refunds += roundi(plant_cost * 0.125)
 	w.sell_building(oil) # neutral tab cannot be sold
 	check(oil.is_alive and int(w.team_state[0].stats.credits_earned) == earned_before_sell and w.get_credits(0) == start_cash + income + refunds,
-		"08 Sell refunds exact (150/75/38), neutral un-sellable, credits_earned unchanged")
+		"08 Sell refunds scale with health down to the 25% floor, neutral un-sellable, credits_earned unchanged")
 
 	# 8d. Building repair: full-HP click ignored, exact 4HP/credit, last-credit stop, capture clears _repair_credit
 	var yard := w.find_first_building(0, "con_yard")
@@ -636,18 +638,18 @@ func verify_task08_economy() -> void:
 	w.capture_building(pp_cap, 1)
 	check(had_credit and is_equal_approx(pp_cap._repair_credit, 0.0), "08 Capture clears prepaid building repair credit")
 
-	# Last credit (1 -> 0 -> +299 -> complete) & pause/resume/partial cancel
+	# Last credit, then the exact remaining balance
 	stash = w.get_credits(0)
 	w.team_state[0].credits = 1
 	w.enqueue_item(0, "power_plant")
 	w._process_queues(10.0)
 	var one_ok := w.get_credits(0) == 0 and int(w.get_active_queue_entry(0, "building").paid) == 1 and w.get_ready_building(0) == ""
-	w.team_state[0].credits = 299
+	w.team_state[0].credits = plant_cost - 1
 	w._process_queues(10.0)
 	var exact_finish_ok := w.get_credits(0) == 0 and w.get_ready_building(0) == "power_plant"
-	w.toggle_pause_or_cancel(0, "power_plant") # refund 300
+	w.toggle_pause_or_cancel(0, "power_plant")
 	w.team_state[0].credits = stash
-	check(one_ok and exact_finish_ok, "08 Last-credit production ($1 -> stall -> +$299 -> exact finish at $0)")
+	check(one_ok and exact_finish_ok, "08 Production stalls after $1 and finishes with the exact remaining balance")
 
 	# Pause -> zero progress/spend -> resume -> partial cancel exact refund
 	w.place_building(0, "power_plant", _find_spot(0, "power_plant"), true)
@@ -671,7 +673,7 @@ func verify_task08_economy() -> void:
 	w.place_building(0, "war_factory", _find_spot(0, "war_factory"), true)
 	stash = w.get_credits(0)
 	w.team_state[0].credits = 60
-	w.enqueue_item(0, "power_plant") # 300
+	w.enqueue_item(0, "power_plant")
 	w.enqueue_item(0, "gi")          # 150
 	w.enqueue_item(0, "grizzly_tank")# 700
 	w._process_queues(10.0)
@@ -681,13 +683,13 @@ func verify_task08_economy() -> void:
 	var broke_ok := w.get_credits(0) == 0 and (b_paid + i_paid + v_paid) == 60 and w.get_ready_building(0) == ""
 	w.team_state[0].credits = stash - 60
 	w._process_queues(30.0)
-	prod_spend += 300 + 150 + 700
+	prod_spend += plant_cost + 150 + 700
 	check(broke_ok and w.get_ready_building(0) == "power_plant" and w.get_credits(0) == start_cash + income + refunds - prod_spend - repair_spend,
-		"08 Multi-queue simultaneous shortage stalls at exact $60 paid, resumes with exact total $1150")
+		"08 Multi-queue simultaneous shortage stalls at exact $60 paid, resumes with exact total cost")
 
 	# Cancel ready building -> full refund
 	w.toggle_pause_or_cancel(0, "power_plant")
-	refunds += 300
+	refunds += plant_cost
 	check(w.get_credits(0) == start_cash + income + refunds - prod_spend - repair_spend,
 		"08 Exact end-to-end ledger holds: end == start + income + refunds - prod - repair (%d)" % w.get_credits(0))
 
@@ -702,10 +704,10 @@ func verify_task08_economy() -> void:
 		w.add_credits(1, 700)
 		var exp_inc := int(round(100.0 * mult)) + int(round(500.0 * mult)) + int(round(700.0 * mult))
 		var ai_pp := w.place_building(1, "power_plant", _find_spot(1, "power_plant"), true)
-		w.sell_building(ai_pp) # +150 exact refund (no mult, no credits_earned)
-		if w.get_credits(1) != 1000 + exp_inc + 150 or int(w.team_state[1].stats.credits_earned) != exp_inc:
+		w.sell_building(ai_pp)
+		if w.get_credits(1) != 1000 + exp_inc + full_refund or int(w.team_state[1].stats.credits_earned) != exp_inc:
 			ai_ok = false
-			printerr("AI income fail %s: credits=%d exp=%d earned=%d exp_inc=%d" % [diff, w.get_credits(1), 1000 + exp_inc + 150, int(w.team_state[1].stats.credits_earned), exp_inc])
+			printerr("AI income fail %s: credits=%d exp=%d earned=%d exp_inc=%d" % [diff, w.get_credits(1), 1000 + exp_inc + full_refund, int(w.team_state[1].stats.credits_earned), exp_inc])
 	check(ai_ok, "08 AI income multipliers (0.78 / 1.0 / 1.35) apply to income only, never to refunds")
 
 # =============================================================================
@@ -716,11 +718,9 @@ func verify_catalog_production() -> void:
 		_start_clean({"player_faction":faction, "starting_credits":100000})
 		var center := w.spawn_points[0]
 		for i in 6: w.place_building(0, "power_plant", Vector2i(28 + i * 3, 55), true)
-		var shore := center + Vector2i(6, 0)
-		for x in 2:
-			for y in 2: w.battle_map.set_tile(shore + Vector2i(x, y), GameData.TileType.DIRT)
+		var bay := center + Vector2i(6, 0)
 		for x in range(-1, 3):
-			for y in range(-3, 0): w.battle_map.set_tile(shore + Vector2i(x, y), GameData.TileType.WATER)
+			for y in range(-3, 2): w.battle_map.set_tile(bay + Vector2i(x, y), GameData.TileType.WATER)
 		var order := ["power_plant", "refinery", "dock", "barracks", "war_factory", GameData.FACTIONS[faction].radar, "tech_center"]
 		for d in GameData.BUILDINGS.values() + GameData.UNITS.values():
 			if w.roster_allows(0, d) and d.id not in order: order.append(d.id)
@@ -745,7 +745,7 @@ func verify_catalog_production() -> void:
 			var result: EntityBase
 			if building:
 				var power: int = w.team_state[0].power_produced - w.team_state[0].power_consumed
-				result = w.place_building(0, id, shore if id == "dock" else _find_spot(0, id))
+				result = w.place_building(0, id, bay if id == "dock" else _find_spot(0, id))
 				if id in ["barracks", "war_factory"]:
 					# Keep the catalog's later buildings clear of the production exit.
 					exits.append(w.spawn_unit(0, "grizzly_tank", w.ground_exit(result as Building, 20.0)))
@@ -920,7 +920,7 @@ func verify_task09_production_power() -> void:
 		"09 A freed pad resumes exactly one waiting fighter")
 
 	# Dock rally point: water accepted by cutter, land ignored by cutter but accepted by ferry
-	var dock := w.place_building(0, "dock", Vector2i(12, 54), true)
+	var dock := w.place_building(0, "dock", Vector2i(12, 52), true)
 	dock.rally_point = w.battle_map.cell_to_world(Vector2i(12, 60)) # land cell
 	w.enqueue_item(0, "cutter")
 	w.enqueue_item(0, "ferry")

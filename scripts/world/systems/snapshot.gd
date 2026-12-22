@@ -1,12 +1,12 @@
 extends RefCounted
 ## Indices refer to the concatenated building and unit lists in this save only.
-const VERSION := 11
+const VERSION := 12
 const COMMON := ["passengers", "iron_curtain_timer", "chrono_slow_timer", "_fire_cd", "_turret_angle"]
 const STRUCTURE := COMMON + ["reinforce_group", "oil_timer", "_smoke_timer", "_build_flash", "_repair_credit"]
 const MOBILE := COMMON + ["priority", "maneuver", "offensive_start", "focus_armor", "_prone", "unsafe_ore", "avoid_until", "air_slot", "fuel", "landed", "returning", "is_air", "air_altitude", "z_index", "pace", "patrol_end", "target_ore_cell", "target_bridge_id", "_harvest_tick", "_unload_tick", "unload_since", "path", "path_idx",
 	"_path_goal", "_repath_timer", "_blink_cd", "_scan_timer", "_cloak_idle_time", "cloaked", "_hull_angle", "_burst_delay",
 	"parasite_team", "parasite_faction", "parasite_hp", "parasite_rank", "parasite_xp", "_parasite_tick"]
-const WORLD := ["base_alerts", "rally_ping", "rally_seconds", "spectating", "formation_locked", "formation", "last_alert_pos", "alert_ping_timer", "_alert_notify_cd", "_low_power_warned", "_victory_timer", "_fog_timer"]
+const WORLD := ["base_alerts", "rally_ping", "rally_seconds", "spectating", "formation_locked", "fleet_locked", "formation", "last_alert_pos", "alert_ping_timer", "_alert_notify_cd", "_low_power_warned", "_victory_timer", "_fog_timer"]
 const EVENTS := ["crates", "next_drop", "tick_left"]
 const AI := ["failed_waves", "denied_bridge", "denial_until", "_offensive", "_assault", "_sightings", "_known_bases", "_crossing", "_crossing_retry", "_dock_retry", "_last_seen", "_memory_time", "_scout_index", "_scout_cd", "_attack_cd", "_think_timer", "_expansion_target"]
 
@@ -113,7 +113,7 @@ static func capture(world: BattleWorld, ids: Dictionary) -> Dictionary:
 		groups[key] = g_ids
 	var projectiles := []
 	for shot in world.fx._projectiles:
-		var p: Dictionary = shot.duplicate()
+		var p: Dictionary = shot.duplicate(true)
 		p.erase("ground_pos")
 		projectiles.append(p)
 		p.target = ids.get(p.target, -1)
@@ -125,6 +125,7 @@ static func capture(world: BattleWorld, ids: Dictionary) -> Dictionary:
 			"team": plane.carrier.team, "target": ids.get(plane.target, -1), "pos": plane.position, "end": plane.destination,
 			"damage": plane.damage, "force_fire": plane.force_fire, "plane_hp": plane.hp})
 		if plane.patrol_time > 0.0: projectiles.back().patrol_time = plane.patrol_time
+		if not plane.interceptor.is_empty(): projectiles.back().interceptor = plane.interceptor.duplicate()
 	var sel_ids := []
 	for ent in world.selected_entities:
 		if ids.has(ent): sel_ids.append(ids[ent])
@@ -190,6 +191,7 @@ static func restore(world: Node, data: Dictionary) -> void:
 		if p.type in ["air_strike", "air_return"]:
 			var plane = world.fx.launch_sortie(p.attacker, p.pos, p.target, p.end, p.damage, p.force_fire)
 			if p.has("plane_hp"): plane.hp = p.plane_hp
+			if p.has("interceptor"): plane.interceptor = p.interceptor
 			plane.patrol_time = p.get("patrol_time", 0.0)
 			if p.type == "air_return": plane.recall()
 		else:

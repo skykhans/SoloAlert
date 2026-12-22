@@ -14,6 +14,7 @@ func run_suite() -> void:
 	verify_refinery_queue()
 	verify_producer_loss()
 	verify_parallel_tracks()
+	verify_legacy_prices()
 	verify_production_funding()
 	verify_production_speed()
 
@@ -96,9 +97,10 @@ func verify_production_funding() -> void:
 	for track in GameData.TRACKS: w.cancel_queue(0, track)
 	check(w.get_credits(0) == 85, "Cancel refunds exactly the six lines' combined payments")
 	for id in items: w.enqueue_item(0, id)
-	w.team_state[0].credits = 455
+	var share: int = GameData.BUILDINGS.wall.cost + 10
+	w.team_state[0].credits = GameData.BUILDINGS.wall.cost + 5 * share
 	w._process_queues(60)
-	check(w.get_ready_building(0, "defense") == "wall" and payments.call() == [79,0,79,79,79,79] and w.get_credits(0) == 0, "A small bill is capped and its unused share redistributed")
+	check(w.get_ready_building(0, "defense") == "wall" and payments.call() == [share,0,share,share,share,share] and w.get_credits(0) == 0, "A small bill is capped and its unused share redistributed")
 
 func verify_production_speed() -> void:
 	for count in [1, 5]:
@@ -116,7 +118,7 @@ func verify_production_speed() -> void:
 	for i in 4: w.place_building(0, "power_plant", Vector2i(16 + i * 4,65), true)
 	var factory := w.place_building(0, "war_factory", Vector2i(16,61), true)
 	w.place_building(0, "airfield", Vector2i(20,61), true)
-	w.place_building(0, "dock", Vector2i(12,54), true)
+	w.place_building(0, "dock", Vector2i(12,52), true)
 	for id in ["grizzly_tank", "wing", "ferry"]: w.enqueue_item(0, id)
 	w._add_to_selection(factory)
 	w._process_queues(1.0)
@@ -130,7 +132,7 @@ func verify_production_speed() -> void:
 	check(is_equal_approx(plane.progress * plane.duration, 2.0) and is_equal_approx(ship.progress * ship.duration, 2.0), "Tank factories leave ships and fighters unchanged")
 	w.sell_building(second)
 	w.place_building(0, "airfield", Vector2i(32,61), true)
-	w.place_building(0, "dock", Vector2i(16,54), true)
+	w.place_building(0, "dock", Vector2i(16,52), true)
 	w._process_queues(1.0)
 	check(is_equal_approx(tank.progress * tank.duration, 3.25) and "1.00×" in hud._selection_detail.text, "Selling the second factory preserves tank progress at normal speed")
 	check(is_equal_approx(plane.progress * plane.duration, 3.25) and is_equal_approx(ship.progress * ship.duration, 3.25), "Second airfield and dock accelerate their own orders")
@@ -187,6 +189,23 @@ func verify_parallel_tracks() -> void:
 	file.close()
 	check(w.load_match() and w.get_ready_building(0, "defense") == "wall" and ["vehicle", "air", "naval"].all(func(track): return w.get_queue_size(0, track) == 1), "V4 mixed vehicle orders split correctly and retain ready defenses")
 	check(w.team_state[0].funding_cursor == 0, "Older saves start at the first production line")
+
+func verify_legacy_prices() -> void:
+	main._start_match({"map_id":"tidal_bay", "seed":2026, "player_faction":"allied", "troops":0, "fog_enabled":false})
+	w.place_building(0, "dock", Vector2i(12,52), true)
+	w.enqueue_item(0, "ferry")
+	w.enqueue_item(0, "power_plant")
+	var save := MatchPersistence.capture(w)
+	save.version = 11
+	var queues: Dictionary = save.team_state[0].queues
+	queues.naval[0].merge({"cost":780, "paid":390, "progress":0.5}, true)
+	queues.building[0].merge({"cost":300, "paid":150, "progress":0.5}, true)
+	check(MatchPersistence.write_file(save, w.SAVE_PATH) and w.load_match(), "Load old ship and building prices")
+	var balance := w.get_credits(0)
+	w.cancel_queue(0, "building")
+	check(w.get_credits(0) == balance + 150, "A migrated order refunds only its original payment")
+	w._process_queues(60.0)
+	check(w.count_unit_type(0, "ferry") == 1 and w.get_credits(0) == balance + 150 - (1170 - 390), "The shipyard charges only the remaining balance at the new price")
 
 func verify_column_and_mining() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "fog_enabled":false})

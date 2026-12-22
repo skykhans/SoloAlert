@@ -33,6 +33,16 @@ static func _ground_formation_slot(world, u: Unit, dest: Vector2, reserved: Dict
 		if best != Vector2.INF: return best
 	return Vector2.INF
 
+static func is_fleet(squad: Array[Unit]) -> bool:
+	return not squad.is_empty() and squad.all(func(u: Unit): return u.is_naval())
+
+static func common_speed(units: Array, locked: bool) -> float:
+	if not locked: return 0.0
+	var speed := INF
+	for u: Unit in units:
+		speed = minf(speed, u.move_speed * u.get_speed_mult())
+	return speed
+
 # Front ranks face the destination. A retained formation keeps its exact offsets.
 static func rank_of(unit: Unit) -> int:
 	if unit._aw_range >= 280.0 or unit._aw_min_range > 0.0 or unit.can_harvest or not unit._aw_valid: return 2

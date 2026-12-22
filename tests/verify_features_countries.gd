@@ -231,7 +231,7 @@ func verify_country_rosters() -> void:
 				w.place_building(0, id, cell, true)
 				cell.x += 4
 			if country == "中国": w.place_building(0, "air_base", cell, true)
-			w.place_building(0, "dock", Vector2i(12,54), true)
+			w.place_building(0, "dock", Vector2i(12,52), true)
 			var shown := []
 			for tab in ["main", "defense", "infantry", "vehicle", "naval", "air"]:
 				if tab in ["naval", "air"]:
@@ -245,6 +245,7 @@ func verify_country_rosters() -> void:
 					if slot.id == "carrier":
 						slot.btn.mouse_entered.emit()
 						if not hud._tooltip_label.text.contains("60.00" if country == "中国" else "55.47"): errors.append("carrier range")
+						if not hud._tooltip_label.text.contains("1.63 格/秒" if country == "中国" else "1.50 格/秒"): errors.append("carrier speed")
 						slot.btn.mouse_exited.emit()
 					shown.append(slot.id)
 			for d in all_items:
@@ -418,7 +419,7 @@ func verify_china_support() -> void:
 
 func verify_china_technology() -> void:
 	main._start_match({"map_id":"tidal_bay", "seed":2026, "player_faction":"china", "starting_credits":10000})
-	w.place_building(0, "dock", Vector2i(12, 54), true)
+	w.place_building(0, "dock", Vector2i(12, 52), true)
 	check(not w.can_queue_item(0, "spy_satellite") and not w.can_queue_item(0, "nuclear_reactor"), "Chinese strategic buildings require radar")
 	w.place_building(0, "joint_command", Vector2i(25, 61), true)
 	check(w.enqueue_item(0, "nuclear_reactor") and w.enqueue_item(0, "submarine"), "China can order nuclear power and an attack submarine")
@@ -441,7 +442,7 @@ func verify_pla_spy_carrier() -> void:
 	var seats := [{"country":"中国", "faction":"china", "side":0, "spawn":0}, {"country":"俄罗斯", "faction":"soviet", "side":1, "spawn":1}]
 	main._start_match({"map_id":"tidal_bay", "seed":2026, "seats":seats, "troops":0, "starting_credits":10000})
 	w.place_building(0, "barracks", Vector2i(20, 61), true)
-	w.place_building(0, "dock", Vector2i(12, 54), true)
+	w.place_building(0, "dock", Vector2i(12, 52), true)
 	check(not w.can_queue_item(0, "spy") and not w.can_queue_item(0, "carrier"), "Chinese spies and carriers require radar and lab respectively")
 	w.place_building(0, "joint_command", Vector2i(25, 61), true)
 	check(w.enqueue_item(0, "spy") and not w.can_queue_item(0, "carrier"), "Native Chinese barracks unlock spies with radar")
@@ -458,8 +459,8 @@ func verify_pla_spy_carrier() -> void:
 	spy.order_attack(soldier)
 	var ship := w.spawn_unit(1, "missile_ship", carrier.position + Vector2.RIGHT * 200)
 	w.fire_weapon(carrier, ship, carrier.get_active_weapon(), carrier.position)
-	check(w.fx.planes.size() == 4 and w.save_match() and w.load_match(), "Fujian launches four J-35s and saves them in flight")
-	check(w.fx.planes.size() == 4 and w.fx.planes.all(func(p): return p.jet == SpriteAtlas.get_unit_hull("j35", "china") and p.carrier._deck_count == 0), "Restored Fujian has four airborne J-35s and an empty deck")
+	check(w.fx.planes.size() == 3 and w.save_match() and w.load_match(), "Fujian launches three J-35s and saves them in flight")
+	check(w.fx.planes.size() == 3 and w.fx.planes.all(func(p): return p.jet == SpriteAtlas.get_unit_hull("j35", "china") and p.carrier._deck_count == 0), "Restored Fujian has three airborne J-35s and an empty deck")
 	var jet := w.fx.planes[0]
 	var aa := w.spawn_unit(1, "flak_track", jet.position + Vector2.RIGHT * 150)
 	check(jet.hidden_from(1) and not jet.hidden_from(0) and not w.fx.intercept(aa, aa.def_data.anti_air_weapon), "Outbound J-35s evade distant interception")
@@ -476,13 +477,13 @@ func verify_pla_spy_carrier() -> void:
 
 func verify_hainan() -> void:
 	main._start_match({"map_id":"tidal_bay", "seed":2026, "player_faction":"china", "troops":0})
-	w.place_building(0, "dock", Vector2i(12, 54), true)
+	w.place_building(0, "dock", Vector2i(12, 52), true)
 	check(not w.can_queue_item(0, "hainan"), "Hainan requires joint command")
 	w.place_building(0, "joint_command", Vector2i(25, 61), true)
 	check(w.enqueue_item(0, "hainan") and not w.can_queue_item(0, "carrier"), "Hainan unlocks before Fujian")
 	w._process_queues(60.0)
 	var host: Unit = w.get_team_units(0).filter(func(u): return u.entity_id == "hainan")[0]
-	check(host.capacity == 6 and not host.amphibious() and SpriteAtlas.portrait_image("hainan").get_width() >= 1024, "Hainan has its own full portrait and stays afloat")
+	check(not host.amphibious() and SpriteAtlas.portrait_image("hainan").get_width() >= 1024, "Hainan has its own full portrait and stays afloat")
 	var map := w.battle_map
 	var cell := Vector2i(40, 41)
 	for d in BattleMap.CARDINALS: map.set_tile(cell + d, GameData.TileType.WATER)
@@ -558,7 +559,9 @@ func verify_pla_air() -> void:
 	hq._physics_process(0.05)
 	check(w.fx.has_interceptables(), "Interception shares the launcher's reload")
 	hq._physics_process(1.2)
-	check(not w.fx.has_interceptables(), "HQ-9 intercepts incoming missiles at long range")
+	check(w.fx._interceptables[0].has("interceptor"), "HQ-9 launches at an incoming missile after reloading")
+	for tick in 12: w.fx._update_projectiles(0.05)
+	check(not w.fx.has_interceptables() and hq.hp == hq.max_hp, "HQ-9 intercepts incoming missiles at long range")
 	var base := w.place_building(1, "air_base", Vector2i(48, 32), true)
 	check(not w.can_queue_item(1, "j20") and base.offers_drop(), "Chinese air base offers Y-20 drops before the lab unlocks fighters")
 	w.place_building(1, "tech_center", Vector2i(61, 20), true)

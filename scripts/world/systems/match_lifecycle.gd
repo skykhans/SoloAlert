@@ -182,6 +182,7 @@ func clear() -> void:
 	world.battle_log.clear()
 	world.event_log_changed.emit()
 	world.formation_locked = true
+	world.fleet_locked = false
 	world.formation = 0
 	world.placement_track = "building"
 	world.spectating = false
