@@ -515,8 +515,8 @@ func _on_production_finished(id: String) -> void:
 		if active_tab == "vehicle": target = _vehicle_buttons[GameData.production_track(id)]
 		for slot in _item_slots:
 			if slot.id == id:
-				target = slot.btn
-				break
+				UITheme.illuminate(slot.icon, Color(1.06, 1.24, 1.12), 0.4)
+				return
 	UITheme.illuminate(target, Color(1.4, 2.2, 1.6), 0.52)
 
 func _refresh_log() -> void:

@@ -1,5 +1,5 @@
 extends RefCounted
-## Stateless helpers for BattleHUD power meter, cameo build grid construction, radial overlay drawing, and slot refreshes.
+## Stateless helpers for BattleHUD power meter, cameo build grid construction and slot refreshes.
 
 const BUILD_ORDER := {
 	"power_plant": 0, "refinery": 1, "barracks": 2, "war_factory": 3,
@@ -8,6 +8,7 @@ const BUILD_ORDER := {
 const PRICE_COLOR := Color("ffcf60")
 const BADGE_COLOR := Color("89ffd2")
 const LOCKED_TEXT := Color("a0a8ae")
+const PROGRESS_COLOR := {"allied": Color.SKY_BLUE, "china": Color("69ffe0"), "soviet": Color("ff9854")}
 static var _locked_material := ShaderMaterial.new()
 
 static func _static_init() -> void:
@@ -188,7 +189,6 @@ static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) 
 	cost_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	btn.add_child(cost_lbl)
 
-	# Custom Clockwise Radial Progress Overlay
 	var slot_state := {
 		"id": item_id,
 		"def": item_def,
@@ -201,18 +201,6 @@ static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) 
 		"ready": false,
 		"paused": false,
 	}
-	var radial_ov := Control.new()
-	radial_ov.set_anchors_preset(Control.PRESET_FULL_RECT)
-	radial_ov.offset_bottom = -20
-	radial_ov.clip_contents = true
-	radial_ov.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	radial_ov.draw.connect(func() -> void:
-		draw_cameo_overlay(radial_ov, slot_state, hud.world_ref.get_team_faction(0))
-	)
-	btn.add_child(radial_ov)
-	btn.move_child(radial_ov, 1)
-	slot_state["overlay"] = radial_ov
-
 	var badge_lbl := Label.new()
 	badge_lbl.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	badge_lbl.offset_left = -56.0
@@ -263,52 +251,6 @@ static func create_item_slot(hud: BattleHUD, item_def: Dictionary, fac: String) 
 	)
 
 	return slot_state
-
-static func draw_cameo_overlay(ov: Control, st: Dictionary, faction: String) -> void:
-	var s: Vector2 = ov.size
-	if s.x < 4.0 or s.y < 4.0:
-		return
-	if bool(st["ready"]):
-		var pulse: float = 0.22 + 0.16 * sin(Time.get_ticks_msec() * 0.01)
-		ov.draw_rect(Rect2(Vector2.ZERO, s), Color(0.25, 0.98, 0.45, pulse))
-		ov.draw_rect(Rect2(1, 1, s.x - 2, s.y - 2), Color(0.35, 1.0, 0.55, 0.95), false, 2.0)
-		return
-	if not bool(st["active"]):
-		return
-
-	# Keep the price and name readable over each progress indicator.
-	var prog: float = st.progress
-	var shade_col := Color("211502d1") if st.paused else Color("02060dd1")
-	if faction == "china":
-		var line := prog * s.y
-		var ink := Color.GOLD if st.paused else Color("69ffe0")
-		ov.draw_rect(Rect2(0, 0, s.x, s.y - line), shade_col)
-		ov.draw_rect(Rect2(0, s.y - line, s.x, 2), ink)
-		ov.draw_dashed_line(Vector2(3, s.y - 3), Vector2(s.x - 3, s.y - 3), ink, 2, 4)
-		return
-	if faction == "soviet":
-		ov.draw_rect(Rect2(prog * s.x, 0, (1.0 - prog) * s.x, s.y), shade_col)
-		for i in 10:
-			var ink := Color.GOLD if st.paused else Color("ff9854")
-			ov.draw_rect(Rect2(i * s.x / 10, s.y - 4, s.x / 10 - 2, 3), ink if i < prog * 10 else Color("342728"))
-		return
-	if prog <= 0.0:
-		ov.draw_rect(Rect2(Vector2.ZERO, s), shade_col)
-	elif prog < 1.0:
-		var center := s * 0.5
-		var rad: float = s.length() * 0.62
-		var start_ang: float = -PI * 0.5 + prog * TAU
-		var end_ang: float = PI * 1.5
-		if end_ang > start_ang:
-			var pts := PackedVector2Array()
-			pts.append(center)
-			var steps: int = maxi(3, int(ceil((end_ang - start_ang) / 0.28)))
-			for i in range(steps + 1):
-				var a: float = lerpf(start_ang, end_ang, float(i) / float(steps))
-				pts.append(center + Vector2.from_angle(a) * rad)
-			ov.draw_polygon(pts, PackedColorArray([shade_col]))
-	var accent := Color.GOLD if st.paused else Color.SKY_BLUE
-	ov.draw_rect(Rect2(1, 1, s.x - 2, s.y - 2), accent, false, 1.5)
 
 static func vehicle_group_hint(w: BattleWorld, track: String) -> String:
 	if track == "naval":
@@ -401,7 +343,6 @@ static func refresh_slots(hud: BattleHUD) -> void:
 		var item_id: String = str(slot["id"])
 		var btn: Button = slot["btn"]
 		var badge: Label = slot["badge"]
-		var ov: Control = slot["overlay"]
 		var unlocked: bool = w.can_queue_item(t, item_id)
 		var q_cnt: int = counts.get(item_id, 0)
 
@@ -411,9 +352,9 @@ static func refresh_slots(hud: BattleHUD) -> void:
 		var prev_prog: float = float(slot["progress"])
 
 		var locked := not unlocked and q_cnt == 0
-		if btn.disabled != locked:
+		var lock_changed := btn.disabled != locked
+		if lock_changed:
 			UITheme.set_button_disabled(btn, locked)
-			slot.icon.material = _locked_material if locked else null
 			slot.name_label.modulate = LOCKED_TEXT if locked else Color.WHITE
 			slot.cost_label.add_theme_color_override("font_color", LOCKED_TEXT if locked else PRICE_COLOR)
 			badge.add_theme_color_override("font_color", Color("d3d8dc") if locked else BADGE_COLOR)
@@ -448,5 +389,16 @@ static func refresh_slots(hud: BattleHUD) -> void:
 				badge.text = hud.tr("BUILD_VETERAN")
 			if not locked and q_cnt == 0 and w.air_slots_full(t, item_id):
 				badge.text = hud.tr("BUILD_SLOT_FULL")
-		if slot.ready or slot.ready != prev_ready or slot.active != prev_active or slot.paused != prev_paused or slot.progress != prev_prog:
-			ov.queue_redraw()
+		if not lock_changed and slot.ready == prev_ready and slot.active == prev_active and slot.paused == prev_paused and slot.progress == prev_prog:
+			continue
+		if not slot.active and not slot.ready:
+			slot.icon.material = _locked_material if locked else null
+			continue
+		var effect: ShaderMaterial = slot.icon.material
+		if not prev_active and not prev_ready:
+			effect = ShaderMaterial.new()
+			effect.shader = preload("res://art/shaders/production_cameo.gdshader")
+			slot.icon.material = effect
+		effect.set_shader_parameter("progress", slot.progress)
+		effect.set_shader_parameter("ready", slot.ready)
+		effect.set_shader_parameter("accent", Color.GOLD if slot.paused else PROGRESS_COLOR[w.get_team_faction(t)])
