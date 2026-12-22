@@ -151,6 +151,9 @@ func verify_rules_and_allies() -> void:
 	lobby._rules.merge({"superweapons":false,"crates":false,"repack":false}, true)
 	lobby._start_btn.pressed.emit()
 	var seats: Array = w.match_config.seats.duplicate(true)
+	var styles := {}
+	for commander in w.commanders.values(): styles[commander.style] = true
+	check(styles.size() == 7, "Seven computer opponents start with distinct default strategies")
 	check(lobby._roster.seats[1].country == "" and seats[0].country == "中国" and seats[0].faction == "china" and w.count_unit_type(0, "pla") == 6, "Random remains last and the player starts with PLA troops")
 	var spawns := {}
 	for seat in seats: spawns[seat.spawn] = true

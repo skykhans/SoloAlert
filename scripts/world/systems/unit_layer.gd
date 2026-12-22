@@ -2,6 +2,7 @@ extends Node2D
 ## Ground models retain their Y sort. Aircraft with independent altitude share a draw per texture.
 
 var world: BattleWorld
+var field := preload("res://scripts/world/systems/field_light.gd").new()
 var _air := Node2D.new()
 var _nearby: Array[Unit] = []
 var _meshes := {}
@@ -9,6 +10,9 @@ var _occupied := {}
 var _quad := QuadMesh.new()
 
 func _ready() -> void:
+	field.world = world
+	field.hide()
+	add_child(field)
 	_quad.size = Vector2.ONE
 	_air.material = SpriteAtlas.detail_material.duplicate()
 	_air.material.set_shader_parameter("instanced", true)
@@ -19,11 +23,15 @@ func _ready() -> void:
 
 func reset() -> void:
 	_meshes.clear()
-	refresh()
+	_nearby.clear()
+	field.reset()
+	queue_redraw()
+	_air.queue_redraw()
 
 func refresh() -> void:
 	var bounds := world.animation_bounds
 	_nearby = world.spatial.nearby_units(bounds.get_center(), bounds.size[bounds.size.max_axis_index()] * 0.5)
+	field.refresh()
 	queue_redraw()
 	_air.queue_redraw()
 
@@ -74,13 +82,13 @@ func group_labels() -> Dictionary:
 	return labels
 
 # Reserve the team stripe on the left and the group badge on the right.
-func reserve(point: Vector2, width: float, veteran: bool, badge := 0.0) -> Vector2:
-	var x0 := floori((point.x - width * 0.5 - 4.0) / 8.0)
-	var x1 := floori((point.x + width * 0.5 + 1.0 + badge) / 8.0)
+func reserve(point: Vector2, width: float, veteran: bool, badge := 0.0, rows := 8) -> Vector2:
+	var x0 := floori((point.x - width * 0.5 - 4.0) / 4.0)
+	var x1 := floori((point.x + width * 0.5 + 1.0 + badge) / 4.0)
 	var start := roundi(point.y / 8.0)
-	for step in 17:
+	for step in 2 * rows + 1:
 		var row := start + (step / 2 if step % 2 == 0 else -(step + 1) / 2)
-		var first := row - (3 if veteran else (2 if badge > 0 else 0))
+		var first := row - (3 if veteran or badge > 0 else 0)
 		var free := true
 		for y in range(first, row + 1):
 			for x in range(x0, x1 + 1):
@@ -103,30 +111,57 @@ func _draw() -> void:
 		var priority := unit.selected or world.tactical_overlay.marked_enemies.has(unit)
 		if not priority and not groups.has(unit) and not unit.needs_health_bar(): continue
 		if unit._side != unit._player_side and not world.spotted(unit, 0): continue
-		if unit.impact_mark != Vector2.INF and unit.hp < unit.max_hp and not unit.cloaked:
+		if unit._is_naval and not unit._is_submerged and unit.get_hp_ratio() < 0.58:
+			var hole := Unit.UnitVisuals.damage_point(unit)
+			var axis := Vector2.from_angle(unit._hull_angle)
+			var span := axis * (unit._visual_width * 0.065)
+			draw_line(hole - span, hole + span, Color("251d18df"), 7)
+			draw_line(hole - span, hole + span, Color("110e0c"), 3)
+			if unit.get_hp_ratio() < 0.3:
+				ProjectileFX.FXRenderer.draw_frame(self, hole, 34, 25 + int(world.elapsed_time * 14) % 9, 0.9)
+		elif unit.impact_mark != Vector2.INF and unit.hp < unit.max_hp and not unit.cloaked:
 			var dent := unit.position + unit._hull_sprite.position + unit.impact_mark.rotated(unit._hull_angle) - Vector2(0, unit._sprite_lift)
 			draw_circle(dent + Vector2.DOWN, 2.1, Color("fdc893ad"))
 			draw_circle(dent, 1.9, Color("100d0cde"))
+		if unit.get_hp_ratio() < 0.32 and not unit.is_infantry and not unit._is_fleet and not unit.is_air and not unit.cloaked:
+			_draw_breach(unit)
 		if priority: _health(unit, true, groups.get(unit, ""))
 		else: ordinary.append(unit)
 	for unit in ordinary: _health(unit, false, groups.get(unit, ""))
 
+func _draw_breach(unit: Unit) -> void:
+	var point := Unit.UnitVisuals.damage_point(unit)
+	draw_set_transform(point, unit._hull_angle, Vector2.ONE * unit._visual_width / 46.0)
+	draw_texture_rect(SpriteAtlas.ground_shadow,Rect2(-13,-11,26,22),false,Color("170f0bdc"))
+	var edge := PackedVector2Array([Vector2(-7,-3),Vector2(-3,-6),Vector2(0,-3),Vector2(5,-4),Vector2(3,1),Vector2(6,4),Vector2(-5,3)])
+	draw_polyline(edge,Color("a3866b"),2)
+	draw_colored_polygon(edge,Color("1b1716"))
+	draw_line(Vector2(-7,4),Vector2(-11,9),Color("332921"),3)
+	draw_line(Vector2(-7,3),Vector2(-11,8),Color("b4aba1"),1)
+	if unit.get_hp_ratio() < 0.18:
+		draw_line(Vector2(-3,-2),Vector2(2,1),Color("ff8838",0.68 + 0.3 * sin(world.elapsed_time * 13)),1.8)
+	draw_set_transform(Vector2.ZERO)
+
+static func bar_width(unit: Unit, priority: bool) -> float:
+	var size := unit._visual_width * (0.85 if unit.is_infantry else 1.0)
+	return roundf(clampf(size * 0.64, 16, 64) if priority else clampf(size * 0.46, 12, 42))
+
 func _health(unit: Unit, priority: bool, group: String) -> void:
 	var bounds := unit.get_selection_rect()
-	var width := unit._visual_width * 0.72 if unit._is_fleet else bounds.size.x
-	width = maxf(20.0, width) if priority else clampf(width, 13.0, 18.0)
-	if unit.vet_rank > 0: width = maxf(width, unit.rank_width())
 	var show_bar := priority or unit.needs_health_bar()
-	if not show_bar: width = 7.0
-	var anchor := Vector2(bounds.get_center().x, bounds.position.y - 8.0)
+	var width := bar_width(unit, priority) if show_bar else 7.0
+	var span := maxf(width, unit.rank_width()) if unit.vet_rank > 0 else width
+	var anchor := Vector2(bounds.get_center().x, bounds.position.y - 10.0)
 	var badge := 0.0
 	if not group.is_empty(): badge = UITheme.FONT.get_string_size(group, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x + 9
-	var slot := reserve(anchor, width, unit.vet_rank > 0, (badge + 3) / world.camera.zoom.x if badge else 0.0)
+	# Keep secondary bars near their own unit in a crowd.
+	var rows := 8 if priority or badge > 0 else (4 if unit.vet_rank > 0 else 2)
+	var slot := reserve(anchor, span, unit.vet_rank > 0, (badge + 3) / world.camera.zoom.x if badge else 0.0, rows)
 	if slot == Vector2.INF: return
 	if absf(slot.y - anchor.y) > 5.0: draw_line(anchor, slot, Color(unit.get_team_color(), 0.65))
 	if show_bar: unit.draw_health(self, slot, width, priority)
 	if group.is_empty(): return
-	var corner := slot + Vector2(width * 0.5 + 2, 5)
+	var corner := slot + Vector2(span * 0.5 + 2, 5)
 	draw_set_transform(corner, 0, Vector2.ONE / world.camera.zoom)
 	var plate := Rect2(0, -18, badge, 18)
 	draw_rect(plate, Color("101820f5"))

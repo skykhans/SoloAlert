@@ -8,7 +8,7 @@ const MOBILE := COMMON + ["priority", "maneuver", "offensive_start", "focus_armo
 	"parasite_team", "parasite_faction", "parasite_hp", "parasite_rank", "parasite_xp", "_parasite_tick"]
 const WORLD := ["base_alerts", "rally_ping", "rally_seconds", "spectating", "formation_locked", "formation", "last_alert_pos", "alert_ping_timer", "_alert_notify_cd", "_low_power_warned", "_victory_timer", "_fog_timer"]
 const EVENTS := ["crates", "next_drop", "tick_left"]
-const AI := ["failed_waves", "_offensive", "_assault", "_sightings", "_known_bases", "_crossing", "_crossing_retry", "_dock_retry", "_last_seen", "_memory_time", "_scout_index", "_scout_cd", "_attack_cd", "_think_timer", "_expansion_target"]
+const AI := ["failed_waves", "denied_bridge", "denial_until", "_offensive", "_assault", "_sightings", "_known_bases", "_crossing", "_crossing_retry", "_dock_retry", "_last_seen", "_memory_time", "_scout_index", "_scout_cd", "_attack_cd", "_think_timer", "_expansion_target"]
 
 static func fields(node: Node, keys: Array) -> Dictionary:
 	var values := {}
@@ -131,6 +131,7 @@ static func capture(world: BattleWorld, ids: Dictionary) -> Dictionary:
 	return {"entities": entries, "groups": groups, "selected": sel_ids,
 		"report": world.report.capture(), "world": fields(world, WORLD), "ai": world.commanders.values().map(func(ai): return fields(ai, AI)), "regen": world.battle_map._ore_regen_timer,
 		"grid": world.battle_map.grid.duplicate(), "cleared_plants": world.battle_map.cleared_plants.keys(),
+		"broken_props": world.battle_map.broken_props,
 		"projectiles": projectiles, "storms": world.fx._storms.duplicate(true), "nukes": world.fx._nukes.duplicate(true), "fallout": world.fx._fallout.duplicate(true),
 		"events": fields(world.events, EVENTS), "rng":world.events.rng.state,
 		"streams":[world.combat_rng.state, world.battle_map.ore_rng.state, world.ai_rng.state], "speed": Engine.time_scale}
@@ -142,6 +143,7 @@ static func restore(world: Node, data: Dictionary) -> void:
 		var e: Node = all[i]
 		var state: Dictionary = data.entities[i]
 		apply_fields(e, MOBILE if e.is_unit() else STRUCTURE, state)
+		if e is Building and e._build_flash > 0: e.reveal_construction(e._build_flash)
 		e.last_attacker = all[state.last]
 		if state.has("demolition"):
 			e.demolition = state.demolition
@@ -209,6 +211,7 @@ static func restore(world: Node, data: Dictionary) -> void:
 		apply_fields(world.commanders[i + 1], AI, data.ai[i])
 	world.battle_map._ore_regen_timer = data.regen
 	world.battle_map.grid = data.grid
+	world.battle_map.broken_props = data.get("broken_props", 0)
 	for c in data.get("cleared_plants", []): world.battle_map.cleared_plants[c] = true
 	world.battle_map._sync_all_tiles()
 	world.battle_map._rebuild_astar()

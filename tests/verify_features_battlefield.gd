@@ -5,6 +5,9 @@ const FIELD := Vector2i(42, 42)
 func run_suite() -> void:
 	verify_weather()
 	verify_battle_effects()
+	verify_environment_visuals()
+	await verify_combat_visuals()
+	verify_street_damage()
 	await verify_field_commands()
 	verify_force_clearance()
 	verify_targeting_and_recovery()
@@ -256,6 +259,122 @@ func verify_field_art() -> void:
 		layer.refresh()
 		await RenderingServer.frame_post_draw
 		check(layer._meshes[texture].visible_instance_count == 1, "Hidden aircraft leave the batch")
+
+func verify_street_damage() -> void:
+	main._start_match({"map_id":"metro", "seed":2026, "troops":0, "fog_enabled":false})
+	var map := w.battle_map
+	var block := 0
+	while block < 16 and not map.is_walkable_tile(map.world_to_cell(map._street_corner(block))): block += 1
+	var p := map._street_corner(block)
+	w.apply_area_damage(p, 6, 80, "cannon", 0)
+	var mask := 1 << (block * 3)
+	check(map.broken_props == mask and map.is_walkable_tile(map.world_to_cell(p)), "An accurate hit breaks the lamp without blocking the road or removing the fence")
+	check(w.save_match() and w.load_match() and w.battle_map.broken_props == mask, "Destroyed street furniture survives a save round trip")
+
+func verify_combat_visuals() -> void:
+	var center := field()
+	var fx := w.fx
+	var soldier := w.spawn_unit(0, "gi", center)
+	var tank := w.spawn_unit(0, "grizzly_tank", center + Vector2(-90, 50))
+	soldier.take_damage(5, "bullet", 1, tank)
+	soldier._ground_speed = 48
+	soldier._update_facing(0.05, true)
+	check(soldier._hull_sprite.frame_coords.x == SpriteAtlas.PRONE and soldier._hull_sprite.position != Vector2.ZERO and soldier.position == center, "Suppressed troops crawl and stagger without moving their hit position")
+	soldier._prone = 0
+	soldier._hull_angle = 0
+	soldier.order_attack_ground(center + Vector2.RIGHT * 120)
+	w.battle_map.set_tile(FIELD + Vector2i(1, 1), GameData.TileType.TREE)
+	soldier._update_facing(0.2, false)
+	check(soldier._hull_sprite.frame_coords.x == SpriteAtlas.KNEEL, "A rifleman shoots low beside cover")
+	var plant := w.place_building(0, "power_plant", FIELD + Vector2i(-6, -5), true)
+	var post := w.place_building(0, "pillbox", FIELD + Vector2i(3, -3), true)
+	var site := w.place_building(0, "war_factory", FIELD + Vector2i(6, 0), true)
+	site.reveal_construction()
+	var foundation := site._sprite.region_rect.size.y
+	site._process(0.28)
+	check(site._sprite.region_rect.size.y > foundation and site._sprite.region_enabled, "The structural frame grows above the foundation")
+	var jet := w.spawn_unit(0, "wing", center + Vector2(40, -100))
+	jet.is_air = true
+	jet.air_altitude = 32
+	jet._update_facing(0.5, true)
+	fx.spawn_projectile(jet.position - Vector2(260, 0), jet, jet.position, GameData.UNITS.hq9.weapon, 1)
+	var rocket := fx._projectiles.back() as Dictionary
+	fx._update_projectiles(rocket.dur * 0.4)
+	jet._update_facing(0.18, true)
+	check(jet._evasion > 0 and fx._sparks.any(func(s): return s.kind == ProjectileFX.Fragment.FLARE) and rocket.target == jet, "A threatened fighter breaks and deploys decoys without changing the missile target")
+	for x in range(-8, 9):
+		for y in range(4, 10): w.battle_map.set_tile(FIELD + Vector2i(x, y), GameData.TileType.WATER)
+	var ship := w.spawn_unit(0, "type055", center + Vector2(-120, 180))
+	for priority in [false, true]:
+		var width := w.unit_layer.bar_width(tank, priority)
+		check(w.unit_layer.bar_width(soldier, priority) < width and width < w.unit_layer.bar_width(ship, priority), "Infantry, tank and ship health bars follow model size")
+	check(w.unit_layer.bar_width(tank, true) > w.unit_layer.bar_width(tank, false), "Selected tanks get a wider bar")
+	ship.hp *= 0.24
+	ship._update_facing(0.1, true)
+	var sub := w.spawn_unit(1, "submarine", center + Vector2(120, 180))
+	fx.spawn_projectile(sub.position, ship, ship.position, GameData.UNITS.submarine.weapon, 1, -1, sub)
+	fx.spawn_projectile(ship.position, null, center + Vector2(100, 160), GameData.UNITS.type055.weapon, 0, -1, ship)
+	fx.cannon_blast(tank.position + Vector2.RIGHT * 18, Vector2.RIGHT, 10, true, tank.position)
+	fx.spawn_explosion(center + Vector2(70, 165), 34)
+	fx.spawn_explosion(center + Vector2(140, 64), 48)
+	Profile.config.set_value("options", "weather", w.weather.NIGHT)
+	plant.machinery.queue_redraw()
+	post.machinery.queue_redraw()
+	w.unit_layer.refresh()
+	fx._process(0.06)
+	check(fx._tracks.any(func(m): return m.has("wake") and m.pos != m.end), "A homing torpedo leaves a trail along its actual movement")
+	check(fx._plumes.size() == 1 and fx._sparks.any(func(s): return s.kind == ProjectileFX.Fragment.BRASS), "Firing ejects a casing and heats the muzzle")
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		fx._process(0.12)
+		await RenderingServer.frame_post_draw
+	Profile.config.erase_section_key("options", "weather")
+	fx._update_decay_lists(1.5)
+	check(fx._sparks.is_empty() and fx._plumes.is_empty() and fx._tracks.is_empty(), "Transient combat effects expire together")
+
+func verify_environment_visuals() -> void:
+	var center := field()
+	for id in ["mcv","harvester"]:
+		var truck := w.spawn_unit(0,id,center)
+		var views := {}
+		for i in 12:
+			truck._hull_angle = i * TAU / 12
+			truck._update_facing(0.05,false)
+			var hull := truck._hull_sprite
+			views[Vector2i(hull.frame,int(hull.flip_h))] = true
+		check(views.size() == 12 and truck._hull_sprite.get_rect().size == Vector2.ONE * SpriteAtlas.TRUCK_PX, id + " has twelve distinct views at one atlas scale")
+	var radar := w.place_building(0,"radar",FIELD + Vector2i(3,2),true)
+	var motor := radar.machinery
+	var initial := motor.clock
+	motor.advance(0.1,false)
+	check(motor.clock == initial and motor._coast > 0, "The radar coasts independently of its power clock")
+	motor.advance(0.9,false)
+	var stopped := motor._coast
+	motor.advance(0.1,false)
+	check(not motor.lit and motor._coast == stopped, "Blackout stops the dish and extinguishes the lights")
+	motor.advance(0.1,true)
+	check(motor.lit and motor.clock > initial, "Power restoration restarts the dish")
+	var fx := w.fx
+	var field_layer := w.unit_layer.field
+	w.unit_layer.refresh()
+	fx.spawn_explosion(center,48,true)
+	var wave := ProjectileFX.wave_radius(fx._explosions.back())
+	fx._update_decay_lists(0.12)
+	check(ProjectileFX.wave_radius(fx._explosions.back()) > wave and field_layer.flocks.size() == 1, "A ground burst expands and flushes a flock")
+	var tank := w.spawn_unit(0,"grizzly_tank",center + Vector2.DOWN * 90)
+	tank.take_damage(9999,"siege",1)
+	fx._update_decay_lists(11)
+	check(fx._wrecks.size() == 1 and fx._wrecks[0].has("turret") and tank not in w.units, "A detached turret and cooled hull survive the simulated unit")
+	fx._update_decay_lists(ProjectileFX.WRECK_SECONDS)
+	check(fx._wrecks.is_empty(), "Vehicle debris expires")
+	fx.spawn_nuke_blast(center,ProjectileFX.BLAST_RADIUS)
+	fx._update_decay_lists(1.6)
+	check(fx._explosions.is_empty() and fx._mushrooms.size() == 1, "The mushroom cloud outlasts the nuclear shock front")
+	fx._update_decay_lists(ProjectileFX.CLOUD_SECONDS)
+	check(fx._mushrooms.is_empty(), "The cloud dissipates")
+	fx.spawn_nuke_blast(center,ProjectileFX.BLAST_RADIUS)
+	field()
+	check(fx._mushrooms.is_empty() and field_layer.flocks.is_empty() and field_layer.shore.is_empty(), "Restart discards transient scenery")
 
 func verify_battle_effects() -> void:
 	var center := field()

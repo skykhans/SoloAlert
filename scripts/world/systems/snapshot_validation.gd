@@ -89,6 +89,8 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 	for tile_val in snapshot.grid:
 		if tile_val < 0 or tile_val > max_tile: return false
 	var cleared = snapshot.get("cleared_plants", [])
+	var broken = snapshot.get("broken_props", 0)
+	if not broken is int or broken < 0 or broken >= (1 << 48): return false
 	if not cleared is Array or cleared.size() > side * side: return false
 	for cell in cleared:
 		if not cell is Vector2i or not Rect2i(0, 0, side, side).has_point(cell): return false
@@ -98,6 +100,7 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 		var ai = snapshot.ai[i]
 		if not ai is Dictionary or not _finite_number(ai.get("_crossing_retry", 0.0)): return false
 		if not ai.get("failed_waves", 0) is int or ai.get("failed_waves", 0) < 0: return false
+		if not ai.get("denied_bridge", -1) is int or not _finite_number(ai.get("denial_until", 0.0)): return false
 		var wave = ai.get("_offensive", {})
 		if not wave is Dictionary: return false
 		if not wave.is_empty() and (not wave.get("point") is Vector2 or not wave.point.is_finite() or not _finite_number(wave.get("start")) or not wave.get("size_sent") is int): return false
@@ -108,6 +111,7 @@ static func valid_links(data: Dictionary, snapshot: Dictionary) -> bool:
 		if not sightings is Dictionary: return false
 		for report in sightings.values():
 			if not report is Dictionary or not report.get("count") is int or not _finite_number(report.get("until")): return false
+			if not report.get("sample", 0) is int or not report.get("recurring", 0) is int or not _finite_number(report.get("next_sample", 0.0)): return false
 		var route = ai.get("_crossing", {})
 		if not route is Dictionary: return false
 		if route.is_empty(): continue

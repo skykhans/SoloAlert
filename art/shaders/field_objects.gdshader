@@ -2,6 +2,8 @@ shader_type canvas_item;
 render_mode unshaded;
 
 uniform float field_time;
+uniform vec4 waves[4];
+uniform int wave_count;
 uniform int climate;
 uniform sampler2D stock : filter_nearest, repeat_disable;
 varying float phase;
@@ -17,6 +19,11 @@ void vertex() {
 	if (tile.x >= 2.0) {
 		float wind = sin(field_time * 1.7 + phase) + 0.36 * sin(field_time * 3.1 + phase * 2.7);
 		VERTEX.x += (0.83 - local.y) * wind * 2.3;
+		for (int i = 0; i < wave_count; i++) {
+			vec2 d = center + vec2(32.0,48.0) - waves[i].xy;
+			float bend = (1.0 - smoothstep(0.0,42.0,abs(length(d)-waves[i].z))) * waves[i].w;
+			VERTEX += (0.83-local.y) * d / max(1.0,length(d)) * bend * 16.0;
+		}
 	} else {
 		// Anchor the scatter to the map, independent of camera and game RNG.
 		vec2 cell = floor(center / 32.0);

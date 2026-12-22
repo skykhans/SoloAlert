@@ -136,9 +136,27 @@ static func draw_sinking(layer: Node2D, wreck: Dictionary) -> void:
 		var pos: Vector2 = wreck.pos + dir * size.x * (0.10 + t * 0.38) + Vector2(0, 1.8 * sin(i + t * 12))
 		layer.draw_line(pos, pos + dir.orthogonal() * (3 + i), Color(Color("513e32"), sin(t * PI)), 3.0)
 
+static func light_cone(layer: Node2D, origin: Vector2, axis: Vector2, reach: float, tint: Color) -> void:
+	var side := axis.orthogonal()
+	var end := origin + axis * reach
+	var width := side * reach * 0.22
+	layer.draw_polygon([origin - side * 2, end - width, end + width, origin + side * 2],
+		[tint, Color(tint, 0), Color(tint, 0), tint])
+	var radius := Vector2.ONE * reach * 0.28
+	layer.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(origin.lerp(end, 0.72) - radius, radius * 2), false, tint)
+	layer.draw_circle(origin, 1.8, Color("ffedb8"))
+
 static func draw_surface(fx: Node2D) -> void:
 	var surface: Node2D = fx._surface
 	var vis: Rect2 = fx._visible_rect(220.0)
+	if fx._sky() == fx.world_ref.weather.NIGHT:
+		for u in fx.world_ref.unit_layer._nearby:
+			if not is_instance_valid(u) or not u.visible or not u.is_alive or u.cloaked or u.is_infantry or u._is_air_def or u._is_drone or u._is_naval: continue
+			if not vis.has_point(u.position) or not fx.world_ref.fog_of_war.is_world_visible(u.position): continue
+			var axis := Vector2.from_angle(u._hull_angle)
+			for sign_side in [-1.0, 1.0]:
+				var bulb: Vector2 = u.position + u._exit_offset + (axis * 0.36 + axis.orthogonal() * float(sign_side) * 0.115) * u._visual_width
+				light_cone(surface, bulb, axis, 68, Color("ffdf8d65"))
 	var soil: Color = GameData.WorldDefs.LANDSCAPES[fx.world_ref.battle_map.map_id][1]
 	var dust := soil.lerp(Color("f9e4c1"), 0.44)
 	var track := soil.darkened(0.68)
@@ -156,6 +174,13 @@ static func draw_surface(fx: Node2D) -> void:
 	var colors := PackedColorArray()
 	for mark in fx._tracks:
 		if not vis.has_point(mark.pos): continue
+		if mark.has("wake"):
+			var spread: Vector2 = mark.pos.direction_to(mark.end).orthogonal() * (2.0 + 13 * (0.48 - mark.life))
+			for side in [-1, 1]:
+				var shift := spread * float(side)
+				surface.draw_line(mark.pos + shift, mark.end + shift, Color("c4faff", mark.life * 1.6), 2.4)
+			surface.draw_circle(mark.pos, 1.5, Color("efffff", mark.life))
+			continue
 		var age: float = mark.get("duration", 0.46) - mark.life
 		var snow: bool = mark.get("snow", false)
 		if age < 0.46:
@@ -196,13 +221,26 @@ static func draw_surface(fx: Node2D) -> void:
 					draw_frame(surface, flame, 54, 25 + int(wreck.life * 13 + j * 5) % 9, minf(1, wreck.life - 2))
 			continue
 		var angle := smoothstep(0.0, 0.22, 2.0 - wreck.life) * 1.5 if wreck.infantry else 0.0
+		var age: float = ProjectileFX.WRECK_SECONDS - wreck.life
+		var heat := 1.0 - smoothstep(1.0, 10.0, age)
+		var tint := Color("49423c").lerp(Color("b85c32"), heat)
+		tint.a = minf(1, wreck.life)
 		surface.draw_set_transform_matrix(RTSCamera.sprite_transform(wreck.pos, angle).scaled_local(wreck.scale))
-		surface.draw_texture_rect_region(wreck.texture, wreck.dest, wreck.src, Color(0.38, 0.30, 0.25, minf(1, wreck.life)))
+		surface.draw_texture_rect_region(wreck.texture, wreck.dest, wreck.src, tint)
 		surface.draw_set_transform(Vector2.ZERO)
-		if not wreck.infantry and wreck.life > 2.0:
+		if wreck.has("turret"):
+			var t := minf(1,age / 0.82)
+			var center: Vector2 = wreck.pos + wreck.offset * t
+			surface.draw_texture_rect(SpriteAtlas.ground_shadow,Rect2(center - Vector2(13,7),Vector2(26,14)),false,Color(0.04,0.03,0.02,tint.a * 0.68))
+			center.y -= 108 * t * (1 - t) + 10 * (1 - t)
+			surface.draw_set_transform_matrix(RTSCamera.sprite_transform(center, t * 4.8))
+			var size := Vector2.ONE * float(wreck.width)
+			surface.draw_texture_rect_region(wreck.turret,Rect2(-size * 0.5,size),wreck.frame,tint)
+			surface.draw_set_transform(Vector2.ZERO)
+		if not wreck.infantry and heat > 0:
 			var frame := 4 + int(wreck.life * 11) % 3
-			var glow := smoothstep(2.0, 4.0, wreck.life)
-			surface.draw_texture_rect_region(NAVAL_FX, Rect2(wreck.pos - Vector2(19, 35), Vector2(38, 46)), Rect2(frame * 160, 480, 160, 160), Color(Color.WHITE, glow))
+			var size := Vector2(38,46) * (0.48 + heat * 0.52)
+			surface.draw_texture_rect_region(NAVAL_FX, Rect2(wreck.pos - size * Vector2(0.5,0.76), size), Rect2(frame * 160, 480, 160, 160), Color(Color.WHITE, heat))
 	for e in fx._explosions:
 		if not vis.has_point(e.pos): continue
 		var frac: float = 1.0 - e.life / e.max_life
@@ -220,14 +258,70 @@ static func draw_surface(fx: Node2D) -> void:
 		elif (p.type == "torpedo" or p.type == "depth_charge") and vis.has_point(p.pos):
 			var direction: Vector2 = (p.end - p.start) * Vector2(1, RTSCamera.DEPTH)
 			surface.draw_set_transform_matrix(RTSCamera.sprite_transform(p.pos, direction.angle()))
-			if p.type == "torpedo":
-				var length := minf(96.0, direction.length() * p.t)
-				for side in [-1, 1]:
-					surface.draw_line(Vector2(-length, side * 6), Vector2(0, side * 2), Color("a7ecea66"), 1.5)
-					for i in 6: surface.draw_circle(Vector2(-length * i / 6, side * (2 + i)), 1.3, Color("ecffff88"))
 			var width := 54.0 if p.type == "torpedo" else 35.0
 			surface.draw_texture_rect_region(NAVAL_FX, Rect2(-Vector2.ONE * width * 0.5, Vector2.ONE * width), Rect2(160, 800, 160, 160))
 			surface.draw_set_transform(Vector2.ZERO)
+
+static func draw_fragments(layer: Node2D, spark: Dictionary) -> void:
+	var axis := Vector2.from_angle(spark.phase)
+	if spark.kind == ProjectileFX.Fragment.FLARE:
+		var age: float = 1.15 - spark.life
+		for i in 6:
+			var t := maxf(0, age - (i / 2) * 0.09)
+			var velocity := -axis * (54 + 13 * i) + axis.orthogonal() * (1 if i % 2 else -1) * (94 - 9 * i)
+			var head: Vector2 = spark.pos + velocity * (1.0 - exp(-2.4 * t)) * 0.55 + Vector2.DOWN * 58 * t * t
+			var tail := head - (velocity * exp(-2.4 * t) + Vector2.DOWN * 90 * t) * 0.22
+			layer.draw_line(tail, head, Color("ffb668", spark.life * 0.55), 2.2)
+			layer.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(head - Vector2.ONE * 13, Vector2.ONE * 26), false, Color("ff862f", spark.life))
+			layer.draw_circle(head, 2.4, Color("fffed2", spark.life))
+		return
+	if spark.kind == ProjectileFX.Fragment.BRASS:
+		var t: float = 1.0 - spark.life / ProjectileFX.CASING_SECONDS
+		var base: Vector2 = spark.pos + (axis.orthogonal() * 25 - axis * 13) * t + Vector2.DOWN * 12 * t
+		var lift := 19 * sin(PI * minf(1, t / 0.7)) + 4 * sin(PI * maxf(0, (t - 0.7) / 0.3))
+		var shell := base + Vector2.UP * lift
+		var edge := Vector2.from_angle(t * 18) * 3
+		layer.draw_line(base - edge, base + edge, Color("21160b85"), 2)
+		layer.draw_line(shell - edge, shell + edge, Color("a36322"), 3)
+		layer.draw_line(shell - edge + Vector2.UP, shell + edge + Vector2.UP, Color("ffe185"), 1.3)
+		return
+	var age: float = 0.37 - spark.life
+	var material := Color("ffe18a")
+	match spark.kind:
+		ProjectileFX.Fragment.CONCRETE: material = Color("a49987")
+		ProjectileFX.Fragment.WOOD: material = Color("a57542")
+		ProjectileFX.Fragment.GLASS: material = Color("a6ecff")
+	for j in (3 if spark.kind == ProjectileFX.Fragment.STEEL else 7):
+		var dir := Vector2.from_angle(spark.phase + ((j - 1) * 0.24 if spark.kind == ProjectileFX.Fragment.STEEL else j * 2.4))
+		var shard: Vector2 = spark.pos + dir * age * (52 + 12 * j) + Vector2.DOWN * age * (315 * age - 72)
+		var color := Color("514739") if spark.kind == ProjectileFX.Fragment.STEEL and j == 0 else material
+		var stone: bool = spark.kind == ProjectileFX.Fragment.CONCRETE
+		var length := 4 if stone or j % 3 == 0 else 8
+		layer.draw_line(shard, shard + dir * length, Color(color, spark.life / 0.37), 4 if stone else (1.5 if j % 3 else 2.8))
+
+static func draw_mushroom(fx: Node2D, cloud: Dictionary) -> void:
+	var age: float = ProjectileFX.CLOUD_SECONDS - cloud.life
+	var r: float = cloud.radius
+	var lift := 1.0 - exp(-age * 0.87)
+	var top: Vector2 = cloud.pos + Vector2(age * 11, -r * 1.62 * lift)
+	var opacity := smoothstep(0.12,0.65,age) * smoothstep(0,2.3,cloud.life)
+	var hot := 1 - smoothstep(0.5,2.8,age)
+	var tint := Color("736b68").lerp(Color("ffbc69"),hot)
+	for i in 11:
+		var t := (i + 0.5) / 11.0
+		var p: Vector2 = cloud.pos.lerp(top,t) + Vector2.RIGHT * sin(i * 2.4 + age) * r * 0.06
+		var size := Vector2.ONE * r * (0.49 + 0.45 * absf(t - 0.5)) * lift
+		fx.draw_texture_rect_region(NAVAL_FX,Rect2(p - size * 0.5,size),Rect2((2 + i % 5) * 160,800,160,160),Color(tint,opacity))
+	for i in 22:
+		var a := i * 2.4 + age * 0.19
+		var p := top + Vector2(cos(a) * 0.68,sin(a) * 0.31) * r * lift
+		var size := Vector2(1.1,1.0) * r * lift * (0.82 + 0.16 * sin(i * 1.7 + age))
+		var light := tint.lightened(0.32 * maxf(0,-sin(a))).darkened(0.32 * maxf(0,sin(a)))
+		fx.draw_texture_rect_region(NAVAL_FX,Rect2(p - size * 0.5,size),Rect2((2 + i % 5) * 160,800,160,160),Color(light,opacity))
+	if hot > 0:
+		draw_frame(fx,top,r * (1.1 + lift),26 + int(age * 3.2),hot)
+	if age < 0.33 and fx._visible_rect(0.0).has_point(cloud.pos):
+		fx.draw_rect(fx._visible_rect(0.0),Color(1,0.98,0.89,0.82 * (1 - smoothstep(0.03,0.33,age))))
 
 static func draw_overlay(fx: Node2D) -> void:
 	var vis: Rect2 = fx._visible_rect(220.0)
@@ -286,14 +380,9 @@ static func draw_overlay(fx: Node2D) -> void:
 		fx.draw_texture_rect_region(action.texture, Rect2(pos - size * Vector2(0.5,0.8), size), src, Color(Color.WHITE, 1.0 - smoothstep(0.55, 1, t)))
 		if action.repair and pose == SpriteAtlas.WORK: fx.draw_circle(pos + pos.direction_to(action.end) * 9.0 - Vector2(0, 8), 2, Color("ffdf81"))
 	for spark in fx._sparks:
-		var age: float = 0.37 - spark.life
-		for j in 3:
-			var dir := Vector2.from_angle(spark.phase + j * 2.4)
-			var shard: Vector2 = spark.pos + dir * age * (52 + 12 * j) + Vector2.DOWN * age * (315 * age - 72)
-			var tint := Color("ffe18a" if j % 3 else "514739", spark.life / 0.37)
-			fx.draw_line(shard, shard + dir * (3 if j % 3 == 0 else 7), tint, 1.4 if j % 3 else 2.8)
+		if vis.has_point(spark.pos): draw_fragments(fx, spark)
 	for sm in fx._smokes:
-		if sm.frame % 2 == 0 and sm.r < 7.5: continue
+		if not sm.trail and sm.frame % 2 == 0 and sm.r < 7.5: continue
 		var spos: Vector2 = sm["pos"]
 		if not vis.has_point(spos): continue
 		var a: float = clampf(float(sm["life"]) / float(sm["max_life"]), 0.0, 1.0)
@@ -340,6 +429,10 @@ static func draw_overlay(fx: Node2D) -> void:
 			draw_ordnance(fx, pos, tangent.angle(), 23.0, true)
 		elif pt == "shell" or pt == "dual_shell":
 			fx.draw_line(pos - dir * 8.0, pos + dir * 1.5, Color("ffd784ed"), 2.5, true)
+			if is_instance_valid(p.attacker) and p.attacker.entity_id == "type055":
+				for side in [-1.0, 1.0]:
+					var tracer: Vector2 = pos + dir.orthogonal() * side * 5 * (1.0 - p.t)
+					fx.draw_line(tracer - dir * 11, tracer, Color("ffdf98cf"), 1.6, true)
 		else:
 			fx.draw_line(pos - dir * 6.0, pos, Color("ffe8ade6"), 1.6, true)
 
@@ -369,16 +462,30 @@ static func draw_overlay(fx: Node2D) -> void:
 			fx.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(epos - extent, extent * 2.0), false, Color(1.7, 1.08, 0.39, (0.32 - frac) * 1.35))
 		if e.shock and frac < 0.8:
 			var wave := frac / 0.8
-			var radius: float = e.size * (0.15 + 0.66 * (1.0 - pow(1.0 - wave, 2)))
+			var radius := ProjectileFX.wave_radius(e)
 			var size := Vector2.ONE * radius * (128.0 / 58.0)
 			fx.draw_texture_rect(fx._shock_tex, Rect2(epos - size * 0.5, size), false, Color(Color.WHITE, 1.0 - wave))
 		if e.water:
+			if e.size >= 46:
+				for i in 7:
+					var t := clampf(frac * 1.38 - (i % 3) * 0.058, 0, 1)
+					var spray := Vector2((i - 3) * 0.12 * t, -(1.0 - absf(i - 3) * 0.17) * 3.9 * t * (1 - t)) * float(e.size)
+					fx.draw_line(epos + spray * 0.5, epos + spray, Color("c3f5ff", 0.65 * (1 - t)), 3.5)
+					fx.draw_circle(epos + spray, 2.5, Color("edffff", 1 - t))
 			frac *= 1.85
+		elif e.shock and e.size > 76 and e.max_life >= 0.48:
+			for i in 2:
+				var t := frac * 1.8 - 0.38 - i * 0.33
+				if t >= 0 and t < 1:
+					var offset := Vector2.from_angle(epos.x + i * 3.14) * float(e.size) * 0.23
+					draw_frame(fx, epos + offset, e.size * 0.56, 24 + int(t * 16), 1.0 - t)
 		if frac < 1.0:
 			var center: Vector2 = epos + Vector2.UP * 8.0 if e.water else epos
 			var width: float = e.size * 0.85 if e.water else e.size
 			draw_frame(fx, center, width, 24 + int(frac * 16), 1.0 - smoothstep(0.32, 1.0, frac))
 
+	for cloud in fx._mushrooms:
+		if vis.grow(cloud.radius).has_point(cloud.pos): draw_mushroom(fx,cloud)
 	for n in fx._nukes:
 		var t: Vector2 = n["target"]
 		var rem: float = float(n["timer"])

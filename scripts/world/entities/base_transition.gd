@@ -13,7 +13,7 @@ var _truck_rect: Rect2
 var _flip: bool
 var _yard: Texture2D
 var _size: Vector2
-var _foundation: Color
+var _soil: Color
 
 func _init(yard: Building, truck: Unit, unfolding: bool) -> void:
 	name = "BaseTransition"
@@ -21,7 +21,7 @@ func _init(yard: Building, truck: Unit, unfolding: bool) -> void:
 	_site = yard.position
 	_size = yard._visual_size
 	_yard = yard._sprite.texture
-	_foundation = GameData.WorldDefs.LANDSCAPES[yard.world_ref.battle_map.map_id][1]
+	_soil = GameData.WorldDefs.LANDSCAPES[yard.world_ref.battle_map.map_id][1]
 	var hull := truck._hull_sprite
 	_truck = hull.texture
 	_frame = Rect2(Vector2(hull.frame_coords) * hull.get_rect().size, hull.get_rect().size)
@@ -64,15 +64,11 @@ func _process(delta: float) -> void:
 
 func _draw() -> void:
 	var half := _size.x * 0.5
-	var foot := Vector2(0, half * 0.38)
 	var legs := smoothstep(0.04, 0.34, progress)
 	var base := smoothstep(0.15, 0.48, progress)
 	var lift := smoothstep(0.22, 0.77, progress)
 	var crane := smoothstep(0.68, 1.0, progress)
-	var extent := Vector2(1.58, 1.1) * half
-	draw_texture_rect(SpriteAtlas.foundation, Rect2(foot - extent, extent * 2), false, Color(_foundation, 0.85 * legs))
-	extent = Vector2(1.28, 0.76) * half
-	draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(foot - extent, extent * 2), false, Color(0.04, 0.07, 0.10, 0.62 * base))
+	Building.Visuals.draw_foundation(self, Vector2.ONE * half, _soil, legs, base)
 	var extension := legs * (1.0 - smoothstep(0.44, 0.67, progress))
 	if extension > 0:
 		for side in [-1, 1]:

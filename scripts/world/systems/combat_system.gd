@@ -484,7 +484,7 @@ static func _launch_rounds(world: BattleWorld, attacker: EntityBase, target: Ent
 		if not world.fx.has_sortie(attacker): world.fx.launch_sortie(attacker, muzzle, target, point, damage, false)
 		return
 	if proj_type in ["shell", "dual_shell"] and attacker is Unit and not attacker._is_naval and attacker.visible:
-		world.fx.cannon_blast(muzzle, muzzle.direction_to(point), attacker.muzzle_height(), proj_type == "dual_shell")
+		world.fx.cannon_blast(muzzle, muzzle.direction_to(point), attacker.muzzle_height(), proj_type == "dual_shell", attacker.position)
 	elif attacker.entity_id == "grand_cannon" and attacker.visible:
 		world.fx.cannon_blast(attacker.visual_muzzle(), muzzle.direction_to(point), 0.0, true)
 	if attacker.entity_id == "weishi":
@@ -580,6 +580,7 @@ static func apply_area_damage(world: BattleWorld, center: Vector2, splash_rad: f
 		if not bmap.bridges.is_empty() and (is_heavy_dmg or (force_fire and FORCE_BRIDGE_TYPES.has(dmg_type))):
 			bmap.damage_bridge_near(center, splash_rad, base_dmg * 0.55 * GameData.COMBAT_DAMAGE_SCALE)
 		if force_fire or is_heavy_dmg:
+			if bmap.map_id == "metro" and not air_only: bmap.damage_district(center, splash_rad, world.fx)
 			var cell := bmap.world_to_cell(center)
 			var radius := ceili(splash_rad * BattleMap.INV_TS)
 			var splash2 := splash_rad * splash_rad

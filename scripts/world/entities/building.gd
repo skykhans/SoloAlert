@@ -95,10 +95,12 @@ func setup(b_id: String, b_team: int, b_faction: String, origin: Vector2i, world
 		add_child(machinery)
 		if entity_id in Visuals.MOUNTS: reveal_construction(0.0)
 
-func reveal_construction(left := 0.6) -> void:
+func reveal_construction(left := Visuals.BUILD_SECONDS) -> void:
 	_build_flash = left
 	var size := _sprite.texture.get_size()
-	var cut := floorf(size.y * maxf(0.9 * left / 0.6, Visuals.MOUNTS.get(entity_id, 0.0)))
+	var t := 1.0 - left / Visuals.BUILD_SECONDS
+	var height := 0.08 + 0.16 * smoothstep(0, 0.2, t) + 0.53 * smoothstep(0.24, 0.73, t) + 0.23 * smoothstep(0.76, 0.98, t)
+	var cut := floorf(size.y * maxf(1.0 - height, Visuals.MOUNTS.get(entity_id, 0.0)))
 	_sprite.region_enabled = cut > 0
 	_sprite.region_rect = Rect2(0, cut, size.x, size.y - cut)
 	_sprite.position.y = get_pixel_half_size().y - (size.y - cut) * _sprite.scale.y * 0.5
@@ -287,7 +289,7 @@ func _process(delta: float) -> void:
 
 	var online := is_powered()
 	if machinery:
-		machinery.advance(delta, online)
+		machinery.advance(delta, online and (_needs_power or power_delta > 0 or world_ref.has_sufficient_power(team)))
 	if not online:
 		_power_blink_cd -= delta
 		if _power_blink_cd <= 0.0:
@@ -324,6 +326,7 @@ func _update_damage(delta: float) -> void:
 	var health := get_hp_ratio()
 	var stage := 3 if health < 0.25 else 2 if health < 0.55 else 1 if health < 0.8 else 0
 	var tint := Color("906958") if stage == 3 else Color("c3b8a9") if stage == 2 else Color.WHITE
+	if machinery and not machinery.lit: tint *= Color("a4a9b4")
 	if _sprite.self_modulate != tint: _sprite.self_modulate = tint
 	if machinery and machinery.damage_stage != stage:
 		machinery.damage_stage = stage
@@ -407,14 +410,10 @@ func _on_destroyed(attacker_team: int) -> void:
 func _draw() -> void:
 	if is_queued_for_deletion(): return
 	var hs: Vector2 = get_pixel_half_size()
-	# The sprite's bottom vertex sits on the near corner of its projected base.
-	var foot := Vector2(0, hs.y * 0.38)
 	if entity_id != "wall" and _sprite.visible:
 		var palette: Array = GameData.WorldDefs.LANDSCAPES[world_ref.battle_map.map_id]
-		var extent := Vector2(1.58, 1.10) * hs
-		draw_texture_rect(SpriteAtlas.foundation, Rect2(foot - extent, extent * 2.0), false, Color(palette[1], 0.85))
-		extent = Vector2(1.28, 0.76) * hs
-		draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(foot - extent, extent * 2.0), false, Color("091219a0"))
+		var foot := Visuals.draw_foundation(self, hs, palette[1], 0.0 if entity_id == "dock" else 1.0)
+		if entity_id != "dock": machinery.draw_perimeter(foot, hs)
 	if entity_id == "war_factory":
 		var exit := machinery.door_exit()
 		for side in [-1, 1]:
@@ -423,10 +422,6 @@ func _draw() -> void:
 			draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(end - Vector2(7, 20), Vector2(14, 40)), false, Color("332a1b48"))
 			draw_dashed_line(start, end, Color("28231b59"), 4, 2)
 	if _sprite.visible:
-		var ground := Transform2D(Vector2.RIGHT, Vector2(-0.29, -0.16), foot)
-		draw_set_transform_matrix(ground)
-		var height := _visual_size.y * (1.0 - _build_flash * 1.5)
-		draw_texture_rect(_sprite.texture, Rect2(-_visual_size.x * 0.5, -height, _visual_size.x, height), false, Color(0.03, 0.05, 0.09, 0.24))
 		_draw_contact(_sprite, Vector2(0.6, 1.8), Color("151211b8"))
 	var roof := hs.y - _visual_size.y
 	if not is_powered():

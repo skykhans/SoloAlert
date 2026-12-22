@@ -266,7 +266,7 @@ func stage_reinforcements(available: Array[Unit], troops: Array[Unit]) -> Array[
 	var plan := ai._crossing
 	if plan.get("blocked", false) or plan.get("returning", false): return available
 	var map: BattleMap = ai.world_ref.battle_map
-	if map.can_walk_between(map.world_to_cell(plan.pickup), map.world_to_cell(plan.landing)): return available
+	if ai.failed_waves < 2 and map.can_walk_between(map.world_to_cell(plan.pickup), map.world_to_cell(plan.landing)): return available
 	var seats := 0
 	for u in troops:
 		if u.entity_id in ["ferry", "hainan"]:

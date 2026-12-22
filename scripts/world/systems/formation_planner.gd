@@ -53,7 +53,7 @@ static func formation_slots(world, squad: Array[Unit], center: Vector2, preview 
 	var pitch := 30.0
 	for u in squad:
 		origin += u.position / n
-		pitch = maxf(pitch, u._visual_width * (0.92 if u._is_naval else 0.81) + 3.0)
+		pitch = maxf(pitch, u._visual_width + 3.0)
 	var heading := (center - origin).angle()
 	if front != Vector2.ZERO:
 		heading = front.angle()

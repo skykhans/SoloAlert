@@ -1,22 +1,103 @@
 extends "res://tests/lib/feature_test_base.gd"
 
 func run_suite() -> void:
+	verify_adaptive_command()
+	verify_bridge_interdiction()
 	verify_strategy()
 	verify_staged_assault()
 	verify_observed_counters()
 	verify_coalition()
 	verify_joint_operations()
+	verify_allied_relief()
 	verify_airfields()
 	verify_sortie_orders()
 	verify_aircraft_reload()
 	verify_airlift()
 	verify_airdrop()
 	verify_ai_economy()
+	verify_ai_growth()
 	verify_ai_tactics()
 	verify_ai_endgame()
 	verify_ai_beachhead()
 	verify_landing_ship()
 	verify_air_cover()
+
+func verify_adaptive_command() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "troops":0, "fog_enabled":false, "enemy_faction":"allied"})
+	var ai: SkirmishAI = w.commanders[1]
+	ai.style = SkirmishAI.Style.AIR
+	var home := w.find_first_building(1, "con_yard").position
+	for y in range(28, 51):
+		for x in range(20, 61): w.battle_map.set_tile(Vector2i(x,y), GameData.TileType.GRASS)
+	var factory := w.place_building(0, "war_factory", Vector2i(23, 35), true)
+	var aa := w.place_building(0, "patriot", Vector2i(27, 35), true)
+	var exposed := w.place_building(0, "refinery", Vector2i(49, 35), true)
+	ai._contacts.assign([factory, aa, exposed])
+	ai._remember_composition()
+	var intel := ai._tactical._assess_threats_and_targets(w.get_team_buildings(1), [])
+	check(intel.primary == factory and intel.air_primary == exposed, "Scouted air cover redirects aircraft independently of the ground objective")
+	var runway := w.place_building(1, "airfield", Vector2i(54, 43), true)
+	var wings: Array[Unit] = []
+	for i in 2:
+		var jet := w.spawn_unit(1, "wing", runway.position)
+		w.reserve_air_slot(jet)
+		wings.append(jet)
+	var spawn := w.spawn_points[0]
+	ai._contacts.assign([w.place_building(0, "patriot", spawn + Vector2i(3, 0), true),
+		w.place_building(0, "patriot", spawn + Vector2i(3, 2), true)])
+	ai._remember_composition()
+	ai._tactical._dispatch_scouts([], wings)
+	check(wings[0].order_mode == Unit.OrderMode.IDLE, "A scout avoids a spawn covered by two spotted batteries")
+	ai._contacts.assign([factory, aa, exposed])
+	ai._remember_composition()
+	var launched := wings.duplicate()
+	ai._tactical._dispatch_air_and_drops([], wings, intel)
+	check(launched.all(func(jet): return jet.target_entity == exposed), "A pair of fighters focuses the exposed refinery")
+	ai._contacts.clear()
+	for i in 4: ai._contacts.append(w.spawn_unit(0, "grizzly_tank", home + Vector2(150, i * 25)))
+	ai._remember_composition()
+	check(ai.strategy == SkirmishAI.Strategy.ENTRENCH and ai._tactical._air_cover(factory.position) == 0, "Home pressure suspends expansion and expired AA contacts do not reveal live positions")
+	w.elapsed_time = 6
+	ai._remember_composition()
+	check(ai.counter_demand("armor", 4) == 6, "Repeated armor sightings increase counter production")
+	ai._contacts.clear()
+	ai.style = SkirmishAI.Style.ECONOMY
+	var squad: Array[Unit] = []
+	for i in 4: squad.append(w.spawn_unit(1, "rhino_tank", exposed.position + Vector2(170, i * 25)))
+	ai._remember_composition()
+	check(ai.strategy == SkirmishAI.Strategy.EXPAND, "A secure economy commander expands with a standing reserve")
+	w.elapsed_time = 200
+	for i in 9: w.spawn_unit(1, "rhino_tank", home + Vector2(-120, i * 25))
+	ai._remember_composition()
+	check(ai.strategy == SkirmishAI.Strategy.COMMIT and ai.counter_demand("armor", 0) == 0, "Massed troops commit and stale counter demand expires")
+	ai._contacts.assign([exposed])
+	ai._offensive = {"point":exposed.position, "start":150.0, "size_sent":4}
+	for tank in squad:
+		tank.order_attack(exposed)
+		tank.offensive_start = 150.0
+	ai._tactical._regroup_survivors(squad, home)
+	check(ai.failed_waves == 1 and squad[0].order_mode == Unit.OrderMode.MOVE and not squad[0].orders.is_empty(), "A stalled assault changes approach even with no casualties")
+
+func verify_bridge_interdiction() -> void:
+	main._start_match({"map_id":"twin_bridges", "seed":2026, "troops":0})
+	var ai: SkirmishAI = w.commanders[1]
+	ai.style = SkirmishAI.Style.RAID
+	var br := w.battle_map.bridges[0]
+	var origin: Vector2 = br.center + Vector2.ONE.normalized() * 235
+	var gun := w.spawn_unit(1, "v3_launcher", w.battle_map.cell_to_world(w.battle_map.find_nearest_walkable(w.battle_map.world_to_cell(origin))))
+	var miner := w.spawn_unit(0, "harvester", br.center)
+	var ally := w.spawn_unit(1, "conscript", br.center)
+	ai._contacts.assign([miner])
+	ai._tactical._interdict_bridge([gun])
+	check(gun.order_mode == Unit.OrderMode.IDLE, "Friendly traffic prevents demolition")
+	ally.take_damage(10000, "cannon", 0)
+	ai._tactical._interdict_bridge([gun])
+	check(gun.order_mode == Unit.OrderMode.ATTACK_GROUND and gun.target_pos == br.center, "Raiders interdict a scouted mining crossing")
+	w.battle_map.damage_bridge_near(br.center, 64, br.max_hp)
+	ai._tactical._interdict_bridge([gun])
+	check(gun.order_mode != Unit.OrderMode.ATTACK_GROUND and ai._broken_bridge() == -1, "Demolition ends fire and holds friendly engineers back")
+	w.elapsed_time += 30
+	check(ai._broken_bridge() == br.id, "Engineers can restore the crossing after the denial period")
 
 func verify_coalition() -> void:
 	var seats := [{"side":0,"spawn":0,"faction":"allied"}, {"side":0,"spawn":1,"faction":"soviet"}, {"side":2,"spawn":2,"faction":"allied"}]
@@ -71,6 +152,24 @@ func verify_joint_operations() -> void:
 	var silo := w.place_building(1, "nuclear_silo", Vector2i(36, 36), true)
 	var intel := ai._tactical._assess_threats_and_targets(w.get_team_buildings(1), w.get_team_units(1))
 	check(intel.protected_site == silo.position, "An isolated superweapon is covered by base defense")
+
+func verify_allied_relief() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "troops":0, "rules":{"coalition":true}, "seats":[
+		{"side":0,"spawn":0,"faction":"allied"}, {"side":1,"spawn":1,"faction":"soviet"},
+		{"side":1,"spawn":2,"faction":"soviet"}, {"side":1,"spawn":3,"faction":"china"}]})
+	var point := w.battle_map.cell_to_world(w.battle_map.find_nearest_walkable(Vector2i(38, 38)))
+	var enemy := w.spawn_unit(0, "grizzly_tank", point)
+	for team in [1, 2]:
+		var ai: SkirmishAI = w.commanders[team]
+		ai._contacts.assign([enemy])
+		var squad: Array[Unit] = []
+		for i in 4:
+			squad.append(w.spawn_unit(team, "rhino_tank", point + Vector2(260 - 25 * i, 30 * team)))
+		var reserve := ai._tactical._reinforce_ally(enemy, squad)
+		if team == 1:
+			check(reserve.size() == 2 and squad[0].target_pos == point and squad[1].target_pos == point, "The two nearest tanks move to relieve an ally")
+		else:
+			check(reserve.size() == 4 and reserve.all(func(u): return u.order_mode == Unit.OrderMode.IDLE), "A second commander counts allied reinforcements in transit")
 
 func verify_landing_ship() -> void:
 	main._start_match({"map_id":"split_coast", "enemy_faction":"china", "seed":2026, "troops":0, "fog_enabled":false})
@@ -462,6 +561,58 @@ func verify_ai_economy() -> void:
 	check(w.get_queue_size(1, "vehicle") == 3, "Three factories receive three armor orders")
 	w._process_queues(0.5)
 	check(w.get_team_buildings(1).filter(func(site): return site.entity_id == "war_factory" and site.producing).size() == 3, "All three AI factories build in parallel")
+
+func verify_ai_growth() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":3026, "enemy_faction":"soviet", "ai_difficulty":"normal", "troops":0})
+	var ai := w.ai_commander
+	var map := w.battle_map
+	for id in ["power_plant", "refinery", "barracks", "war_factory", "power_plant", "radar", "power_plant"]:
+		w.place_building(1, id, ai._find_build_spot(id), true)
+	w.team_state[1].credits = 0
+	ai._plan_buildings()
+	ai._plan_units()
+	check(w.get_item_queue_count(1, "refinery") == 1 and w.get_item_queue_count(1, "harvester") == 0, "A second refinery can start between ore deliveries and its free miner counts")
+	var first := w.find_first_building(1, "refinery")
+	var spot := ai._find_build_spot("refinery")
+	check(not Rect2i(first.grid_origin, first.grid_size).grow(2).intersects(Rect2i(spot, first.grid_size)), "Refineries leave a two-tile passing lane")
+	w.cancel_queue(1, "building")
+	w.place_building(1, "refinery", spot, true)
+	ai.strategy = SkirmishAI.Strategy.ENTRENCH
+	ai._plan_units()
+	check(w.get_item_queue_count(1, "harvester") == 0, "Under pressure the two operating mines defer extra miners")
+	ai.strategy = SkirmishAI.Strategy.COMMIT
+	for i in 3: ai._plan_units()
+	check(w.get_item_queue_count(1, "harvester") == 2, "Two refineries support four miners including pending orders")
+	check(not ai._economy._expand_industry(), "Pending miners do not finance a second factory")
+	w.team_state[1].credits = 2000
+	for i in 2: w._process_queues(30)
+	w.elapsed_time = 180.0
+	check(w.count_unit_type(1, "harvester") == 4 and ai._should_build_expansion_mcv(), "A supplied offensive can expand to another ore field")
+	check(ai._economy._expand_industry() and w.get_item_queue_count(1, "war_factory") == 1, "Four active miners finance parallel armor production")
+	w.enqueue_item(1, "rhino_tank")
+	var enemy := w.find_first_building(0, "con_yard")
+	var intel := {"objective":enemy.position, "primary":enemy, "secondary":null, "secondary_value":0.0, "home":first.position}
+	var squad: Array[Unit] = []
+	var forces := {"available":squad, "advance":null, "harv_count":4}
+	for i in 7:
+		squad.append(w.spawn_unit(1, "rhino_tank", map.cell_to_world(map.find_nearest_walkable(Vector2i(42 + i, 38)))))
+		if i == 2:
+			ai._tactical._launch_attack_wave(intel, forces)
+			check(ai._attack_cd == 0, "A productive army holds three tanks for a larger attack")
+	ai._tactical._launch_attack_wave(intel, forces)
+	check(ai._offensive.get("size_sent") == 7, "The assembled assault departs together")
+	var outpost := w.place_building(1, "refinery", Vector2i(40, 26), true)
+	for i in 2: ai._contacts.append(w.spawn_unit(0, "grizzly_tank", outpost.position + Vector2(32 * i, 130)))
+	ai._remember_composition()
+	check(ai.strategy == SkirmishAI.Strategy.ENTRENCH and not ai._should_build_expansion_mcv(), "A raid on a remote mine halts expansion even with a large army")
+
+	main._start_match({"map_id":"ore_valley", "seed":3026, "rules":{"coalition":true}, "seats":[
+		{"side":0,"spawn":0,"faction":"allied"}, {"side":1,"spawn":1,"faction":"soviet"}, {"side":1,"spawn":2,"faction":"china"}]})
+	ai = w.commanders[1]
+	var exit := w.ground_exit(w.find_first_building(1, "con_yard"), GameData.UNITS.mcv.radius)
+	var destination := ai._economy.pick_expansion_world_pos(exit)
+	w.commanders[2]._expansion_target = destination
+	check(destination != Vector2.ZERO and ai._economy.pick_expansion_world_pos(exit) != destination, "Allies avoid sending two MCVs to the same field")
 
 func verify_ai_tactics() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "enemy_faction":"allied", "ai_difficulty":"normal", "fog_enabled":false})

@@ -18,6 +18,7 @@ const SHEET_PATHS := {
 	"city": "res://art/city.png",
 	"facilities": "res://art/facilities.png",
 	"field_units": "res://art/field_units.png",
+	"truck_turns": "res://art/truck_turns.png",
 	"armor_field": "res://art/armor_field.png",
 	"ground": "res://art/ground.png",
 	"pla_armor": "res://art/pla_armor.png",
@@ -79,9 +80,10 @@ func _ready() -> void:
 			var p := Vector2(x - 31.5, y - 31.5).abs() / 32.0
 			shadow.set_pixel(x, y, Color(Color.WHITE, 1.0 - smoothstep(0.21, 1.0, p.length())))
 			var grain := noise.get_noise_2d(x, y)
-			var edge := p.x + p.y + grain * 0.19
-			var tint := 0.78 + grain * 0.34
-			soil.set_pixel(x, y, Color(tint, tint, tint, 1.0 - smoothstep(0.48, 0.98, edge)))
+			var edge := p.x + p.y + grain * 0.13
+			var joint := (x + y) % 16 == 0 or (64 + x - y) % 16 == 0
+			var tint := 0.84 + grain * 0.21 - (0.15 if joint else 0.0)
+			soil.set_pixel(x, y, Color(tint, tint, tint, 1.0 - smoothstep(0.66, 0.98, edge)))
 	soil.generate_mipmaps()
 	foundation = ImageTexture.create_from_image(soil)
 	shadow.generate_mipmaps()
@@ -247,7 +249,7 @@ func get_icon(item_id: String, faction: String, country := "") -> Texture2D:
 			if item_id in TRUCK_WIDTH:
 				var hull := get_unit_hull(item_id, faction, black_eagle)
 				var turret := get_unit_turret(item_id, faction)
-				hull_img = hull.get_image().get_region(Rect2i(TRUCK_PX, 0, TRUCK_PX, TRUCK_PX))
+				hull_img = hull.get_image().get_region(Rect2i(4 * TRUCK_PX, 0, TRUCK_PX, TRUCK_PX))
 				if turret != null:
 					turret_img = turret.get_image().get_region(Rect2i(fleet_frame(3, turret.get_width() / 8)))
 					turret_img.resize(TRUCK_PX, TRUCK_PX, Image.INTERPOLATE_LANCZOS)
@@ -355,17 +357,17 @@ const FACILITIES := ["outpost", "oil", "hospital", "depot", "airstrip", "spy_sat
 	"grand_cannon", "prism_tower", "chronosphere", "iron_curtain"]
 const CREW := {"gi":8, "engineer":9, "tesla_trooper":10, "sky_trooper":11,
 	"tanya":12, "sniper":13, "spy":14, "guard_dog":15}
-const TRUCK_WIDTH := {"mcv":62.0, "harvester":53.0}
-const INFANTRY_WIDTH := 38.0
-const DOG_WIDTH := 28.0
-const DECK_PLANE_WIDTH := 40.0
+const TRUCK_WIDTH := {"mcv":52.0, "harvester":44.0}
+const INFANTRY_WIDTH := 27.0
+const DOG_WIDTH := 23.0
+const DECK_PLANE_WIDTH := 34.0
 const SUPPORT := ["chrono_legion", "flak_trooper", "desolator", "terrorist", "demolition", "psion",
 	"pla", "pathfinder", "phase_ranger", "pulse_scout", "sky_lancer", "arc_guard", "conscript"]
 # Each ground block holds 32 views with the same camera and heading order as the fleet.
-const GROUND_WIDTH := {"ifv":53.0, "flak_track":55.0, "tank_destroyer":60.0, "demo_truck":58.0,
-	"v3_launcher":66.0, "terror_drone":36.0, "apocalypse_tank":70.0, "prism_tank":60.0,
-	"tesla_tank":60.0, "mirage_tank":60.0, "type99":74.0, "weishi":75.0, "hq9":74.0,
-	"grizzly_tank":66.0, "rhino_tank":72.0, "type08":56.0, "type11":61.0}
+const GROUND_WIDTH := {"ifv":40.0, "flak_track":42.0, "tank_destroyer":47.0, "demo_truck":44.0,
+	"v3_launcher":52.0, "terror_drone":28.0, "apocalypse_tank":58.0, "prism_tank":46.0,
+	"tesla_tank":48.0, "mirage_tank":45.0, "type99":54.0, "weishi":55.0, "hq9":54.0,
+	"grizzly_tank":48.0, "rhino_tank":53.0, "type08":42.0, "type11":46.0}
 const PLA_MODEL_SOURCES := {"pla_marine":"gi", "pla_at":"flak_trooper", "pla_marksman":"sniper",
 	"type08":"ifv", "type11":"tank_destroyer", "type022":"missile_ship", "type055":"aa_cruiser"}
 const STRIKE_MODELS := {"wing_loong":0, "mq9":1, "okhotnik":2, "grizzly_tank":3, "rhino_tank":5}
@@ -384,10 +386,10 @@ const LARGE_MODELS := ["carrier", "missile_ship", "aa_cruiser", "kirov"]
 const SMALL_MODELS := ["cutter", "ferry", "submarine", "dolphin", "squid", "wing", "black_eagle",
 	"transport_heli", "red_cutter", "red_ferry", "naval_gun", "red_gun"]
 const HEADINGS := 32
-const FLEET_WIDTH := {"carrier":166.0, "hainan":144.0, "missile_ship":136.0, "aa_cruiser":112.0, "cutter":90.0,
-	"ferry":84.0, "submarine":92.0, "dolphin":54.0, "squid":68.0,
-	"wing":56.0, "j20":65.0, "transport_heli":72.0, "kirov":128.0,
-	"wing_loong":53.0, "mq9":54.0, "okhotnik":59.0, "type022":78.0, "type055":132.0}
+const FLEET_WIDTH := {"carrier":144.0, "hainan":126.0, "missile_ship":114.0, "aa_cruiser":96.0, "cutter":76.0,
+	"ferry":70.0, "submarine":80.0, "dolphin":44.0, "squid":56.0,
+	"wing":47.0, "j20":54.0, "transport_heli":60.0, "kirov":100.0,
+	"wing_loong":42.0, "mq9":43.0, "okhotnik":48.0, "type022":66.0, "type055":112.0}
 
 func heading(angle: float) -> int:
 	return posmod(roundi(angle * HEADINGS / TAU), HEADINGS)
@@ -484,14 +486,22 @@ func _generate_building_texture(building_id: String, faction: String) -> Texture
 const TRUCK_PX := 192
 # The side-view shovel crosses the regular first column boundary in field_units.
 const TRUCK_COLUMNS := [0, 320, 627, 940, 1254]
+const TRUCK_FRAMES := 7
 
 func _truck_frame(row: int, column: int) -> Rect2i:
 	return Rect2i(TRUCK_COLUMNS[column], row * 314, TRUCK_COLUMNS[column + 1] - TRUCK_COLUMNS[column], 313).grow(-2)
 
 func _direction_strip(sheet: Image, row: int, faction: String) -> ImageTexture:
-	var strip := Image.create(4 * TRUCK_PX, TRUCK_PX, false, Image.FORMAT_RGBA8)
-	for i in 4:
-		var img := _scaled_region(sheet, _truck_frame(row, i), faction, TRUCK_PX)
+	# From north to south in 30 degree steps. The other half is mirrored.
+	var turns := _get_sheet_image("truck_turns")
+	var regions := [Rect2i(24, row * 512, 420, 512), Rect2i(460, row * 512, 540, 512),
+		_truck_frame(row, 3), _truck_frame(row, 0), _truck_frame(row, 1),
+		Rect2i(1024, row * 512, 512, 512), _truck_frame(row, 2)]
+	var strip := Image.create(TRUCK_FRAMES * TRUCK_PX, TRUCK_PX, false, Image.FORMAT_RGBA8)
+	for i in TRUCK_FRAMES:
+		var img := _scaled_region(turns if i in [0, 1, 5] else sheet, regions[i], faction, TRUCK_PX)
+		if i == 1 or i == 5:
+			img.resize(roundi(TRUCK_PX * 0.82), TRUCK_PX, Image.INTERPOLATE_LANCZOS)
 		strip.blit_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), Vector2i(i * TRUCK_PX, 0) + (Vector2i.ONE * TRUCK_PX - img.get_size()) / 2)
 	strip.generate_mipmaps()
 	return ImageTexture.create_from_image(strip)

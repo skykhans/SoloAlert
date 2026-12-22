@@ -156,6 +156,8 @@ var _sprite_lift := 0.0
 var _wake: Polygon2D
 var _rotor: Node2D
 var _air_fx_wait := 0.0
+var _evasion := 0.0
+var _break_side := 1.0
 var _deck: Node2D
 var _deck_count := 0
 var _deck_ready := false
@@ -165,6 +167,7 @@ var _recoil := 0.0
 const BURST_INTERVAL := 0.14
 var _burst_delay := 0.0
 var _prone := 0.0
+var _stagger := Vector2.ZERO
 var _stride := 0.0
 var _tread_phase := Vector2.ZERO
 var _wheels := false
@@ -439,8 +442,11 @@ func take_damage(amount: float, damage_type: String, attacker_team: int, attacke
 	if hp < before and is_alive and visible and not is_infantry and not is_air and not cloaked and not _is_submerged:
 		var normal := position.direction_to(attacker_ref.position) if is_instance_valid(attacker_ref) else Vector2.UP
 		impact_mark = normal.rotated(-_hull_angle) * radius * 0.63
-		_fx.armor_hit(self, position + normal * radius * 0.63 - Vector2(0, _sprite_lift))
+		_fx.armor_hit(self, position + normal * radius * 0.63 - Vector2(0, _sprite_lift), -normal)
 	if is_infantry and not is_air and hp < before and entity_id != "guard_dog":
+		if visible and not deployed and not swimming():
+			var away := attacker_ref.position.direction_to(position) if is_instance_valid(attacker_ref) else -Vector2.from_angle(_hull_angle)
+			_stagger = away * 3.8
 		if damage_type == "bullet" and _prone > 0.0 and _prone <= 0.75:
 			_fx._suppress_infantry(position, attacker_team, 46.0)
 		_prone = maxf(_prone, 0.75)
@@ -977,7 +983,9 @@ func has_squad_support() -> bool:
 
 func muzzle_height() -> float:
 	# The rifle sits above the sprite center when the soldier shoulders it.
-	if is_infantry and not is_air and _prone <= 0.0: return _sprite_lift * 1.5
+	if is_infantry and not is_air:
+		if _prone > 0.0 and not deployed: return _sprite_lift * 0.55
+		return _sprite_lift * (1.1 if UnitVisuals.in_cover(self) else 1.5)
 	return -_turret_rest.y if has_turret else _sprite_lift
 
 func _aim_and_fire(enemy: EntityBase, w: Dictionary, delta: float) -> void:

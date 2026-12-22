@@ -163,6 +163,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func _build_ui() -> void:
 	_build_header(%TopRow)
 	_minimap = MinimapView.new()
+	_radar_frame.draw.connect(BuildSidebar.draw_radar_trim.bind(self))
 	_radar_frame.add_child(_minimap)
 	_build_tools(%Tools)
 	_build_production(%Tabs, %Production)
@@ -269,11 +270,24 @@ func _build_production(tab_row: HBoxContainer, production: PanelContainer) -> vo
 		_vehicle_groups.add_child(button)
 		_vehicle_buttons[track] = button
 
-	production.add_theme_stylebox_override("panel", UITheme.plate(UITheme.Plate.WELL))
+	# Balance the reserved scroll track so support powers never shift the grid.
+	var well: StyleBoxTexture = UITheme.plate(UITheme.Plate.WELL).duplicate()
+	well.content_margin_left = 8
+	well.content_margin_right = 0
+	production.add_theme_stylebox_override("panel", well)
+	var track_theme := Theme.new()
+	for state in ["scroll", "grabber", "grabber_highlight", "grabber_pressed"]:
+		var style: StyleBoxTexture = theme.get_stylebox(state, "VScrollBar").duplicate()
+		style.content_margin_left = 4
+		style.content_margin_right = 4
+		style.texture_margin_left = 4
+		style.texture_margin_right = 4
+		track_theme.set_stylebox(state, "VScrollBar", style)
 	for tab in _tab_buttons:
 		var scroll := ScrollContainer.new()
 		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE
+		scroll.get_v_scroll_bar().theme = track_theme
 		scroll.visible = tab == active_tab
 		production.add_child(scroll)
 		var grid := GridContainer.new()

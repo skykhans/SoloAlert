@@ -6,6 +6,8 @@ signal changed
 @onready var _spawn_labels := [tr("SEAT_SW"), tr("SEAT_NE"), tr("SEAT_NW"), tr("SEAT_SE"), tr("SEAT_WEST"), tr("SEAT_EAST"), tr("SEAT_NORTH"), tr("SEAT_SOUTH")]
 const WIDTHS := [66, 178, 62, 124, 80, 104, 74]
 const DIFFICULTIES := SkirmishAI.DIFFICULTIES
+const DEFAULT_STYLES := [SkirmishAI.Style.BALANCED, SkirmishAI.Style.DEFEND, SkirmishAI.Style.RAID,
+	SkirmishAI.Style.AIR, SkirmishAI.Style.RUSH, SkirmishAI.Style.ECONOMY, SkirmishAI.Style.TECH]
 const RANDOM_SPAWN := 8
 var rows: Array[Dictionary] = []
 var seats: Array[Dictionary] = []
@@ -55,7 +57,7 @@ func _ready() -> void:
 		team.tooltip_text = tr("SEAT_TEAM_HINT")
 		var spawn := _options(row, _spawn_labels + [tr("SEAT_RANDOM")], i, WIDTHS[3])
 		spawn.tooltip_text = tr("SEAT_SWAP_SPAWN")
-		var style := _options(row, [tr("SEAT_BALANCED"), tr("SEAT_RUSH"), tr("SEAT_DEFEND"), "经济", "装甲", "空袭", "海军", "游击", "科技"] if i else [tr("SEAT_MANUAL")], i % 3 if i > 1 else 0, WIDTHS[4])
+		var style := _options(row, [tr("SEAT_BALANCED"), tr("SEAT_RUSH"), tr("SEAT_DEFEND"), "经济", "装甲", "空袭", "海军", "游击", "科技"] if i else [tr("SEAT_MANUAL")], DEFAULT_STYLES[i - 1] if i else 0, WIDTHS[4])
 		style.disabled = i == 0
 		var difficulty := _options(row, [tr("MENU_EASY"), tr("MENU_NORMAL"), tr("MENU_BRUTAL"), "公平困难"] if i else ["—"], 1 if i else 0, WIDTHS[5])
 		difficulty.disabled = i == 0

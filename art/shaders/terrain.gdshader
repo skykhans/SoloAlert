@@ -8,6 +8,8 @@ uniform sampler2D terrain_mask : repeat_disable, filter_linear;
 uniform int climate;
 uniform float cell_size;
 uniform float field_time;
+uniform vec4 waves[4];
+uniform int wave_count;
 uniform vec4 meadow : source_color;
 uniform vec4 earth : source_color;
 uniform vec4 ocean : source_color;
@@ -74,6 +76,9 @@ vec3 landscape(vec2 p, vec2 uv, vec2 texel, vec3 base, float broad, float tuft, 
 		float mire = smoothstep(-0.08,0.10,broad + tuft * 0.77);
 		vec3 mud = mix(vec3(0.19,0.26,0.18),vec3(0.44,0.44,0.21),mire);
 		mud += (1.0 - mire) * vec3(0.29,0.56,0.54) * (0.18 + ripple * 0.56);
+		float pool = smoothstep(0.17,0.23,-broad - tuft * 0.72 + grit * 0.07);
+		float glint = noise_at(p / vec2(138.0,22.0) + vec2(0.01,0.05)*field_time);
+		mud = mix(mud, vec3(0.25,0.37,0.36) + ripple*0.28 + smoothstep(0.18,0.39,glint)*0.31,pool);
 		mud += smoothstep(0.19,0.37,reed + grit * 0.38) * vec3(0.29,0.35,0.08) * (1.0 - smoothstep(0.04,0.25,detail.r));
 		base = mix(base, mud + grit * 0.14,soft);
 	} else if (climate == 4) {
@@ -81,7 +86,8 @@ vec3 landscape(vec2 p, vec2 uv, vec2 texel, vec3 base, float broad, float tuft, 
 		float dune = fract(wind / 105.0);
 		float crest = smoothstep(0.03,0.78,dune) - smoothstep(0.78,0.82,dune);
 		float lee = smoothstep(0.76,0.83,dune) * (1.0 - smoothstep(0.83,1.0,dune));
-		float ripples = sin(wind * 0.63 + grit) * 0.028;
+		float comb = sin(wind * 0.63 + grit + 1.2 * sin(p.x*0.035));
+		float ripples = (comb + 0.42 * comb * comb) * smoothstep(-0.3,0.28,tuft + broad) * 0.072;
 		vec3 sand = vec3(0.84,0.58,0.31) + vec3(0.19,0.24,0.20) * crest - lee * 0.17;
 		base = mix(base, sand + ripples + grit * 0.10,soft);
 	} else if (climate == 5) {
@@ -97,11 +103,13 @@ vec3 landscape(vec2 p, vec2 uv, vec2 texel, vec3 base, float broad, float tuft, 
 	}
 	if (climate == 2 || climate == 6) {
 		float top = smoothstep(0.25,0.65,detail.r);
-		float north = smoothstep(0.25,0.65,texture(terrain_mask,uv - vec2(0.0,texel.y * 0.78)).r);
+		vec2 cast = texel * vec2(0.55, 0.82);
+		float near_shadow = texture(terrain_mask,uv - cast * 0.52).r;
+		float far_shadow = texture(terrain_mask,uv - cast * 1.44).r;
 		float south = smoothstep(0.25,0.65,texture(terrain_mask,uv + vec2(0.0,texel.y * 0.35)).r);
 		vec3 mesa = mix(meadow.rgb,vec3(0.89,0.75,0.38),0.42) * (1.02 + tuft * 0.36 + broad * 0.48);
 		base = mix(base,mesa + grit * 0.14,top);
-		base *= 1.0 - max(0.0,north - top) * (0.52 + grit * 0.22);
+		base *= 1.0 - max(0.0,near_shadow * 0.67 + far_shadow * 0.33 - top) * (0.55 + grit * 0.22);
 		base += max(0.0,south - top) * 0.26;
 		if (detail.a > 0.01) {
 			float magma = noise_at(p / 480.0 + vec2(0.013,-0.009) * field_time);
@@ -164,10 +172,22 @@ void fragment() {
 			ground -= (1.0 - smoothstep(0.0, 0.025, crack)) * smoothstep(0.05, 0.22, grit) * 0.12;
 		} else if (climate == 0 && mask.b < 0.1) {
 			float scatter = smoothstep(0.11, 0.32, tuft + broad * 0.65);
-			float blades = noise_at(p / vec2(53.0, 180.0) + tuft * 0.01);
-			ground += vec3(0.13, 0.21, 0.05) * blades * scatter * (1.0 - soil);
+			vec2 tip = p + vec2(sin(field_time * 1.7 + dot(p,vec2(0.013,0.007))) * 1.2,0.0);
+			for (int i = 0; i < wave_count; i++) {
+				vec2 d = p - waves[i].xy;
+				float bend = (1.0 - smoothstep(0.0,34.0,abs(length(d)-waves[i].z))) * waves[i].w;
+				tip -= d / max(1.0,length(d)) * bend * 8.0;
+			}
+			float blades = noise_at(tip / vec2(39.0, 144.0) + tuft * 0.01);
+			ground += vec3(0.16, 0.29, 0.07) * blades * scatter * (1.0 - soil);
 			ground = mix(ground, earth.rgb, smoothstep(0.32, 0.57, -tuft + grit * 0.2) * 0.48);
 			ground = mix(ground, vec3(0.54,0.51,0.39) + speck * 0.23, smoothstep(0.39,0.48, grit + 0.22 * speck) * 0.7);
+		}
+		if (road < 0.15 && mask.b < 0.1 && (climate == 0 || climate == 2 || climate == 6)) {
+			float outcrop = smoothstep(0.29,0.44,-broad + tuft*0.58 + grit*0.12);
+			float face = floor(7.0*(grit + tuft*0.64 + speck*0.15)) * 0.024;
+			vec3 stone = mix(earth.rgb,vec3(0.46,0.44,0.39),0.74) + face + slope * 0.52;
+			ground = mix(ground,stone,outcrop * 0.68);
 		}
 		// A displaced shadow below the ledge, with a striated face and sunlit rim.
 		float cliff = 1.0 - mask.a;

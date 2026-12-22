@@ -23,12 +23,18 @@ void fragment() {
 	vec3 paint = base.rgb;
 	if (chassis && base.a > 0.3) {
 		bool strip = TEXTURE_PIXEL_SIZE.y > 3.0 * TEXTURE_PIXEL_SIZE.x;
-		vec2 atlas = strip ? vec2(4.0, 1.0) : vec2(8.0, 4.0);
+		vec2 atlas = strip ? vec2(7.0, 1.0) : vec2(8.0, 4.0);
 		vec2 cell = floor(UV * atlas);
 		vec2 p = (fract(UV * atlas) - 0.5) * 80.0;
-		float yaw = strip ? (cell.x == 3.0 ? -0.79 : cell.x * 0.79) : (cell.x + 8.0 * cell.y) * TAU / 32.0;
+		float yaw = strip ? (cell.x - 3.0) * PI / 6.0 : (cell.x + 8.0 * cell.y) * TAU / 32.0;
 		float c = cos(yaw);
 		float s = sin(yaw);
+		float grain = fract(dot(floor(p), vec2(0.75488,0.56984)));
+		float rim = smoothstep(0.025, 0.19, base.g - broad.g);
+		float gleam = pow(max(0.0, 0.82*c - 0.57*s), 8.0);
+		paint += vec3(0.95,0.96,1.0) * rim * (0.05 + 0.18*gleam + 0.12*step(0.85,grain));
+		float mud = smoothstep(10.0, 27.0, p.y + grain * 8.0);
+		paint = mix(paint, vec3(0.28,0.20,0.13) * (0.55 + grain), mud * 0.38);
 		if (abs(c) > 0.22 && p.y > 1.0) {
 			vec2 along = vec2(c, s * 0.55557);
 			vec2 origin = vec2(-s, c * 0.55557) * sign(c) * 19.0;

@@ -49,6 +49,7 @@ var _ground: ImageTexture
 var tile_layer: TileMapLayer
 var _shore_overlay: Node2D
 var _streets: Node2D
+var broken_props := 0 # Three bits per block: streetlight, fence, car.
 var grid: PackedInt32Array = PackedInt32Array()
 var building_occ: PackedInt32Array = PackedInt32Array()
 var ore_amounts: Dictionary = {} # Vector2i -> int
@@ -128,6 +129,7 @@ func setup_map(selected_map_id: String, seed_val: int = 1337, build_nav := true,
 	_walk_regions.clear()
 	ore_amounts.clear()
 	cleared_plants.clear()
+	broken_props = 0
 	ore_spawners.clear()
 	bridges.clear()
 
@@ -737,15 +739,18 @@ func _draw() -> void:
 	_terrain_texture.update(_terrain_mask)
 	draw_texture_rect(_ground, Rect2(Vector2.ZERO, get_world_size()), false)
 
+func bridge_span(br: Dictionary, angle: float) -> Rect2:
+	var span := Rect2()
+	for c: Vector2i in br.cells:
+		span = span.expand((cell_to_world(c) - br.center).rotated(-angle))
+	return span.grow(TS * 0.5)
+
 func _draw_shore_overlay() -> void:
 	# The small river runs diagonally, the large map's crossings run east-west.
 	var angle := PI / 4.0 if side == W else 0.0
 	var layer := _shore_overlay
 	for br in bridges:
-		var span := Rect2()
-		for c: Vector2i in br.cells:
-			span = span.expand((cell_to_world(c) - br.center).rotated(-angle))
-		span = span.grow(TS * 0.5)
+		var span := bridge_span(br, angle)
 		layer.draw_set_transform(br.center + span.get_center().rotated(angle), angle)
 		var half := span.size * 0.5
 		var deck := Rect2(-half, span.size)
@@ -769,6 +774,12 @@ func _draw_shore_overlay() -> void:
 			layer.draw_line(bank - end, bank + end, Color("363938"), 11)
 			layer.draw_dashed_line(bank - end, bank + end, Color("858372"), 7, 3)
 			if not br.intact:
+				for i in 5:
+					var slab := bank + Vector2(-edge * (26 + i % 3 * 12), half.y * (i - 2) * 0.36)
+					var plate := PackedVector2Array([slab + Vector2(-13,-6), slab + Vector2(8,-10), slab + Vector2(15,4), slab + Vector2(-7,8)])
+					layer.draw_colored_polygon(plate, Color("293c40cb"))
+					layer.draw_line(plate[0], plate[1], Color("9e9f8a"), 3)
+					layer.draw_arc(slab, 17, 0.3, 2.7, 10, Color("bfeaf299"), 1.6)
 				for y in range(9, int(span.size.y), 18):
 					var base := bank + Vector2(0, y - half.y)
 					var tip := base + Vector2(-edge * (8 + hash(y * edge) % 24), 5)
@@ -790,15 +801,34 @@ func _draw_shore_overlay() -> void:
 			layer.draw_line(Vector2(-half.x, edge * TS * 2), Vector2(half.x, edge * TS * 2), Color("d9d2bca6"), 2)
 
 # Street furniture is anchored on the sidewalk so it never blocks navigation.
+func _street_corner(block: int) -> Vector2:
+	return (Vector2.ONE * (side * 0.5 + 1.85) + Vector2(block % 4 - 2, block / 4 - 2) * (side / 8.4)) * TS
+
+func damage_district(center: Vector2, radius: float, fx: ProjectileFX) -> void:
+	for block in 16:
+		var p := _street_corner(block)
+		if p.distance_squared_to(center) > (radius + 95) ** 2 or not is_walkable_tile(world_to_cell(p)): continue
+		var fence := p + Vector2(clampf(center.x - p.x, 14, 84), 7)
+		var anchors := [p, fence, p + Vector2(40, 38)]
+		for i in (2 + (block % 4 + block / 4) % 2):
+			var bit := 1 << (block * 3 + i)
+			if broken_props & bit or center.distance_to(anchors[i]) > radius + (16 if i == 2 else 6): continue
+			broken_props |= bit
+			fx._spawn_shards(anchors[i], center.angle_to_point(anchors[i]), ProjectileFX.Fragment.STEEL if i == 1 else ProjectileFX.Fragment.GLASS)
+			if i == 2: fx._spawn_burst(anchors[i], 58, 0.55, false, true)
+			_streets.queue_redraw()
+
 func _draw_district() -> void:
 	var pen := _streets
 	var steel := Color("45505a")
 	var asphalt := Color("282e32")
-	for y in range(-2, 2):
-		for x in range(-2, 2):
-			var corner := Vector2(side * 0.5, side * 0.5) + Vector2(x, y) * (side / 8.4)
-			var p := (corner + Vector2(1.85, 1.85)) * TS
-			if not is_walkable_tile(world_to_cell(p)): continue
+	for block in 16:
+		var p := _street_corner(block)
+		if not is_walkable_tile(world_to_cell(p)): continue
+		var broken := broken_props >> (block * 3)
+		if broken & 1:
+			pen.draw_line(p, p + Vector2(-24, 11), steel, 4)
+		else:
 			pen.draw_line(p, p + Vector2(22, 13), Color("0b151c5a"), 3)
 			pen.draw_rect(Rect2(p - Vector2(4, 5), Vector2(8, 8)), asphalt)
 			pen.draw_line(p, p + Vector2.UP * 36, steel, 4)
@@ -806,6 +836,9 @@ func _draw_district() -> void:
 			pen.draw_line(p - Vector2(0,36), p - Vector2(14,33), steel, 3)
 			pen.draw_rect(Rect2(p - Vector2(18,35), Vector2(9,5)), Color("ffe09c"))
 			pen.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(p - Vector2(30,48), Vector2(32,32)), false, Color("ffcb683f"))
+		if broken & 2:
+			pen.draw_dashed_line(p + Vector2(14, 10), p + Vector2(83, 8), asphalt, 3, 8)
+		else:
 			for i in 2:
 				var a := p + Vector2(14, 10 - i * 6)
 				pen.draw_line(a, a + Vector2(69, 0), steel, 2)
@@ -813,9 +846,13 @@ func _draw_district() -> void:
 				var post := p + Vector2(14 + i * 14, 0)
 				pen.draw_line(post, post + Vector2(0, 15), asphalt, 3)
 				pen.draw_circle(post, 1.6, Color("f0ae44"))
-			if (x+y) % 2 == 0: continue
-			var car := p + Vector2(40, 38)
-			pen.draw_set_transform(car, 0.14 * (y + 1))
+		if (block % 4 + block / 4) % 2 == 0: continue
+		var car := p + Vector2(40, 38)
+		if broken & 4:
+			pen.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(car - Vector2(30,22), Vector2(60,44)), false, Color("171210ec"))
+			for i in 7: pen.draw_rect(Rect2(car + Vector2.from_angle(i * 2.4) * (i * 3), Vector2(6, 4)), asphalt)
+		else:
+			pen.draw_set_transform(car, 0.14 * (block / 4 - 1))
 			pen.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(-24,-10,52,26), false, Color("101419d1"))
 			for wheel in [-12, 12]: pen.draw_rect(Rect2(wheel - 3, -8, 7, 18), asphalt)
 			pen.draw_rect(Rect2(-19,-9,38,16), Color("844c34"))

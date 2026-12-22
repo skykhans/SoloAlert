@@ -84,6 +84,7 @@ static func process_harvester(u: Unit, delta: float) -> bool:
 			if u.unload_since < 0.0: u.unload_since = u.world_ref.elapsed_time
 			if u.target_refinery.unload_queue().find(u) != 0: return false
 			if u.visible and u._unload_tick == 0.0:
+				u.target_refinery.machinery._unloading = Unit.UNLOAD_SECONDS
 				u._fx.transfer_ore(u.position + Vector2.UP * 12, dock_pos + Vector2.UP * 21)
 		u._unload_tick += delta
 		if u._unload_tick >= Unit.UNLOAD_SECONDS - 0.000001:

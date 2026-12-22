@@ -14,7 +14,6 @@ $InstallerDir = Join-Path $ProjectRoot "installer"
 $StageDir = Join-Path $BuildDir ("_" + [guid]::NewGuid().ToString('N').Substring(0,8))
 $SourceDir = Join-Path $StageDir "src"
 $ExePath = Join-Path $SourceDir "SoloAlert.exe"
-$ZipPath = Join-Path $StageDir ("SoloAlert_v{0}_Portable.zip" -f $AppVersion)
 $SetupPath = Join-Path $StageDir "SoloAlert_Setup.exe"
 
 $GitRev = ""
@@ -23,19 +22,19 @@ try {
     if ($LASTEXITCODE -eq 0 -and $rev) { $GitRev = $rev.Trim() }
 } catch {}
 $BuildLabel = if ($GitRev) { "v$AppVersion ($GitRev)" } else { "v$AppVersion" }
-Write-Host "=== [1/5] 检查 Godot 4.7.2 环境 · 构建版本 $BuildLabel ===" -ForegroundColor Cyan
+Write-Host "=== [1/4] 检查 Godot 4.7.2 环境 · 构建版本 $BuildLabel ===" -ForegroundColor Cyan
 . (Join-Path $ProjectRoot 'tests\_common.ps1')
 $GodotExe = Resolve-GodotExe $GodotExe
 
 if (-not $SkipTests) {
-    Write-Host "=== [2/5] 运行后台自动化测试 (Headless) ===" -ForegroundColor Cyan
+    Write-Host "=== [2/4] 运行后台自动化测试 (Headless) ===" -ForegroundColor Cyan
     & (Join-Path $ProjectRoot "tests\verify_features.ps1") -Godot $GodotExe
     if (-not $SkipScaleChecks) {
         & (Join-Path $ProjectRoot "tests\verify_scale.ps1") -Godot $GodotExe -Mode checks
     }
 }
 
-Write-Host "=== [3/5] 导出独立客户端 SoloAlert.exe ===" -ForegroundColor Cyan
+Write-Host "=== [3/4] 导出独立客户端 SoloAlert.exe ===" -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $BuildDir | Out-Null
 New-Item -ItemType Directory -Path $SourceDir | Out-Null
 try {
@@ -62,10 +61,7 @@ try {
     }
     $ExeSizeMB = [Math]::Round((Get-Item -LiteralPath $ExePath).Length / 1MB, 2)
 
-    Write-Host "=== [4/5] 生成绿色便携包 SoloAlert_v$AppVersion`_Portable.zip ===" -ForegroundColor Cyan
-    Compress-Archive -LiteralPath $ExePath -DestinationPath $ZipPath -CompressionLevel Optimal -Force
-    $ZipSizeMB = [Math]::Round((Get-Item -LiteralPath $ZipPath).Length / 1MB, 2)
-    Copy-Item -LiteralPath $ExePath, $ZipPath -Destination $BuildDir -Force
+    Copy-Item -LiteralPath $ExePath -Destination $BuildDir -Force
 
     if (-not $SkipInstaller) {
         $Iscc = Get-Command "iscc.exe" -ErrorAction SilentlyContinue
@@ -79,17 +75,17 @@ try {
             }
         }
         if ($Iscc) {
-            Write-Host "=== [5/5] 使用 Inno Setup 构建安装包 ===" -ForegroundColor Cyan
+            Write-Host "=== [4/4] 使用 Inno Setup 构建安装包 ===" -ForegroundColor Cyan
             $IssPath = Join-Path $InstallerDir "SoloAlert.iss"
             & $Iscc.FullName "/DAppVersion=$AppVersion" "/DSourceExe=$ExePath" "/DOutputDir=$BuildDir" $IssPath
             if ($LASTEXITCODE -ne 0) {
                 throw "Inno Setup 安装包构建失败 (ExitCode=$LASTEXITCODE)"
             }
-            Write-Host "已生成 $BuildDir\SoloAlert.exe ($ExeSizeMB MB)、绿色包 ($ZipSizeMB MB) 与 Inno Setup 安装包" -ForegroundColor Green
+            Write-Host "已生成 $BuildDir\SoloAlert.exe ($ExeSizeMB MB) 与 Inno Setup 安装包" -ForegroundColor Green
         } else {
-            Write-Host "=== [5/5] 未检测到 Inno Setup，使用 IExpress 兼容模式打包 ===" -ForegroundColor Yellow
+            Write-Host "=== [4/4] 未检测到 Inno Setup，使用 IExpress 兼容模式打包 ===" -ForegroundColor Yellow
             if ($StageDir -match '[^\x00-\x7F]') {
-                throw "IExpress 不支持包含非 ASCII 字符的构建路径: $StageDir (建议安装 Inno Setup 6 或使用绿色便携包)"
+                throw "IExpress 不支持包含非 ASCII 字符的构建路径: $StageDir (建议安装 Inno Setup 6 或使用 -SkipInstaller)"
             }
             $Utf8Bom = New-Object System.Text.UTF8Encoding($true)
             foreach ($psName in @("install_ui.ps1", "uninstall.ps1")) {
@@ -147,10 +143,10 @@ $( $fileRefs -join "`r`n" )
             }
             $SetupSizeMB = [Math]::Round((Get-Item -LiteralPath $SetupPath).Length / 1MB, 2)
             Copy-Item -LiteralPath $SetupPath -Destination $BuildDir -Force
-            Write-Host "已生成 $BuildDir\SoloAlert.exe ($ExeSizeMB MB)、绿色包 ($ZipSizeMB MB) 和 SoloAlert_Setup.exe ($SetupSizeMB MB)" -ForegroundColor Green
+            Write-Host "已生成 $BuildDir\SoloAlert.exe ($ExeSizeMB MB) 和 SoloAlert_Setup.exe ($SetupSizeMB MB)" -ForegroundColor Green
         }
     } else {
-        Write-Host "已生成 $BuildDir\SoloAlert.exe ($ExeSizeMB MB) 和绿色便携包 ($ZipSizeMB MB)" -ForegroundColor Green
+        Write-Host "已生成 $BuildDir\SoloAlert.exe ($ExeSizeMB MB)" -ForegroundColor Green
     }
 } finally {
     if (Test-Path -LiteralPath $StageDir) {

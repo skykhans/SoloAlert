@@ -6,6 +6,7 @@ const EconomyPlanner := preload("res://scripts/ai/economy_planner.gd")
 const TacticalAI := preload("res://scripts/ai/tactical_ai.gd")
 
 enum Style { BALANCED, RUSH, DEFEND, ECONOMY, ARMOR, AIR, NAVAL, RAID, TECH }
+enum Strategy { BUILD_UP, ENTRENCH, EXPAND, COMMIT }
 const DIFFICULTIES := ["easy", "normal", "brutal", "fair"]
 const WAVE_SIZE := [0, -2, 2, 1, 2, -1, 0, -3, 1]
 const WAVE_DELAY := [1.0, 0.75, 1.25, 0.95, 1.1, 0.85, 1.0, 0.55, 1.15]
@@ -23,6 +24,10 @@ var failed_waves := 0
 var refineries := {}
 var generators: Array[Building] = []
 var defenses: Array[Building] = []
+var air_defenses := PackedVector3Array()
+var strategy := Strategy.BUILD_UP
+var denied_bridge := -1
+var denial_until := 0.0
 var ahead := false
 
 var style := 0
@@ -158,27 +163,74 @@ func _tick_ai() -> void:
 
 func _remember_composition() -> void:
 	var counts := {"air": 0, "armor": 0, "infantry": 0, "carrier": 0, "fort": 0}
+	var w: BattleWorld = world_ref
+	var yard := w.find_first_building(team, "con_yard")
+	var pressure := 0
+	var mines: Array[Building] = []
+	for site in w._team_buildings_ref(team):
+		if site.entity_id == "refinery": mines.append(site)
+	var mine_raiders := 0
 	refineries.clear()
 	generators.clear()
 	defenses.clear()
+	air_defenses.clear()
 	for contact in _contacts:
 		if contact is Building:
 			if contact.entity_id == "refinery": refineries[contact.team] = refineries.get(contact.team, 0) + 1
 			if contact.entity_id in ["power_plant", "nuclear_reactor"]: generators.append(contact)
 			if contact._has_weapon:
 				counts.fort += 1
+				if contact.def_data.weapon.get("can_hit_air", false):
+					air_defenses.append(Vector3(contact.position.x, contact.position.y, contact.def_data.weapon.range))
 				if not contact._is_aa_intercept: defenses.append(contact)
 			continue
 		if contact.entity_id in ["carrier", "hainan"]: counts.carrier += 1
-		if not contact is Unit or contact._is_naval or contact.can_harvest: continue
+		if not contact is Unit or contact.can_harvest: continue
+		var reach := maxf(contact._aa_range, contact._aw_range if contact._aw_can_air else 0.0)
+		if reach > 0: air_defenses.append(Vector3(contact.position.x, contact.position.y, reach))
+		if contact._aw_valid:
+			if yard and contact.position.distance_squared_to(yard.position) < 560 ** 2: pressure += 1
+			for mine in mines:
+				if contact.position.distance_squared_to(mine.position) < 400 ** 2 and contact.can_target(mine):
+					mine_raiders += 1
+					break
+		if contact._is_naval: continue
 		if contact.is_air: counts.air += 1
 		elif contact.is_infantry: counts.infantry += 1
 		elif contact._aw_valid: counts.armor += 1
 	# Compare visible mining capacity with our operating mines and reserve.
 	ahead = not refineries.is_empty() and world_ref.get_credits(team) >= 2400 and world_ref.count_building_type(team, "refinery") > refineries.values().max() and world_ref.count_unit_type(team, "harvester") >= 2
 	for kind in counts:
-		if counts[kind] > 0: _sightings[kind] = {"count":counts[kind], "until":world_ref.elapsed_time + 18.0}
-		elif _sightings.has(kind) and _sightings[kind].until <= world_ref.elapsed_time: _sightings.erase(kind)
+		var report: Dictionary = _sightings.get(kind, {})
+		if not report.is_empty() and report.until <= w.elapsed_time:
+			_sightings.erase(kind)
+			report = {}
+		if counts[kind] == 0: continue
+		# Sample recurring concentrations, independent of the commander's tick rate.
+		if w.elapsed_time >= report.get("next_sample", 0.0):
+			report.recurring = mini(report.get("sample", 0), counts[kind])
+			report.sample = counts[kind]
+			report.next_sample = w.elapsed_time + 5.0
+		report.count = counts[kind]
+		report.until = w.elapsed_time + 18.0
+		_sightings[kind] = report
+	strategy = Strategy.BUILD_UP
+	if difficulty == "easy" or not yard: return
+	var army := 0
+	for unit in w._team_units_ref(team):
+		if unit._aw_valid and not unit.can_harvest and unit.get_hp_ratio() >= 0.35: army += 1
+	if mine_raiders >= 2 or pressure >= maxi(2, army / 2) or (yard.get_hp_ratio() < 0.55 and pressure > 0):
+		strategy = Strategy.ENTRENCH
+	elif w.elapsed_time > 120 and army >= _wave_threshold and (ahead or army >= _wave_threshold * 2 or w.elapsed_time > 2200):
+		strategy = Strategy.COMMIT
+	elif pressure == 0 and army >= 3 and (ahead or style == Style.ECONOMY or failed_waves >= 2 or remembered_count("fort", 0) >= 3):
+		strategy = Strategy.EXPAND
+
+func counter_demand(kind: String, observed: int) -> int:
+	var count := remembered_count(kind, observed)
+	if count == 0 or difficulty == "easy" or not _sightings.has(kind): return count
+	var recurring: int = _sightings[kind].get("recurring", 0)
+	return maxi(count, recurring + mini(4, recurring / 2))
 
 func remembered_count(kind: String, observed: int) -> int:
 	if observed > 0 or not _sightings.has(kind) or _sightings[kind].until <= world_ref.elapsed_time: return observed
@@ -189,6 +241,10 @@ func forget_intel() -> void:
 	refineries.clear()
 	generators.clear()
 	defenses.clear()
+	air_defenses.clear()
+	strategy = Strategy.BUILD_UP
+	denied_bridge = -1
+	denial_until = 0
 	ahead = false
 	_sightings.clear()
 	_offensive.clear()

@@ -5,6 +5,7 @@ extends Node2D
 signal died(entity: EntityBase, killer_team: int)
 
 const Logistics := preload("res://scripts/world/entities/logistics.gd")
+const _CORNERS := [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]
 const _STAR_OFFSETS: PackedVector2Array = [
 	Vector2(0.0, -5.0), Vector2(1.352, -1.861), Vector2(4.755, -1.545), Vector2(2.187, 0.711), Vector2(2.939, 4.045),
 	Vector2(0.0, 2.3), Vector2(-2.939, 4.045), Vector2(-2.187, 0.711), Vector2(-4.755, -1.545), Vector2(-1.352, -1.861),
@@ -294,6 +295,12 @@ func _draw_flag(half_height: float, color: Color) -> void:
 func needs_health_bar() -> bool:
 	return vet_rank > 0 or get_hp_ratio() < (0.75 if self is Unit and (self as Unit).is_air else 0.999)
 
+func selection_color() -> Color:
+	if team == GameData.Team.PLAYER: return Color(0.25, 1.0, 0.35)
+	if team == GameData.Team.NEUTRAL: return Color.LIGHT_GRAY
+	if world_ref.allied(team, GameData.Team.PLAYER): return Color.SKY_BLUE
+	return Color(1.0, 0.30, 0.25)
+
 func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
 	if not demolition.is_empty():
 		var center := Vector2(half_size.x + 4.0, -half_size.y)
@@ -312,23 +319,22 @@ func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
 	var show_hp: bool = highlighted or needs_health_bar()
 	if team != GameData.Team.NEUTRAL and not show_hp: _draw_flag(half_size.y, get_team_color())
 	if highlighted:
-		var col := Color(1.0, 0.30, 0.25)
-		if team == GameData.Team.PLAYER: col = Color(0.25, 1.0, 0.35)
-		elif team == GameData.Team.NEUTRAL: col = Color.LIGHT_GRAY
-		elif world_ref.allied(team, GameData.Team.PLAYER): col = Color.SKY_BLUE
-		var l: float = clampf(minf(half_size.x, half_size.y) * 0.45, 4.0, 12.0)
-		var x0: float = -half_size.x - 2.0
-		var y0: float = -half_size.y - 2.0
-		var x1: float = half_size.x + 2.0
-		var y1: float = half_size.y + 2.0
-		draw_line(Vector2(x0, y0), Vector2(x0 + l, y0), col, 2.0)
-		draw_line(Vector2(x0, y0), Vector2(x0, y0 + l), col, 2.0)
-		draw_line(Vector2(x1, y0), Vector2(x1 - l, y0), col, 2.0)
-		draw_line(Vector2(x1, y0), Vector2(x1, y0 + l), col, 2.0)
-		draw_line(Vector2(x0, y1), Vector2(x0 + l, y1), col, 2.0)
-		draw_line(Vector2(x0, y1), Vector2(x0, y1 - l), col, 2.0)
-		draw_line(Vector2(x1, y1), Vector2(x1 - l, y1), col, 2.0)
-		draw_line(Vector2(x1, y1), Vector2(x1, y1 - l), col, 2.0)
+		var col := selection_color()
+		var mobile := is_unit()
+		var extent := half_size if mobile else half_size + Vector2(2, 2)
+		var arm := clampf(minf(half_size.x, half_size.y) * 0.45, 4.0, 9.0 if mobile else 12.0)
+		var tip := Vector2(arm, arm / RTSCamera.DEPTH if mobile else arm)
+		for sign_xy: Vector2 in _CORNERS:
+			var corner := extent * sign_xy
+			var horizontal := corner - Vector2(tip.x * sign_xy.x, 0)
+			var vertical := corner - Vector2(0, tip.y * sign_xy.y)
+			if mobile:
+				var bracket := PackedVector2Array([horizontal, corner, vertical])
+				draw_polyline(bracket, Color("061510ce"), 3.0)
+				draw_polyline(bracket, col, 1.5)
+			else:
+				draw_line(corner, horizontal, col, 2.0)
+				draw_line(corner, vertical, col, 2.0)
 
 	if show_hp and not is_unit():
 		draw_health(self, Vector2(0, -half_size.y - 8.0), maxf(20.0, bar_width), highlighted)
@@ -350,14 +356,17 @@ func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
 			var filled: bool = i < passengers.size()
 			draw_rect(Rect2(pip_pos - Vector2(2.0, 2.0), Vector2(4.0, 4.0)), Color(0.18, 0.96, 0.55) if filled else Color(0.22, 0.30, 0.38, 0.75), filled)
 
+func rank_scale() -> float:
+	return clampf((self as Unit)._visual_width / 54.0, 0.56, 1.0) if is_unit() else 1.0
+
 func rank_width() -> float:
-	return 16.0 if vet_rank == 1 else 38.0
+	return (16.0 if vet_rank == 1 else 38.0) * rank_scale()
 
 func draw_health(layer: Node2D, anchor: Vector2, bw: float, highlighted: bool) -> void:
 	var ratio := get_hp_ratio()
 	var bx := anchor.x - bw * 0.5
 	var by := anchor.y
-	var bh := 2.5 if is_unit() and not highlighted else 4.0
+	var bh := 2.5 if is_unit() else 4.0
 	layer.draw_rect(Rect2(bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0), Color(0.05, 0.06, 0.08, 0.85))
 	if team != GameData.Team.NEUTRAL:
 		layer.draw_rect(Rect2(bx - 4.0, by - 1.0, 3, bh + 2.0), get_team_color())
@@ -367,20 +376,21 @@ func draw_health(layer: Node2D, anchor: Vector2, bw: float, highlighted: bool) -
 	elif ratio < 0.60:
 		hp_col = Color(0.98, 0.78, 0.16)
 	layer.draw_rect(Rect2(bx, by, bw * ratio, bh), hp_col)
-	if highlighted or bw >= 32.0:
+	if (highlighted and bw >= 20.0) or bw >= 32.0:
 		var segments := clampi(roundi(bw / 6.0), 2, 12)
 		for i in range(1, segments):
 			layer.draw_rect(Rect2(bx + roundf(bw * i / segments), by, 1, bh), Color(0, 0, 0, 0.55))
 
 	if vet_rank > 0:
-		var center := anchor - Vector2(0, 9.0 / RTSCamera.DEPTH)
-		var size := Vector2(rank_width(), 14.0 / RTSCamera.DEPTH)
+		var factor := rank_scale()
+		var center := anchor - Vector2(0, (2.0 + 7.0 * factor) / RTSCamera.DEPTH)
+		var size := Vector2(rank_width(), 14.0 * factor / RTSCamera.DEPTH)
 		var plate := Rect2(center - size * 0.5, size)
 		layer.draw_rect(plate.grow(1.0), Color("090d14"))
 		layer.draw_rect(plate, Color("132a46") if vet_rank == 1 else Color("831f19"))
 		layer.draw_rect(plate, Color("ffcf48"), false, 1.0)
-		var star := Transform2D(0.0, Vector2(1.1, 1.1 / RTSCamera.DEPTH), 0.0, center + Vector2.DOWN * 0.5)
-		if vet_rank >= 2: star.origin.x -= 11.0
+		var star := Transform2D(0.0, Vector2(1.1, 1.1 / RTSCamera.DEPTH) * factor, 0.0, center + Vector2.DOWN * 0.5)
+		if vet_rank >= 2: star.origin.x -= 11.0 * factor
 		for i in (1 if vet_rank == 1 else 3):
 			layer.draw_colored_polygon(star * _STAR_OFFSETS, Color("ffea68"))
-			star.origin.x += 11.0
+			star.origin.x += 11.0 * factor

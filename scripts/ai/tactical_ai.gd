@@ -68,6 +68,7 @@ func reserved_vehicles(troops: Array[Unit]) -> Dictionary:
 func objective_value(target: EntityBase) -> float:
 	if target.entity_id in _SUPERWEAPONS: return 3000.0
 	if target.entity_id in ["power_plant", "nuclear_reactor"]:
+		if ai.style in [Style.RAID, Style.AIR] and not ai.air_defenses.is_empty(): return 2875.0
 		for plant in ai.generators:
 			if plant != target and plant.team == target.team and plant.position.distance_squared_to(target.position) < 320 ** 2: return 2850.0
 	if target.entity_id == "harvester" and (ai.style == Style.RAID or ai.refineries.get(target.team, 0) == 1): return 2650.0
@@ -91,6 +92,7 @@ func coordinate_army() -> void:
 	var bases: Array[Building] = w.get_team_buildings(t)
 	if bases.is_empty(): return
 	var troops: Array[Unit] = w.get_team_units(t)
+	if not w.battle_map.bridges.is_empty(): _interdict_bridge(troops)
 	var intel := _assess_threats_and_targets(bases, troops)
 	if intel.threat == Vector2.ZERO: _regroup_survivors(troops, intel.home)
 	var forces := _classify_troops(troops, intel)
@@ -117,14 +119,15 @@ func coordinate_army() -> void:
 	_dispatch_air_and_drops(bases, aircraft, intel)
 	if intel.threat != Vector2.ZERO:
 		var defense := _defend_base(intel, available, forces.wounded_home)
-		if defense.stop or intel.primary == intel.attacker:
+		if defense.stop or intel.primary == intel.attacker or ai.strategy == SkirmishAI.Strategy.ENTRENCH:
 			return
 		available = defense.available
 		forces.available = available
 	if intel.ally_attacker != null and available.size() >= 2:
 		available = _reinforce_ally(intel.ally_attacker, available)
 		forces.available = available
-	if w.elapsed_time > 900.0 and intel.threat == Vector2.ZERO and not ai._crossing.is_empty():
+		if intel.primary == intel.ally_attacker: return
+	if (w.elapsed_time > 900.0 or ai.failed_waves >= 2) and intel.threat == Vector2.ZERO and not ai._crossing.is_empty():
 		available = ai._naval.stage_reinforcements(available, troops)
 		forces.available = available
 	if intel.threat == Vector2.ZERO and ai._attack_cd <= 0.0 and available.size() >= 3 and ai.difficulty != "easy":
@@ -132,6 +135,8 @@ func coordinate_army() -> void:
 			if other == ai or not w.allied(other.team, t) or other._offensive.is_empty(): continue
 			var plan := other._offensive
 			if w.elapsed_time - plan.start > 10.0: continue
+			if ai.style in [Style.RAID, Style.RUSH] and available.size() >= 4:
+				_feint_or_raid(available, intel.home, plan.point)
 			if send_support(plan.point, available, true) > 0:
 				ai._attack_cd = 6.0
 				return
@@ -139,7 +144,56 @@ func coordinate_army() -> void:
 	if (intel.objective == Vector2.ZERO or searching) and (not available.is_empty() or not aircraft.is_empty()) and ai._scout_cd <= 0.0:
 		_dispatch_scouts(available, aircraft)
 		return
+	if ai.style == Style.RAID and ai._attack_cd <= 0 and available.size() >= 4 and intel.threat == Vector2.ZERO and intel.objective != Vector2.ZERO:
+		_feint_or_raid(available, intel.home, intel.objective)
 	_launch_attack_wave(intel, forces)
+
+# Only shell a contested crossing with an alternate span and no friendly traffic.
+func _interdict_bridge(troops: Array[Unit]) -> void:
+	var w: BattleWorld = ai.world_ref
+	var map := w.battle_map
+	if ai.denied_bridge >= 0:
+		var active := map.get_bridge_by_id(ai.denied_bridge)
+		if active.is_empty():
+			ai.denied_bridge = -1
+			return
+		if not active.intact or w.elapsed_time >= ai.denial_until or _friendly_traffic(active):
+			for u in troops:
+				if u.order_mode == Unit.OrderMode.ATTACK_GROUND and u.target_pos == active.center: u.order_stop()
+			if w.elapsed_time >= ai.denial_until: ai.denied_bridge = -1
+		return
+	if ai.difficulty == "easy" or ai.style not in [Style.DEFEND, Style.RAID, Style.TECH]: return
+	for ally: SkirmishAI in w.commanders.values():
+		if ally.denied_bridge >= 0 and w.elapsed_time < ally.denial_until and w.allied(ai.team, ally.team): return
+	if map.bridges.filter(func(b): return b.intact).size() < 2: return
+	for bridge in map.bridges:
+		if not bridge.intact: continue
+		var traffic := 0
+		for enemy in ai._contacts:
+			if not enemy is Unit or enemy.is_air or enemy._is_naval: continue
+			if enemy.position.distance_squared_to(bridge.center) < 180 ** 2:
+				traffic += 3 if enemy.can_harvest else 1
+		if traffic < 3 or _friendly_traffic(bridge): continue
+		var sent := 0
+		for u in troops:
+			if u.order_mode not in [Unit.OrderMode.IDLE, Unit.OrderMode.GUARD] or u.is_air or u._is_naval or u.can_harvest: continue
+			var weapon := u.get_active_weapon()
+			if not GameData.can_force_fire(weapon) or weapon.damage_type not in ["siege", "cannon", "rocket"]: continue
+			if u.position.distance_to(bridge.center) > u._aw_range + 350 or not u.can_travel_to(bridge.center): continue
+			u.issue(Unit.OrderMode.ATTACK_GROUND, bridge.center)
+			sent += 1
+			if sent == 3: break
+		if sent > 0:
+			ai.denied_bridge = bridge.id
+			ai.denial_until = w.elapsed_time + 28
+			return
+
+func _friendly_traffic(bridge: Dictionary) -> bool:
+	var w: BattleWorld = ai.world_ref
+	for u: Unit in w.nearby_units(bridge.center, 260):
+		if not u.is_air and w.allied(ai.team, u.team) and (u.position.distance_squared_to(bridge.center) < 110 ** 2 or w.battle_map.world_to_cell(u.position) in bridge.cells):
+			return true
+	return false
 
 # Store only a rendezvous time and a scouted position. Reacquire live targets at each stage.
 func _stage_assault(intel: Dictionary, forces: Dictionary) -> bool:
@@ -158,7 +212,7 @@ func _stage_assault(intel: Dictionary, forces: Dictionary) -> bool:
 			joint = true
 			break
 		if not joint:
-			if available.size() < ai._wave_threshold or not intel.primary is Building: return false
+			if not intel.primary is Building or available.size() < maxi(ai._wave_threshold, _assault_size(forces)): return false
 			if not _fortified(point) and intel.primary.entity_id not in _SUPERWEAPONS: return false
 		ai._assault = {"point":point, "start":start, "stage":0}
 		for scout in available:
@@ -183,7 +237,14 @@ func _stage_assault(intel: Dictionary, forces: Dictionary) -> bool:
 			if gun.entity_id in ["weishi", "prism_tank", "v3_launcher", "type11"] and can_reach(gun, plan.point):
 				if perimeter != null: gun.order_attack(perimeter)
 				else: gun.order_attack_move(plan.point)
-		_feint_or_raid(available, intel.home, plan.point)
+		# The lead commander keeps the armor together when a partner can draw fire.
+		var lead := ai.team
+		var partners := 0
+		for ally: SkirmishAI in w.commanders.values():
+			if not w.allied(ai.team, ally.team) or ally._assault.get("point") != plan.point: continue
+			lead = mini(lead, ally.team)
+			partners += 1
+		if partners < 2 or ai.team != lead: _feint_or_raid(available, intel.home, plan.point)
 		return true
 	if plan.stage == 1:
 		plan.stage = 2
@@ -207,11 +268,18 @@ func _feint_or_raid(available: Array[Unit], home: Vector2, point: Vector2) -> vo
 		if u.is_air or u.is_infantry or u.order_mode not in [Unit.OrderMode.IDLE, Unit.OrderMode.GUARD] or u._aw_range >= 280: continue
 		if raider == null or u.move_speed > raider.move_speed: raider = u
 	if raider == null: return
+	var target: EntityBase
+	var best := -INF
 	for site in ai._contacts:
-		if site.entity_id not in ["harvester", "refinery"] or not raider.can_target(site): continue
-		if not _fortified(site.position) and can_reach(raider, site.position):
-			raider.order_attack(site)
-			return
+		if site.entity_id not in ["harvester", "refinery", "power_plant", "nuclear_reactor"] or not raider.can_target(site): continue
+		var score := objective_value(site) - raider.position.distance_to(site.position) * 0.25
+		if score > best and not _fortified(site.position) and can_reach(raider, site.position):
+			target = site
+			best = score
+	if target:
+		raider.order_attack(target)
+		available.erase(raider)
+		return
 	# Patrol the route to an exposed expansion if its miners have not been spotted.
 	var map: BattleMap = ai.world_ref.battle_map
 	for field in map.ore_spawners:
@@ -221,12 +289,14 @@ func _feint_or_raid(available: Array[Unit], home: Vector2, point: Vector2) -> vo
 		if not raider.can_travel_to(road): continue
 		raider.issue(Unit.OrderMode.MOVE, mine)
 		raider.issue(Unit.OrderMode.PATROL, road, true)
+		available.erase(raider)
 		return
 	var side := home.direction_to(point).orthogonal() * (1 if ai.failed_waves % 2 == 0 else -1)
 	var diversion := point - side * 310.0 + point.direction_to(home) * 150.0
 	if raider.can_travel_to(diversion):
 		raider.issue(Unit.OrderMode.ATTACK_MOVE, diversion)
 		raider.issue(Unit.OrderMode.MOVE, raider.position, true)
+		available.erase(raider)
 
 func _regroup_survivors(troops: Array[Unit], home: Vector2) -> void:
 	if ai._offensive.is_empty(): return
@@ -239,17 +309,25 @@ func _regroup_survivors(troops: Array[Unit], home: Vector2) -> void:
 		if u.offensive_start == wave.start: survivors.append(u)
 	if survivors.size() * 2 > wave.size_sent:
 		if age > 45.0:
-			ai.failed_waves = 0
+			var stalled := ai._contacts.any(func(e): return e is Building and e.position == wave.point and e.get_hp_ratio() >= 0.75)
+			ai.failed_waves = ai.failed_waves + 1 if stalled else 0
+			if stalled and ai.difficulty != "easy":
+				var side := _flank(home, wave.point)
+				for unit in survivors:
+					if side == Vector2.ZERO or unit._aw_range >= 280 or unit.order_mode not in [Unit.OrderMode.ATTACK_MOVE, Unit.OrderMode.ATTACK_TARGET]: continue
+					if not unit.can_travel_to(side): continue
+					unit.issue(Unit.OrderMode.MOVE, side)
+					unit.issue(Unit.OrderMode.ATTACK_MOVE, wave.point, true)
 			ai._offensive.clear()
 		return
-	if survivors.is_empty() or age > 45.0 or w.elapsed_time > 900.0:
+	if survivors.is_empty() or w.elapsed_time > 2400.0:
 		ai.failed_waves += 1
 		ai._offensive.clear()
 		return
 	var opponents := 0
 	for contact in ai._contacts:
 		if contact is Unit and contact._aw_valid and contact.position.distance_squared_to(wave.point) < 160000.0: opponents += 1
-	if opponents <= survivors.size(): return
+	if opponents <= survivors.size() and survivors.size() * 3 > wave.size_sent and age <= 45.0: return
 	ai.failed_waves += 1
 	for unit in survivors:
 		if unit.order_mode not in [Unit.OrderMode.ATTACK_MOVE, Unit.OrderMode.ATTACK_TARGET, Unit.OrderMode.FOLLOW]: continue
@@ -345,8 +423,11 @@ func _assess_threats_and_targets(bases: Array[Building], troops: Array[Unit]) ->
 		var value := objective_value(target) - home.distance_to(tpos) * 0.1
 		if ai.coalition_enemy and target.team == GameData.Team.PLAYER and (target is Building or target.can_harvest or target.entity_id == "mcv"):
 			value += 900.0
-		if value > best_air:
-			best_air = value
+		var air_value := value
+		if ai.difficulty != "easy" and (target is Building or target.can_harvest):
+			air_value -= _air_cover(tpos) * (1550.0 if ai.style == Style.AIR else 1050.0)
+		if air_value > best_air:
+			best_air = air_value
 			air_primary = target
 		if sample_ground != null and not can_reach(sample_ground, tpos):
 			# The first ground unit can be on the opposite shore from the landing force.
@@ -493,6 +574,14 @@ func _resolve_known_base_objective(home: Vector2, available: Array[Unit], aircra
 		nearest = distance
 	return objective
 
+func _air_cover(point: Vector2) -> int:
+	var count := 0
+	for battery in ai.air_defenses:
+		if point.distance_squared_to(Vector2(battery.x, battery.y)) <= battery.z * battery.z:
+			count += 1
+			if count == 3: break
+	return count
+
 func _in_sortie_range(wing: Unit, point: Vector2) -> bool:
 	var required := wing.position.distance_to(point) + point.distance_to(wing.parking_position())
 	return required < wing.fuel * wing.move_speed
@@ -551,11 +640,16 @@ func _dispatch_air_and_drops(bases: Array[Building], aircraft: Array[Unit], inte
 					cell = map.find_nearest_walkable(map.world_to_cell(building.position))
 					break
 		w.production.launch_airdrop(site, map.cell_to_world(cell), capture)
+	var strike: bool = threat == Vector2.ZERO and ally_attacker == null and ai.difficulty != "easy" and air_mission is Building and not crossing.get("outbound", false)
+	if strike:
+		var cover := _air_cover(destination)
+		if cover >= 2 and aircraft.size() <= cover: return
+		if cover == 0 and aircraft.size() == 1 and ai.style == Style.AIR and w.get_queue_size(ai.team, "air") > 0: return
 	for i in range(aircraft.size() - 1, -1, -1):
 		var wing := aircraft[i]
 		if not _in_sortie_range(wing, destination): continue
 		if air_mission == null or wing.can_target(air_mission):
-			if (wing.entity_id == "j20" or ai.style == Style.AIR) and air_mission != null:
+			if (strike or wing.entity_id == "j20" or ai.style == Style.AIR) and air_mission != null:
 				wing.order_attack(air_mission)
 			else:
 				wing.order_attack_move(destination)
@@ -590,7 +684,20 @@ func _defend_base(intel: Dictionary, available: Array[Unit], wounded_home: Array
 	return {"stop": leftovers.size() < 2, "available": leftovers}
 
 func _reinforce_ally(ally_attacker: Unit, available: Array[Unit]) -> Array[Unit]:
-	var reinforcements := mini(3, available.size() / 2)
+	var w: BattleWorld = ai.world_ref
+	var needed := 2
+	for enemy in ai._contacts:
+		if enemy != ally_attacker and enemy is Unit and enemy._aw_valid and enemy.position.distance_squared_to(ally_attacker.position) < 320 ** 2: needed += 2
+	# Count allies already committed, including relief columns still in transit.
+	for team in w.team_state:
+		if not w.allied(team, ai.team): continue
+		for u in w._team_units_ref(team):
+			if u._is_air_def or u._is_naval or not u.can_target(ally_attacker): continue
+			if u.target_entity == ally_attacker or (u.order_mode == Unit.OrderMode.ATTACK_MOVE and u.target_pos.distance_squared_to(ally_attacker.position) < 160 ** 2):
+				needed -= 1
+				if needed <= 0: return available
+	var reinforcements := mini(needed, mini(5 if ai.style == Style.DEFEND else 3, available.size() / 2))
+	available.sort_custom(func(a,b): return a.position.distance_squared_to(ally_attacker.position) < b.position.distance_squared_to(ally_attacker.position))
 	var remaining_avail: Array[Unit] = []
 	for u in available:
 		if reinforcements > 0 and u.can_target(ally_attacker) and can_reach(u, ally_attacker.position):
@@ -638,7 +745,7 @@ func _dispatch_scouts(available: Array[Unit], aircraft: Array[Unit]) -> void:
 	if w.elapsed_time > 900:
 		scouts = mini(available.size(), maxi(4, available.size() / ai._wave_threshold))
 		available.sort_custom(func(a: Unit, b: Unit): return a._is_air_def and not b._is_air_def)
-	elif w.elapsed_time > 120 and available.size() >= 3:
+	elif w.elapsed_time > 120 and available.size() >= ai._wave_threshold:
 		scouts = mini(3, available.size() / 2)
 	for u in available:
 		if u.entity_id in GameData.UAVS:
@@ -653,10 +760,18 @@ func _dispatch_scouts(available: Array[Unit], aircraft: Array[Unit]) -> void:
 			ai._scout_index += 1
 			if not scout._is_air_def: cell = map.find_nearest_walkable(cell)
 			var dest := map.cell_to_world(cell)
-			if scout._is_wing and not _in_sortie_range(scout, dest): continue
+			if scout._is_wing and (not _in_sortie_range(scout, dest) or (ai.difficulty != "easy" and _air_cover(dest) >= 2)): continue
 			if can_reach(scout, dest):
 				scout.order_attack_move(dest)
 				break
+
+func _assault_size(forces: Dictionary) -> int:
+	var w: BattleWorld = ai.world_ref
+	if ai.difficulty == "easy" or ai.style in [Style.RAID, Style.RUSH] or not ai._crossing.is_empty(): return 0
+	if forces.harv_count < 3 or w.elapsed_time < 120.0 or w.elapsed_time >= 900.0: return 0
+	if w.get_queue_size(ai.team, "vehicle") == 0 and w.get_queue_size(ai.team, "infantry") == 0: return 0
+	var resistance := 2 if ai.failed_waves >= 2 or ai.remembered_count("fort", 0) >= 3 else 0
+	return mini(12, ai._wave_threshold + forces.harv_count / 2 + resistance)
 
 func _launch_attack_wave(intel: Dictionary, forces: Dictionary) -> void:
 	var w: BattleWorld = ai.world_ref
@@ -678,6 +793,11 @@ func _launch_attack_wave(intel: Dictionary, forces: Dictionary) -> void:
 	var raid: bool = primary is Unit and primary.can_harvest
 	if raid: needed = mini(needed, 3)
 	var coordinated: bool = intel.get("coordinated", false)
+	if ai.strategy == SkirmishAI.Strategy.COMMIT: needed = mini(needed, 3)
+	if not raid and (primary == null or primary is Building):
+		var group := _assault_size(forces)
+		if advance != null and ai.failed_waves < 2: group = mini(group, 4)
+		needed = maxi(needed, group)
 	if coordinated: needed = 1
 	if w.elapsed_time > 120.0 and harv_count == 0: needed = 1
 	if available.size() < needed: return
@@ -688,7 +808,7 @@ func _launch_attack_wave(intel: Dictionary, forces: Dictionary) -> void:
 				filtered.append(u)
 		available = filtered
 		if available.size() < needed: return
-	if ai.style == Style.DEFEND and w.elapsed_time < 900.0 and available.size() > needed:
+	if (ai.style == Style.DEFEND or ai.strategy == SkirmishAI.Strategy.EXPAND) and ai.strategy != SkirmishAI.Strategy.COMMIT and w.elapsed_time < 900.0 and available.size() > needed:
 		available.sort_custom(func(a, b): return a.position.distance_squared_to(intel.home) > b.position.distance_squared_to(intel.home))
 		available = available.slice(0, maxi(needed, available.size() - 2))
 	var main_force: Array[Unit] = []
@@ -832,6 +952,12 @@ func broken_bridge(engineer: Unit = null, reserved: Array = []) -> int:
 	var distance := INF
 	for bridge in map.bridges:
 		if bridge.intact or bridge.id in reserved: continue
+		var denied := false
+		for ally: SkirmishAI in ai.world_ref.commanders.values():
+			if ally.denied_bridge == bridge.id and ai.world_ref.elapsed_time < ally.denial_until and ai.world_ref.allied(ally.team, ai.team):
+				denied = true
+				break
+		if denied: continue
 		if engineer == null: return bridge.id
 		var d := engineer.position.distance_squared_to(bridge.center)
 		if d < distance and map.approach_point(engineer.position, bridge.center, Unit.BRIDGE_REPAIR_RANGE) != Vector2.INF:

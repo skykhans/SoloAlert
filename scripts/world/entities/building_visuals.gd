@@ -13,8 +13,14 @@ const LIGHTS := {
 	"chronosphere": Vector2(50,35), "iron_curtain": Vector2(50,6), "ore_purifier": Vector2(73,70),
 	"dock": Vector2(18,24), "hospital": Vector2(62,64), "depot": Vector2(69,56),
 }
-const FACTORY_DOOR := Rect2(94, 54, 40, 27)
-const BARRACKS_DOOR := Rect2(51, 76, 8, 9)
+const FACTORY_DOOR := Rect2(91, 52, 46, 29)
+const BUILD_SECONDS := 0.6
+const WINDOWS := {
+	"war_factory": Vector2(32, 68), "refinery": Vector2(54, 71), "tech_center": Vector2(56, 61),
+	"barracks": Vector2(31, 67), "con_yard": Vector2(42, 65), "power_plant": Vector2(57, 75),
+	"hospital": Vector2(42, 62), "airfield": Vector2(36, 43), "joint_command": Vector2(40, 65),
+}
+const BARRACKS_DOOR := Rect2(49, 70, 12, 15)
 const WELD := Color("aefaff")
 const BREACHES := [Vector2(39, 56), Vector2(65, 68)]
 var damage_stage := 0
@@ -25,6 +31,10 @@ var clock := 0.0
 var door_time := 0.0
 var kick := 0.0
 var powered := true
+var lit := true
+var _outage := 0.0
+var _coast := 0.0
+var _unloading := 0.0
 var _next_frame := 0.0
 var _gun_sheet: Texture2D
 var _gun_scale := 1.0
@@ -69,13 +79,62 @@ func fire() -> void:
 
 func advance(delta: float, online: bool) -> void:
 	powered = online
-	if powered: clock += delta
+	if powered:
+		clock += delta
+		_outage = 0.0
+	else:
+		_outage += delta
+		_coast += delta * maxf(0, 1 - _outage / 0.82)
+	lit = powered or _outage < 0.08 + fposmod(site.position.dot(Vector2(0.071,0.113)), 0.62)
+	_unloading = maxf(0, _unloading - delta)
 	door_time = maxf(0.0, door_time - delta)
 	kick = maxf(0.0, kick - delta)
 	_next_frame -= delta
 	if _next_frame > 0.0: return
 	_next_frame = 0.04 if site._build_flash > 0 or door_time > 0 or kick > 0 or site.is_repairing else 0.066
 	if site.visible and site.world_ref.fx._visible_rect().has_point(site.position): queue_redraw()
+
+static func draw_foundation(layer: Node2D, hs: Vector2, soil: Color, slab: float, shadow := 1.0) -> Vector2:
+	var foot := Vector2(0, hs.y * 0.38)
+	if slab > 0:
+		var extent := Vector2(1.86, 1.43) * hs
+		var concrete := soil.lerp(Color("979589"), 0.76)
+		layer.draw_texture_rect(SpriteAtlas.foundation, Rect2(foot - extent, extent * 2), false, Color(concrete, 0.94 * slab))
+	var shade := Vector2(1.28, 0.76) * hs
+	layer.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(foot - shade, shade * 2), false, Color(0.04, 0.07, 0.10, 0.62 * shadow))
+	return foot
+
+func draw_perimeter(foot: Vector2, hs: Vector2) -> void:
+	var id := site.entity_id
+	var phase := fposmod(site.position.x * 0.29 + site.position.y * 0.12, TAU)
+	for i in (22 if hs.x >= 32 else 8):
+		var axis := Vector2.from_angle(phase + i * 2.4)
+		var p := foot + hs * axis * Vector2(1.65,1.25) * (0.84 + 0.17 * sin(i * 3.7)) / (absf(axis.x) + absf(axis.y))
+		site.draw_line(p, p + Vector2(1.4 + i % 3,0.8), Color("322b218c"), 2)
+		site.draw_line(p + Vector2.UP, p + Vector2(1.4 + i % 3,0), Color("cabda580"))
+		if i % 5 == 0:
+			for blade in 3:
+				site.draw_line(p, p + Vector2(blade * 3 - 2, -3 - blade % 2 * 3), Color("5d642dca") if blade else Color("a7a753b5"), 1.3)
+	if hs.x < 32 or site._build_flash > 0: return
+	var left := foot + hs * Vector2(-1.08,0.4)
+	var right := foot + hs * Vector2(1.06,0.41)
+	if id in ["war_factory","refinery","service","oil","power_plant","nuclear_reactor"]:
+		for i in 3:
+			var stain := left + Vector2(i * 5, sin(i * 2.6) * 6)
+			site.draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(stain - Vector2(9,6),Vector2(18,12)),false,Color("241e1ac8"))
+			var barrel := left + Vector2(i * 5, (i % 2) * 4 - 3)
+			site.draw_rect(Rect2(barrel - Vector2(3,7),Vector2(6,9)),Color("302926"))
+			site.draw_rect(Rect2(barrel - Vector2(2,6),Vector2(4,7)),Color("95442a") if i != 1 else Color("6a7463"))
+			site.draw_line(barrel + Vector2(-2,-4),barrel + Vector2(2,-4),Color("e1b376"))
+			site.draw_line(barrel + Vector2(-2,-7),barrel + Vector2(2,-7),Color("aca08a"),2)
+	elif id in ["barracks","con_yard","depot","airfield","air_base","outpost"]:
+		var prop := "sandbags" if id in ["barracks","outpost"] else "supply"
+		site.draw_texture_rect(SpriteAtlas.get_misc(prop), Rect2(left - Vector2(12,16),Vector2(24,25)),false)
+	if id in ["radar","tech_center","power_plant","nuclear_reactor","con_yard"]:
+		site.draw_polyline([right + Vector2(-13,-6),right,right + Vector2(-8,8),right + Vector2(-17,9),right + Vector2(-20,4)],Color("191a19"),2,true)
+		site.draw_line(right, right - Vector2(0,13),Color("3d3529"),2)
+		site.draw_rect(Rect2(right - Vector2(5,15),Vector2(10,7)),Color("292724"))
+		site.draw_dashed_line(right + Vector2(-4,-12),right + Vector2(4,-12),Color("f5bf51"),4,2)
 
 func _glow(p: Vector2, color: Color, size: float) -> void:
 	draw_circle(p, size * 2.2, Color(color, 0.13))
@@ -119,14 +178,23 @@ func _draw_damage() -> void:
 func _draw() -> void:
 	var id := site.entity_id
 	if site._build_flash > 0:
-		var t := 1.0 - site._build_flash / 0.6
-		var y := 90.0 * (1.0 - t)
-		var span := (width * 0.5 - 6) * smoothstep(0, 0.32, t)
-		draw_line(Vector2(width * 0.5 - span, 93), Vector2(width * 0.5 + span, 93), Color("574f44"), 5)
-		for x in [12, width - 12]:
-			draw_line(Vector2(x, 92), Vector2(x, y), Color("e4ac47"), 1.4)
-		draw_dashed_line(Vector2(12, y), Vector2(width - 12, y), Color("ffdb82"), 1.6, 5)
-		weld(self, Vector2(width * (0.5 + 0.37 * sin(t * 13)), y), t)
+		var t := 1.0 - site._build_flash / BUILD_SECONDS
+		var roof := site._sprite.region_rect.position.y * 100 / site._sprite.texture.get_height()
+		var frame := 1.0 - smoothstep(0.74, 1, t)
+		var y := maxf(8, roof - 15 * frame)
+		var middle := width * 0.5
+		if t < 0.3:
+			var span := (middle - 6) * smoothstep(0.0, 0.18, t)
+			draw_colored_polygon([Vector2(middle - span, 82), Vector2(middle, 68), Vector2(middle + span, 82), Vector2(middle, 98)], Color("655e53"))
+			draw_dashed_line(Vector2(middle - span, 82), Vector2(middle + span, 82), Color("e0bc68"), 2, 5)
+		for x in [12, width - 24]:
+			draw_rect(Rect2(x, y, 12, 92 - y), Color("362f26", frame), false, 3)
+			for level in range(int(y), 86, 12):
+				draw_line(Vector2(x, level), Vector2(x + 12, level + 10), Color("d7a958", frame), 1.5)
+				draw_line(Vector2(x + 12, level), Vector2(x, level + 10), Color("a48351", frame), 1.5)
+		draw_line(Vector2(9, y), Vector2(width - 9, y), Color("3c3934", frame), 5)
+		draw_dashed_line(Vector2(9, y), Vector2(width - 9, y), Color("ffbf42", frame), 3, 5)
+		weld(self, Vector2(width * (0.5 + 0.37 * sin(t * 17)), maxf(roof, y)), t * BUILD_SECONDS)
 		return
 	if id == "radar" or id == "spy_satellite":
 		_dish()
@@ -138,11 +206,27 @@ func _draw() -> void:
 		draw_set_transform(Vector2.ZERO)
 	elif id == "barracks":
 		_door(BARRACKS_DOOR)
+		_draw_flag(Vector2(20,37))
 	if damage_stage > 0: _draw_damage()
 	if site.is_repairing:
 		var t: float = site.world_ref.elapsed_time
-		weld(self, Vector2(width * (0.5 + 0.30 * sin(3.3 * t)), 58 + 20 * sin(5.1 * t)), t)
-	if not powered: return
+		var x := width * (0.26 if damage_stage < 2 else 0.66)
+		for i in 3:
+			var p := Vector2(x,46 + i * 15)
+			draw_rect(Rect2(p,Vector2(18,15)),Color("463d31"),false,2)
+			draw_line(p,p + Vector2(18,15),Color("ba945b"),1.5)
+			draw_line(p + Vector2(18,0),p + Vector2(0,15),Color("ccac6a"),1.5)
+		weld(self, Vector2(x + 9 + 8 * sin(3.3 * t), 63 + 17 * sin(5.1 * t)), t)
+	if not lit: return
+	if site.team != GameData.Team.NEUTRAL and site.world_ref.fx._sky() == site.world_ref.weather.NIGHT and damage_stage < 3 and site.world_ref.fog_of_war.is_world_visible(site.position):
+		if id in WINDOWS:
+			var window: Vector2 = WINDOWS[id]
+			draw_texture_rect(SpriteAtlas.ground_shadow, Rect2(window - Vector2(21,12), Vector2(42,24)), false, Color("ffc1577c"))
+			for i in range(-2, 3):
+				draw_rect(Rect2(window + Vector2(i * 5, i * 0.9), Vector2(3.4, 3.8)), Color("ffe4a2"))
+		if id in ["guard_post", "sentry_gun", "radar", "outpost", "pillbox"]:
+			var aim := Vector2.from_angle(1.57 + sin(clock * 0.76) * 1.36)
+			ProjectileFX.FXRenderer.light_cone(self, Vector2(width * 0.5, 42), aim, 165, Color("fff8cc85"))
 	if id in LIGHTS:
 		_glow(LIGHTS[id], Color("ff972b") if not id in ["sensor", "chronosphere", "weather_controller", "shroud_generator"] else WELD, 1.6 + sin(clock * 4.6))
 	match id:
@@ -155,17 +239,24 @@ func _draw() -> void:
 						var axis := Vector2.from_angle(clock * 5.0 + blade * PI / 3.0) * Vector2(7, 2.7)
 						draw_line(vent - axis, vent + axis, Color("9da8b5"), 1.4)
 					draw_circle(vent, 1.8, Color("333c46"))
-				for j in 3:
-					var t := fposmod(clock * 0.81 + i * 0.48 + j / 3.0, 1.0)
-					var size := Vector2.ONE * (19 + 30 * t) * (1.4 if nuclear else 1.0)
-					var center := vent + Vector2(13 * t * t, -31 * t)
-					draw_texture_rect_region(ProjectileFX.NAVAL_FX, Rect2(center - size * 0.5, size), Rect2(320 + j * 160, 800, 160, 160), Color(0.88, 0.93, 0.99, 0.64 * sin(t * PI)))
+				var count := 5 if nuclear else 3
+				for j in count:
+					var t := fposmod(clock * (0.46 if nuclear else 0.81) + i * 0.48 + float(j) / count, 1.0)
+					var pulse := 0.77 + 0.19 * sin(clock * 2 + i) if nuclear else smoothstep(-0.6,0.5,sin(clock * 2.6 + i * 3))
+					var size := Vector2.ONE * (19 + 30 * t) * (1.48 if nuclear else 1.0)
+					var center := vent + Vector2((18 + 6 * sin(clock + j)) * t * t, (-53 if nuclear else -31) * t)
+					draw_texture_rect_region(ProjectileFX.NAVAL_FX, Rect2(center - size * 0.5, size), Rect2(320 + j * 160, 800, 160, 160), Color(0.88, 0.93, 0.99, 0.68 * pulse * sin(t * PI)))
 		"refinery":
 			_glow(Vector2(104, 50), Color("ff8e19"), 5.0 + 1.4 * sin(15 * clock))
+			var hatch := sin(PI * _unloading / Unit.UNLOAD_SECONDS)
+			draw_line(Vector2(117,57),Vector2(128,68),Color("312d27"),6)
+			draw_rect(Rect2(123,67,14,3 + 8 * hatch),Color("211e1a"))
+			draw_dashed_line(Vector2(123,69),Vector2(137,69),Color("ffd56d"),2,3)
 			for i in 4:
-				var t := fposmod(clock * 0.48 + i * 0.25, 1.0)
+				var t := fposmod((clock + _coast) * 0.48 + i * 0.25, 1.0)
 				var p := Vector2(128, 68).lerp(Vector2(117, 57), t)
-				draw_line(p, p + Vector2(3, -2), Color("e2ae54"), 1.6)
+				draw_line(p, p + Vector2(3, -2), Color("9e9787"), 1.6)
+				if _unloading > 0: draw_circle(p + Vector2(1,-2),2,Color("ffd365"))
 			for x in [113, 126]: _glow(Vector2(x, 7), Color("ff6536"), 1.5 + 0.7 * sin(clock * 5.0))
 		"prism_tower", "tesla_coil":
 			var charge := 1.0 - clampf(site._fire_cd / site.def_data.weapon.cooldown, 0, 1)
@@ -180,8 +271,18 @@ func _draw() -> void:
 				draw_polyline(PackedVector2Array([Vector2(84, 66), joint, end]), Color("efac39"), 2.5)
 				weld(self, end, clock)
 
+func _draw_flag(pole: Vector2) -> void:
+	draw_line(pole, pole + Vector2.UP * 34, Color("383531"), 2)
+	var time := site.world_ref.elapsed_time
+	for i in 9:
+		var wave := sin(time * 4 - i * 0.77)
+		var p := pole + Vector2(i * 2, -33 + wave * i * 0.23)
+		draw_line(p,p + Vector2.DOWN * 10,site.get_team_color().darkened(0.19 + 0.18 * wave),2.3)
+
 func _door(rect: Rect2) -> void:
 	var open := smoothstep(0, 0.22, door_time) * (1.0 - smoothstep(0.64, 0.8, door_time))
+	var welding := site.entity_id == "war_factory" and site.producing and powered and door_time <= 0
+	if welding: open = 0.68
 	# Keep the gantry, guide rails and vehicle in the source artwork visible.
 	if open > 0: draw_rect(rect, Color("10172077"))
 	var shutter := Rect2(rect.position, rect.size * Vector2(1, 1 - open))
@@ -194,22 +295,27 @@ func _door(rect: Rect2) -> void:
 		draw_line(Vector2(rect.position.x, shutter.end.y), shutter.end, Color("e3b655"), 1.4)
 		for i in range(1, int(rect.size.x), 4):
 			draw_line(Vector2(rect.position.x+i, shutter.end.y+0.6), Vector2(rect.position.x+i+1, shutter.end.y-0.6), Color("161821"), 1.7)
-	if site.producing and powered and open <= 0.0:
-		var joint := rect.position + Vector2(5.0 + (rect.size.x - 10.0) * (0.5 + 0.5 * sin(clock * 3.0)), -4)
-		draw_line(rect.position - Vector2(0, 5), joint, Color("efb24c"), 2.5)
-		draw_rect(Rect2(joint - Vector2(3, 3), Vector2(6, 6)), Color("374054"))
-		if sin(clock * 12.0) > -0.45: weld(self, joint + Vector2.DOWN * 3, clock)
+	if welding:
+		var joint := rect.position + Vector2(11 + 5 * sin(clock * 3),12)
+		var tip := rect.position + Vector2(26 + 9 * sin(clock * 3),22 + 3 * cos(clock * 5))
+		var arm := PackedVector2Array([rect.position + Vector2(2,24),joint,tip])
+		draw_polyline(arm,Color("211e1b"),6)
+		draw_polyline(arm,Color("e69c37"),3)
+		draw_circle(joint,3,Color("64696d"))
+		if sin(clock * 12.0) > -0.45: weld(self, tip, clock)
 	if powered: _glow(rect.position - Vector2(0, 2), Color("65ff99") if door_time > 0 else Color("ff9c39"), 1.6)
 
 func _dish() -> void:
 	var hub := Vector2(55, 25)
-	var yaw := clock * 1.25
+	var yaw := (clock + _coast) * 1.25
+	var pitch := 0.75 + 0.24 * sin((clock + _coast) * 0.78)
 	var axis := Vector2(cos(yaw), sin(yaw) * 0.65)
-	var rim := hub + axis * 7
+	var facing := axis * cos(pitch) + Vector2.UP * sin(pitch)
+	var rim := hub + facing * 7
 	draw_line(Vector2(52, 49), hub, Color("413e3b"), 10)
 	draw_line(Vector2(50, 49), hub, Color("a49f94"), 3)
 	var across := Vector2(-sin(yaw), cos(yaw) * 0.65) * 24
-	var up := (axis * 0.77 + Vector2.DOWN * 0.58) * 24
+	var up := (axis * sin(pitch) + Vector2.DOWN * cos(pitch)) * 24
 	var edge := PackedVector2Array()
 	for i in 24:
 		var a := TAU * i / 24
@@ -228,7 +334,7 @@ func _dish() -> void:
 		draw_line(hub.lerp(a, 0.63), hub.lerp(b, 0.63), Color("665e5366"), 0.8)
 		if i % 3 == 0: draw_line(hub, a, Color("665e5399"), 1)
 	if front:
-		var tip := hub + axis * 21 + Vector2.UP * 12
+		var tip := hub + facing * 25
 		draw_line(hub, tip, Color("483f34"), 2.8)
 		draw_line(edge[5], tip, Color("716859"), 1)
 		if powered: _glow(tip, Color("ffac39"), 1.7)
