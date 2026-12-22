@@ -307,12 +307,17 @@ func verify_routes() -> void:
 		var cell := Vector2i(15 + i % 6, 48 + i / 6)
 		squad.append(world.spawn_unit(0, "gi" if i % 2 else "grizzly_tank", map.cell_to_world(cell)))
 	world._formation_order(squad, map.cell_to_world(Vector2i(30, 65)), Unit.OrderMode.MOVE, false)
+	var destinations := {}
+	for u in squad: destinations[u] = u.target_pos
 	var crossed := {}
+	var arrived := {}
 	for tick in 550:
 		for u in squad:
 			u._physics_process(0.05)
 			if map.world_to_cell(u.position) in bridge.cells: crossed[u] = true
-	check(crossed.size() == squad.size() and squad.all(func(u): return u.order_mode == Unit.OrderMode.IDLE and u.position.distance_to(u.target_pos) < 32), "Mixed formation crossed bridge and arrived (%d/36)" % crossed.size())
+			# A unit can yield its slot to a passing teammate after arriving.
+			if u.position.distance_to(destinations[u]) < 2: arrived[u] = true
+	check(crossed.size() == squad.size() and arrived.size() == squad.size() and squad.all(func(u): return u.order_mode == Unit.OrderMode.GUARD and u.idle_at_post()), "Mixed formation crossed bridge, reached assigned slots and resumed guard (%d/36)" % arrived.size())
 	check(index_valid(), "Cross-cell movement maintains spatial index")
 	var runner := squad[0]
 	runner.position = map.cell_to_world(Vector2i(18, 51))
@@ -329,7 +334,7 @@ func verify_routes() -> void:
 	check(runner.order_mode == Unit.OrderMode.MOVE and runner.path.is_empty() and runner.position.distance_to(goal) > 150, "Blocked order waits after bridge destruction")
 	map.repair_bridge(bridge.id)
 	for tick in 350: runner._physics_process(0.05)
-	check(runner.order_mode == Unit.OrderMode.IDLE and runner.position.distance_to(goal) < 12, "Bridge repair resumes original route")
+	check(runner.order_mode == Unit.OrderMode.GUARD and runner.position.distance_to(goal) < 12, "Bridge repair resumes original route")
 	runner.position = map.cell_to_world(Vector2i(11, 19))
 	goal = map.cell_to_world(Vector2i(23, 19))
 	runner.order_move(goal)

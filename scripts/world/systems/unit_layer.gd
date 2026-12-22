@@ -80,7 +80,7 @@ func reserve(point: Vector2, width: float, veteran: bool, badge := 0.0) -> Vecto
 	var start := roundi(point.y / 8.0)
 	for step in 17:
 		var row := start + (step / 2 if step % 2 == 0 else -(step + 1) / 2)
-		var first := row - (2 if veteran or badge > 0 else 0)
+		var first := row - (3 if veteran else (2 if badge > 0 else 0))
 		var free := true
 		for y in range(first, row + 1):
 			for x in range(x0, x1 + 1):
@@ -115,6 +115,7 @@ func _health(unit: Unit, priority: bool, group: String) -> void:
 	var bounds := unit.get_selection_rect()
 	var width := unit._visual_width * 0.72 if unit._is_fleet else bounds.size.x
 	width = maxf(20.0, width) if priority else clampf(width, 13.0, 18.0)
+	if unit.vet_rank > 0: width = maxf(width, unit.rank_width())
 	var show_bar := priority or unit.needs_health_bar()
 	if not show_bar: width = 7.0
 	var anchor := Vector2(bounds.get_center().x, bounds.position.y - 8.0)

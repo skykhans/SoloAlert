@@ -679,7 +679,7 @@ func _suppress_infantry(center: Vector2, team: int, reach: float) -> void:
 		if not u.is_alive or not u.is_infantry or u.is_air or u.deployed or u.entity_id == "guard_dog" or world_ref.allied(team, u.team): continue
 		if u.position.distance_squared_to(center) > reach * reach: continue
 		u._prone = 1.45
-		if u.order_mode != Unit.OrderMode.IDLE or not u.orders.is_empty() or u.selected: continue
+		if not u.idle_at_post() or not u.orders.is_empty() or u.selected: continue
 		var here: Vector2i = u._map.world_to_cell(u.position)
 		for offset: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN, Vector2i.ONE, -Vector2i.ONE, Vector2i(-1,1), Vector2i(1,-1)]:
 			var cell: Vector2i = here + offset

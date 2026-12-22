@@ -327,9 +327,6 @@ msgstr "敌 %d · %s  %s"
 msgid "HUD_MUTE"
 msgstr "静音"
 
-msgid "HUD_NO_SLOT"
-msgstr "没有空闲机位"
-
 msgid "HUD_OFFLINE"
 msgstr "断电"
 
@@ -341,9 +338,6 @@ msgstr "左键放置建筑"
 
 msgid "HUD_POWER_HINT"
 msgstr "用电 / 发电  ·  指针标示用电，亮格标示发电"
-
-msgid "HUD_QUEUE_FULL"
-msgstr "生产队列已满"
 
 msgid "HUD_READY"
 msgstr "就绪"

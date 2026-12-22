@@ -163,7 +163,6 @@ static func get_building_def(id: String) -> Dictionary:
 static func get_unit_def(id: String) -> Dictionary:
 	return UNITS.get(id, {})
 
-const QUEUE_CAPACITY := 12
 const STRUCTURE_TRACKS := ["building", "defense"]
 const UNIT_TRACKS := ["infantry", "vehicle", "air", "naval"]
 const TRACKS := STRUCTURE_TRACKS + UNIT_TRACKS

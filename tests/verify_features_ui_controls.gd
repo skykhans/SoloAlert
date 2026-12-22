@@ -686,7 +686,7 @@ func verify_vehicle_groups() -> void:
 	press_key(KEY_Q)
 	check(not hud._vehicle_groups.visible, "Group row hidden outside R")
 	press_key(KEY_R)
-	check(air.button_pressed and not air.disabled and air.text == "空军 · 4" and sea.text == "海军 · 1" and w.get_active_queue_entry(0, "naval").progress > 0, "Group counts and progress survive tab switches and full airfield")
+	check(air.button_pressed and not air.disabled and air.text == "空军 · 5" and sea.text == "海军 · 1" and w.get_active_queue_entry(0, "naval").progress > 0, "Group counts and progress survive tab switches with more orders than pads")
 	mouse_at_pixel(fighter, MOUSE_BUTTON_RIGHT, Vector2.ZERO, true)
 	check(w.get_queue_size(0, "air") == 1 and w.get_active_queue_entry(0, "air").paused, "Batch cancel pauses the active plane")
 	mouse_at_pixel(fighter, MOUSE_BUTTON_RIGHT)
@@ -1005,9 +1005,9 @@ func verify_sidebar() -> void:
 	w.enqueue_item(0, "gi", true)
 	w.enqueue_item(0, "gi", true)
 	w.enqueue_item(0, "gi", true)
-	check(w.get_queue_size(0, "infantry") == 12 and not w.enqueue_item(0, "gi", true), "Bulk production respects remaining queue capacity")
+	check(w.get_queue_size(0, "infantry") == 16 and w.enqueue_item(0, "gi", true) and w.get_item_queue_count(0, "gi") == 20, "Mixed infantry batches append without truncation")
 	w.place_building(0, "airfield", Vector2i(18, 62), true)
-	check(w.enqueue_item(0, "wing", true) and w.get_item_queue_count(0, "wing") == GameData.AIR_SLOTS and not w.enqueue_item(0, "wing", true), "Batch cannot reserve more than available aircraft slots")
+	check(w.enqueue_item(0, "wing", true) and w.enqueue_item(0, "wing", true) and w.get_item_queue_count(0, "wing") == 10, "Air orders can exceed available pads")
 
 	w.enqueue_item(0, "power_plant")
 	w.team_state[0].credits = 37

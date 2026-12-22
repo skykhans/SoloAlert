@@ -296,7 +296,6 @@ static func draw_cameo_overlay(ov: Control, st: Dictionary) -> void:
 			ov.draw_polygon(pts, PackedColorArray([shade_col]))
 	var accent := Color.GOLD if st.paused else Color.SKY_BLUE
 	ov.draw_rect(Rect2(1, 1, s.x - 2, s.y - 2), accent, false, 1.5)
-	ov.draw_rect(Rect2(1, s.y - 4, (s.x - 2) * prog, 3), accent)
 
 static func vehicle_group_hint(w: BattleWorld, track: String) -> String:
 	if track == "naval":
@@ -375,7 +374,14 @@ static func refresh_slots(hud: BattleHUD) -> void:
 	if roster != hud._pages[hud.active_tab].roster:
 		rebuild_grid_slots(hud, roster)
 
-	var ready_b: String = w.get_ready_building(t, "defense" if hud.active_tab == "defense" else "building")
+	if hud._item_slots.is_empty(): return
+	var track := w.get_track_for_item(hud._item_slots[0].id)
+	var ready_b := w.get_ready_building(t, track)
+	var active_entry := w.get_active_queue_entry(t, track)
+	var counts := {}
+	if not ready_b.is_empty(): counts[ready_b] = 1
+	for entry in w.get_queue(t, track):
+		counts[entry.id] = counts.get(entry.id, 0) + 1
 	var stolen: Array = w.team_state[t].stolen_plans
 	var sites: Array = w.team_state[t].training_sites
 	for slot in hud._item_slots:
@@ -384,9 +390,7 @@ static func refresh_slots(hud: BattleHUD) -> void:
 		var badge: Label = slot["badge"]
 		var ov: Control = slot["overlay"]
 		var unlocked: bool = w.can_queue_item(t, item_id)
-		var q_cnt: int = w.get_item_queue_count(t, item_id)
-		var track: String = w.get_track_for_item(item_id)
-		var active_entry: Dictionary = w.get_active_queue_entry(t, track)
+		var q_cnt: int = counts.get(item_id, 0)
 
 		var prev_ready: bool = bool(slot["ready"])
 		var prev_active: bool = bool(slot["active"])
@@ -413,6 +417,7 @@ static func refresh_slots(hud: BattleHUD) -> void:
 			slot["progress"] = frac
 			slot["paused"] = bool(active_entry["paused"])
 			if slot.paused: badge.text = hud.tr("HUD_PAUSE")
+			elif w.air_slots_full(t, item_id): badge.text = hud.tr("BUILD_SLOT_FULL") + " ×%d" % q_cnt
 			elif frac >= 1.0: badge.text = hud.tr("BUILD_DEPARTURE")
 			elif w.get_credits(t) == 0: badge.text = hud.tr("BUILD_FUNDS")
 			elif hud._pow_prod < hud._pow_cons: badge.text = hud.tr("BUILD_POWER_LOW")
@@ -428,7 +433,7 @@ static func refresh_slots(hud: BattleHUD) -> void:
 				badge.text = hud.tr("BUILD_BLUEPRINT")
 			elif q_cnt == 0 and GameData.producer_for(slot.def) in sites and slot.def.has("weapon"):
 				badge.text = hud.tr("BUILD_VETERAN")
-			if q_cnt == 0 and w.air_slots_full(t, item_id):
+			if not locked and q_cnt == 0 and w.air_slots_full(t, item_id):
 				badge.text = hud.tr("BUILD_SLOT_FULL")
 		if slot.ready or slot.ready != prev_ready or slot.active != prev_active or slot.paused != prev_paused or slot.progress != prev_prog:
 			ov.queue_redraw()

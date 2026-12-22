@@ -231,7 +231,7 @@ func verify_field_art() -> void:
 	var layer := w.unit_layer
 	var high := layer.reserve(center, 32, true)
 	var low := layer.reserve(center, 32, true)
-	check(absf(high.y - low.y) >= 24, "Veteran pips and dense health bars occupy separate rows")
+	check(absf(high.y - low.y) >= 32, "Veteran badges and dense health bars occupy separate rows")
 	for x in range(-10,11):
 		for y in range(4,12): map.set_tile(FIELD + Vector2i(x,y), GameData.TileType.WATER)
 	var shore := FIELD + Vector2i(0, 2)

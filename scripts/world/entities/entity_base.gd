@@ -5,6 +5,10 @@ extends Node2D
 signal died(entity: EntityBase, killer_team: int)
 
 const Logistics := preload("res://scripts/world/entities/logistics.gd")
+const _STAR_OFFSETS: PackedVector2Array = [
+	Vector2(0.0, -5.0), Vector2(1.352, -1.861), Vector2(4.755, -1.545), Vector2(2.187, 0.711), Vector2(2.939, 4.045),
+	Vector2(0.0, 2.3), Vector2(-2.939, 4.045), Vector2(-2.187, 0.711), Vector2(-4.755, -1.545), Vector2(-1.352, -1.861),
+]
 var passengers: Array = []
 var capacity := 0
 var entity_id: String = ""
@@ -346,6 +350,9 @@ func _draw_selection_and_hp(half_size: Vector2, bar_width: float) -> void:
 			var filled: bool = i < passengers.size()
 			draw_rect(Rect2(pip_pos - Vector2(2.0, 2.0), Vector2(4.0, 4.0)), Color(0.18, 0.96, 0.55) if filled else Color(0.22, 0.30, 0.38, 0.75), filled)
 
+func rank_width() -> float:
+	return 16.0 if vet_rank == 1 else 38.0
+
 func draw_health(layer: Node2D, anchor: Vector2, bw: float, highlighted: bool) -> void:
 	var ratio := get_hp_ratio()
 	var bx := anchor.x - bw * 0.5
@@ -366,10 +373,14 @@ func draw_health(layer: Node2D, anchor: Vector2, bw: float, highlighted: bool) -
 			layer.draw_rect(Rect2(bx + roundf(bw * i / segments), by, 1, bh), Color(0, 0, 0, 0.55))
 
 	if vet_rank > 0:
-		var star_count: int = 1 if vet_rank == 1 else 3
-		var star_col := Color(1.0, 0.88, 0.22) if vet_rank == 1 else Color(1.0, 0.48, 0.16)
-		for i in range(star_count):
-			var sx: float = bx + 3.0 + float(i) * 6.0
-			var sy: float = by - 10.0
-			layer.draw_circle(Vector2(sx, sy), 2.3, Color(0.08, 0.06, 0.02))
-			layer.draw_circle(Vector2(sx, sy), 1.6, star_col)
+		var center := anchor - Vector2(0, 9.0 / RTSCamera.DEPTH)
+		var size := Vector2(rank_width(), 14.0 / RTSCamera.DEPTH)
+		var plate := Rect2(center - size * 0.5, size)
+		layer.draw_rect(plate.grow(1.0), Color("090d14"))
+		layer.draw_rect(plate, Color("132a46") if vet_rank == 1 else Color("831f19"))
+		layer.draw_rect(plate, Color("ffcf48"), false, 1.0)
+		var star := Transform2D(0.0, Vector2(1.1, 1.1 / RTSCamera.DEPTH), 0.0, center + Vector2.DOWN * 0.5)
+		if vet_rank >= 2: star.origin.x -= 11.0
+		for i in (1 if vet_rank == 1 else 3):
+			layer.draw_colored_polygon(star * _STAR_OFFSETS, Color("ffea68"))
+			star.origin.x += 11.0

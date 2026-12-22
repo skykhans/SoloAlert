@@ -71,6 +71,21 @@ static func attack_selected(u: Unit, w: Dictionary, delta: float) -> bool:
 	else:
 		return u._follow_route(tpos, delta, true)
 
+static func respond_to_attack(u: Unit, attacker: EntityBase) -> void:
+	if u.order_mode not in [Unit.OrderMode.IDLE, Unit.OrderMode.GUARD] or not u.orders.is_empty(): return
+	if not u._aw_valid or u.stance == Unit.Stance.SILENT or not u.is_alive or u.hp <= 0: return
+	if is_instance_valid(u.target_entity) and (u.target_entity is Unit or u.target_entity._has_weapon): return
+	u._scan_timer = 0.0
+	if u.priority != 0 or u.stance == Unit.Stance.HOLD or u.deployed or u.can_harvest: return
+	if not u.can_target(attacker) or attacker.incoming_damage >= attacker.hp: return
+	var weapon := u.get_active_weapon(attacker)
+	if weapon.is_empty() or not u.has_firing_line(attacker, weapon): return
+	var post := u.target_pos if u.order_mode == Unit.OrderMode.GUARD else u.position
+	var reach := u.field_range(weapon.range) + (attacker.radius if attacker.is_building() else 0.0)
+	if post.distance_squared_to(attacker.position) > (reach + u.guard_leash()) ** 2: return
+	u.target_entity = attacker
+	u._repath_timer = 0.0
+
 static func acquire_enemy(u: Unit, w: Dictionary) -> void:
 	var target := u.target_entity
 	if target != null:
@@ -103,12 +118,12 @@ static func acquire_enemy(u: Unit, w: Dictionary) -> void:
 			u.target_entity = null
 			u._scan_timer = 0.0
 	if u.target_entity == null and u._scan_timer <= 0.0:
-		u._scan_timer = u._scan_interval * (1.4 if u.order_mode == Unit.OrderMode.IDLE and not u.selected else 1.0)
+		u._scan_timer = u._scan_interval
 		var scan_r := u.field_range(maxf(u._aw_range, u._aa_range)) if u.order_mode == Unit.OrderMode.IDLE or u.order_mode == Unit.OrderMode.MOVE or u.order_mode == Unit.OrderMode.FOLLOW else u.guard_radius()
 		if u.maneuver.has("area"):
 			var area: Rect2 = u.maneuver.area
 			scan_r = maxf(scan_r, u.position.distance_to(area.get_center()) + area.size.length() * 0.5)
-		u.target_entity = u.world_ref.find_best_target(u.position, scan_r, u.team, false, w, u)
+		u.target_entity = u.world_ref.find_best_target(u.position, scan_r, u.team, u.order_mode == Unit.OrderMode.GUARD, w, u)
 		u.focus_armor = ""
 		if u.target_entity != null: u._repath_timer = 0.0
 
@@ -135,14 +150,13 @@ static func engage_enemy(u: Unit, w: Dictionary, delta: float) -> bool:
 		if u.order_mode == Unit.OrderMode.MOVE: return UnitMovement.advance_route(u, delta)
 		return false
 	else:
-		var leash := 288.0 if u.stance == Unit.Stance.AGGRESSIVE else 160.0
-		var post_distance := u.position.distance_squared_to(u.target_pos)
-		var returning_to_post := u._path_goal == u.target_pos and post_distance > 144.0 and u.path_idx < u.path.size()
-		var can_pursue := u.order_mode != Unit.OrderMode.GUARD or (not returning_to_post and post_distance < leash * leash)
-		var close_attack := u.order_mode != Unit.OrderMode.IDLE and (u._is_guard_dog or u._is_squid) and d2 <= float(u.sight_range * GameData.TILE_SIZE) * float(u.sight_range * GameData.TILE_SIZE)
-		var adv_r := maxf(eff_r + 120.0, u.guard_radius()) if u.stance == Unit.Stance.AGGRESSIVE else eff_r + 120.0
-		var advancing := (u.order_mode == Unit.OrderMode.ATTACK_MOVE or u.order_mode == Unit.OrderMode.PATROL or u.order_mode == Unit.OrderMode.GUARD) and d2 <= adv_r * adv_r
-		if can_pursue and (close_attack or advancing or u.maneuver.has("area")):
+		if u.order_mode == Unit.OrderMode.GUARD:
+			var leash := u.guard_leash()
+			var post_distance := u.position.distance_squared_to(u.target_pos)
+			var returning_to_post := u._path_goal == u.target_pos and post_distance > 144.0 and u.path_idx < u.path.size()
+			if not u.deployed and not returning_to_post and post_distance < leash * leash and u.target_pos.distance_squared_to(tpos) <= (eff_r + leash) ** 2:
+				return u._follow_route(tpos, delta, true)
+		elif u.order_mode in [Unit.OrderMode.ATTACK_MOVE, Unit.OrderMode.PATROL] and (u.maneuver.has("area") or d2 <= maxf(eff_r + 120.0, u.guard_radius()) ** 2):
 			return u._follow_route(tpos, delta, true)
 		u.target_entity = null
 	return UnitMovement.advance_route(u, delta)

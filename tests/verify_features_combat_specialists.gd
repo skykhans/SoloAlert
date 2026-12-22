@@ -1,6 +1,7 @@
 extends "res://tests/lib/feature_test_base.gd"
 
 func run_suite() -> void:
+	verify_auto_defense()
 	verify_stances()
 	verify_orders()
 	verify_combat_orders()
@@ -54,6 +55,48 @@ func verify_elite_healing() -> void:
 	host.infest_with(drone)
 	host._advance_status(0.5)
 	check(is_equal_approx(host.parasite_hp, 10 + drone.max_hp * 0.01), "Elite terror drones regenerate while attached")
+
+func verify_auto_defense() -> void:
+	main._start_match({"map_id":"ore_valley", "seed":2026, "troops":0, "fog_enabled":false})
+	var map := w.battle_map
+	for x in range(20, 46):
+		for y in range(32, 46): map.set_tile(Vector2i(x, y), GameData.TileType.GRASS)
+	var post := map.cell_to_world(Vector2i(26, 40)) + Vector2(14, 0)
+	var soldier := w.spawn_unit(0, "gi", post - Vector2(96, 0))
+	soldier.order_move(post)
+	for tick in 50: soldier._physics_process(0.05)
+	var enemy := w.spawn_unit(1, "conscript", post + Vector2(192, 0))
+	for tick in 35:
+		soldier._physics_process(0.05)
+		if soldier._fire_cd > 0: break
+	check(soldier.target_entity == enemy and soldier.position.x > post.x + 32 and soldier._fire_cd > 0, "Fresh infantry closes the gap and fires after reaching the rally point")
+	w._remove_entity(enemy)
+	for tick in 45: soldier._physics_process(0.05)
+	check(soldier.target_entity == null and soldier.position.distance_to(post) < 12, "The defender returns to the rally point after combat")
+	var factory := w.place_building(0, "barracks", Vector2i(29, 39), true)
+	var tank := w.spawn_unit(0, "grizzly_tank", post + Vector2(0, 32))
+	var raider := w.spawn_unit(1, "rhino_tank", post + Vector2(320, 32))
+	tank._physics_process(0.05)
+	check(tank.target_entity == null, "A distant contact alone does not draw the garrison out")
+	soldier.order_stop()
+	var silent := w.spawn_unit(0, "ifv", post + Vector2(128, 64))
+	silent.order_stop(Unit.Stance.SILENT)
+	var runner := w.spawn_unit(0, "tanya", post + Vector2(96, 64))
+	runner.order_move(post - Vector2(96, 0))
+	factory.take_damage(10, "cannon", 1, raider)
+	for tick in 55:
+		tank._physics_process(0.05)
+		soldier._physics_process(0.05)
+		silent._physics_process(0.05)
+		runner._physics_process(0.05)
+		if tank._fire_cd > 0: break
+	check(tank.target_entity == raider and tank._fire_cd > 0, "Nearby armor reacts to a building being hit outside normal guard range")
+	check(soldier.position.distance_to(post) < 12 and soldier.target_entity == null and silent.target_entity == null and silent._fire_cd == 0, "Relief does not override stop or hold fire")
+	check(runner.position.x < post.x + 96 and runner.target_entity == null, "A retreating unit follows the move order through an alarm")
+	var restored := w.save_match() and w.load_match()
+	var stances := {}
+	for u in w.get_team_units(0): stances[u.entity_id] = u.stance
+	check(restored and stances.gi == Unit.Stance.HOLD and stances.ifv == Unit.Stance.SILENT and stances.grizzly_tank == Unit.Stance.GUARD, "Stop, hold fire and guard survive a reload")
 
 func verify_stances() -> void:
 	main._start_match({"map_id":"ore_valley", "seed":2026, "troops":0, "fog_enabled":false})
@@ -138,7 +181,7 @@ func verify_orders() -> void:
 	check(runner.target_pos == start and runner.position.distance_to(dest) < 30, "Patrol reverses at destination")
 	runner.issue(Unit.OrderMode.MOVE, dest, true)
 	for i in 240: runner._physics_process(0.05)
-	check(runner.order_mode == Unit.OrderMode.IDLE and runner.orders.is_empty() and runner.position.distance_to(dest) < 30, "Queued movement executes after patrol leg")
+	check(runner.order_mode == Unit.OrderMode.GUARD and runner.orders.is_empty() and runner.position.distance_to(dest) < 30 and runner.target_pos == runner.position, "Queued movement executes after patrol leg and establishes a new guard post")
 	var leader := w.spawn_unit(0, "gi", start)
 	runner.issue(Unit.OrderMode.FOLLOW, leader)
 	for i in 100: runner._physics_process(0.05)

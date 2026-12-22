@@ -79,6 +79,7 @@ func plan_buildings() -> void:
 		return
 	if _plan_power(credits): return
 	if _plan_core_tech(yard, credits): return
+	if w.get_queue_size(t, "defense") > 0 or not w.get_ready_building(t, "defense").is_empty(): return
 	if _specialize(yard, credits): return
 	if _plan_defenses_and_tech(yard, credits): return
 	_plan_late_buildings(yard, credits)

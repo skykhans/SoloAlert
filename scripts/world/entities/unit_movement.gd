@@ -31,7 +31,7 @@ static func request_path(u: Unit, dest: Vector2) -> void:
 	# A fresh order should not pull a moving unit back to the center of its cell.
 	if u.path.size() > 1 and u._map.world_to_cell(u.position) == u._map.world_to_cell(u.path[0]):
 		u.path_idx = 1
-	if dest == u.target_pos and u.order_mode in [Unit.OrderMode.MOVE, Unit.OrderMode.ATTACK_MOVE, Unit.OrderMode.PATROL] \
+	if dest == u.target_pos and u.order_mode in [Unit.OrderMode.MOVE, Unit.OrderMode.ATTACK_MOVE, Unit.OrderMode.PATROL, Unit.OrderMode.GUARD] \
 			and u._map.world_to_cell(u.path[-1]) == u._map.world_to_cell(dest):
 		u.path[-1] = dest
 		if not u.maneuver.has("via") and not u.uses_water_paths() and u.path_idx < u.path.size() - 1 and u._map.can_straighten_path(u.position, u.path):

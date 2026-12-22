@@ -346,6 +346,8 @@ func setup(u_id: String, u_team: int, u_faction: String, spawn_pos: Vector2, wor
 	UnitVisuals.build_sprites(self, world)
 	if can_harvest:
 		order_mode = OrderMode.HARVEST
+	elif team == GameData.Team.PLAYER and _aw_valid and not _is_wing and not _aw_is_detonate:
+		stance = Stance.GUARD
 
 func is_repair_vehicle() -> bool:
 	return entity_id == "ifv" and not passengers.is_empty() and passengers[0].id == "engineer"
@@ -592,10 +594,17 @@ func _clear_current_order() -> void:
 	target_bridge_id = -1
 	order_mode = OrderMode.IDLE
 
+func guard_leash() -> float:
+	return (9.0 if stance == Stance.AGGRESSIVE else 5.0) * GameData.TILE_SIZE
+
 func guard_radius() -> float:
 	var reach := field_range(maxf(_aw_range, _aa_range))
-	if stance == Stance.AGGRESSIVE: return maxf(reach + 144.0, field_sight() * GameData.TILE_SIZE)
-	return field_sight() * GameData.TILE_SIZE if _is_guard_dog else reach + 65.0
+	if deployed: return reach
+	var advance := (6.0 if stance == Stance.AGGRESSIVE else 3.0) * GameData.TILE_SIZE
+	return clampf(field_sight() * GameData.TILE_SIZE, reach + advance, reach + guard_leash())
+
+func idle_at_post() -> bool:
+	return order_mode == OrderMode.IDLE or (order_mode == OrderMode.GUARD and target_entity == null and position.distance_squared_to(target_pos) <= 144.0)
 
 func order_guard(next_stance := Stance.GUARD) -> void:
 	order_stop(next_stance)

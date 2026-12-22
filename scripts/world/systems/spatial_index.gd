@@ -252,7 +252,7 @@ func compute_separation_force(u: Unit, forward := Vector2.ZERO) -> Vector2:
 				var d2 := offset.length_squared()
 				if d2 >= check_r * check_r:
 					continue
-				if forward != Vector2.ZERO and other.team == u.team and other.order_mode == Unit.OrderMode.IDLE:
+				if forward != Vector2.ZERO and other.team == u.team and other.idle_at_post():
 					UnitMovement.yield_lane(other, forward, -offset)
 				if d2 <= 0.01:
 					force.x += 1.0 if u.get_instance_id() < other.get_instance_id() else -1.0

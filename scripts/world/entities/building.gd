@@ -46,11 +46,6 @@ var _build_flash := 0.0
 var _b_bucket: int = -1
 var _b_bucket_idx: int = -1
 
-const _STAR_OFFSETS: PackedVector2Array = [
-	Vector2(0.0, -5.0), Vector2(1.352, -1.861), Vector2(4.755, -1.545), Vector2(2.187, 0.711), Vector2(2.939, 4.045),
-	Vector2(0.0, 2.3), Vector2(-2.939, 4.045), Vector2(-2.187, 0.711), Vector2(-4.755, -1.545), Vector2(-1.352, -1.861),
-]
-
 func is_building() -> bool:
 	return true
 

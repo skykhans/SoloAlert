@@ -3,7 +3,7 @@ extends RefCounted
 const VERSION := 10
 const COMMON := ["passengers", "iron_curtain_timer", "chrono_slow_timer", "_fire_cd", "_turret_angle"]
 const STRUCTURE := COMMON + ["reinforce_group", "oil_timer", "_smoke_timer", "_build_flash", "_repair_credit"]
-const MOBILE := COMMON + ["priority", "maneuver", "stance", "offensive_start", "focus_armor", "_prone", "unsafe_ore", "avoid_until", "air_slot", "fuel", "landed", "returning", "is_air", "air_altitude", "z_index", "pace", "patrol_end", "target_ore_cell", "target_bridge_id", "_harvest_tick", "_unload_tick", "unload_since", "path", "path_idx",
+const MOBILE := COMMON + ["priority", "maneuver", "offensive_start", "focus_armor", "_prone", "unsafe_ore", "avoid_until", "air_slot", "fuel", "landed", "returning", "is_air", "air_altitude", "z_index", "pace", "patrol_end", "target_ore_cell", "target_bridge_id", "_harvest_tick", "_unload_tick", "unload_since", "path", "path_idx",
 	"_path_goal", "_repath_timer", "_blink_cd", "_scan_timer", "_cloak_idle_time", "cloaked", "_hull_angle", "_burst_delay",
 	"parasite_team", "parasite_faction", "parasite_hp", "parasite_rank", "parasite_xp", "_parasite_tick"]
 const WORLD := ["base_alerts", "rally_ping", "rally_seconds", "spectating", "formation_locked", "formation", "last_alert_pos", "alert_ping_timer", "_alert_notify_cd", "_low_power_warned", "_victory_timer", "_fog_timer"]
@@ -151,6 +151,7 @@ static func restore(world: Node, data: Dictionary) -> void:
 			e._wake_process()
 		if e.entity_id == "airstrip": e.drop_left = state.drop_left
 		if e.is_unit():
+			e.stance = state.get("stance", Unit.Stance.HOLD)
 			if state.has("boarding_since"): e.boarding_since = state.boarding_since
 			if state.has("service_since"): e.service_since = state.service_since
 			if state.has("controller"):

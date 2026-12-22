@@ -517,7 +517,7 @@ func can_queue_item(t: int, item_id: String) -> bool:
 	return production.can_queue_item(t, item_id)
 
 func air_slots_full(t: int, id: String) -> bool:
-	return id in GameData.FIGHTERS and has_building_type(t, GameData.UNITS[id].producer) and production.free_air_slots(t, id) <= 0
+	return id in GameData.FIGHTERS and count_unit_type(t, id) >= GameData.AIR_SLOTS * count_building_type(t, GameData.UNITS[id].producer)
 
 func occupied_air_slots(base: Building) -> Array[int]:
 	return production.occupied_air_slots(base)
@@ -833,7 +833,16 @@ func notify_under_attack(ent: EntityBase, attacker: EntityBase = null) -> void:
 		if is_instance_valid(attacker) and attacker.position != ent.position:
 			dir = Vector2.from_angle(snappedf(ent.position.angle_to_point(attacker.position), PI / 4.0))
 		base_alerts[ent.position] = {"direction": dir, "until": elapsed_time + 12.0}
-	if not _recent_attack_near(ent.position):
+	var new_alert := not _recent_attack_near(ent.position)
+	if is_instance_valid(attacker) and attacker.is_alive and not allied(ent.team, attacker.team) and spotted(attacker, ent.team):
+		if new_alert:
+			const SUPPORT := 5.0 * GameData.TILE_SIZE
+			for defender in nearby_units(ent.position, SUPPORT):
+				if defender.team == ent.team and defender.position.distance_squared_to(ent.position) <= SUPPORT * SUPPORT:
+					Unit.UnitCombat.respond_to_attack(defender, attacker)
+		elif ent is Unit:
+			Unit.UnitCombat.respond_to_attack(ent, attacker)
+	if new_alert:
 		log_event(tr("LOG_ATTACK") % ent.display_name, ent.position, Color.SALMON, true)
 	if _alert_notify_cd <= 0.0:
 		_alert_notify_cd = 6.5

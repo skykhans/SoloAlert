@@ -204,7 +204,7 @@ func verify_task07_combat() -> void:
 	e_wing.order_move(enemy_af.position + Vector2(200, 0))
 	e_wing._physics_process(0.05) # takes off -> is_air = true
 	tank_vs_wing._physics_process(0.05)
-	check(e_wing.is_air and tank_vs_wing.target_entity == null and tank_vs_wing.order_mode == Unit.OrderMode.IDLE,
+	check(e_wing.is_air and tank_vs_wing.target_entity == null and tank_vs_wing.order_mode == Unit.OrderMode.GUARD,
 		"07 Ground tank drops aircraft target once it becomes airborne")
 
 	# air_only defenses ignore ground units and buildings
@@ -904,16 +904,20 @@ func verify_task09_production_power() -> void:
 	w.spawn_unit(0, "wing", af1.position)
 	w.spawn_unit(0, "wing", af1.position)
 	for _i in 6: check(w.enqueue_item(0, "wing"), "09 Enqueue wing slot %d/8" % (_i + 3))
-	check(not w.enqueue_item(0, "wing"), "09 9th wing rejected across 2 airfields (8 slots)")
+	check(w.enqueue_item(0, "wing"), "09 Ninth wing can queue behind eight occupied or pending pads")
 	var pre_af_cash := w.get_credits(0)
 	w._process_queues(2.0)
 	var paid_w0 := int(w.get_active_queue_entry(0, "air").paid)
-	af2.take_damage(99999.0, "siege", 1) # drops to 4 slots -> 2 existing + 2 kept, 4 excess cancelled
-	check(w.get_queue_size(0, "air") == 2 and w.get_credits(0) == pre_af_cash - paid_w0,
-		"09 Losing 1 of 2 airfields retains exact remaining 2 queued slots without double-refund")
+	af2.take_damage(99999.0, "siege", 1)
+	check(w.get_queue_size(0, "air") == 7 and w.get_credits(0) == pre_af_cash - paid_w0,
+		"09 Losing a spare airfield retains all orders and partial payment")
 	for _step in 30: w._process_queues(1.0)
-	check(w.count_unit_type(0, "wing") == 4 and w.get_queue_size(0, "air") == 0,
-		"09 Remaining 2 queued wings finish cleanly (exact 4 total, no duplicate spawn)")
+	check(w.count_unit_type(0, "wing") == 4 and w.get_queue_size(0, "air") == 5 and w.get_active_queue_entry(0, "air").paid == 0,
+		"09 A full airfield suspends the next order without charging it")
+	w._remove_entity(w.units.back())
+	w._process_queues(60)
+	check(w.count_unit_type(0, "wing") == 4 and w.get_queue_size(0, "air") == 4 and w.units.back().airfield == af1,
+		"09 A freed pad resumes exactly one waiting fighter")
 
 	# Dock rally point: water accepted by cutter, land ignored by cutter but accepted by ferry
 	var dock := w.place_building(0, "dock", Vector2i(12, 54), true)

@@ -130,13 +130,7 @@ func can_queue_item(t: int, item_id: String) -> bool:
 	var d: Dictionary = GameData.BUILDINGS.get(item_id, GameData.UNITS.get(item_id, {}))
 	if d.is_empty() or not has_production_access(t, d, production_faction(t, d)): return false
 	if item_id == "dock": return world.battle_map.has_water()
-	return item_id not in GameData.FIGHTERS or free_air_slots(t, item_id) > 0
-
-func air_capacity(t: int, id: String) -> int:
-	return GameData.AIR_SLOTS * world.count_building_type(t, GameData.UNITS[id].producer) - world.count_unit_type(t, id)
-
-func free_air_slots(t: int, id: String) -> int:
-	return air_capacity(t, id) - get_item_queue_count(t, id)
+	return true
 
 func occupied_air_slots(base: Building) -> Array[int]:
 	var slots: Array[int] = []
@@ -210,7 +204,6 @@ func _order_factory(t: int, origin: String) -> Building:
 
 func recheck_production(t: int) -> void:
 	if t == GameData.Team.NEUTRAL: return
-	var slots := {}
 	var refund := 0
 	var state: Dictionary = world.team_state[t]
 	var factories := _factories(t)
@@ -221,22 +214,20 @@ func recheck_production(t: int) -> void:
 			state.queues.erase(track)
 			continue
 		var catalog: Dictionary = GameData.BUILDINGS if track in GameData.STRUCTURE_TRACKS else GameData.UNITS
-		var i := 0
-		while i < q.size():
+		var kept := 0
+		for i in q.size():
 			var entry: Dictionary = q[i]
 			var item: Dictionary = catalog[entry.id]
 			if not entry.has("faction"): entry.faction = production_faction(t, item)
 			if track == "vehicle" and not entry.has("factory"):
 				var source := world.find_primary_building(t, "war_factory", entry.faction)
 				if source != null: entry.factory = source.production_line()
-			if entry.id in GameData.FIGHTERS and not slots.has(entry.id):
-				slots[entry.id] = air_capacity(t, entry.id)
-			if (entry.has("factory") and not factories.has(entry.factory)) or not has_production_access(t, item, entry.faction) or (slots.has(entry.id) and slots[entry.id] <= 0):
+			if (entry.has("factory") and not factories.has(entry.factory)) or not has_production_access(t, item, entry.faction):
 				refund += int(entry.paid)
-				q.remove_at(i)
 				continue
-			if slots.has(entry.id): slots[entry.id] -= 1
-			i += 1
+			if kept != i: q[kept] = entry
+			kept += 1
+		if kept < q.size(): q.resize(kept)
 	state.funding_cursor %= state.queues.size()
 	for track in GameData.STRUCTURE_TRACKS:
 		var ready := get_ready_building(t, track)
@@ -291,7 +282,7 @@ static func _new_order(item: Dictionary, source: String) -> Dictionary:
 
 func continue_wall_line(t: int, origin: String, line: Array) -> void:
 	var q := get_queue(t, "defense")
-	# The placed segment freed one slot. Keep the rest of the drag ahead of other defenses.
+	# Keep the rest of the drag ahead of other defenses.
 	if q.is_empty() or q[0].id != "wall" or q[0].faction != origin:
 		q.push_front(_new_order(GameData.BUILDINGS.wall, origin))
 	q[0].wall_line = line
@@ -313,13 +304,7 @@ func enqueue_item(t: int, item_id: String, batch := false) -> bool:
 		q[0].paused = false
 	else:
 		if not can_queue_item(t, item_id): return false
-		var capacity := GameData.QUEUE_CAPACITY
-		if track in GameData.STRUCTURE_TRACKS:
-			if t != GameData.Team.PLAYER: capacity = 1
-			if get_ready_building(t, track) != "": capacity -= 1
-		var count := mini(5 if batch else 1, capacity - q.size())
-		if item_id in GameData.FIGHTERS: count = mini(count, free_air_slots(t, item_id))
-		if count <= 0: return false
+		var count := 5 if batch else 1
 		var item: Dictionary = GameData.BUILDINGS[item_id] if track in GameData.STRUCTURE_TRACKS else GameData.UNITS[item_id]
 		var source := factory.faction if factory != null else production_faction(t, item)
 		if line != track: world.team_state[t].queues[line] = q
@@ -396,6 +381,7 @@ func process_queues(delta: float) -> void:
 			var q: Array = state.queues[track]
 			if q.is_empty() or q[0].paused or get_ready_building(t, track) != "": continue
 			var entry: Dictionary = q[0]
+			if track == "air" and world.air_slots_full(t, entry.id): continue
 			if entry.has("factory"): factories[entry.factory].producing = true
 			var speed := order_speed(t, track, entry)
 			var next := minf(1.0, entry.progress + delta * speed / maxf(0.5, entry.duration))

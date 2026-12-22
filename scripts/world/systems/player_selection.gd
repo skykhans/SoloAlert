@@ -84,7 +84,7 @@ func cycle_attention(factory: bool) -> void:
 func cycle_idle() -> void:
 	var idle: Array[Unit] = []
 	for u in world._team_units_ref(0):
-		if not u.is_alive or u.order_mode != Unit.OrderMode.IDLE or not u.orders.is_empty() or is_instance_valid(u.target_entity): continue
+		if not u.is_alive or not u.idle_at_post() or not u.orders.is_empty() or is_instance_valid(u.target_entity): continue
 		if u.can_harvest or u.deployed or u.chrono_lock > 0 or u.controller != null or u.controlled_unit != null: continue
 		if u._is_wing:
 			if u.ready_for_orders(): idle.append(u)
